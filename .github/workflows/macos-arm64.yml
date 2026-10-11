@@ -33,7 +33,7 @@ jobs:
         run: uv run pytest apps/api/tests/test_backup.py -q
       - name: Check local diagnostics and Mac launch scripts
         run: |
-          uv run pytest apps/api/tests/test_api.py -k 'settings_diagnostics_report_local_storage_and_bounded_log_tail or settings_diagnostics_report_tiingo_provider_without_exposing_token' -q
+          uv run pytest apps/api/tests/test_api.py -k 'settings_diagnostics_report_local_storage_and_bounded_log_tail or settings_diagnostics_does_not_follow_log_symlinks or settings_diagnostics_report_tiingo_provider_without_exposing_token' -q
           sh -n scripts/install-macos.sh
           sh -n scripts/quantlab
           sh -n scripts/QuantLab.command
