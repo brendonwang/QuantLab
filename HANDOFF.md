@@ -38,7 +38,7 @@ Edit source and do Git work locally. Run substantial model training/tuning, larg
 
 1. Add a fine-grained, repository-read-only GitHub token to Colab Secrets as `QUANTLAB_GITHUB_TOKEN`.
 2. Run the setup notebook in a fresh Colab runtime and record Linux results separately.
-3. Verify T008 and T021–T037 in Colab, then implement T038 benchmark metrics, T039 reproducibility persistence, and T040 financial invariants under D-004 and D-017/D-018.
+3. Verify T008 and T021–T038 in Colab, then implement T039 reproducibility persistence and T040 financial invariants under D-004 and D-017/D-018.
 4. Keep Colab, macOS ARM64 CI, and local Mac results distinct; do not dispatch Actions until included usage is known.
 5. Verify the static frontend/API workflow in Colab and run the frontend typecheck there. Keep Colab, macOS ARM64 CI, and local Mac results distinct; do not dispatch Actions until included usage is known.
 

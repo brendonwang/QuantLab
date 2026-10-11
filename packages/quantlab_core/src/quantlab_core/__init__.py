@@ -31,6 +31,7 @@ from .market_data import (
     Universe,
 )
 from .orders import SimulatedMarketOrder, SimulatedOrderFill, simulate_market_order_fill
+from .performance import BacktestPerformance, EquityPoint, PerformanceMetrics, analyze_backtest
 from .storage import ParquetMarketDataStore
 from .strategies import momentum_baseline_predictions
 from .synthetic import synthetic_daily_bars
@@ -41,6 +42,10 @@ __all__ = [
     "DailyBacktestSnapshot",
     "HistoricalBacktestResult",
     "run_historical_backtest",
+    "BacktestPerformance",
+    "EquityPoint",
+    "PerformanceMetrics",
+    "analyze_backtest",
     "CorporateActionEntry",
     "TransactionCostEstimate",
     "TransactionCostModel",

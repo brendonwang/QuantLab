@@ -122,6 +122,7 @@ Implement the following 92 tasks, splitting individual tasks further when approp
 - [ ] **T038:** Implement benchmark calculation and performance metrics.
   - Allocation: Implement financial logic locally. Run large historical backtests and expensive quantitative suites in Colab; use small deterministic checks and ARM64 compatibility verification on Mac.
   - Contract: Align SPY adjusted-close total return with D-018 daily portfolio snapshots and report the explicit return, risk, drawdown, and short-sample conventions.
+  - Progress: Shared-core analysis aligns adjusted-close-only SPY equity to exact snapshots and reports D-018 portfolio/benchmark returns, volatility, Sharpe, and drawdown. Focused tests and Ruff pass on macOS ARM64; Colab/Linux verification remains pending.
 - [ ] **T039:** Implement backtest persistence and reproducibility manifests.
   - Allocation: Implement financial logic locally. Run large historical backtests and expensive quantitative suites in Colab; use small deterministic checks and ARM64 compatibility verification on Mac.
 - [ ] **T040:** Implement deterministic financial invariant tests.
