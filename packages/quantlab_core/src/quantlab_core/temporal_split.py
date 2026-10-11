@@ -129,8 +129,9 @@ def purged_walk_forward_splits(
 ) -> WalkForwardValidation:
     """Build five expanding folds, leaving the final 15% of dates untouched.
 
-    Each validation block uses 10% of the pre-holdout dates. Training rows whose
+    Each validation block uses 10% of the safe pre-holdout dates. Training rows whose
     five-session labels could overlap validation are purged by XNYS distance.
+    Pre-holdout signals whose labels could touch the holdout are also withheld.
     Holdout rows are never returned to callers.
     """
     if not isinstance(frame, pl.DataFrame):
@@ -155,8 +156,15 @@ def purged_walk_forward_splits(
     development_end = int(len(sessions) * 0.85)
     development_sessions = sessions[:development_end]
     holdout_sessions = sessions[development_end:]
-    validation_size = max(1, len(development_sessions) // 10)
-    first_validation = len(development_sessions) - 5 * validation_size
+    if not holdout_sessions:
+        raise ValueError("not enough sessions for five purged folds and a final holdout")
+    safe_development_sessions = tuple(
+        session
+        for session in development_sessions
+        if calendar_index[holdout_sessions[0]] - calendar_index[session] >= 7
+    )
+    validation_size = max(1, len(safe_development_sessions) // 10)
+    first_validation = len(safe_development_sessions) - 5 * validation_size
     if first_validation <= 0 or not holdout_sessions:
         raise ValueError("not enough sessions for five purged folds and a final holdout")
 
@@ -168,8 +176,8 @@ def purged_walk_forward_splits(
     folds = []
     for fold_index in range(5):
         start = first_validation + fold_index * validation_size
-        validation_sessions = development_sessions[start : start + validation_size]
-        candidate_train = development_sessions[:start]
+        validation_sessions = safe_development_sessions[start : start + validation_size]
+        candidate_train = safe_development_sessions[:start]
         validation_start = calendar_index[validation_sessions[0]]
         train_sessions = tuple(
             session

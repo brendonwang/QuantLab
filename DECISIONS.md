@@ -133,7 +133,7 @@
 ## D-021 — Walk-forward validation windows
 
 **Status:** Accepted
-**Decision:** Use five expanding training windows over the first 85% of the supplied XNYS signal sessions. Each validation block spans 10% of that development period; the final 15% is reserved as an untouched holdout and is not returned by the walk-forward splitter. Purge training dates until each retained label ends at least six XNYS sessions before the first validation date, matching the five-session forward label in D-004. Fail when the input cannot provide nonempty purged folds and a holdout.
+**Decision:** Use five expanding training windows over the first 85% of the supplied XNYS signal sessions. Each validation block spans 10% of the safe development period; the final 15% is reserved as an untouched holdout and is not returned by the walk-forward splitter. Purge training dates until each retained label ends at least six XNYS sessions before the first validation date, matching the five-session forward label in D-004. Withhold any pre-holdout signal date fewer than seven XNYS sessions before the first holdout date so its forward label cannot use a holdout opening price. Fail when the input cannot provide nonempty purged folds and a holdout.
 
 **Reason:** Expanding chronological folds provide repeated out-of-sample windows while keeping overlapping labels out of training and keeping final holdout rows away from model selection. Fold metrics remain research diagnostics and are not evidence of profitability by themselves.
 
@@ -255,3 +255,10 @@
 **Decision:** Show experiment dates, status, validation scores, and artifact IDs as unverified client-reported metadata under D-022. Show model-bundle content integrity separately from publisher provenance under D-028. Keep registration and per-target activation explicit under D-030; never activate a model based on its validation score or change inference's explicit artifact-ID selection.
 
 **Reason:** The Research / Models page should expose existing records without upgrading self-reported metadata into verified evidence or silently changing model selection.
+
+## D-039 — Matched walk-forward model comparison
+
+**Status:** Accepted
+**Decision:** Compare supported models, including the momentum baseline, only on the same session/symbol rows from all five purged development folds and the fixed absolute five-session open-to-open return target. Report per-fold MSE/MAE, sample-weighted pooled MSE/MAE, paired MSE deltas versus momentum, and best/median/worst fold MSE with its range. Never evaluate or include the final holdout. Mark caller-supplied predictions and their diagnostics unverified; do not describe the report as profitability, statistical significance, or automatic model-promotion evidence.
+
+**Reason:** Matched chronological rows make relative prediction errors comparable while keeping the final holdout untouched and preserving the existing explicit model-activation rule.

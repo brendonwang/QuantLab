@@ -35,6 +35,12 @@ from .market_data import (
     Universe,
 )
 from .model_bundle import MAX_MODEL_BUNDLE_BYTES, export_model_bundle, load_model_bundle
+from .model_evaluation import (
+    ModelComparisonReport,
+    ModelFoldMetrics,
+    ModelRobustnessSummary,
+    compare_walk_forward_predictions,
+)
 from .model_search import (
     HyperparameterSearchResult,
     SearchTrial,
@@ -121,6 +127,10 @@ __all__ = [
     "load_model_bundle",
     "MAX_MODEL_BUNDLE_BYTES",
     "ModelBundleStore",
+    "ModelComparisonReport",
+    "ModelFoldMetrics",
+    "ModelRobustnessSummary",
+    "compare_walk_forward_predictions",
     "momentum_baseline_predictions",
     "EqualWeightTargets",
     "equal_weight_targets",

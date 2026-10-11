@@ -92,6 +92,9 @@ class PurgedTemporalSplitTests(unittest.TestCase):
             self.assertGreaterEqual(
                 positions[fold.validation_sessions[0]] - positions[fold.train_sessions[-1]], 6
             )
+            self.assertGreaterEqual(
+                positions[result.holdout_sessions[0]] - positions[fold.validation_sessions[-1]], 7
+            )
             self.assertEqual(
                 fold.train.height,
                 2 * len(fold.train_sessions),
