@@ -31,6 +31,8 @@ jobs:
         run: uv run pytest apps/api/tests/test_api.py -k 'model_import or model_registry or local_inference' -q
       - name: Check paper-trading broker contract
         run: uv run pytest apps/api/tests/test_broker.py -q
+      - name: Check persistent simulated accounts
+        run: uv run pytest apps/api/tests/test_api.py -k 'local_simulated_accounts or strategy_lifecycle_and_initial_version' -q
       - name: Build local Python wheels
         run: |
           uv build --wheel --out-dir "$RUNNER_TEMP/quantlab-wheels" packages/quantlab_core

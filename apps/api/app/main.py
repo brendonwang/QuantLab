@@ -9,6 +9,7 @@ from math import fsum, isfinite
 from pathlib import Path
 from threading import Event, Lock, Thread
 from typing import Any, Literal
+from uuid import uuid4
 
 import polars as pl
 from alembic import command
@@ -150,6 +151,36 @@ class ModelActivation(Base):
         ForeignKey("model_registrations.artifact_id"), nullable=False
     )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class SimulatedAccount(Base):
+    __tablename__ = "simulated_accounts"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    initial_cash_usd: Mapped[float] = mapped_column(Float, nullable=False)
+
+
+class SimulatedAccountCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    initial_cash_usd: float = Field(gt=0, allow_inf_nan=False, strict=True)
+
+
+class SimulatedAccountOut(BaseModel):
+    id: str
+    mode: Literal["local_simulated"] = "local_simulated"
+    currency: Literal["USD"] = "USD"
+    cash_usd: float
+    equity_usd: float
+    positions: list[dict[str, Any]] = Field(default_factory=list)
+
+    @classmethod
+    def from_account(cls, account: SimulatedAccount):
+        return cls(
+            id=account.id,
+            cash_usd=account.initial_cash_usd,
+            equity_usd=account.initial_cash_usd,
+        )
 
 
 class BacktestCreate(BaseModel):
@@ -921,6 +952,30 @@ def ingest_market_data(symbol: str, start: date, end: date):
 @app.get("/api/health")
 def health():
     return {"status": "ok"}
+
+
+@app.get("/api/accounts", response_model=list[SimulatedAccountOut])
+def list_accounts(session: Session = Depends(get_session)):
+    return [
+        SimulatedAccountOut.from_account(account)
+        for account in session.scalars(select(SimulatedAccount).order_by(SimulatedAccount.id))
+    ]
+
+
+@app.post("/api/accounts", response_model=SimulatedAccountOut, status_code=201)
+def create_account(payload: SimulatedAccountCreate, session: Session = Depends(get_session)):
+    account = SimulatedAccount(id=str(uuid4()), initial_cash_usd=payload.initial_cash_usd)
+    session.add(account)
+    session.commit()
+    return SimulatedAccountOut.from_account(account)
+
+
+@app.get("/api/accounts/{account_id}", response_model=SimulatedAccountOut)
+def get_account(account_id: str, session: Session = Depends(get_session)):
+    account = session.get(SimulatedAccount, account_id)
+    if account is None:
+        raise HTTPException(status_code=404, detail="account not found")
+    return SimulatedAccountOut.from_account(account)
 
 
 @app.get("/api/strategies", response_model=list[StrategyOut])

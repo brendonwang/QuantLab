@@ -206,3 +206,10 @@
 **Decision:** Keep the broker port and its normalized account, position, and order snapshots in the API application layer; brokerage credentials and network adapters do not belong in `quantlab_core`. A market-order request carries a stable client order ID, normalized symbol, side, fractional quantity, and XNYS signal session; its eligible session is the next XNYS session under D-004. Expose only `local_simulated` and `alpaca_paper` execution modes. Backtesting remains separate, and live trading has no mode or adapter. Snapshots identify their execution mode; any acknowledged Alpaca order requires its remote broker order ID, while a rejection before acknowledgment may omit it. The port supports account and position snapshots, order listing and lookup, order submission, and cancellation. Adapters return validated snapshots; risk checks, durable account/order state, idempotent submission, and reconciliation remain in T075 and T077–T079.
 
 **Reason:** A small API-layer port lets the local simulator and Alpaca paper adapter share an order lifecycle without mixing broker state with quantitative logic or treating simulated fills as external broker executions.
+
+## D-032 — Local simulated account funding and persistence
+
+**Status:** Accepted
+**Decision:** A local simulated account is created only with an explicit finite positive opening cash balance in USD. The API assigns an opaque persistent account ID and fixes its mode to `local_simulated`. New accounts start with no positions and equity equal to cash. Allow multiple accounts; provide create, list, and read operations, with no reset or delete route so account history is preserved. Store account records in the local SQLite database under D-002. Order execution, risk checks, fill accounting, and account reconciliation remain separate follow-up work.
+
+**Reason:** Explicit opening capital and persistent local identity make simulated balances reviewable and reproducible without introducing brokerage credentials or confusing simulation with external paper execution.

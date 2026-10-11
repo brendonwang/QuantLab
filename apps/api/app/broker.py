@@ -53,7 +53,11 @@ class AccountSnapshot(_Snapshot):
 
     @model_validator(mode="after")
     def validate_account(self) -> AccountSnapshot:
-        if not self.account_id.strip() or self.equity_usd < self.cash_usd:
+        if (
+            not self.account_id.strip()
+            or self.account_id != self.account_id.strip()
+            or self.equity_usd < self.cash_usd
+        ):
             raise ValueError("account snapshot must have an ID and equity at least equal to cash")
         return self
 

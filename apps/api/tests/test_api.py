@@ -13,6 +13,7 @@ from app.main import (
     BacktestJob,
     ModelActivation,
     ModelRegistration,
+    SimulatedAccountCreate,
     StrategyVersion,
     _engines,
     _execute_backtest,
@@ -20,6 +21,7 @@ from app.main import (
     app,
 )
 from fastapi.testclient import TestClient
+from pydantic import ValidationError
 from quantlab_core import (
     FEATURE_COLUMNS,
     BacktestArtifactStore,
@@ -135,11 +137,44 @@ class ApiTest(unittest.TestCase):
             revision = connection.execute(
                 text("SELECT version_num FROM alembic_version")
             ).scalar_one()
-        self.assertEqual(revision, "0004_model_registry")
+        self.assertEqual(revision, "0005_simulated_accounts")
 
         archived = self.client.post(f"/api/strategies/{strategy['id']}/archive")
         self.assertTrue(archived.json()["archived"])
         self.assertEqual(self.client.post("/api/strategies/999/archive").status_code, 404)
+
+    def test_local_simulated_accounts_persist_and_start_with_cash(self):
+        first = self.client.post("/api/accounts", json={"initial_cash_usd": 12500.5})
+        second = self.client.post("/api/accounts", json={"initial_cash_usd": 25000})
+        self.assertEqual((first.status_code, second.status_code), (201, 201))
+        account = first.json()
+        self.assertEqual(account["mode"], "local_simulated")
+        self.assertEqual(account["currency"], "USD")
+        self.assertEqual(account["cash_usd"], 12500.5)
+        self.assertEqual(account["equity_usd"], 12500.5)
+        self.assertEqual(account["positions"], [])
+        self.assertNotEqual(account["id"], second.json()["id"])
+        self.assertEqual(
+            {item["id"] for item in self.client.get("/api/accounts").json()},
+            {account["id"], second.json()["id"]},
+        )
+        self.assertEqual(self.client.get(f"/api/accounts/{account['id']}").json(), account)
+        self.assertEqual(self.client.get("/api/accounts/missing").status_code, 404)
+        for invalid_cash in (0, -1, True):
+            self.assertEqual(
+                self.client.post(
+                    "/api/accounts", json={"initial_cash_usd": invalid_cash}
+                ).status_code,
+                422,
+            )
+        for invalid_cash in (float("nan"), float("inf")):
+            with self.assertRaises(ValidationError):
+                SimulatedAccountCreate(initial_cash_usd=invalid_cash)
+
+        self.client.__exit__(None, None, None)
+        self.client = TestClient(app)
+        self.client.__enter__()
+        self.assertEqual(self.client.get(f"/api/accounts/{account['id']}").json(), account)
 
     def test_rejects_unknown_fields_and_blank_name(self):
         self.assertEqual(

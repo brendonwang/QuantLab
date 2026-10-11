@@ -66,6 +66,13 @@ class BrokerContractTests(unittest.TestCase):
         with self.assertRaises(ValidationError):
             AccountSnapshot(
                 mode=ExecutionMode.LOCAL_SIMULATED,
+                account_id=" paper-1 ",
+                cash_usd=1000.0,
+                equity_usd=1250.0,
+            )
+        with self.assertRaises(ValidationError):
+            AccountSnapshot(
+                mode=ExecutionMode.LOCAL_SIMULATED,
                 account_id="paper-1",
                 cash_usd=-1.0,
                 equity_usd=0.0,
