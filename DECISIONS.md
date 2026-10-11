@@ -66,3 +66,10 @@
 **Decision:** T031 accepts the already selected eligible symbols and assigns each the same target weight, capped at 20% of total portfolio equity by default. Do not redistribute weight removed by the cap; leave it as explicit cash. With no selected symbols, target 100% cash. Normalize and sort symbols for deterministic output, and reject duplicates after normalization. Signal selection and rebalance timing remain outside this allocator.
 
 **Reason:** This satisfies the long-only, unlevered, cash-aware ETF baseline and avoids silently exceeding the configured concentration limit when fewer than five ETFs are selected.
+
+## D-012 — Weekly rebalance signals
+
+**Status:** Accepted
+**Decision:** Generate rebalance signals after the close on the final XNYS session of each ISO calendar week, including shortened holiday weeks, and target execution at the next XNYS open. A symbol qualifies only when its predicted five-session absolute return is strictly greater than a configurable threshold, defaulting to 0%; do not use its excess-return forecast as the absolute-return gate. Apply T031 equal-weight targets and preserve cash. Emit an all-cash rebalance event when a scheduled session has no usable predictions.
+
+**Reason:** This makes the D-004 weekly close-to-next-open schedule deterministic and keeps negative absolute-return forecasts in cash without conflating benchmark-relative return with absolute return.

@@ -1,8 +1,19 @@
 """Small shared primitives for QuantLab."""
 
 from .allocation import EqualWeightTargets, equal_weight_targets
-from .calendar import is_xnys_session, next_xnys_session, previous_xnys_session, xnys_sessions
+from .calendar import (
+    is_xnys_session,
+    next_xnys_session,
+    previous_xnys_session,
+    xnys_sessions,
+)
 from .data_quality import DailyDataQualityReport, check_daily_data_quality
+from .events import (
+    RebalanceEvent,
+    SymbolSignal,
+    build_rebalance_events,
+    weekly_rebalance_sessions,
+)
 from .features import build_point_in_time_features
 from .ingestion import ingest_daily
 from .labels import five_session_forward_return
@@ -37,4 +48,8 @@ __all__ = [
     "momentum_baseline_predictions",
     "EqualWeightTargets",
     "equal_weight_targets",
+    "RebalanceEvent",
+    "SymbolSignal",
+    "build_rebalance_events",
+    "weekly_rebalance_sessions",
 ]
