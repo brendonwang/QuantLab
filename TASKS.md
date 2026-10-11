@@ -118,8 +118,10 @@ Implement the following 92 tasks, splitting individual tasks further when approp
 - [ ] **T037:** Implement the historical backtesting loop.
   - Allocation: Implement financial logic locally. Run large historical backtests and expensive quantitative suites in Colab; use small deterministic checks and ARM64 compatibility verification on Mac.
   - Contract: Follow D-017 for close-sized next-open orders, split-adjusted pending quantities, sells-first execution, proportional cash affordability clipping, raw marks, and fail-closed missing bars.
+  - Progress: Shared-core event-driven backtest sizes from signal-close marks, applies actions before volume-capped next-open fills, scales buys for cash and costs, and marks raw closes. Focused tests and Ruff pass on macOS ARM64; Colab/Linux verification remains pending.
 - [ ] **T038:** Implement benchmark calculation and performance metrics.
   - Allocation: Implement financial logic locally. Run large historical backtests and expensive quantitative suites in Colab; use small deterministic checks and ARM64 compatibility verification on Mac.
+  - Contract: Align SPY adjusted-close total return with D-018 daily portfolio snapshots and report the explicit return, risk, drawdown, and short-sample conventions.
 - [ ] **T039:** Implement backtest persistence and reproducibility manifests.
   - Allocation: Implement financial logic locally. Run large historical backtests and expensive quantitative suites in Colab; use small deterministic checks and ARM64 compatibility verification on Mac.
 - [ ] **T040:** Implement deterministic financial invariant tests.
