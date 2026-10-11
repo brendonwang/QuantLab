@@ -1,0 +1,56 @@
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from app.config import Settings
+
+
+class SettingsTests(unittest.TestCase):
+    def test_explicit_data_directory_is_expanded_and_resolved(self):
+        with tempfile.TemporaryDirectory() as home:
+            with patch.dict(
+                os.environ, {"QUANTLAB_DATA_DIR": "~/QuantLab-data", "HOME": home}, clear=True
+            ):
+                with patch.object(Path, "home", return_value=Path(home)):
+                    settings = Settings.from_env()
+            self.assertEqual(settings.data_dir, (Path(home) / "QuantLab-data").resolve())
+
+    def test_macos_default_uses_application_support(self):
+        with tempfile.TemporaryDirectory() as home:
+            with patch.dict(os.environ, {}, clear=True):
+                with patch("app.config.sys.platform", "darwin"):
+                    with patch.object(Path, "home", return_value=Path(home)):
+                        settings = Settings.from_env()
+            self.assertEqual(
+                settings.data_dir,
+                (Path(home) / "Library" / "Application Support" / "QuantLab").resolve(),
+            )
+
+    def test_non_macos_default_uses_xdg_data_home(self):
+        with patch.dict(os.environ, {"XDG_DATA_HOME": "/tmp/quantlab-data"}, clear=True):
+            with patch("app.config.sys.platform", "linux"):
+                settings = Settings.from_env()
+        self.assertEqual(settings.data_dir, Path("/tmp/quantlab-data/QuantLab").resolve())
+
+    def test_storage_directories_are_created_under_configured_root(self):
+        with tempfile.TemporaryDirectory() as data_dir:
+            settings = Settings(Path(data_dir))
+            settings.ensure_directories()
+            self.assertTrue(settings.database_path.parent.is_dir())
+            self.assertTrue(settings.market_data_dir.is_dir())
+            self.assertTrue(settings.models_dir.is_dir())
+            self.assertTrue(settings.datasets_dir.is_dir())
+            self.assertTrue(settings.experiments_dir.is_dir())
+            self.assertTrue(settings.backtests_dir.is_dir())
+            self.assertTrue(settings.reports_dir.is_dir())
+            self.assertTrue(settings.exports_dir.is_dir())
+            self.assertTrue(settings.imports_dir.is_dir())
+            self.assertTrue(settings.logs_dir.is_dir())
+            self.assertTrue(settings.config_dir.is_dir())
+            self.assertEqual(settings.database_path.name, "quantlab.db")
+
+
+if __name__ == "__main__":
+    unittest.main()

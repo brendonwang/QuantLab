@@ -1,0 +1,247 @@
+# QuantLab implementation tracker
+
+This tracker preserves the original 92 task IDs and requirements. Check a task only after its acceptance criteria pass; partial code remains pending. The corrected execution model is recorded in [DECISIONS.md](DECISIONS.md).
+
+# Complete Incremental Implementation Backlog
+
+Implement the following 92 tasks, splitting individual tasks further when appropriate.
+
+## Milestone A — Local Development and Colab Compute
+
+- [x] **T001:** Initialize the Git repository and monorepo structure.
+  - Allocation: Source, dependency, notebook, and Git work is done locally. Colab runs installs, meaningful setup checks, and Linux verification; macOS ARM64 checks cover platform compatibility.
+- [x] **T002:** Configure Python dependency management and linting.
+  - Allocation: Source, dependency, notebook, and Git work is done locally. Colab runs installs, meaningful setup checks, and Linux verification; macOS ARM64 checks cover platform compatibility.
+- [x] **T003:** Configure Next.js, TypeScript, and pnpm.
+  - Allocation: Source, dependency, notebook, and Git work is done locally. Colab runs installs, meaningful setup checks, and Linux verification; macOS ARM64 checks cover platform compatibility.
+- [x] **T004:** Create the Colab environment setup notebook.
+  - Allocation: Source, dependency, notebook, and Git work is done locally. Colab runs installs, meaningful setup checks, and Linux verification; macOS ARM64 checks cover platform compatibility.
+- [ ] **T005:** Install Python, Node.js, and browser-testing dependencies in Colab.
+  - Allocation: Source, dependency, notebook, and Git work is done locally. Colab runs installs, meaningful setup checks, and Linux verification; macOS ARM64 checks cover platform compatibility.
+- [ ] **T006:** Implement persistent Git synchronization.
+  - Allocation: Source, dependency, notebook, and Git work is done locally. Colab runs installs, meaningful setup checks, and Linux verification; macOS ARM64 checks cover platform compatibility.
+- [x] **T007:** Configure backend and frontend test commands.
+  - Allocation: Source, dependency, notebook, and Git work is done locally. Colab runs installs, meaningful setup checks, and Linux verification; macOS ARM64 checks cover platform compatibility.
+- [ ] **T008:** Create reproducible synthetic datasets and test fixtures.
+  - Allocation: Source, dependency, notebook, and Git work is done locally. Colab runs installs, meaningful setup checks, and Linux verification; macOS ARM64 checks cover platform compatibility.
+- [x] **T009:** Create task, decision, and handoff tracking.
+  - Allocation: Source, dependency, notebook, and Git work is done locally. Colab runs installs, meaningful setup checks, and Linux verification; macOS ARM64 checks cover platform compatibility.
+- [ ] **T010:** Verify the complete setup from a fresh Colab runtime.
+  - Allocation: Source, dependency, notebook, and Git work is done locally. Colab runs installs, meaningful setup checks, and Linux verification; macOS ARM64 checks cover platform compatibility.
+
+**Gate A:** Colab can build and test the project without using the user's Mac.
+  - Verification allocation: Source, dependency, notebook, and Git work is done locally. Colab runs installs, meaningful setup checks, and Linux verification; macOS ARM64 checks cover platform compatibility.
+
+## Milestone B — Local Application Foundation
+
+- [x] **T011:** Initialize FastAPI and typed configuration.
+  - Allocation: Implement locally. Run API, static-serving, and Linux integration checks in Colab; use macOS ARM64 CI and targeted Mac acceptance for platform behavior.
+- [x] **T012:** Implement SQLite database models.
+  - Allocation: Implement locally. Run API, static-serving, and Linux integration checks in Colab; use macOS ARM64 CI and targeted Mac acceptance for platform behavior.
+- [x] **T013:** Implement database migrations.
+  - Allocation: Implement locally. Run API, static-serving, and Linux integration checks in Colab; use macOS ARM64 CI and targeted Mac acceptance for platform behavior.
+- [x] **T014:** Implement persistent local application storage paths.
+  - Allocation: Implement locally. Run API, static-serving, and Linux integration checks in Colab; use macOS ARM64 CI and targeted Mac acceptance for platform behavior.
+- [ ] **T015:** Initialize the Next.js frontend and shared UI components.
+  - Allocation: Implement locally. Run API, static-serving, and Linux integration checks in Colab; use macOS ARM64 CI and targeted Mac acceptance for platform behavior.
+- [ ] **T016:** Implement the typed frontend/API client.
+  - Allocation: Implement locally. Run API, static-serving, and Linux integration checks in Colab; use macOS ARM64 CI and targeted Mac acceptance for platform behavior.
+- [x] **T017:** Configure static frontend export and FastAPI serving.
+  - Allocation: Implement locally. Run API, static-serving, and Linux integration checks in Colab; use macOS ARM64 CI and targeted Mac acceptance for platform behavior.
+- [x] **T018:** Implement local service startup, health checks, and graceful shutdown.
+  - Allocation: Implement locally. Run API, static-serving, and Linux integration checks in Colab; use macOS ARM64 CI and targeted Mac acceptance for platform behavior.
+
+**Gate B:** A single local server can serve the compiled frontend and working API. Verify the server architecture in Colab.
+  - Verification allocation: Implement locally. Run API, static-serving, and Linux integration checks in Colab; use macOS ARM64 CI and targeted Mac acceptance for platform behavior.
+
+## Milestone C — Market Data Infrastructure
+
+- [x] **T019:** Define instrument, universe, and data schemas.
+  - Allocation: Implement schemas and adapters locally. Run ingestion, preprocessing, larger fixtures, and integration checks in Colab; retain ARM64 dependency checks.
+- [x] **T020:** Implement a deterministic market-data fixture provider.
+  - Allocation: Implement schemas and adapters locally. Run ingestion, preprocessing, larger fixtures, and integration checks in Colab; retain ARM64 dependency checks.
+- [ ] **T021:** Implement a free historical market-data adapter.
+  - Allocation: Implement schemas and adapters locally. Run ingestion, preprocessing, larger fixtures, and integration checks in Colab; retain ARM64 dependency checks.
+- [ ] **T022:** Implement Parquet storage and DuckDB queries.
+  - Allocation: Implement schemas and adapters locally. Run ingestion, preprocessing, larger fixtures, and integration checks in Colab; retain ARM64 dependency checks.
+- [ ] **T023:** Implement incremental market-data ingestion.
+  - Allocation: Implement schemas and adapters locally. Run ingestion, preprocessing, larger fixtures, and integration checks in Colab; retain ARM64 dependency checks.
+- [ ] **T024:** Implement data-quality checks.
+  - Allocation: Implement schemas and adapters locally. Run ingestion, preprocessing, larger fixtures, and integration checks in Colab; retain ARM64 dependency checks.
+- [ ] **T025:** Implement corporate-action handling.
+  - Allocation: Implement schemas and adapters locally. Run ingestion, preprocessing, larger fixtures, and integration checks in Colab; retain ARM64 dependency checks.
+- [ ] **T026:** Implement provider provenance and data-licensing metadata.
+  - Allocation: Implement schemas and adapters locally. Run ingestion, preprocessing, larger fixtures, and integration checks in Colab; retain ARM64 dependency checks.
+- [ ] **T027:** Implement historical data retrieval APIs.
+  - Allocation: Implement schemas and adapters locally. Run ingestion, preprocessing, larger fixtures, and integration checks in Colab; retain ARM64 dependency checks.
+
+**Gate C:** Historical data can be acquired, validated, stored, and queried reliably.
+  - Verification allocation: Implement schemas and adapters locally. Run ingestion, preprocessing, larger fixtures, and integration checks in Colab; retain ARM64 dependency checks.
+
+## Milestone D — Backtesting Engine
+
+- [ ] **T028:** Implement exchange-calendar handling.
+  - Allocation: Implement financial logic locally. Run large historical backtests and expensive quantitative suites in Colab; use small deterministic checks and ARM64 compatibility verification on Mac.
+- [ ] **T029:** Implement point-in-time feature generation.
+  - Allocation: Implement financial logic locally. Run large historical backtests and expensive quantitative suites in Colab; use small deterministic checks and ARM64 compatibility verification on Mac.
+- [ ] **T030:** Implement the momentum baseline strategy.
+  - Allocation: Implement financial logic locally. Run large historical backtests and expensive quantitative suites in Colab; use small deterministic checks and ARM64 compatibility verification on Mac.
+- [ ] **T031:** Implement equal-weight portfolio allocation.
+  - Allocation: Implement financial logic locally. Run large historical backtests and expensive quantitative suites in Colab; use small deterministic checks and ARM64 compatibility verification on Mac.
+- [ ] **T032:** Implement signals and trading events.
+  - Allocation: Implement financial logic locally. Run large historical backtests and expensive quantitative suites in Colab; use small deterministic checks and ARM64 compatibility verification on Mac.
+- [ ] **T033:** Implement simulated order submission and fills.
+  - Allocation: Implement financial logic locally. Run large historical backtests and expensive quantitative suites in Colab; use small deterministic checks and ARM64 compatibility verification on Mac.
+- [ ] **T034:** Implement the portfolio ledger.
+  - Allocation: Implement financial logic locally. Run large historical backtests and expensive quantitative suites in Colab; use small deterministic checks and ARM64 compatibility verification on Mac.
+- [ ] **T035:** Implement split and dividend accounting.
+  - Allocation: Implement financial logic locally. Run large historical backtests and expensive quantitative suites in Colab; use small deterministic checks and ARM64 compatibility verification on Mac.
+- [ ] **T036:** Implement transaction-cost modeling.
+  - Allocation: Implement financial logic locally. Run large historical backtests and expensive quantitative suites in Colab; use small deterministic checks and ARM64 compatibility verification on Mac.
+- [ ] **T037:** Implement the historical backtesting loop.
+  - Allocation: Implement financial logic locally. Run large historical backtests and expensive quantitative suites in Colab; use small deterministic checks and ARM64 compatibility verification on Mac.
+- [ ] **T038:** Implement benchmark calculation and performance metrics.
+  - Allocation: Implement financial logic locally. Run large historical backtests and expensive quantitative suites in Colab; use small deterministic checks and ARM64 compatibility verification on Mac.
+- [ ] **T039:** Implement backtest persistence and reproducibility manifests.
+  - Allocation: Implement financial logic locally. Run large historical backtests and expensive quantitative suites in Colab; use small deterministic checks and ARM64 compatibility verification on Mac.
+- [ ] **T040:** Implement deterministic financial invariant tests.
+  - Allocation: Implement financial logic locally. Run large historical backtests and expensive quantitative suites in Colab; use small deterministic checks and ARM64 compatibility verification on Mac.
+
+**Gate D:** A complete synthetic backtest produces mathematically correct results. No look-ahead or accounting defects remain.
+  - Verification allocation: Implement financial logic locally. Run large historical backtests and expensive quantitative suites in Colab; use small deterministic checks and ARM64 compatibility verification on Mac.
+
+## Milestone E — Working Web Interface
+
+- [ ] **T041:** Build the responsive application shell and navigation.
+  - Allocation: Implement UI and API code locally. Run full builds, browser workflows, and frontend/backend integration in Colab; verify Mac startup and browser acceptance on ARM64.
+- [ ] **T042:** Build the Dashboard.
+  - Allocation: Implement UI and API code locally. Run full builds, browser workflows, and frontend/backend integration in Colab; verify Mac startup and browser acceptance on ARM64.
+- [ ] **T043:** Build the Market Data page.
+  - Allocation: Implement UI and API code locally. Run full builds, browser workflows, and frontend/backend integration in Colab; verify Mac startup and browser acceptance on ARM64.
+- [x] **T044:** Implement persistent strategy CRUD APIs.
+  - Allocation: Implement UI and API code locally. Run full builds, browser workflows, and frontend/backend integration in Colab; verify Mac startup and browser acceptance on ARM64.
+- [ ] **T045:** Build the Strategies page.
+  - Allocation: Implement UI and API code locally. Run full builds, browser workflows, and frontend/backend integration in Colab; verify Mac startup and browser acceptance on ARM64.
+- [ ] **T046:** Implement local background backtesting jobs.
+  - Allocation: Implement UI and API code locally. Run full builds, browser workflows, and frontend/backend integration in Colab; verify Mac startup and browser acceptance on ARM64.
+- [ ] **T047:** Build the Backtesting page with interactive charts and trade history.
+  - Allocation: Implement UI and API code locally. Run full builds, browser workflows, and frontend/backend integration in Colab; verify Mac startup and browser acceptance on ARM64.
+- [ ] **T048:** Implement job progress, error handling, and result export.
+  - Allocation: Implement UI and API code locally. Run full builds, browser workflows, and frontend/backend integration in Colab; verify Mac startup and browser acceptance on ARM64.
+- [ ] **T049:** Verify the complete strategy-to-backtest browser workflow.
+  - Allocation: Implement UI and API code locally. Run full builds, browser workflows, and frontend/backend integration in Colab; verify Mac startup and browser acceptance on ARM64.
+
+**Gate E:** The user can create a strategy and run a functional backtest entirely through the local web application.
+  - Verification allocation: Implement UI and API code locally. Run full builds, browser workflows, and frontend/backend integration in Colab; verify Mac startup and browser acceptance on ARM64.
+
+## Milestone F — Machine Learning and Colab Training
+
+- [x] **T050:** Implement executable-horizon training labels.
+  - Allocation: Implement features, labels, training code, and transfer contracts locally. Run training, tuning, large evaluations, and Linux parity tests in Colab; verify portable inference on macOS ARM64.
+- [ ] **T051:** Implement leakage-safe preprocessing.
+  - Allocation: Implement features, labels, training code, and transfer contracts locally. Run training, tuning, large evaluations, and Linux parity tests in Colab; verify portable inference on macOS ARM64.
+- [ ] **T052:** Implement chronological train/validation/test splitting.
+  - Allocation: Implement features, labels, training code, and transfer contracts locally. Run training, tuning, large evaluations, and Linux parity tests in Colab; verify portable inference on macOS ARM64.
+- [ ] **T053:** Implement Ridge regression.
+  - Allocation: Implement features, labels, training code, and transfer contracts locally. Run training, tuning, large evaluations, and Linux parity tests in Colab; verify portable inference on macOS ARM64.
+- [ ] **T054:** Implement LightGBM regression.
+  - Allocation: Implement features, labels, training code, and transfer contracts locally. Run training, tuning, large evaluations, and Linux parity tests in Colab; verify portable inference on macOS ARM64.
+- [ ] **T055:** Implement bounded hyperparameter search.
+  - Allocation: Implement features, labels, training code, and transfer contracts locally. Run training, tuning, large evaluations, and Linux parity tests in Colab; verify portable inference on macOS ARM64.
+- [ ] **T056:** Implement walk-forward validation.
+  - Allocation: Implement features, labels, training code, and transfer contracts locally. Run training, tuning, large evaluations, and Linux parity tests in Colab; verify portable inference on macOS ARM64.
+- [ ] **T057:** Implement experiment tracking and artifact metadata.
+  - Allocation: Implement features, labels, training code, and transfer contracts locally. Run training, tuning, large evaluations, and Linux parity tests in Colab; verify portable inference on macOS ARM64.
+- [ ] **T058:** Implement reproducible Colab training bundles.
+  - Allocation: Implement features, labels, training code, and transfer contracts locally. Run training, tuning, large evaluations, and Linux parity tests in Colab; verify portable inference on macOS ARM64.
+- [ ] **T059:** Implement portable model exports and reference predictions.
+  - Allocation: Implement features, labels, training code, and transfer contracts locally. Run training, tuning, large evaluations, and Linux parity tests in Colab; verify portable inference on macOS ARM64.
+- [ ] **T060:** Build the Research / Models page.
+  - Allocation: Implement features, labels, training code, and transfer contracts locally. Run training, tuning, large evaluations, and Linux parity tests in Colab; verify portable inference on macOS ARM64.
+- [ ] **T061:** Implement model comparison and robustness reports.
+  - Allocation: Implement features, labels, training code, and transfer contracts locally. Run training, tuning, large evaluations, and Linux parity tests in Colab; verify portable inference on macOS ARM64.
+
+**Gate F:** Training runs in Colab, produces valid portable models, and exports results that the local app can import and display.
+  - Verification allocation: Implement features, labels, training code, and transfer contracts locally. Run training, tuning, large evaluations, and Linux parity tests in Colab; verify portable inference on macOS ARM64.
+
+## Milestone G — Portfolio Optimization
+
+- [ ] **T062:** Define expected-return and covariance contracts.
+  - Allocation: Implement optimizer and constraints locally. Run large optimization/backtest scenarios in Colab; verify bounded portfolio behavior and ARM64 dependencies on Mac.
+- [ ] **T063:** Implement regularized covariance estimation.
+  - Allocation: Implement optimizer and constraints locally. Run large optimization/backtest scenarios in Colab; verify bounded portfolio behavior and ARM64 dependencies on Mac.
+- [ ] **T064:** Implement the CVXPY optimizer.
+  - Allocation: Implement optimizer and constraints locally. Run large optimization/backtest scenarios in Colab; verify bounded portfolio behavior and ARM64 dependencies on Mac.
+- [ ] **T065:** Implement position, cash, liquidity, and concentration constraints.
+  - Allocation: Implement optimizer and constraints locally. Run large optimization/backtest scenarios in Colab; verify bounded portfolio behavior and ARM64 dependencies on Mac.
+- [ ] **T066:** Implement safe optimization failure handling.
+  - Allocation: Implement optimizer and constraints locally. Run large optimization/backtest scenarios in Colab; verify bounded portfolio behavior and ARM64 dependencies on Mac.
+- [ ] **T067:** Integrate portfolio optimization into backtests.
+  - Allocation: Implement optimizer and constraints locally. Run large optimization/backtest scenarios in Colab; verify bounded portfolio behavior and ARM64 dependencies on Mac.
+- [ ] **T068:** Build the Portfolio page and verify its values.
+  - Allocation: Implement optimizer and constraints locally. Run large optimization/backtest scenarios in Colab; verify bounded portfolio behavior and ARM64 dependencies on Mac.
+
+**Gate G:** Model-driven portfolios respect all configured constraints and can be backtested through the UI.
+  - Verification allocation: Implement optimizer and constraints locally. Run large optimization/backtest scenarios in Colab; verify bounded portfolio behavior and ARM64 dependencies on Mac.
+
+## Milestone H — Local Inference and Paper Trading
+
+- [ ] **T069:** Implement model import and artifact validation.
+  - Allocation: Implement local inference and paper-trading behavior locally. Use Colab for expensive and cross-platform tests; keep paper execution local and Alpaca paper-only; verify Mac ARM64 compatibility.
+- [ ] **T070:** Implement portable local inference.
+  - Allocation: Implement local inference and paper-trading behavior locally. Use Colab for expensive and cross-platform tests; keep paper execution local and Alpaca paper-only; verify Mac ARM64 compatibility.
+- [ ] **T071:** Implement feature-schema compatibility checks.
+  - Allocation: Implement local inference and paper-trading behavior locally. Use Colab for expensive and cross-platform tests; keep paper execution local and Alpaca paper-only; verify Mac ARM64 compatibility.
+- [ ] **T072:** Implement cross-platform prediction parity tests.
+  - Allocation: Implement local inference and paper-trading behavior locally. Use Colab for expensive and cross-platform tests; keep paper execution local and Alpaca paper-only; verify Mac ARM64 compatibility.
+- [ ] **T073:** Implement versioned model registration.
+  - Allocation: Implement local inference and paper-trading behavior locally. Use Colab for expensive and cross-platform tests; keep paper execution local and Alpaca paper-only; verify Mac ARM64 compatibility.
+- [ ] **T074:** Implement the broker abstraction.
+  - Allocation: Implement local inference and paper-trading behavior locally. Use Colab for expensive and cross-platform tests; keep paper execution local and Alpaca paper-only; verify Mac ARM64 compatibility.
+- [ ] **T075:** Implement persistent simulated paper-trading accounts.
+  - Allocation: Implement local inference and paper-trading behavior locally. Use Colab for expensive and cross-platform tests; keep paper execution local and Alpaca paper-only; verify Mac ARM64 compatibility.
+- [ ] **T076:** Implement Alpaca paper-trading integration.
+  - Allocation: Implement local inference and paper-trading behavior locally. Use Colab for expensive and cross-platform tests; keep paper execution local and Alpaca paper-only; verify Mac ARM64 compatibility.
+- [ ] **T077:** Implement idempotent order submission.
+  - Allocation: Implement local inference and paper-trading behavior locally. Use Colab for expensive and cross-platform tests; keep paper execution local and Alpaca paper-only; verify Mac ARM64 compatibility.
+- [ ] **T078:** Implement risk controls and order rejection.
+  - Allocation: Implement local inference and paper-trading behavior locally. Use Colab for expensive and cross-platform tests; keep paper execution local and Alpaca paper-only; verify Mac ARM64 compatibility.
+- [ ] **T079:** Implement broker reconciliation and emergency stop.
+  - Allocation: Implement local inference and paper-trading behavior locally. Use Colab for expensive and cross-platform tests; keep paper execution local and Alpaca paper-only; verify Mac ARM64 compatibility.
+- [ ] **T080:** Build the Paper Trading page and verify the complete order lifecycle.
+  - Allocation: Implement local inference and paper-trading behavior locally. Use Colab for expensive and cross-platform tests; keep paper execution local and Alpaca paper-only; verify Mac ARM64 compatibility.
+
+**Gate H:** The local app can perform inference, generate signals, and operate a simulated paper account safely. External Alpaca verification is reported separately if credentials are unavailable.
+  - Verification allocation: Implement local inference and paper-trading behavior locally. Use Colab for expensive and cross-platform tests; keep paper execution local and Alpaca paper-only; verify Mac ARM64 compatibility.
+
+## Milestone I — Production Packaging and Product Completion
+
+- [ ] **T081:** Implement the macOS installer and launcher.
+  - Allocation: Implement packaging and operations locally. Build compatible static assets and run release integration in Colab; check ARM64 packaging in short CI and targeted Mac acceptance. Production runs on the Mac.
+- [ ] **T082:** Implement the single-process/local-worker startup and shutdown workflow.
+  - Allocation: Implement packaging and operations locally. Build compatible static assets and run release integration in Colab; check ARM64 packaging in short CI and targeted Mac acceptance. Production runs on the Mac.
+- [ ] **T083:** Build the production frontend bundle in Colab.
+  - Allocation: Implement packaging and operations locally. Build compatible static assets and run release integration in Colab; check ARM64 packaging in short CI and targeted Mac acceptance. Production runs on the Mac.
+- [ ] **T084:** Package the compiled frontend, backend, and runtime assets for macOS.
+  - Allocation: Implement packaging and operations locally. Build compatible static assets and run release integration in Colab; check ARM64 packaging in short CI and targeted Mac acceptance. Production runs on the Mac.
+- [ ] **T085:** Implement Settings, logs, diagnostics, and storage management.
+  - Allocation: Implement packaging and operations locally. Build compatible static assets and run release integration in Colab; check ARM64 packaging in short CI and targeted Mac acceptance. Production runs on the Mac.
+- [ ] **T086:** Implement persistent backup and restore.
+  - Allocation: Implement packaging and operations locally. Build compatible static assets and run release integration in Colab; check ARM64 packaging in short CI and targeted Mac acceptance. Production runs on the Mac.
+- [ ] **T087:** Polish all frontend pages and responsive layouts.
+  - Allocation: Implement packaging and operations locally. Build compatible static assets and run release integration in Colab; check ARM64 packaging in short CI and targeted Mac acceptance. Production runs on the Mac.
+- [ ] **T088:** Complete backend, frontend, and browser regression tests in Colab.
+  - Allocation: Implement packaging and operations locally. Build compatible static assets and run release integration in Colab; check ARM64 packaging in short CI and targeted Mac acceptance. Production runs on the Mac.
+- [ ] **T089:** Validate release contents and macOS runtime dependency compatibility.
+  - Allocation: Implement packaging and operations locally. Build compatible static assets and run release integration in Colab; check ARM64 packaging in short CI and targeted Mac acceptance. Production runs on the Mac.
+- [ ] **T090:** Execute the full production acceptance walkthrough on the Mac when access is available; otherwise provide precise verification instructions and retain the unverified status.
+  - Allocation: Implement packaging and operations locally. Build compatible static assets and run release integration in Colab; check ARM64 packaging in short CI and targeted Mac acceptance. Production runs on the Mac.
+- [ ] **T091:** Resolve blocking defects and produce final reports.
+  - Allocation: Implement packaging and operations locally. Build compatible static assets and run release integration in Colab; check ARM64 packaging in short CI and targeted Mac acceptance. Production runs on the Mac.
+- [ ] **T092:** Deliver the complete documented release with installation, training, inference, and operating instructions.
+  - Allocation: Implement packaging and operations locally. Build compatible static assets and run release integration in Colab; check ARM64 packaging in short CI and targeted Mac acceptance. Production runs on the Mac.
+
+**Gate I:** A finished release can be installed and operated locally on the user's Mac without running development tooling or relying on an external production server.
+  - Verification allocation: Implement packaging and operations locally. Build compatible static assets and run release integration in Colab; check ARM64 packaging in short CI and targeted Mac acceptance. Production runs on the Mac.
+
+---

@@ -1,0 +1,158 @@
+from __future__ import annotations
+
+import os
+import signal
+import subprocess
+import sys
+import time
+from pathlib import Path
+from urllib.error import URLError
+from urllib.request import urlopen
+
+from app.config import Settings
+
+HOST = "127.0.0.1"
+PORT = 8765
+
+
+def _pid_path(settings: Settings) -> Path:
+    return settings.config_dir / "service.pid"
+
+
+def _healthy() -> bool:
+    try:
+        with urlopen(f"http://{HOST}:{PORT}/api/health", timeout=1) as response:
+            return response.status == 200
+    except (OSError, URLError):
+        return False
+
+
+def _pid(path: Path) -> int | None:
+    try:
+        return int(path.read_text().strip())
+    except (OSError, ValueError):
+        return None
+
+
+def _alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+
+
+def _owns_service(pid: int) -> bool:
+    try:
+        command = subprocess.run(
+            ["ps", "-ww", "-p", str(pid), "-o", "command="],
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=2,
+        ).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return (
+        "uvicorn" in command
+        and "app.main:app" in command
+        and "--host 127.0.0.1" in command
+        and "--port 8765" in command
+    )
+
+
+def start(settings: Settings) -> bool:
+    settings.ensure_directories()
+    pid_path = _pid_path(settings)
+    pid = _pid(pid_path)
+    if pid and _alive(pid) and _owns_service(pid) and _healthy():
+        return False
+    if _healthy():
+        raise RuntimeError(f"{HOST}:{PORT} is serving another QuantLab process")
+    if pid and _alive(pid):
+        raise RuntimeError(
+            f"service PID {pid} is unrelated or cannot be verified; refusing to signal it"
+        )
+
+    log = settings.logs_dir / "service.log"
+    with log.open("ab") as output:
+        api_path = Path(__file__).resolve().parents[1]
+        core_path = api_path.parents[1] / "packages" / "quantlab_core" / "src"
+        pythonpath = os.pathsep.join((str(api_path), str(core_path)))
+        process = subprocess.Popen(
+            [sys.executable, "-m", "uvicorn", "app.main:app", "--host", HOST, "--port", str(PORT)],
+            cwd=Path(__file__).resolve().parents[3],
+            env={
+                **os.environ,
+                "QUANTLAB_DATA_DIR": str(settings.data_dir),
+                "PYTHONPATH": os.pathsep.join(
+                    filter(None, (pythonpath, os.environ.get("PYTHONPATH")))
+                ),
+            },
+            stdin=subprocess.DEVNULL,
+            stdout=output,
+            stderr=subprocess.STDOUT,
+            start_new_session=True,
+        )
+    pid_path.write_text(f"{process.pid}\n")
+    deadline = time.monotonic() + 15
+    while time.monotonic() < deadline:
+        if process.poll() is not None:
+            pid_path.unlink(missing_ok=True)
+            raise RuntimeError(f"service exited; see {log}")
+        if _healthy():
+            return True
+        time.sleep(0.1)
+    stop(settings)
+    raise RuntimeError(f"service did not become healthy; see {log}")
+
+
+def status(settings: Settings) -> bool:
+    pid = _pid(_pid_path(settings))
+    return bool(pid and _alive(pid) and _owns_service(pid) and _healthy())
+
+
+def stop(settings: Settings) -> bool:
+    pid_path = _pid_path(settings)
+    pid = _pid(pid_path)
+    if not pid or not _alive(pid):
+        pid_path.unlink(missing_ok=True)
+        return False
+    if not _owns_service(pid):
+        raise RuntimeError(
+            f"service PID {pid} is unrelated or cannot be verified; refusing to signal it"
+        )
+    os.kill(pid, signal.SIGTERM)
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        if not _alive(pid):
+            pid_path.unlink(missing_ok=True)
+            return True
+        time.sleep(0.1)
+    raise RuntimeError(f"service PID {pid} did not stop after SIGTERM")
+
+
+def main() -> None:
+    import argparse
+
+    parser = argparse.ArgumentParser(description="Manage the local QuantLab API service")
+    parser.add_argument("command", choices=("start", "status", "stop"))
+    command = parser.parse_args().command
+    settings = Settings.from_env()
+    try:
+        if command == "start":
+            print("running" if start(settings) else "already running")
+        elif command == "status":
+            running = status(settings)
+            print("running" if running else "stopped")
+            raise SystemExit(0 if running else 1)
+        else:
+            print("stopped" if stop(settings) else "already stopped")
+    except RuntimeError as error:
+        parser.exit(1, f"{error}\n")
+
+
+if __name__ == "__main__":
+    main()

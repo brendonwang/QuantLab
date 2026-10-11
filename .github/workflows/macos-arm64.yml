@@ -1,0 +1,33 @@
+name: macOS ARM64 compatibility
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    runs-on: macos-15
+    timeout-minutes: 12
+    env:
+      QUANTLAB_DATA_DIR: ${{ runner.temp }}/QuantLab
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: 0.11.14
+      - name: Confirm Apple Silicon runner
+        run: test "$(uname -m)" = arm64
+      - name: Install locked Python workspace
+        run: uv sync --locked --all-packages --all-groups
+      - name: Run focused tests
+        run: uv run pytest
+      - name: Check code style
+        run: uv run ruff check .
+      - name: Verify database and server startup
+        run: uv run python scripts/verify_macos_arm64.py
+      - name: Build local Python wheels
+        run: |
+          uv build --wheel --out-dir "$RUNNER_TEMP/quantlab-wheels" packages/quantlab_core
+          uv build --wheel --out-dir "$RUNNER_TEMP/quantlab-wheels" apps/api

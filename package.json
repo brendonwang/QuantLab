@@ -1,0 +1,10 @@
+{
+  "name": "quantlab",
+  "private": true,
+  "scripts": {
+    "web:dev": "pnpm --filter @quantlab/web dev",
+    "web:build": "pnpm --filter @quantlab/web build",
+    "web:typecheck": "pnpm --filter @quantlab/web typecheck"
+  },
+  "packageManager": "pnpm@11.1.2"
+}
