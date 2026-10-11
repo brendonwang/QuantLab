@@ -24,6 +24,7 @@ Implement the following 92 tasks, splitting individual tasks further when approp
   - Allocation: Source, dependency, notebook, and Git work is done locally. Colab runs installs, meaningful setup checks, and Linux verification; macOS ARM64 checks cover platform compatibility.
 - [ ] **T008:** Create reproducible synthetic datasets and test fixtures.
   - Allocation: Source, dependency, notebook, and Git work is done locally. Colab runs installs, meaningful setup checks, and Linux verification; macOS ARM64 checks cover platform compatibility.
+  - Progress: A deterministic shared-core daily-bar generator and local tests are implemented; Colab/Linux verification remains pending.
 - [x] **T009:** Create task, decision, and handoff tracking.
   - Allocation: Source, dependency, notebook, and Git work is done locally. Colab runs installs, meaningful setup checks, and Linux verification; macOS ARM64 checks cover platform compatibility.
 - [ ] **T010:** Verify the complete setup from a fresh Colab runtime.
@@ -71,6 +72,7 @@ Implement the following 92 tasks, splitting individual tasks further when approp
   - Progress: Local suffix ingestion, overlap handling, validation, and unit coverage are implemented; Colab/Linux verification remains pending.
 - [ ] **T024:** Implement data-quality checks.
   - Allocation: Implement schemas and adapters locally. Run ingestion, preprocessing, larger fixtures, and integration checks in Colab; retain ARM64 dependency checks.
+  - Progress: Missing, duplicate, and unexpected sessions are checked against caller-supplied expected sessions; Colab verification remains pending.
 - [ ] **T025:** Implement corporate-action handling.
   - Allocation: Implement schemas and adapters locally. Run ingestion, preprocessing, larger fixtures, and integration checks in Colab; retain ARM64 dependency checks.
 - [ ] **T026:** Implement provider provenance and data-licensing metadata.
