@@ -6,6 +6,7 @@ from .backtest import (
     HistoricalBacktestResult,
     run_historical_backtest,
 )
+from .backtest_store import BacktestArtifactStore, input_bars_sha256
 from .calendar import (
     is_xnys_session,
     next_xnys_session,
@@ -42,6 +43,8 @@ __all__ = [
     "DailyBacktestSnapshot",
     "HistoricalBacktestResult",
     "run_historical_backtest",
+    "BacktestArtifactStore",
+    "input_bars_sha256",
     "BacktestPerformance",
     "EquityPoint",
     "PerformanceMetrics",

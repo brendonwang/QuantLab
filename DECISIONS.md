@@ -37,7 +37,7 @@
 ## D-007 — Verification policy
 
 **Status:** Accepted
-**Decision:** Report Colab Linux execution, GitHub macOS ARM64 CI, and local Mac acceptance separately. A Colab pass does not prove ARM64 compatibility. Keep the ARM64 workflow manual and short until included Actions usage is confirmed; never intentionally consume billable runner minutes.
+**Decision:** Report Colab Linux execution, GitHub macOS ARM64 CI, and local Mac acceptance separately. A Colab pass does not prove ARM64 compatibility. Keep the ARM64 workflow manual and short; check included Actions usage before each dispatch and never intentionally consume billable runner minutes.
 
 ## D-008 — Initial historical data provider
 

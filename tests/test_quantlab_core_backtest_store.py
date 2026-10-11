@@ -1,0 +1,234 @@
+import json
+import tempfile
+import unittest
+from datetime import date
+from pathlib import Path
+
+from quantlab_core import (
+    BacktestArtifactStore,
+    BacktestPerformance,
+    DailyBacktestSnapshot,
+    DailyOHLCV,
+    EquityPoint,
+    HistoricalBacktestResult,
+    PerformanceMetrics,
+    PortfolioLedger,
+    RebalanceEvent,
+    SimulatedOrderFill,
+    SymbolSignal,
+)
+
+
+def bar(
+    close=1234.5,
+    provider="fixture",
+    license="internal",
+    symbol="SPY",
+    session=date(2024, 4, 1),
+):
+    return DailyOHLCV(
+        symbol, session, 100, close, 99, close, 100,
+        provider=provider,
+        license=license,
+    )
+
+
+def result(equity=1000):
+    return HistoricalBacktestResult(
+        (DailyBacktestSnapshot(date(2024, 4, 1), equity, equity, {}),),
+        PortfolioLedger(equity),
+    )
+
+
+def performance(total_return=0):
+    metrics = PerformanceMetrics(total_return, None, None, None, 0)
+    return BacktestPerformance(
+        metrics, metrics, (EquityPoint(date(2024, 4, 1), 100),)
+    )
+
+
+def event(session):
+    execution = date(2024, 4, session.day + 1)
+    return RebalanceEvent(session, execution, (), {}, 1)
+
+
+PARAMETERS = {
+    "initial_cash": 1000,
+    "participation_rate": 0.01,
+    "commission_bps": 0,
+    "slippage_bps": 0,
+}
+REVISION = "a" * 40
+
+
+class BacktestArtifactStoreTests(unittest.TestCase):
+    def test_write_is_canonical_idempotent_and_never_persists_bars(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            store = BacktestArtifactStore(temporary)
+            bars = [bar()]
+            run_id = store.write(
+                result(),
+                performance(),
+                code_revision=REVISION,
+                parameters=PARAMETERS,
+                events=(),
+                bars=bars,
+            )
+            self.assertEqual(len(run_id), 64)
+            self.assertEqual(
+                store.write(
+                    result(),
+                    performance(),
+                    code_revision=REVISION,
+                    parameters=dict(reversed(list(PARAMETERS.items()))),
+                    events=(),
+                    bars=reversed(bars),
+                ),
+                run_id,
+            )
+            path = Path(temporary) / f"{run_id}.json"
+            artifact_text = path.read_text()
+            self.assertNotIn("1234.5", artifact_text)
+            self.assertEqual(
+                json.loads(artifact_text)["manifest"]["provider_labels"], ["fixture"]
+            )
+            self.assertEqual(
+                json.loads(artifact_text)["manifest"]["license_labels"], ["internal"]
+            )
+            self.assertEqual(store.read(run_id, bars=bars)["run_id"], run_id)
+            with self.assertRaisesRegex(ValueError, "fingerprint"):
+                store.read(run_id, bars=[bar(close=1234.6)])
+
+    def test_conflicting_artifact_and_credential_metadata_are_rejected(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            store = BacktestArtifactStore(temporary)
+            kwargs = dict(
+                code_revision=REVISION,
+                parameters=PARAMETERS,
+                events=(),
+                bars=[bar()],
+            )
+            run_id = store.write(result(), performance(), **kwargs)
+            with self.assertRaisesRegex(ValueError, "different artifact"):
+                store.write(result(equity=900), performance(), **kwargs)
+            with self.assertRaisesRegex(ValueError, "exactly the T037"):
+                store.write(
+                    result(),
+                    performance(),
+                    **{**kwargs, "parameters": {**PARAMETERS, "note": "secret value"}},
+                )
+            with self.assertRaisesRegex(ValueError, "full SHA-1"):
+                store.write(result(), performance(), **{**kwargs, "code_revision": "abc1234"})
+            with self.assertRaisesRegex(ValueError, "SHA-256"):
+                store.read("../" + run_id)
+
+    def test_credential_like_fill_order_id_is_rejected(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            store = BacktestArtifactStore(temporary)
+            fill = SimulatedOrderFill(
+                "token=hidden",
+                "SPY",
+                date(2024, 4, 2),
+                "buy",
+                1,
+                1,
+                0,
+                100,
+            )
+            unsafe_result = HistoricalBacktestResult(
+                result().daily,
+                PortfolioLedger(1000).apply_fill(fill),
+            )
+            with self.assertRaisesRegex(ValueError, "T037 backtest format"):
+                store.write(
+                    unsafe_result,
+                    performance(),
+                    code_revision=REVISION,
+                    parameters=PARAMETERS,
+                    events=(),
+                    bars=[bar()],
+                )
+
+    def test_provenance_is_derived_from_input_bars_and_must_be_safe(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            store = BacktestArtifactStore(temporary)
+            kwargs = dict(
+                code_revision=REVISION,
+                parameters=PARAMETERS,
+                events=(),
+            )
+            run_id = store.write(
+                result(),
+                performance(),
+                bars=[
+                    bar(),
+                    bar(
+                        provider="other",
+                        license="research",
+                        symbol="QQQ",
+                        session=date(2024, 4, 2),
+                    ),
+                ],
+                **kwargs,
+            )
+            manifest = store.read(run_id)["manifest"]
+            self.assertEqual(manifest["provider_labels"], ["fixture", "other"])
+            self.assertEqual(manifest["license_labels"], ["internal", "research"])
+            for bad_bar in (bar(provider=""), bar(provider="token=hidden")):
+                with self.subTest(bad_bar=bad_bar), self.assertRaisesRegex(
+                    ValueError, "safe label"
+                ):
+                    store.write(result(), performance(), bars=[bad_bar], **kwargs)
+
+    def test_metrics_are_recomputed_and_events_are_canonical_unique(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            store = BacktestArtifactStore(temporary)
+            kwargs = dict(
+                code_revision=REVISION,
+                parameters=PARAMETERS,
+                bars=[bar()],
+            )
+            events = [event(date(2024, 4, 2)), event(date(2024, 4, 1))]
+            first_id = store.write(result(), performance(), events=events, **kwargs)
+            self.assertEqual(
+                first_id,
+                store.write(result(), performance(), events=reversed(events), **kwargs),
+            )
+            duplicate = [event(date(2024, 4, 1)), event(date(2024, 4, 1))]
+            with self.assertRaisesRegex(ValueError, "unique signal"):
+                store.write(result(), performance(), events=duplicate, **kwargs)
+            with self.assertRaisesRegex(ValueError, "strategy metrics"):
+                store.write(result(), performance(0.5), events=events, **kwargs)
+            bad_alignment = BacktestPerformance(
+                PerformanceMetrics(0, None, None, None, 0),
+                PerformanceMetrics(0, None, None, None, 0),
+                (EquityPoint(date(2024, 4, 2), 100),),
+            )
+            with self.assertRaisesRegex(ValueError, "exactly match"):
+                store.write(result(), bad_alignment, events=events, **kwargs)
+
+    def test_signal_order_is_canonical(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            store = BacktestArtifactStore(temporary)
+            spy = SymbolSignal("SPY", 0.04, 0.01, 0.03)
+            qqq = SymbolSignal("QQQ", 0.03, 0.01, 0.02)
+            first = RebalanceEvent(
+                date(2024, 4, 1), date(2024, 4, 2), (spy, qqq), {"SPY": 0.5}, 0.5
+            )
+            reordered = RebalanceEvent(
+                date(2024, 4, 1), date(2024, 4, 2), (qqq, spy), {"SPY": 0.5}, 0.5
+            )
+            kwargs = dict(
+                code_revision=REVISION,
+                parameters=PARAMETERS,
+                bars=[bar()],
+            )
+            first_id = store.write(result(), performance(), events=[first], **kwargs)
+            self.assertEqual(
+                first_id,
+                store.write(result(), performance(), events=[reordered], **kwargs),
+            )
+
+
+if __name__ == "__main__":
+    unittest.main()

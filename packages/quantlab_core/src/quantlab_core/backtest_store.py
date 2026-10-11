@@ -1,0 +1,316 @@
+"""Atomic, content-addressed persistence for completed backtests."""
+
+import fcntl
+import hashlib
+import json
+import math
+import os
+import re
+import tempfile
+from dataclasses import fields
+from datetime import date, datetime
+from importlib.metadata import version
+from pathlib import Path
+from typing import Iterable, Mapping
+
+from .backtest import HistoricalBacktestResult
+from .calendar import is_xnys_session, next_xnys_session
+from .events import RebalanceEvent
+from .market_data import DailyOHLCV
+from .performance import BacktestPerformance, _metrics
+
+
+def _canonical(value: object) -> bytes:
+    return json.dumps(
+        value, sort_keys=True, separators=(",", ":"), ensure_ascii=True, allow_nan=False
+    ).encode("utf-8")
+
+
+def _run_parameters(parameters: Mapping[str, object]) -> dict[str, float]:
+    if set(parameters) != {
+        "initial_cash",
+        "participation_rate",
+        "commission_bps",
+        "slippage_bps",
+    }:
+        raise ValueError("parameters must contain exactly the T037 backtest fields")
+    output = {}
+    for key in ("initial_cash", "participation_rate", "commission_bps", "slippage_bps"):
+        value = parameters[key]
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise ValueError(f"{key} must be a finite number")
+        try:
+            value = float(value)
+        except OverflowError as exc:
+            raise ValueError(f"{key} must be a finite number") from exc
+        if not math.isfinite(value) or value < 0:
+            raise ValueError(f"{key} must be finite and nonnegative")
+        if key == "initial_cash" and value == 0:
+            raise ValueError("initial_cash must be positive")
+        if key == "participation_rate" and value > 1:
+            raise ValueError("participation_rate must be at most one")
+        output[key] = value
+    return output
+
+
+def _safe_label(value: object, name: str) -> str:
+    if not isinstance(value, str) or not re.fullmatch(
+        r"[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}", value
+    ):
+        raise ValueError(f"{name} must be a short safe label")
+    if any(term in value.lower() for term in ("token", "secret", "password", "credential", "key")):
+        raise ValueError(f"{name} must not contain credential-like text")
+    return value
+
+
+def _bar_data(bar: DailyOHLCV) -> dict[str, object]:
+    result = {}
+    for item in fields(DailyOHLCV):
+        value = getattr(bar, item.name)
+        if item.name == "session":
+            value = value.isoformat()
+        elif item.name in {
+            "open", "high", "low", "close", "volume", "adjusted_open",
+            "adjusted_high", "adjusted_low", "adjusted_close", "adjusted_volume",
+            "dividend_cash", "split_factor",
+        } and value is not None:
+            value = float(value)
+        result[item.name] = value
+    return result
+
+
+def input_bars_sha256(bars: Iterable[DailyOHLCV]) -> str:
+    rows = []
+    seen = set()
+    for bar in bars:
+        if not isinstance(bar, DailyOHLCV):
+            raise TypeError("bars must contain DailyOHLCV records")
+        key = (bar.session, bar.symbol)
+        if key in seen:
+            raise ValueError("input bars must have unique symbol/session pairs")
+        seen.add(key)
+        rows.append(_bar_data(bar))
+    if not rows:
+        raise ValueError("input bars must not be empty")
+    rows.sort(key=lambda row: (row["session"], row["symbol"]))
+    return hashlib.sha256(_canonical(rows)).hexdigest()
+
+
+def _event_data(event: RebalanceEvent) -> dict[str, object]:
+    return {
+        "signal_session": event.signal_session.isoformat(),
+        "execution_session": event.execution_session.isoformat(),
+        "signals": [
+            {
+                "symbol": signal.symbol,
+                "expected_absolute_return_5d": signal.expected_absolute_return_5d,
+                "expected_benchmark_return_5d": signal.expected_benchmark_return_5d,
+                "expected_excess_return_5d": signal.expected_excess_return_5d,
+            }
+            for signal in sorted(event.signals, key=lambda item: item.symbol)
+        ],
+        "weights": dict(sorted(event.weights.items())),
+        "cash_weight": event.cash_weight,
+    }
+
+
+def _result_data(result: HistoricalBacktestResult) -> dict[str, object]:
+    ledger = result.final_ledger
+    for entry in ledger.entries:
+        fill = entry.fill
+        if not isinstance(fill.order_id, str) or not re.fullmatch(
+            rf"backtest:\d{{4}}-\d{{2}}-\d{{2}}:{re.escape(fill.symbol)}",
+            fill.order_id,
+        ):
+            raise ValueError("fill order_id must match the T037 backtest format")
+    return {
+        "daily": [
+            {
+                "session": snapshot.session.isoformat(),
+                "equity": snapshot.equity,
+                "cash": snapshot.cash,
+                "positions": dict(sorted(snapshot.positions.items())),
+            }
+            for snapshot in result.daily
+        ],
+        "final_ledger": {
+            "cash": ledger.cash,
+            "positions": dict(sorted(ledger.positions.items())),
+            "fills": [
+                {
+                    "fill": {
+                        "order_id": entry.fill.order_id,
+                        "symbol": entry.fill.symbol,
+                        "session": entry.fill.session.isoformat(),
+                        "side": entry.fill.side,
+                        "requested_quantity": entry.fill.requested_quantity,
+                        "filled_quantity": entry.fill.filled_quantity,
+                        "unfilled_quantity": entry.fill.unfilled_quantity,
+                        "fill_price": entry.fill.fill_price,
+                    },
+                    "fee": entry.fee,
+                    "cash_change": entry.cash_change,
+                }
+                for entry in ledger.entries
+            ],
+            "corporate_actions": [
+                {
+                    "symbol": action.symbol,
+                    "session": action.session.isoformat(),
+                    "split_factor": action.split_factor,
+                    "dividend_cash": action.dividend_cash,
+                    "shares_before": action.shares_before,
+                    "shares_after": action.shares_after,
+                    "cash_change": action.cash_change,
+                }
+                for action in ledger.corporate_actions
+            ],
+        },
+    }
+
+
+def _performance_data(performance: BacktestPerformance) -> dict[str, object]:
+    def metrics_data(metrics):
+        return {item.name: getattr(metrics, item.name) for item in fields(metrics)}
+
+    return {
+        "strategy": metrics_data(performance.strategy),
+        "benchmark": metrics_data(performance.benchmark),
+        "benchmark_equity": [
+            {"session": point.session.isoformat(), "equity": point.equity}
+            for point in performance.benchmark_equity
+        ],
+    }
+
+
+class BacktestArtifactStore:
+    """Store completed run artifacts below an app-supplied persistent directory."""
+
+    def __init__(self, root: str | Path) -> None:
+        self.root = Path(root)
+
+    def write(
+        self,
+        result: HistoricalBacktestResult,
+        performance: BacktestPerformance,
+        *,
+        code_revision: str,
+        parameters: Mapping[str, object],
+        events: Iterable[RebalanceEvent],
+        bars: Iterable[DailyOHLCV],
+    ) -> str:
+        if not isinstance(result, HistoricalBacktestResult):
+            raise TypeError("result must be a HistoricalBacktestResult")
+        if not isinstance(performance, BacktestPerformance):
+            raise TypeError("performance must be a BacktestPerformance")
+        if not isinstance(code_revision, str) or not re.fullmatch(
+            r"(?:[0-9a-f]{40}|[0-9a-f]{64})", code_revision.lower()
+        ):
+            raise ValueError("code_revision must be a full SHA-1 or SHA-256 hex revision")
+        if not isinstance(parameters, Mapping):
+            raise ValueError("parameters must be a mapping")
+        parameters = _run_parameters(parameters)
+
+        expected_sessions = tuple(snapshot.session for snapshot in result.daily)
+        if (
+            not expected_sessions
+            or tuple(point.session for point in performance.benchmark_equity)
+            != expected_sessions
+        ):
+            raise ValueError("benchmark equity sessions must exactly match daily snapshots")
+        if performance.strategy != _metrics(tuple(snapshot.equity for snapshot in result.daily)):
+            raise ValueError("strategy metrics do not match daily snapshot equity")
+        if performance.benchmark != _metrics(
+            tuple(point.equity for point in performance.benchmark_equity)
+        ):
+            raise ValueError("benchmark metrics do not match benchmark equity")
+
+        event_rows = []
+        signal_sessions = set()
+        execution_sessions = set()
+        for event in events:
+            if not isinstance(event, RebalanceEvent):
+                raise TypeError("events must contain RebalanceEvent records")
+            if (
+                not isinstance(event.signal_session, date)
+                or isinstance(event.signal_session, datetime)
+                or not is_xnys_session(event.signal_session)
+                or not isinstance(event.execution_session, date)
+                or isinstance(event.execution_session, datetime)
+                or event.execution_session != next_xnys_session(event.signal_session)
+            ):
+                raise ValueError("events must use next-session XNYS dates")
+            if (
+                event.signal_session in signal_sessions
+                or event.execution_session in execution_sessions
+            ):
+                raise ValueError("events must have unique signal and execution sessions")
+            signal_sessions.add(event.signal_session)
+            execution_sessions.add(event.execution_session)
+            event_rows.append(_event_data(event))
+        event_rows.sort(key=lambda row: (row["signal_session"], row["execution_session"]))
+        bars = tuple(bars)
+        fingerprint = input_bars_sha256(bars)
+        provider_labels = sorted({_safe_label(bar.provider, "bar provider") for bar in bars})
+        license_labels = sorted({_safe_label(bar.license, "bar license") for bar in bars})
+        manifest = {
+            "code_revision": code_revision.lower(),
+            "shared_core_version": version("quantlab-core"),
+            "parameters": parameters,
+            "events": event_rows,
+            "input_bars_sha256": fingerprint,
+            "provider_labels": provider_labels,
+            "license_labels": license_labels,
+        }
+        run_id = hashlib.sha256(_canonical(manifest)).hexdigest()
+        payload = {
+            "run_id": run_id,
+            "manifest": manifest,
+            "result": _result_data(result),
+            "performance": _performance_data(performance),
+        }
+        artifact_bytes = _canonical(payload)
+        destination = self.root / f"{run_id}.json"
+
+        self.root.mkdir(parents=True, exist_ok=True)
+        with (self.root / ".store.lock").open("a+b") as lock:
+            fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+            if destination.exists():
+                if destination.read_bytes() == artifact_bytes:
+                    return run_id
+                raise ValueError("run ID already exists with different artifact contents")
+            temporary = None
+            try:
+                with tempfile.NamedTemporaryFile(
+                    mode="wb", dir=self.root, prefix=f".{run_id}.", delete=False
+                ) as file:
+                    temporary = Path(file.name)
+                    file.write(artifact_bytes)
+                    file.flush()
+                    os.fsync(file.fileno())
+                os.replace(temporary, destination)
+                directory_fd = os.open(self.root, os.O_RDONLY)
+                try:
+                    os.fsync(directory_fd)
+                finally:
+                    os.close(directory_fd)
+            finally:
+                if temporary is not None and temporary.exists():
+                    temporary.unlink()
+        return run_id
+
+    def read(
+        self, run_id: str, *, bars: Iterable[DailyOHLCV] | None = None
+    ) -> dict[str, object]:
+        if not isinstance(run_id, str) or not re.fullmatch(r"[0-9a-f]{64}", run_id):
+            raise ValueError("run_id must be a lowercase SHA-256 hex digest")
+        payload = json.loads((self.root / f"{run_id}.json").read_text("utf-8"))
+        if payload.get("run_id") != run_id:
+            raise ValueError("artifact run ID does not match its filename")
+        if hashlib.sha256(_canonical(payload["manifest"])).hexdigest() != run_id:
+            raise ValueError("artifact manifest does not match its run ID")
+        if bars is not None:
+            actual = input_bars_sha256(bars)
+            if actual != payload["manifest"].get("input_bars_sha256"):
+                raise ValueError("local bars do not match the recorded input fingerprint")
+        return payload

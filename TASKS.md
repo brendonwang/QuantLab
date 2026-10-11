@@ -125,8 +125,10 @@ Implement the following 92 tasks, splitting individual tasks further when approp
   - Progress: Shared-core analysis aligns adjusted-close-only SPY equity to exact snapshots and reports D-018 portfolio/benchmark returns, volatility, Sharpe, and drawdown. Focused tests and Ruff pass on macOS ARM64; Colab/Linux verification remains pending.
 - [ ] **T039:** Implement backtest persistence and reproducibility manifests.
   - Allocation: Implement financial logic locally. Run large historical backtests and expensive quantitative suites in Colab; use small deterministic checks and ARM64 compatibility verification on Mac.
+  - Progress: Shared-core artifact store writes atomic canonical JSON with manifest-derived IDs, result/metrics journals, constrained run parameters, safe provenance labels, input-bar fingerprints, and validated T037 fill IDs; raw bars and arbitrary metadata are excluded. Focused tests and Ruff pass on macOS ARM64; Colab/Linux verification remains pending.
 - [ ] **T040:** Implement deterministic financial invariant tests.
   - Allocation: Implement financial logic locally. Run large historical backtests and expensive quantitative suites in Colab; use small deterministic checks and ARM64 compatibility verification on Mac.
+  - Progress: Added a deterministic end-to-end accounting invariant covering signal-close sizing, next-open fill costs, split/dividend journal entries, raw-close equity, nonnegative cash/positions, and reversed-input order. The focused local test passes; Colab/Linux verification remains pending.
 
 **Gate D:** A complete synthetic backtest produces mathematically correct results. No look-ahead or accounting defects remain.
   - Verification allocation: Implement financial logic locally. Run large historical backtests and expensive quantitative suites in Colab; use small deterministic checks and ARM64 compatibility verification on Mac.
