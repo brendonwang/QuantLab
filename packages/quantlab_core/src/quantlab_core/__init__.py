@@ -24,12 +24,16 @@ from .market_data import (
     TiingoMarketDataProvider,
     Universe,
 )
+from .orders import SimulatedMarketOrder, SimulatedOrderFill, simulate_market_order_fill
 from .storage import ParquetMarketDataStore
 from .strategies import momentum_baseline_predictions
 from .synthetic import synthetic_daily_bars
 
 __all__ = [
     "DailyOHLCV",
+    "SimulatedMarketOrder",
+    "SimulatedOrderFill",
+    "simulate_market_order_fill",
     "is_xnys_session",
     "next_xnys_session",
     "previous_xnys_session",

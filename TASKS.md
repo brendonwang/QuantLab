@@ -105,6 +105,7 @@ Implement the following 92 tasks, splitting individual tasks further when approp
   - Progress: Shared-core weekly rebalance events use absolute-return threshold gating, next-session execution dates, capped weights, explicit cash, and XNYS-session validation. The focused event, allocation, and calendar suite passes on macOS ARM64; Colab/Linux verification remains pending.
 - [ ] **T033:** Implement simulated order submission and fills.
   - Allocation: Implement financial logic locally. Run large historical backtests and expensive quantitative suites in Colab; use small deterministic checks and ARM64 compatibility verification on Mac.
+  - Progress: Shared-core simulated orders validate stable caller IDs and XNYS signal dates, fill deterministically at the next session's raw open, and cap fractional fills at 1% of reported daily volume by default. Focused tests and Ruff pass on macOS ARM64; Colab/Linux verification remains pending.
 - [ ] **T034:** Implement the portfolio ledger.
   - Allocation: Implement financial logic locally. Run large historical backtests and expensive quantitative suites in Colab; use small deterministic checks and ARM64 compatibility verification on Mac.
 - [ ] **T035:** Implement split and dividend accounting.
