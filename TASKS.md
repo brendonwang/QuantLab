@@ -245,7 +245,7 @@ Implement the following 92 tasks, splitting individual tasks further when approp
   - Progress: Bundle loading checks the exact supported feature schema, and the inference path selects that ordered schema before prediction. Focused schema tests pass on the Mac; Linux prediction parity remains pending with Colab.
 - [ ] **T072:** Implement cross-platform prediction parity tests.
   - Allocation: Implement local inference and paper-trading behavior locally. Use Colab for expensive and cross-platform tests; keep paper execution local and Alpaca paper-only; verify Mac ARM64 compatibility.
-  - Progress: The portable Ridge bundle test now compares synthetic-feature predictions with a fixed reference vector at absolute tolerance 1e-10. The focused test passes locally; Colab/Linux and macOS ARM64 workflow execution remain pending.
+  - Progress: The portable Ridge bundle test now compares synthetic-feature predictions with a fixed reference vector at absolute tolerance 1e-10. The focused test and manual ARM64 workflow run #37 pass; Colab/Linux execution remains pending.
 - [ ] **T073:** Implement versioned model registration.
   - Allocation: Implement local inference and paper-trading behavior locally. Use Colab for expensive and cross-platform tests; keep paper execution local and Alpaca paper-only; verify Mac ARM64 compatibility.
   - Progress: Added a SQLite registry keyed by artifact SHA with per-target registry versions and explicit append-only activation history. Registration and activation revalidate the local bundle; metadata comes from its manifest, publisher provenance stays unverified, and inference still requires an explicit artifact ID. Six focused API tests, Ruff, and diff checks pass locally; Colab/Linux and ARM64 CI remain pending.
