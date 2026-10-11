@@ -3,6 +3,8 @@
 ## Current state
 
 - The local Mac checkout contains the seeded 92-task implementation backlog and decisions for the corrected local-development / Colab-compute / Mac-production model.
+- The latest local slice adds exact localhost browser-origin checks, an explicit labeled synthetic-data first run, a local training-job exporter, result/hash/model validation before Colab artifact publication, and static-export validation in the build/installer/ARM64 workflow. The synthetic demo uses D-004's 20% ETF cap and refuses to overwrite conflicting data.
+- Current focused local evidence: 26 configuration, static-export, ledger, and training-run tests plus four API-origin/demo tests pass on native macOS ARM64; Ruff lint and `git diff --check` pass. `ruff format --check` still reports pre-existing formatting in `apps/api/app/main.py`. Frontend typecheck/build and browser acceptance remain unverified because frontend dependencies are unavailable locally; Colab still has no saved repository Secret or connected runtime.
 - The private GitHub repository `brendonwang/QuantLab` is configured as `origin`; `main` sync uses SSH, and the manual ARM64 workflow dispatch is available through GitHub CLI.
 - The FastAPI slice has SQLite-backed strategy create/read/update/archive operations, Alembic migrations, typed settings, persistent macOS data paths, and static frontend serving. API startup/status/shutdown and migrations passed a targeted local Mac acceptance check.
 - `quantlab_core` contains the five-session executable-horizon label, validated instrument/universe/OHLCV contracts, a deterministic fixture provider, point-in-time features, the D-010 momentum forecast baseline, D-011 capped equal-weight target allocation, D-012 weekly rebalance events, D-013 simulated opening fills, D-014/D-015 immutable portfolio and corporate-action ledgers, and D-016 transaction-cost estimates.
@@ -70,8 +72,8 @@ Edit source and do Git work locally. Run substantial model training/tuning, larg
 
 1. Add a fine-grained, repository-read-only GitHub token to Colab Secrets as `QUANTLAB_GITHUB_TOKEN`.
 2. Run the setup notebook in a fresh Colab runtime and record Linux results separately.
-3. Run the frontend typecheck and verify T047/T048 in the Colab browser; keep T049 unchecked until the full strategy-to-backtest workflow passes.
-4. Run T077 in Colab when its token is available, then continue with T078 and the remaining broker, paper-trading, release, and documentation tasks in `TASKS.md`; preserve all 92 IDs and leave platform/Colab gates unchecked until their allocated checks pass.
+3. Run the frontend typecheck/build and verify T047/T048 in the Colab browser; keep T049 unchecked until the full strategy-to-backtest workflow passes.
+4. Run the remaining T074–T080 broker and paper-trading integration in Colab when its token is available; finish T080's Alpaca page wiring and worker start/stop controls, then continue the release and documentation tasks in `TASKS.md`.
 5. Keep Colab, macOS ARM64 CI, and local Mac results distinct; check included usage before each manual Actions dispatch.
 
 ## Current blockers

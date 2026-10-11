@@ -124,6 +124,33 @@ class TrainingRunTests(unittest.TestCase):
         self.assertEqual(metadata["validation_mse"], result["validation_mse"])
         self.assertGreater(len(model._coefficients), 0)
 
+    def test_colab_training_cell_validates_and_publishes_complete_output(self):
+        notebook = json.loads(Path("colab/00_setup.ipynb").read_text())
+        cell = "".join(notebook["cells"][13]["source"])
+        output_root = self.directory / "output"
+        cell = cell.replace("/content/QuantLab-data", str(self.directory))
+        cell = cell.replace("/content/QuantLab-training-output", str(output_root))
+        job_bundle = _job(self.manifest)
+        training_job = json.loads(job_bundle)
+        namespace = {
+            "job_bundle": job_bundle,
+            "dataset_manifest": self.manifest,
+            "training_job": training_job,
+        }
+
+        exec(compile(cell, "colab/00_setup.ipynb#training", "exec"), namespace)
+
+        run_directory = output_root / training_job["job_id"]
+        self.assertEqual(
+            {path.name for path in run_directory.iterdir()},
+            {"model.qmodel", "training-result.json", "dataset-manifest.json"},
+        )
+        result = json.loads((run_directory / "training-result.json").read_bytes())
+        model, metadata = load_model_bundle((run_directory / "model.qmodel").read_bytes())
+        self.assertGreater(len(model._coefficients), 0)
+        self.assertEqual(metadata["validation_mse"], result["validation_mse"])
+        self.assertEqual(result["job_id"], training_job["job_id"])
+
     def test_rejects_boolean_bar_columns(self):
         bars_path = self.directory / "bars.parquet"
         bars = pl.read_parquet(bars_path).with_columns(pl.lit(True).alias("open"))

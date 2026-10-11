@@ -87,6 +87,25 @@ class PortfolioLedgerTests(unittest.TestCase):
         self.assertEqual(after.corporate_actions[0].cash_change, 6)
         self.assertEqual(after.equity({"SPY": 49}), before.equity({"SPY": 100}))
 
+    def test_ex_date_buy_is_excluded_after_prior_holdings_receive_split_dividend(self):
+        before = PortfolioLedger(100, {"SPY": 2})
+        ex_date = date(2024, 4, 1)
+        adjusted = before.apply_corporate_action(
+            action(session=ex_date, split_factor=2, dividend_cash=1)
+        )
+        bought = adjusted.apply_fill(fill("ex-date-buy", quantity=3, price=10, session=ex_date))
+
+        self.assertEqual(adjusted.positions["SPY"], 4)
+        self.assertEqual(adjusted.corporate_actions[0].cash_change, 4)
+        self.assertEqual(bought.positions["SPY"], 7)
+        self.assertEqual(bought.cash, 74)
+        self.assertIs(
+            bought.apply_corporate_action(
+                action(session=ex_date, split_factor=2, dividend_cash=1)
+            ),
+            bought,
+        )
+
     def test_dividend_only_replay_conflict_and_zero_position_recording(self):
         empty = PortfolioLedger(100)
         row = action(dividend_cash=1)

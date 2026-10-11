@@ -5,6 +5,56 @@ import { ActiveModel, api, Experiment, ImportedModel, RegisteredModel } from "./
 
 function show(value: unknown) { return JSON.stringify(value, null, 2); }
 
+const trainingFeatures = ["momentum_5", "momentum_20", "momentum_60", "short_term_reversal", "volatility_20", "atr_14", "moving_average_distance_20", "relative_volume_20", "dollar_volume", "market_relative_strength_20", "spy_momentum_20", "spy_momentum_60", "spy_ma_200_distance", "momentum_5_percentile_rank", "momentum_20_percentile_rank", "momentum_60_percentile_rank"];
+const trainingRetrieval = "Tiingo adjusted daily OHLCV from immutable Parquet inputs; no live retrieval or provider credential.";
+const outputSchema = { format: "quantlab-training-result-v1", required: ["job_id", "model_type", "settings", "train_rows", "validation_rows", "validation_mse", "model_bundle_sha256", "dataset_manifest_sha256", "input_files_sha256"] };
+type DatasetManifest = { format: string; provider: string; eligibility_source: string; files: Record<string, string>; license_review: { source_retention_allowed: boolean; derived_artifacts_allowed: boolean } };
+function canonicalJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
+  if (value && typeof value === "object") return `{${Object.entries(value).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([key, item]) => `${JSON.stringify(key)}:${canonicalJson(item)}`).join(",")}}`;
+  return JSON.stringify(value) ?? "null";
+}
+function sessionDate(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const date = new Date(`${value}T00:00:00Z`);
+  return !Number.isNaN(date.valueOf()) && date.toISOString().slice(0, 10) === value && date.getUTCDay() !== 0 && date.getUTCDay() !== 6;
+}
+function calendarDate(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const date = new Date(`${value}T00:00:00Z`);
+  return !Number.isNaN(date.valueOf()) && date.toISOString().slice(0, 10) === value && date <= new Date(new Date().toISOString().slice(0, 10));
+}
+async function sha256(bytes: ArrayBuffer): Promise<string> {
+  return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)), byte => byte.toString(16).padStart(2, "0")).join("");
+}
+async function makeTrainingJob(manifestFile: File, fields: { jobId: string; developmentStart: string; developmentEnd: string; holdoutStart: string; holdoutEnd: string; trainStart: string; trainEnd: string; validationStart: string; validationEnd: string; seed: string; model: string; alpha: string; learningRate: string; numLeaves: string; rounds: string }): Promise<string> {
+  if (manifestFile.size === 0 || manifestFile.size > 64 * 1024) throw new Error("Dataset manifests must be nonempty and no larger than 64 KiB.");
+  const bytes = await manifestFile.arrayBuffer();
+  const manifest = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)) as DatasetManifest;
+  const review = manifest?.license_review as (DatasetManifest["license_review"] & { provider_plan?: string; terms_url?: string; reviewed_on?: string }) | undefined;
+  let validTerms = false;
+  try { const url = new URL(review?.terms_url ?? ""); validTerms = url.protocol === "https:" && Boolean(url.hostname) && !url.username && !url.password; } catch {}
+  if (!manifest || Object.keys(manifest).sort().join(",") !== "eligibility_source,files,format,license_review,provider" || manifest.format !== "quantlab-training-dataset-v1" || typeof manifest.provider !== "string" || manifest.provider.toLowerCase() !== "tiingo" || typeof manifest.eligibility_source !== "string" || !manifest.eligibility_source.trim() || manifest.eligibility_source.length > 256 || !manifest.files || Array.isArray(manifest.files) || Object.keys(manifest.files).sort().join(",") !== "bars.parquet,eligibility.parquet" || Object.values(manifest.files).some(value => typeof value !== "string" || !/^[0-9a-f]{64}$/.test(value)) || !review || Object.keys(review).sort().join(",") !== "derived_artifacts_allowed,provider_plan,reviewed_on,source_retention_allowed,terms_url" || typeof review.provider_plan !== "string" || !review.provider_plan.trim() || review.provider_plan.length > 256 || !validTerms || !calendarDate(review.reviewed_on ?? "") || review.source_retention_allowed !== true || review.derived_artifacts_allowed !== true) throw new Error("Choose a valid Tiingo dataset manifest with file digests and affirmative retention rights.");
+  const dateKeys = ["developmentStart", "developmentEnd", "holdoutStart", "holdoutEnd", "trainStart", "trainEnd", "validationStart", "validationEnd"] as const;
+  const dates = dateKeys.map(key => fields[key]);
+  if (dates.some(value => !sessionDate(value)) || !(fields.developmentStart < fields.developmentEnd && fields.developmentEnd < fields.holdoutStart && fields.holdoutStart < fields.holdoutEnd && fields.developmentStart <= fields.trainStart && fields.trainStart < fields.trainEnd && fields.trainEnd < fields.validationStart && fields.validationStart < fields.validationEnd && fields.validationEnd <= fields.developmentEnd)) throw new Error("Use chronological weekday dates, with train and validation inside development and final holdout after development.");
+  const seed = Number(fields.seed);
+  if (!/^\d+$/.test(fields.seed) || !Number.isSafeInteger(seed) || seed > 4294967295) throw new Error("Seed must be an integer from 0 to 4294967295.");
+  const model = fields.model === "ridge" ? { type: "ridge", alpha: Number(fields.alpha) } : { type: "lightgbm", learning_rate: Number(fields.learningRate), num_leaves: Number(fields.numLeaves), num_boost_round: Number(fields.rounds) };
+  if (model.type === "ridge" && (!Number.isFinite(model.alpha) || model.alpha <= 0)) throw new Error("Ridge alpha must be finite and greater than zero.");
+  if (model.type === "lightgbm" && (!Number.isFinite(model.learning_rate) || model.learning_rate <= 0 || model.learning_rate > 1 || !Number.isInteger(model.num_leaves) || model.num_leaves < 2 || model.num_leaves > 255 || !Number.isInteger(model.num_boost_round) || model.num_boost_round < 1 || model.num_boost_round > 1000)) throw new Error("LightGBM settings are outside supported bounds.");
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(fields.jobId)) throw new Error("Job ID must use 1–128 letters, numbers, dots, underscores, or hyphens.");
+  const job = {
+    format: "quantlab-training-job-v1", job_id: fields.jobId,
+    strategy: { name: "momentum_baseline", market_symbol: "SPY" }, features: trainingFeatures,
+    target: { name: "absolute_five_session_open_to_open_return", horizon_sessions: 5, entry: "next_open", exit: "open_after_five_sessions" },
+    dataset: { provider: "tiingo", manifest_sha256: await sha256(bytes), retrieval: trainingRetrieval, development_start: fields.developmentStart, development_end: fields.developmentEnd, holdout_start: fields.holdoutStart, holdout_end: fields.holdoutEnd },
+    split: { train_start: fields.trainStart, train_end: fields.trainEnd, validation_start: fields.validationStart, validation_end: fields.validationEnd, purge_sessions: 6 },
+    seed, model, output_schema: outputSchema,
+  };
+  return `${canonicalJson(job)}\n`;
+}
+
 export default function ResearchModelsPanel() {
   const [experiments, setExperiments] = useState<Experiment[]>([]);
   const [models, setModels] = useState<RegisteredModel[]>([]);
@@ -13,6 +63,22 @@ export default function ResearchModelsPanel() {
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [datasetManifest, setDatasetManifest] = useState<File | null>(null);
+  const [jobFields, setJobFields] = useState({ jobId: "quantlab-job", developmentStart: "", developmentEnd: "", holdoutStart: "", holdoutEnd: "", trainStart: "", trainEnd: "", validationStart: "", validationEnd: "", seed: "42", model: "ridge", alpha: "1", learningRate: "0.05", numLeaves: "31", rounds: "100" });
+
+  async function exportTrainingJob() {
+    setError("");
+    try {
+      if (!datasetManifest) throw new Error("Select a dataset manifest JSON file.");
+      const json = await makeTrainingJob(datasetManifest, jobFields);
+      const url = URL.createObjectURL(new Blob([json], { type: "application/json" }));
+      const anchor = document.createElement("a"); anchor.href = url; anchor.download = `${jobFields.jobId}.training-job.json`; anchor.click(); setTimeout(() => URL.revokeObjectURL(url), 0);
+    } catch (err) { setError(err instanceof Error ? err.message : "Could not create training job."); }
+  }
+
+  function field(label: string, name: keyof typeof jobFields, type = "text") {
+    return <label>{label}<input type={type} value={jobFields[name]} onChange={event => setJobFields(current => ({ ...current, [name]: event.target.value }))} /></label>;
+  }
 
   const refresh = useCallback(async () => {
     setError("");
@@ -49,6 +115,19 @@ export default function ResearchModelsPanel() {
     {error && <p className="bt-error" role="alert">{error}</p>}
     <section className="bt-results bt-form" aria-label="Model bundle import"><h3>Import model bundle</h3><label htmlFor="model-bundle">MODEL BUNDLE (.zip)</label><input id="model-bundle" type="file" accept=".zip,application/zip,application/octet-stream" onChange={importBundle} disabled={busy} />
       {imported && <div className="bt-status" role="status"><strong>Content integrity validated · provenance unverified</strong><span>Artifact ID: <code>{imported.artifact_id}</code></span><span>Type / version: {imported.model_type} / {imported.model_version}</span><span>Target: {imported.target}</span><span>Training job: {imported.training_job_id}</span><span>Validation MSE: {imported.validation_mse}</span><details><summary>Feature schema</summary><pre>{show(imported.feature_columns)}</pre></details><button type="button" className="market-button" disabled={busy || models.some(model => model.artifact_id === imported.artifact_id)} onClick={() => void act(() => api.registerModel(imported.artifact_id))}>Register this artifact</button></div>}
+    </section>
+    <section className="bt-results bt-form" aria-label="Export Colab training job"><h3>Prepare Colab training job</h3>
+      <p className="market-help">This downloads a canonical job configuration only. Place the matching immutable <code>bars.parquet</code> and <code>eligibility.parquet</code> snapshots in the Colab dataset directory separately. No remote job starts automatically. The manifest and file digests must match those snapshots.</p>
+      <p className="market-help">Date entry checks chronological weekday dates; the shared core applies authoritative XNYS holiday and purge-gap validation when Colab runs the job.</p>
+      <label htmlFor="training-dataset-manifest">DATASET MANIFEST (.json)</label><input id="training-dataset-manifest" type="file" accept=".json,application/json" onChange={event => setDatasetManifest(event.target.files?.[0] ?? null)} />
+      {datasetManifest && <button type="button" className="market-button" onClick={() => { const url = URL.createObjectURL(datasetManifest); const anchor = document.createElement("a"); anchor.href = url; anchor.download = datasetManifest.name; anchor.click(); setTimeout(() => URL.revokeObjectURL(url), 0); }}>Download selected manifest for Colab</button>}
+      {field("Job ID", "jobId")}
+      <fieldset><legend>Dataset boundaries (YYYY-MM-DD XNYS sessions)</legend>{field("Development start", "developmentStart", "date")}{field("Development end", "developmentEnd", "date")}{field("Final holdout start", "holdoutStart", "date")}{field("Final holdout end", "holdoutEnd", "date")}</fieldset>
+      <fieldset><legend>Development split (six-session purge)</legend>{field("Train start", "trainStart", "date")}{field("Train end", "trainEnd", "date")}{field("Validation start", "validationStart", "date")}{field("Validation end", "validationEnd", "date")}</fieldset>
+      {field("Random seed (uint32)", "seed", "number")}
+      <label>Model<select value={jobFields.model} onChange={event => setJobFields(current => ({ ...current, model: event.target.value }))}><option value="ridge">Ridge regression</option><option value="lightgbm">LightGBM</option></select></label>
+      {jobFields.model === "ridge" ? field("Ridge alpha", "alpha", "number") : <>{field("Learning rate", "learningRate", "number")}{field("Number of leaves", "numLeaves", "number")}{field("Boosting rounds", "rounds", "number")}</>}
+      <button type="button" className="market-button" onClick={() => void exportTrainingJob()}>Download training job JSON</button>
     </section>
     <section className="bt-results" aria-label="Registered models"><h3>Registry</h3>{loading ? <p className="state">Loading models…</p> : models.length ? models.map(model => <article className="bt-status" key={model.artifact_id}><strong>{model.model_type} · registry v{model.registry_version} · Unverified</strong><span>Artifact ID: <code>{model.artifact_id}</code></span><span>Target: {model.target}</span><span>Bundle version: {model.bundle_version} · validation MSE {model.validation_mse}</span><details><summary>Feature schema</summary><pre>{show(model.feature_columns)}</pre></details><button type="button" className="market-button" disabled={busy || active.some(item => item.target === model.target && item.artifact_id === model.artifact_id)} onClick={() => void act(() => api.activateModel(model.artifact_id))}>Activate explicitly</button></article>) : <p className="state empty">No registered models.</p>}</section>
     <section className="bt-results" aria-label="Active models"><h3>Active models</h3>{active.length ? active.map(model => <div className="bt-status" key={model.target}><strong>{model.target} · active · Unverified</strong><span>Artifact ID: <code>{model.artifact_id}</code></span><span>{model.model_type} · bundle {model.bundle_version} · registry v{model.registry_version}</span></div>) : <p className="state empty">No active models.</p>}</section>

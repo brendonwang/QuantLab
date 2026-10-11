@@ -228,6 +228,22 @@ class ApiTest(unittest.TestCase):
             engine.dispose()
         self.temp_dir.cleanup()
 
+    def test_local_frontend_origin_is_allowed_and_foreign_origin_is_rejected(self):
+        allowed = self.client.get("/api/health", headers={"Origin": "http://127.0.0.1:8765"})
+        self.assertEqual(allowed.status_code, 200)
+        self.assertEqual(
+            allowed.headers.get("access-control-allow-origin"), "http://127.0.0.1:8765"
+        )
+
+        rejected = self.client.post(
+            "/api/strategies",
+            headers={"Origin": "https://attacker.example"},
+            json={"name": "Must not persist"},
+        )
+        self.assertEqual(rejected.status_code, 403)
+        self.assertEqual(rejected.json(), {"detail": "origin not allowed"})
+        self.assertEqual(self.client.get("/api/strategies").json(), [])
+
     def test_settings_diagnostics_report_local_storage_and_bounded_log_tail(self):
         settings = Settings(Path(self.temp_dir.name))
         log_path = settings.logs_dir / "service.log"
@@ -1299,6 +1315,65 @@ class ApiTest(unittest.TestCase):
         self.assertFalse(report["valid"])
         self.assertEqual(report["unexpected_sessions"], ["2024-01-06"])
         self.assertEqual(report["missing_sessions"], ["2024-01-03", "2024-01-04", "2024-01-05"])
+
+    def test_synthetic_demo_is_idempotent_and_returns_complete_pit_strategy(self):
+        url = "/api/market-data/demo?symbol=QQQ&start=2024-01-08&end=2024-01-12"
+        first = self.client.post(url)
+        self.assertEqual(first.status_code, 200, first.text)
+        second = self.client.post(url)
+        self.assertEqual(second.status_code, 200, second.text)
+        self.assertEqual(first.json()["strategy"]["id"], second.json()["strategy"]["id"])
+        strategy = first.json()["strategy"]
+        config = strategy["config"]
+        self.assertEqual(config["max_weight"], 0.2)
+        warmup = xnys_sessions(
+            previous_xnys_session(date(2024, 1, 8)) - timedelta(days=365), date(2024, 1, 7)
+        )[-200:]
+        expected = xnys_sessions(warmup[0], next_xnys_session(date(2024, 1, 12)))
+        self.assertEqual(
+            set(config["eligible_symbols_by_session"]), {day.isoformat() for day in expected}
+        )
+        self.assertEqual(first.json()["row_count"], len(expected) * 2)
+        bars = self.client.get("/api/market-data/QQQ?start=2024-01-08&end=2024-01-12").json()
+        self.assertTrue(bars)
+        self.assertTrue(
+            all((bar["provider"], bar["license"]) == ("synthetic", "generated") for bar in bars)
+        )
+        benchmark_bars = self.client.get(
+            "/api/market-data/SPY?start=2024-01-08&end=2024-01-12"
+        ).json()
+        self.assertTrue(all(bar["adjusted_close"] == bar["close"] for bar in benchmark_bars))
+
+    def test_synthetic_demo_fails_closed_before_writing_on_market_data_collision(self):
+        start, end = date(2024, 1, 8), date(2024, 1, 12)
+        collision = DailyOHLCV("QQQ", start, 10, 12, 9, 11, 100, "Tiingo", "provider")
+        database = Path(self.temp_dir.name) / "market-data" / "market.duckdb"
+        with ParquetMarketDataStore(database) as store:
+            store.put((collision,))
+        response = self.client.post(
+            "/api/market-data/demo?symbol=QQQ&start=2024-01-08&end=2024-01-12"
+        )
+        self.assertEqual(response.status_code, 409, response.text)
+        with ParquetMarketDataStore(database) as store:
+            self.assertEqual(store.get_daily("QQQ", start, end), (collision,))
+            self.assertEqual(store.get_daily("SPY", start, end), ())
+        self.assertEqual(self.client.get("/api/strategies").json(), [])
+
+    def test_synthetic_demo_strategy_name_collision_preflights_market_data(self):
+        self.client.post(
+            "/api/strategies",
+            json={"name": "Synthetic momentum demo QQQ 2024-01-08 to 2024-01-12"},
+        )
+        response = self.client.post(
+            "/api/market-data/demo?symbol=QQQ&start=2024-01-08&end=2024-01-12"
+        )
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertEqual(
+            self.client.get("/api/market-data/QQQ?start=2024-01-08&end=2024-01-12").json(), []
+        )
+        self.assertEqual(
+            self.client.get("/api/market-data/SPY?start=2024-01-08&end=2024-01-12").json(), []
+        )
 
     def test_strategy_read_update_version_and_soft_delete(self):
         created = self.client.post(

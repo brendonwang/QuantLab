@@ -1,7 +1,7 @@
 "use client";
 
 import { FormEvent, useState } from "react";
-import { api, DailyBar, MarketDataQuality } from "./api-client";
+import { api, DailyBar, MarketDataQuality, Strategy } from "./api-client";
 
 function localDate(date: Date) {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
@@ -54,18 +54,18 @@ function priceChart(bars: DailyBar[]) {
   );
 }
 
-export default function MarketDataPanel() {
+export default function MarketDataPanel({ onDemoCreated }: { onDemoCreated: (strategy: Strategy, start: string, end: string) => void }) {
   const today = new Date();
   const yearAgo = new Date(today);
   yearAgo.setFullYear(yearAgo.getFullYear() - 1);
-  const [symbol, setSymbol] = useState("SPY");
+  const [symbol, setSymbol] = useState("QQQ");
   const [start, setStart] = useState(localDate(yearAgo));
   const [end, setEnd] = useState(localDate(today));
   const [bars, setBars] = useState<DailyBar[] | null>(null);
   const [quality, setQuality] = useState<MarketDataQuality | null>(null);
   const [error, setError] = useState("");
   const [qualityError, setQualityError] = useState("");
-  const [busy, setBusy] = useState<"read" | "ingest" | "">("");
+  const [busy, setBusy] = useState<"read" | "ingest" | "demo" | "">("");
   const [ingestionStatus, setIngestionStatus] = useState("");
 
   async function load(ingest: boolean) {
@@ -111,6 +111,31 @@ export default function MarketDataPanel() {
     void load(false);
   }
 
+  async function loadDemo() {
+    if (!symbol.trim() || !start || !end || start > end) {
+      setError("Enter a symbol and a valid date range.");
+      return;
+    }
+    setBusy("demo"); setError(""); setQualityError(""); setIngestionStatus(""); setBars(null); setQuality(null);
+    try {
+      const demo = await api.createSyntheticDemo(symbol.trim(), start, end);
+      setIngestionStatus(`Generated ${demo.row_count} synthetic bars. This is not real market history.`);
+      onDemoCreated(demo.strategy, start, end);
+      try {
+        setBars(await api.getMarketData(symbol.trim(), start, end));
+      } catch (err) {
+        setError(`Demo and strategy were saved, but market data could not be refreshed: ${err instanceof Error ? err.message : "request failed"}`);
+      }
+      try {
+        setQuality(await api.getMarketDataQuality(symbol.trim(), start, end));
+      } catch (err) {
+        setQualityError(err instanceof Error ? err.message : "Could not load the data quality report.");
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not create the synthetic demo.");
+    } finally { setBusy(""); }
+  }
+
   const providers = bars ? [...new Set(bars.map((bar) => `${bar.provider || "Unspecified provider"} / ${bar.license || "license unspecified"}`))] : [];
   const actions = bars?.filter((bar) => bar.dividend_cash !== 0 || bar.split_factor !== 1) ?? [];
   const coverage = bars?.length ? `${bars[0].session} – ${bars[bars.length - 1].session} · ${bars.length} returned sessions` : bars ? "No records returned" : "Not loaded";
@@ -124,8 +149,9 @@ export default function MarketDataPanel() {
         <label>TO<input aria-label="End date" type="date" value={end} onChange={(event) => setEnd(event.target.value)} required /></label>
         <button className="market-button secondary" type="submit" disabled={!!busy}>{busy === "read" ? "Loading…" : "Retrieve history"}</button>
         <button className="market-button" type="button" disabled={!!busy} onClick={() => void load(true)}>{busy === "ingest" ? "Updating…" : "Download / update"}</button>
+        <button className="market-button secondary" type="button" disabled={!!busy} onClick={() => void loadDemo()}>{busy === "demo" ? "Generating…" : "Create synthetic demo"}</button>
       </form>
-      <p className="market-help">Enter a ticker symbol and date range. Retrieval reads locally persisted records; download/update requests the configured Tiingo provider only when pressed.</p>
+      <p className="market-help">Enter a ticker symbol and date range. Retrieval reads locally persisted records; download/update requests the configured Tiingo provider only when pressed. Create synthetic demo generates clearly labeled local-only bars and a baseline momentum strategy.</p>
       {error && <div className="error-banner" role="alert">{error}</div>}
       {ingestionStatus && <div className="market-help" role="status">{ingestionStatus} The persisted history and quality report will refresh when it finishes.</div>}
       <div className="market-facts">

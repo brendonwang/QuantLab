@@ -2,11 +2,38 @@ import os
 import sys
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import urlsplit
 
 
 @dataclass(frozen=True)
 class Settings:
     data_dir: Path
+    development_frontend_origin: str | None = None
+
+    @property
+    def frontend_origins(self) -> tuple[str, ...]:
+        origins = ["http://127.0.0.1:8765"]
+        if self.development_frontend_origin:
+            parsed = urlsplit(self.development_frontend_origin)
+            hostname = parsed.hostname or ""
+            port = parsed.port
+            netloc = f"[{hostname}]:{port}" if ":" in hostname else f"{hostname}:{port}"
+            if (
+                parsed.scheme != "http"
+                or hostname not in {"localhost", "127.0.0.1", "::1"}
+                or port is None
+                or not 1 <= port <= 65535
+                or self.development_frontend_origin != f"http://{netloc}"
+                or parsed.username is not None
+                or parsed.password is not None
+                or parsed.path
+                or parsed.query
+                or parsed.fragment
+            ):
+                raise ValueError("development frontend origin must be an explicit loopback origin")
+            if self.development_frontend_origin not in origins:
+                origins.append(self.development_frontend_origin)
+        return tuple(origins)
 
     @property
     def database_path(self) -> Path:
@@ -71,9 +98,13 @@ class Settings:
     @classmethod
     def from_env(cls) -> "Settings":
         configured = os.environ.get("QUANTLAB_DATA_DIR")
+        development_frontend_origin = os.environ.get("QUANTLAB_DEV_FRONTEND_ORIGIN")
         if configured:
-            return cls(Path(configured).expanduser().resolve())
+            return cls(Path(configured).expanduser().resolve(), development_frontend_origin)
         if sys.platform == "darwin":
-            return cls((Path.home() / "Library" / "Application Support" / "QuantLab").resolve())
+            return cls(
+                (Path.home() / "Library" / "Application Support" / "QuantLab").resolve(),
+                development_frontend_origin,
+            )
         base = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share"))
-        return cls((base.expanduser() / "QuantLab").resolve())
+        return cls((base.expanduser() / "QuantLab").resolve(), development_frontend_origin)

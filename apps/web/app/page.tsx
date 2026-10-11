@@ -13,6 +13,7 @@ import ResearchModelsPanel from "./research-models-panel";
 export default function Home() {
   const [health, setHealth] = useState<"loading" | "online" | "offline">("loading");
   const [strategies, setStrategies] = useState<Strategy[]>([]);
+  const [demoBacktest, setDemoBacktest] = useState<{ strategyId: number; start: string; end: string } | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [name, setName] = useState("");
@@ -177,8 +178,11 @@ export default function Home() {
               <div className="form-foot">Strategies are saved to your research API.</div>
             </section>
           </div>
-          <BacktestingPanel strategies={strategies} />
-          <MarketDataPanel />
+          <BacktestingPanel strategies={strategies} demoBacktest={demoBacktest} />
+          <MarketDataPanel onDemoCreated={(strategy, start, end) => {
+            setStrategies(current => [...current.filter(item => item.id !== strategy.id), strategy]);
+            setDemoBacktest({ strategyId: strategy.id, start, end });
+          }} />
           <PortfolioPanel />
           <PaperTradingPanel />
           <ResearchModelsPanel />

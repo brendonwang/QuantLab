@@ -40,11 +40,12 @@ function MetricGrid({ values }: { values: Record<string, number | null> }) {
   return <dl className="bt-metrics">{Object.entries(values).map(([key,value]) => typeof value === "number" && Number.isFinite(value) ? <div key={key}><dt>{metricNames[key] ?? key.replaceAll("_", " ")}</dt><dd>{percentMetrics.has(key) ? `${(value * 100).toFixed(2)}%` : value.toFixed(3)}</dd></div> : null)}</dl>;
 }
 
-export default function BacktestingPanel({ strategies }: { strategies: Strategy[] }) {
+export default function BacktestingPanel({ strategies, demoBacktest }: { strategies: Strategy[]; demoBacktest?: { strategyId: number; start: string; end: string } | null }) {
   const [jobs, setJobs] = useState<BacktestJob[]>([]), [selected, setSelected] = useState<number | null>(null), [artifact, setArtifact] = useState<BacktestArtifact | null>(null);
   const [loading, setLoading] = useState(true), [busy, setBusy] = useState(false), [error, setError] = useState("");
   const [strategyId, setStrategyId] = useState(""), [start, setStart] = useState("2024-01-01"), [end, setEnd] = useState("2024-12-31");
   const [cash, setCash] = useState("100000"), [participation, setParticipation] = useState("0.01"), [commission, setCommission] = useState("1"), [slippage, setSlippage] = useState("5");
+  useEffect(() => { if (demoBacktest) { setStrategyId(String(demoBacktest.strategyId)); setStart(demoBacktest.start); setEnd(demoBacktest.end); } }, [demoBacktest]);
   const refresh = useCallback(async () => { try { const rows = await api.listBacktests(); setJobs(rows); setSelected(current => current ?? rows[0]?.id ?? null); setError(""); } catch (e) { setError(safeMessage(e instanceof Error ? e.message : "")); } finally { setLoading(false); } }, []);
   useEffect(() => { void refresh(); }, [refresh]);
   const active = jobs.some(j => ["queued", "running"].includes(j.status));

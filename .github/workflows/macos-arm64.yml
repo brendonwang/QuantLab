@@ -36,6 +36,7 @@ jobs:
           sh -n scripts/quantlab
           sh -n scripts/QuantLab.command
           sh -n "scripts/QuantLab Stop.command"
+          uv run pytest tests/test_static_export.py -q
       - name: Check portable model prediction parity
         run: uv run pytest tests/test_quantlab_core_model_bundle.py -k ridge_round_trip -q
       - name: Check model import, inference, and registry APIs

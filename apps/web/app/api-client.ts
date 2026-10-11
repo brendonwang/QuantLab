@@ -16,6 +16,7 @@ export type MarketDataQuality = {
   valid: boolean; missing_sessions: string[]; duplicate_sessions: string[];
   unexpected_sessions: string[]; snapshot_sha256: string | null;
 };
+export type SyntheticDemo = { strategy: Strategy; symbol: string; start: string; end: string; row_count: number; provider: "synthetic"; license: "generated" };
 export type MarketDataIngestion = {
   id: number; status: "queued" | "running" | "completed" | "failed"; symbol: string;
   start: string; end: string; created_at: string; started_at: string | null;
@@ -58,6 +59,8 @@ export const api = {
     request<Strategy>("/api/strategies", { method: "POST", body: JSON.stringify(strategy) }),
   getMarketData: (symbol: string, start: string, end: string) =>
     request<DailyBar[]>(`/api/market-data/${encodeURIComponent(symbol)}?start=${start}&end=${end}`),
+  createSyntheticDemo: (symbol: string, start: string, end: string) =>
+    request<SyntheticDemo>(`/api/market-data/demo?symbol=${encodeURIComponent(symbol)}&start=${start}&end=${end}`, { method: "POST" }),
   getMarketDataQuality: (symbol: string, start: string, end: string) =>
     request<MarketDataQuality>(`/api/market-data/${encodeURIComponent(symbol)}/quality?start=${start}&end=${end}`),
   listExperiments: () => request<Experiment[]>("/api/experiments"),

@@ -34,6 +34,32 @@ class SettingsTests(unittest.TestCase):
                 settings = Settings.from_env()
         self.assertEqual(settings.data_dir, Path("/tmp/quantlab-data/QuantLab").resolve())
 
+    def test_frontend_origins_default_to_production_and_allow_loopback_development(self):
+        with patch.dict(os.environ, {}, clear=True):
+            settings = Settings.from_env()
+        self.assertEqual(settings.frontend_origins, ("http://127.0.0.1:8765",))
+
+        with patch.dict(
+            os.environ, {"QUANTLAB_DEV_FRONTEND_ORIGIN": "http://localhost:3000"}, clear=True
+        ):
+            settings = Settings.from_env()
+        self.assertEqual(
+            settings.frontend_origins,
+            ("http://127.0.0.1:8765", "http://localhost:3000"),
+        )
+
+    def test_frontend_origin_rejects_non_loopback_and_ambiguous_values(self):
+        for origin in (
+            "https://localhost:3000",
+            "http://example.com:3000",
+            "http://localhost:3000/",
+            "http://user@localhost:3000",
+        ):
+            with patch.dict(os.environ, {"QUANTLAB_DEV_FRONTEND_ORIGIN": origin}, clear=True):
+                settings = Settings.from_env()
+            with self.subTest(origin=origin), self.assertRaises(ValueError):
+                settings.frontend_origins
+
     def test_storage_directories_are_created_under_configured_root(self):
         with tempfile.TemporaryDirectory() as data_dir:
             settings = Settings(Path(data_dir))

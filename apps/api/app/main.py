@@ -5,6 +5,7 @@ import re
 import shutil
 import subprocess
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from datetime import date, datetime, timedelta, timezone
 from functools import wraps
 from math import fsum, isfinite
@@ -52,6 +53,7 @@ from quantlab_core import (
     previous_xnys_session,
     run_historical_backtest,
     simulate_market_order_fill,
+    synthetic_daily_bars,
     weekly_rebalance_sessions,
     xnys_sessions,
 )
@@ -73,6 +75,7 @@ from sqlalchemy import (
     select,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, relationship
+from starlette.middleware.cors import CORSMiddleware
 
 from app.broker import AccountSnapshot, Broker, ExecutionMode, MarketOrderRequest, OrderSnapshot
 from app.config import Settings
@@ -432,6 +435,7 @@ class StrategyOut(BaseModel):
 _engines: dict[str, Any] = {}
 _migrated_databases: set[str] = set()
 _database_lock = Lock()
+_synthetic_demo_lock = Lock()
 # shortcut: registry writes assume one process; add database locking before supporting workers.
 _model_registry_lock = Lock()
 _order_submission_lock = RLock()
@@ -935,6 +939,25 @@ async def lifespan(_: FastAPI):
 
 
 app = FastAPI(title="QuantLab API", lifespan=lifespan)
+_ALLOWED_FRONTEND_ORIGINS = Settings.from_env().frontend_origins
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=list(_ALLOWED_FRONTEND_ORIGINS),
+    allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Content-Type"],
+)
+
+
+@app.middleware("http")
+async def enforce_local_api_origin(request: Request, call_next):
+    origin = request.headers.get("origin")
+    if (
+        request.url.path.startswith("/api/")
+        and origin is not None
+        and origin not in _ALLOWED_FRONTEND_ORIGINS
+    ):
+        return JSONResponse(status_code=403, content={"detail": "origin not allowed"})
+    return await call_next(request)
 
 
 @app.exception_handler(RequestValidationError)
@@ -1467,6 +1490,101 @@ def get_market_data(symbol: str, start: date, end: date):
     try:
         with ParquetMarketDataStore(settings.market_data_dir / "market.duckdb") as store:
             return [_bar_payload(bar) for bar in store.get_daily(symbol, start, end)]
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from None
+
+
+@app.post("/api/market-data/demo")
+def create_synthetic_market_data_demo(symbol: str, start: date, end: date):
+    if start > end:
+        raise HTTPException(status_code=422, detail="start must be on or before end")
+    try:
+        ticker = _symbol(symbol)
+        if len(ticker) > 16:
+            raise ValueError("symbol must be at most 16 characters")
+        sessions = xnys_sessions(start, end)
+        if not sessions:
+            raise ValueError("requested range has no XNYS sessions")
+        previous_session = previous_xnys_session(start)
+        warmup = xnys_sessions(previous_session - timedelta(days=365), start - timedelta(days=1))[
+            -200:
+        ]
+        if len(warmup) < 200:
+            raise ValueError("insufficient calendar history for demo strategy warmup")
+        generated_sessions = xnys_sessions(warmup[0], next_xnys_session(end))
+        bars = tuple(
+            replace(
+                bar,
+                adjusted_open=bar.open,
+                adjusted_high=bar.high,
+                adjusted_low=bar.low,
+                adjusted_close=bar.close,
+                adjusted_volume=bar.volume,
+            )
+            for bar in synthetic_daily_bars({ticker, "SPY"}, generated_sessions, seed=2026)
+        )
+        membership = {session.isoformat(): [ticker] for session in generated_sessions}
+        config = {
+            "eligibility_source": "synthetic demo universe",
+            "eligible_symbols_by_session": membership,
+            "threshold": 0.0,
+            "max_weight": 0.2,
+            "allocation_method": "equal_weight",
+        }
+        strategy_name = f"Synthetic momentum demo {ticker} {start.isoformat()} to {end.isoformat()}"
+        with _synthetic_demo_lock:
+            settings = Settings.from_env()
+            with ParquetMarketDataStore(settings.market_data_dir / "market.duckdb") as store:
+                existing = {
+                    (bar.symbol, bar.session): bar
+                    for ticker_name in {ticker, "SPY"}
+                    for bar in store.get_daily(
+                        ticker_name, generated_sessions[0], generated_sessions[-1]
+                    )
+                }
+                for bar in bars:
+                    prior = existing.get((bar.symbol, bar.session))
+                    if prior is not None and prior != bar:
+                        raise HTTPException(
+                            status_code=409,
+                            detail="synthetic demo would collide with existing market data",
+                        )
+            with Session(_ensure_database(settings)) as session:
+                strategy = session.scalar(select(Strategy).where(Strategy.name == strategy_name))
+                if strategy is not None and (strategy.archived or strategy.config != config):
+                    raise HTTPException(
+                        status_code=409,
+                        detail="synthetic demo strategy name conflicts with an existing strategy",
+                    )
+            with ParquetMarketDataStore(settings.market_data_dir / "market.duckdb") as store:
+                store.put(bars)
+            with Session(_ensure_database(settings)) as session:
+                strategy = session.scalar(select(Strategy).where(Strategy.name == strategy_name))
+                if strategy is None:
+                    strategy = Strategy(
+                        name=strategy_name,
+                        description="Generated demo data; not real market history.",
+                        config=config,
+                    )
+                    strategy.versions.append(StrategyVersion(version=1, config=config))
+                    session.add(strategy)
+                    session.commit()
+                    session.refresh(strategy)
+                return {
+                    "strategy": {
+                        "id": strategy.id,
+                        "name": strategy.name,
+                        "description": strategy.description,
+                        "config": strategy.config,
+                        "archived": strategy.archived,
+                    },
+                    "symbol": ticker,
+                    "start": start,
+                    "end": end,
+                    "row_count": len(bars),
+                    "provider": "synthetic",
+                    "license": "generated",
+                }
     except ValueError as error:
         raise HTTPException(status_code=422, detail=str(error)) from None
 

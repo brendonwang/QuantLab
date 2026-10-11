@@ -29,6 +29,7 @@ rsync -a --delete \
 
 cd "$APP_DIR"
 uv sync --locked --all-packages --no-dev
+"$APP_DIR/.venv/bin/python" scripts/validate_static_export.py apps/web/out
 install -m 755 scripts/QuantLab.command "$APPLICATIONS_DIR/QuantLab.command"
 install -m 755 scripts/QuantLab\ Stop.command "$APPLICATIONS_DIR/QuantLab Stop.command"
 printf 'Installed QuantLab. Launch with %s/QuantLab.command\n' "$APPLICATIONS_DIR"

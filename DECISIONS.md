@@ -269,3 +269,17 @@
 **Decision:** Tiingo Starter and trial access must not feed QuantLab's persistent market-data store: Tiingo's [current terms](https://app.tiingo.com/tos/) prohibit persistent retention of both source data and derived products on those plans. The API ingestion route fails closed unless `TIINGO_PERSISTENT_STORAGE_AUTHORIZED=1`; that value is an operator attestation and does not verify the provider plan. Set it only when the active plan explicitly permits local retention, and remove retained data when required by cancellation or downgrade terms. The Colab training runner likewise requires a dated human review permitting source-data retention and derived-model storage; the manifest does not verify the provider plan. Review of free Alpaca Basic and Alpha Vantage terms found no explicit durable-retention grant, and Alpha Vantage's daily-adjusted endpoint is documented as premium ([Alpaca terms](https://files.alpaca.markets/disclosures/library/TermsAndConditions.pdf), [Alpha Vantage terms](https://www.alphavantage.co/terms_of_service/), [API docs](https://www.alphavantage.co/documentation/)). Do not treat free access or personal-use language as storage permission. Keep T021 incomplete until a free historical source with terms compatible with the product's local persistence model is verified, or an eligible licensed plan is explicitly chosen.
 
 **Reason:** The local DuckDB/Parquet product requires durable market history, which the current free Starter/trial terms do not allow. This supersedes D-008's free-tier retention assumption while keeping its Tiingo adapter available for eligible plans.
+
+## D-041 — Local browser origin boundary
+
+**Status:** Accepted
+**Decision:** The local API accepts browser-origin requests from the production app only at `http://127.0.0.1:8765`. Development may add one explicitly configured HTTP loopback origin through `QUANTLAB_DEV_FRONTEND_ORIGIN`; reject non-loopback, credential-bearing, path-bearing, or otherwise non-canonical origins. Requests without an `Origin` header remain available to local clients; browser origins outside the allowlist receive 403 before API handling. Do not enable credentials or broad wildcard CORS.
+
+**Reason:** The local-only service needs a constrained browser boundary that supports the installed static app and local Next.js development without granting arbitrary websites access to mutation endpoints.
+
+## D-042 — Synthetic first-run demo
+
+**Status:** Accepted
+**Decision:** Provide an explicit user-triggered local demo using deterministic synthetic daily bars, clearly labeled `synthetic` / `generated`, plus a baseline strategy with point-in-time XNYS eligibility, D-004's 20% maximum ETF weight, and an included SPY benchmark series. Preflight the complete generated range and strategy name before writing; fail with conflict if existing records would be overwritten or the strategy name is occupied. Do not treat generated prices as historical evidence or send them to a provider.
+
+**Reason:** A fresh installation can demonstrate the strategy-to-backtest flow without licensed market data while preserving existing user data and provenance labels.
