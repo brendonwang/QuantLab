@@ -23,6 +23,8 @@ from quantlab_core import (
     ExpectedReturns,
     LightGBMRegressor,
     ParquetMarketDataStore,
+    PortfolioConstraints,
+    TransactionCostModel,
     five_session_forward_return,
     optimize_portfolio,
 )
@@ -43,6 +45,23 @@ def main() -> None:
         risk_aversion=1,
     )
     assert abs(targets.weights["SPY"] - 0.2) < 1e-6 and abs(targets.cash_weight - 0.8) < 1e-6
+    constrained_targets = optimize_portfolio(
+        ExpectedReturns(signal_session, {"SPY": 0.1}),
+        CovarianceEstimate(signal_session, ("SPY",), ((0.01,),)),
+        risk_aversion=1,
+        constraints=PortfolioConstraints(
+            signal_session=signal_session,
+            current_weights={"SPY": 0.1},
+            turnover_penalty=0,
+            transaction_cost_model=TransactionCostModel(10, 5),
+            min_cash_weight=0.8,
+            symbol_max_weights={"SPY": 0.15},
+        ),
+    )
+    assert abs(constrained_targets.weights["SPY"] - 0.15) < 1e-6
+    assert constrained_targets.cash_weight >= 0.85 - 1e-12
+    assert abs(constrained_targets.turnover_fraction - 0.05) < 1e-6
+    assert abs(constrained_targets.estimated_cost_fraction - 0.000075) < 1e-8
 
     with tempfile.TemporaryDirectory(prefix="quantlab-arm64-") as data_dir:
         features = pl.DataFrame(

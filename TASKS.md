@@ -218,6 +218,7 @@ Implement the following 92 tasks, splitting individual tasks further when approp
   - Progress: Added the shared-core CVXPY mean-variance optimizer with explicit positive risk aversion, D-004's 20% per-ETF default cap, residual cash, and fail-closed non-optimal solver handling. Four focused tests, Ruff, lock validation, and the ARM64 optimizer smoke pass; Colab scenarios remain pending.
 - [ ] **T065:** Implement position, cash, liquidity, and concentration constraints.
   - Allocation: Implement optimizer and constraints locally. Run large optimization/backtest scenarios in Colab; verify bounded portfolio behavior and ARM64 dependencies on Mac.
+  - Progress: Extended the shared-core optimizer with signal-session-aligned current weights, explicit turnover and transaction-cost penalties, per-symbol caps, a minimum cash reserve, 20-session mean raw dollar-volume participation limits, and point-in-time sector look-through constraints. Eleven focused tests and Ruff pass locally; ARM64 smoke and Colab optimization scenarios remain pending.
 - [ ] **T066:** Implement safe optimization failure handling.
   - Allocation: Implement optimizer and constraints locally. Run large optimization/backtest scenarios in Colab; verify bounded portfolio behavior and ARM64 dependencies on Mac.
 - [ ] **T067:** Integrate portfolio optimization into backtests.

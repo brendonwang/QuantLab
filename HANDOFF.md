@@ -45,6 +45,7 @@
 - T062 now has immutable shared-core contracts for five-session simple-return forecasts and unannualized five-session covariance. Contracts enforce XNYS signal dates, sorted normalized symbols, finite inputs, scale-aware symmetry/PSD checks, and date/horizon/universe alignment. Fifteen focused tests and Ruff pass locally; Colab integration remains pending.
 - T063 now estimates five-session risk from 252 trailing non-overlapping adjusted-open returns, applying OAS shrinkage to a scaled-identity target and failing closed on missing bars or unsafe raw-price fallback. Estimator tests/Ruff pass locally; Colab parity and ARM64 execution remain pending.
 - T064 now has a shared-core CVXPY/Clarabel mean-variance optimizer using matched five-session inputs, explicit risk aversion, the D-004 20% default per-ETF cap, and residual cash. Four focused tests, Ruff, and lock validation pass locally. ARM64 CI run #33 passed the optimizer smoke; the local Mac smoke ran optimizer/model/database checks, then hit the sandbox's localhost bind denial before API startup. Colab scenarios remain pending.
+- T065 now accepts same-session current weights and adds explicit gross turnover/cost penalties, cash reserve, per-symbol caps, dollar-ADV participation limits, and caller-supplied sector look-through caps. Eleven focused tests and Ruff pass locally. Mac ARM64 verification and Colab optimization scenarios remain pending.
 
 ## Execution allocation
 

@@ -1,7 +1,34 @@
 from datetime import date
 
 import pytest
-from quantlab_core import CovarianceEstimate, ExpectedReturns, PortfolioTargets, optimize_portfolio
+from quantlab_core import (
+    CovarianceEstimate,
+    ExpectedReturns,
+    PortfolioConstraints,
+    PortfolioTargets,
+    TransactionCostModel,
+    optimize_portfolio,
+)
+
+
+def constrained(**kwargs):
+    turnover_penalty = kwargs.pop("turnover_penalty", 0.0)
+    cost_model = kwargs.pop("transaction_cost_model", TransactionCostModel(0, 0))
+    return PortfolioConstraints(
+        signal_session=date(2024, 1, 3),
+        current_weights={"SPY": 0.0},
+        turnover_penalty=turnover_penalty,
+        transaction_cost_model=cost_model,
+        **kwargs,
+    )
+
+
+def one_asset_inputs(return_value=0.5):
+    session = date(2024, 1, 3)
+    return (
+        ExpectedReturns(session, {"SPY": return_value}),
+        CovarianceEstimate(session, ("SPY",), ((0.0,),)),
+    )
 
 
 def test_optimizer_applies_weight_cap_and_keeps_remainder_as_cash():
@@ -54,3 +81,136 @@ def test_optimizer_projects_permitted_covariance_roundoff_to_psd():
     assert targets.variance >= 0
     with pytest.raises(TypeError):
         targets.weights["AAA"] = 0.5
+
+
+def test_constraints_apply_turnover_and_transaction_cost_penalties():
+    expected, covariance = one_asset_inputs()
+    turnover_limited = optimize_portfolio(
+        expected,
+        covariance,
+        1,
+        constraints=constrained(turnover_penalty=1),
+    )
+    cost_limited = optimize_portfolio(
+        expected,
+        covariance,
+        1,
+        constraints=constrained(transaction_cost_model=TransactionCostModel(10_000, 0)),
+    )
+    costed_target = optimize_portfolio(
+        expected,
+        covariance,
+        1,
+        constraints=constrained(transaction_cost_model=TransactionCostModel(100, 0)),
+    )
+    assert turnover_limited.weights["SPY"] == pytest.approx(0, abs=1e-8)
+    assert turnover_limited.turnover_fraction == pytest.approx(0, abs=1e-8)
+    assert cost_limited.weights["SPY"] == pytest.approx(0, abs=1e-8)
+    assert cost_limited.estimated_cost_fraction == pytest.approx(0, abs=1e-8)
+    assert optimize_portfolio(expected, covariance, 1).turnover_fraction is None
+    assert costed_target.estimated_cost_fraction == pytest.approx(0.002, abs=1e-6)
+    assert costed_target.objective_value == pytest.approx(0.098, abs=1e-6)
+
+
+def test_constraints_apply_cash_and_symbol_caps():
+    expected, covariance = one_asset_inputs()
+    cash_targets = optimize_portfolio(
+        expected,
+        covariance,
+        1,
+        constraints=constrained(min_cash_weight=0.6, symbol_max_weights={"SPY": 0.8}),
+    )
+    cap_targets = optimize_portfolio(
+        expected,
+        covariance,
+        1,
+        constraints=constrained(symbol_max_weights={"SPY": 0.1}),
+    )
+    assert cash_targets.weights["SPY"] == pytest.approx(0.4, abs=1e-6)
+    assert cap_targets.weights["SPY"] == pytest.approx(0.1, abs=1e-6)
+
+
+def test_constraints_limit_trade_by_adv_and_sector_lookthrough():
+    expected, covariance = one_asset_inputs()
+    liquidity = optimize_portfolio(
+        expected,
+        covariance,
+        1,
+        constraints=constrained(average_daily_dollar_volume={"SPY": 100}, portfolio_equity=1000),
+    )
+    sectors = optimize_portfolio(
+        expected,
+        covariance,
+        1,
+        constraints=constrained(
+            sector_exposures={"SPY": {"technology": 0.4, "other": 0.6}},
+            max_sector_exposure=0.1,
+        ),
+    )
+    assert liquidity.weights["SPY"] == pytest.approx(0.001, abs=1e-6)
+    assert sectors.weights["SPY"] == pytest.approx(1 / 6, abs=1e-6)
+
+
+def test_transaction_costs_count_buy_and_sell_turnover():
+    session = date(2024, 1, 3)
+    expected = ExpectedReturns(session, {"AAA": -1, "BBB": 0.5})
+    covariance = CovarianceEstimate(session, ("AAA", "BBB"), ((0, 0), (0, 0)))
+    constraints = PortfolioConstraints(
+        signal_session=session,
+        current_weights={"AAA": 0.2, "BBB": 0},
+        turnover_penalty=0,
+        transaction_cost_model=TransactionCostModel(100, 0),
+    )
+
+    targets = optimize_portfolio(expected, covariance, 1, constraints=constraints)
+
+    assert targets.weights["AAA"] == pytest.approx(0, abs=1e-6)
+    assert targets.weights["BBB"] == pytest.approx(0.2, abs=1e-6)
+    assert targets.turnover_fraction == pytest.approx(0.4, abs=1e-6)
+    assert targets.estimated_cost_fraction == pytest.approx(0.004, abs=1e-6)
+
+
+def test_constraints_reject_misaligned_and_missing_inputs():
+    expected, covariance = one_asset_inputs()
+    with pytest.raises(ValueError, match="exact"):
+        optimize_portfolio(
+            expected,
+            covariance,
+            1,
+            constraints=PortfolioConstraints(
+                date(2024, 1, 3), {"QQQ": 0}, 0, TransactionCostModel(0, 0)
+            ),
+        )
+    with pytest.raises(ValueError, match="TransactionCostModel"):
+        PortfolioConstraints(date(2024, 1, 3), {"SPY": 0}, 0, None)
+    with pytest.raises(ValueError, match="supplied together"):
+        constrained(sector_exposures={"SPY": {"tech": 1}})
+    with pytest.raises(ValueError, match="exact"):
+        optimize_portfolio(
+            expected,
+            covariance,
+            1,
+            constraints=constrained(
+                average_daily_dollar_volume={"QQQ": 100}, portfolio_equity=1000
+            ),
+        )
+
+
+def test_constraints_require_signal_session_alignment():
+    expected, covariance = one_asset_inputs()
+    mismatched = PortfolioConstraints(
+        signal_session=date(2024, 1, 4),
+        current_weights={"SPY": 0.0},
+        turnover_penalty=0,
+        transaction_cost_model=TransactionCostModel(0, 0),
+    )
+
+    with pytest.raises(ValueError, match="same signal session"):
+        optimize_portfolio(expected, covariance, 1, constraints=mismatched)
+
+
+def test_t065_preserves_global_twenty_percent_cap_without_symbol_override():
+    expected, covariance = one_asset_inputs()
+
+    with pytest.raises(ValueError, match="20% cap"):
+        optimize_portfolio(expected, covariance, 1, 0.21, constraints=constrained())
