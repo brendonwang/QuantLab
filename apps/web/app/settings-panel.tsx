@@ -57,6 +57,18 @@ export default function SettingsPanel() {
           {Object.entries(diagnostics.storage_paths).map(([name, item]) => <tr key={name}><td>{name.replaceAll("_", " ")}</td><td>{item.path}</td><td>{item.exists ? "Available" : "Not created"}</td></tr>)}
         </tbody></table></div>
       </section>
+      <section className="settings-box" aria-label="Backup and restore instructions">
+        <h3>Backup and restore</h3>
+        <p className="settings-state">Backups require QuantLab to be stopped. Save the archive outside the active data directory ({diagnostics.data_dir}). If you start QuantLab with a custom QUANTLAB_DATA_DIR, set the same value in Terminal before running these commands.</p>
+        <pre className="settings-log">{`APP="$HOME/Library/Application Support/QuantLab/app/scripts/quantlab"
+"$APP" stop
+"$APP" backup "$HOME/QuantLab-backup.zip"`}</pre>
+        <p className="settings-state">Restore to a new directory; existing data is never replaced. After restoring, start QuantLab with that directory.</p>
+        <pre className="settings-log">{`APP="$HOME/Library/Application Support/QuantLab/app/scripts/quantlab"
+"$APP" stop
+"$APP" restore "$HOME/QuantLab-backup.zip" "$HOME/Library/Application Support/QuantLab-restored"
+QUANTLAB_DATA_DIR="$HOME/Library/Application Support/QuantLab-restored" "$APP" start`}</pre>
+      </section>
       <section className="settings-box" aria-label="Recent service log">
         <h3>{diagnostics.log.name}<span>{bytes(diagnostics.log.size_bytes)} · latest 100 lines</span></h3>
         {diagnostics.log.lines.length ? <pre className="settings-log">{diagnostics.log.lines.join("\n")}</pre> : <p className="settings-state">No service log has been written yet.</p>}
