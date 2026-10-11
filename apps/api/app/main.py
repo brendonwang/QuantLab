@@ -5,9 +5,10 @@ import re
 import subprocess
 from contextlib import asynccontextmanager
 from datetime import date, datetime, timedelta, timezone
+from functools import wraps
 from math import fsum, isfinite
 from pathlib import Path
-from threading import Event, Lock, Thread
+from threading import Event, Lock, RLock, Thread
 from typing import Any, Literal
 from uuid import uuid4
 
@@ -25,9 +26,12 @@ from quantlab_core import (
     ExpectedReturns,
     ModelBundleStore,
     ParquetMarketDataStore,
+    PendingOrder,
     PortfolioConstraints,
+    PortfolioLedger,
     PreTradeRiskContext,
     RebalanceEvent,
+    SimulatedMarketOrder,
     SymbolSignal,
     TiingoMarketDataProvider,
     TransactionCostModel,
@@ -44,6 +48,7 @@ from quantlab_core import (
     optimize_portfolio,
     previous_xnys_session,
     run_historical_backtest,
+    simulate_market_order_fill,
     weekly_rebalance_sessions,
     xnys_sessions,
 )
@@ -66,7 +71,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, relationship
 
-from app.broker import Broker, ExecutionMode, MarketOrderRequest, OrderSnapshot
+from app.broker import AccountSnapshot, Broker, ExecutionMode, MarketOrderRequest, OrderSnapshot
 from app.config import Settings
 
 
@@ -409,7 +414,7 @@ _migrated_databases: set[str] = set()
 _database_lock = Lock()
 # shortcut: registry writes assume one process; add database locking before supporting workers.
 _model_registry_lock = Lock()
-_order_submission_lock = Lock()
+_order_submission_lock = RLock()
 _worker: Thread | None = None
 _worker_stop: Event | None = None
 
@@ -428,6 +433,7 @@ def submit_idempotent_order(
     broker_account_id: str,
     request: MarketOrderRequest,
     risk_context: PreTradeRiskContext | None = None,
+    risk_rejection: str | None = None,
 ) -> OrderSnapshot:
     """Durably submit once per broker mode, account, and client order ID."""
     if (
@@ -473,6 +479,39 @@ def submit_idempotent_order(
             session.commit()
             return snapshot
 
+        if not fresh and broker.mode is ExecutionMode.LOCAL_SIMULATED:
+            rejection = risk_rejection or (
+                "missing_risk_context"
+                if risk_context is None
+                else evaluate_pretrade_risk(
+                    context=risk_context,
+                    mode=broker.mode.value,
+                    account_id=broker_account_id,
+                    signal_session=request.signal_session,
+                    symbol=request.symbol,
+                    side=request.side,
+                    quantity=request.quantity,
+                )
+            )
+            if rejection:
+                snapshot = _rejected_order(request, broker.mode, rejection)
+                intent.status = "rejected"
+                intent.snapshot = snapshot.model_dump(mode="json")
+                session.commit()
+                return snapshot
+            try:
+                snapshot = broker.get_order(request.client_order_id) or broker.submit_order(request)
+            except Exception:
+                snapshot = None
+            if _snapshot_matches_request(snapshot, request, broker.mode):
+                intent.status = "submitted"
+                intent.snapshot = snapshot.model_dump(mode="json")
+                session.commit()
+                return snapshot
+            intent.status = "unknown"
+            session.commit()
+            raise OrderOutcomeUnknown("local order outcome could not be recovered")
+
         if not fresh:
             snapshot = _lookup_order_intent(broker, request)
             if snapshot is not None:
@@ -484,7 +523,7 @@ def submit_idempotent_order(
             session.commit()
             raise OrderOutcomeUnknown("order outcome is unknown; broker lookup did not confirm it")
 
-        rejection = (
+        rejection = risk_rejection or (
             "missing_risk_context"
             if risk_context is None
             else evaluate_pretrade_risk(
@@ -1409,6 +1448,561 @@ def get_account(account_id: str, session: Session = Depends(get_session)):
     if account is None:
         raise HTTPException(status_code=404, detail="account not found")
     return SimulatedAccountOut.from_account(account)
+
+
+class PaperOrderCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    client_order_id: str = Field(min_length=1, max_length=128)
+    symbol: str
+    side: Literal["buy", "sell"]
+    quantity: float = Field(gt=0, allow_inf_nan=False, strict=True)
+    signal_session: date
+
+
+def _paper_serialized(handler):
+    @wraps(handler)
+    def run(*args, **kwargs):
+        with _order_submission_lock:
+            return handler(*args, **kwargs)
+
+    return run
+
+
+def _paper_orders(session: Session, account_id: str):
+    return list(
+        session.scalars(
+            select(BrokerOrderIntent)
+            .where(
+                BrokerOrderIntent.broker_mode == "local_simulated",
+                BrokerOrderIntent.broker_account_id == account_id,
+            )
+            .order_by(BrokerOrderIntent.id)
+        )
+    )
+
+
+def _paper_market_bars(symbol: str, start: date, end: date):
+    with ParquetMarketDataStore(Settings.from_env().market_data_dir / "market.duckdb") as store:
+        return store.get_daily(symbol, start, end)
+
+
+def _paper_snapshot(row: BrokerOrderIntent) -> OrderSnapshot:
+    return OrderSnapshot.model_validate(row.snapshot)
+
+
+def _paper_ledger(
+    account: SimulatedAccount, orders: list[BrokerOrderIntent], through: date | None = None
+):
+    from quantlab_core import SimulatedOrderFill
+
+    cost_model = TransactionCostModel(0, 0)
+    filled = sorted(
+        (o for o in map(_paper_snapshot, orders) if o.filled_quantity),
+        key=lambda order: (order.eligible_session, order.side != "sell", order.client_order_id),
+    )
+    if through is not None and any(order.eligible_session > through for order in filled):
+        raise ValueError("backdated_order")
+    symbols = sorted({order.symbol for order in filled})
+    if not symbols:
+        return PortfolioLedger(account.initial_cash_usd), [], None
+    start = min(order.signal_session for order in filled)
+    last_completed = previous_xnys_session(date.today())
+    requested_end = min(through or last_completed, last_completed)
+    histories = {symbol: _paper_market_bars(symbol, start, requested_end) for symbol in symbols}
+    if any(not history for history in histories.values()):
+        raise ValueError("missing_ledger_history")
+    common_sessions = set.intersection(
+        *(set(bar.session for bar in history) for history in histories.values())
+    )
+    valid_sessions = sorted(
+        day for day in common_sessions if day >= max(o.eligible_session for o in filled)
+    )
+    if not valid_sessions:
+        raise ValueError("missing_coherent_data_session")
+    end = valid_sessions[-1]
+    bars = {symbol: {bar.session: bar for bar in history} for symbol, history in histories.items()}
+    if any(bars[order.symbol].get(order.signal_session) is None for order in filled):
+        raise ValueError("missing_signal_session")
+    ledger = PortfolioLedger(account.initial_cash_usd)
+    curve = []
+    for day in xnys_sessions(start, end):
+        for symbol, quantity in list(ledger.positions.items()):
+            bar = bars[symbol].get(day)
+            if bar is None:
+                raise ValueError("missing_held_symbol_session")
+            ledger = ledger.apply_corporate_action(bar)
+        for order in (order for order in filled if order.eligible_session == day):
+            bar = bars[order.symbol].get(day)
+            if bar is None:
+                raise ValueError("missing_fill_session")
+            fill = SimulatedOrderFill(
+                order.client_order_id,
+                order.symbol,
+                day,
+                order.side,
+                order.quantity,
+                order.filled_quantity,
+                order.quantity - order.filled_quantity,
+                order.average_fill_price_usd,
+            )
+            ledger = ledger.apply_fill(fill, fee=cost_model.estimate(fill).total)
+        if ledger.positions:
+            marks = {symbol: bars[symbol][day].close for symbol in ledger.positions}
+            equity = ledger.equity(marks)
+        else:
+            equity = ledger.cash
+        curve.append({"session": day.isoformat(), "equity_usd": equity, "cash_usd": ledger.cash})
+    return ledger, curve, end
+
+
+def _paper_account_view(
+    account: SimulatedAccount, orders: list[BrokerOrderIntent], through: date | None = None
+):
+    ledger, curve, data_session = _paper_ledger(account, orders, through)
+    marks = {}
+    if ledger.positions:
+        if through is not None and data_session != through:
+            raise ValueError("missing_exact_signal_session")
+        for held_symbol in ledger.positions:
+            bar = next(
+                (
+                    b
+                    for b in _paper_market_bars(held_symbol, data_session, data_session)
+                    if b.session == data_session
+                ),
+                None,
+            )
+            if bar is None:
+                raise ValueError("missing_position_mark")
+            marks[held_symbol] = bar.close
+    view = {
+        "id": account.id,
+        "mode": "local_simulated",
+        "currency": "USD",
+        "cash_usd": ledger.cash,
+        "equity_usd": ledger.equity(marks) if marks else ledger.cash,
+        "positions": [
+            {"symbol": symbol, "quantity": quantity, "market_value_usd": quantity * marks[symbol]}
+            for symbol, quantity in ledger.positions.items()
+        ],
+    }
+    return view, curve, data_session
+
+
+def _paper_detail(account_id: str, session: Session):
+    account = session.get(SimulatedAccount, account_id)
+    if account is None:
+        raise HTTPException(404, "account not found")
+    rows = _paper_orders(session, account_id)
+    if any(row.snapshot is None for row in rows):
+        raise HTTPException(409, "paper_order_outcome_unresolved")
+    try:
+        view, curve, data_session = _paper_account_view(account, rows)
+    except (OSError, ValueError, TypeError, KeyError):
+        raise HTTPException(409, "paper_ledger_data_unavailable") from None
+    if data_session is None and rows:
+        snapshots = [_paper_snapshot(row) for row in rows if row.snapshot]
+        latest_signal = max(order.signal_session for order in snapshots)
+        symbols = {order.symbol for order in snapshots if order.signal_session == latest_signal}
+        try:
+            if symbols and all(
+                any(
+                    bar.session == latest_signal
+                    for bar in _paper_market_bars(symbol, latest_signal, latest_signal)
+                )
+                for symbol in symbols
+            ):
+                data_session = latest_signal
+        except (OSError, ValueError, TypeError, KeyError):
+            raise HTTPException(409, "paper_market_data_unavailable") from None
+    return {
+        "account": view,
+        "orders": [_paper_snapshot(r).model_dump(mode="json") for r in rows],
+        "emergency_stop": session.get(BrokerEmergencyStop, ("local_simulated", account_id))
+        is not None,
+        "data_session": data_session.isoformat() if data_session else None,
+        "data_status": "available" if data_session else "missing",
+        "equity_curve": curve,
+        "execution_assumptions": {
+            "commission_bps": 0,
+            "slippage_bps": 0,
+            "participation_rate": 0.01,
+        },
+    }
+
+
+@app.get("/api/paper-trading/accounts")
+def paper_list_accounts(session: Session = Depends(get_session)):
+    return [
+        _paper_detail(a.id, session)["account"]
+        for a in session.scalars(select(SimulatedAccount).order_by(SimulatedAccount.id))
+    ]
+
+
+@app.post("/api/paper-trading/accounts", status_code=201)
+def paper_create_account(payload: SimulatedAccountCreate, session: Session = Depends(get_session)):
+    a = SimulatedAccount(id=str(uuid4()), initial_cash_usd=payload.initial_cash_usd)
+    session.add(a)
+    session.commit()
+    return _paper_detail(a.id, session)["account"]
+
+
+@app.get("/api/paper-trading/accounts/{account_id}")
+def paper_get_account(account_id: str, session: Session = Depends(get_session)):
+    return _paper_detail(account_id, session)
+
+
+@app.post("/api/paper-trading/accounts/{account_id}/orders")
+@_paper_serialized
+def paper_submit(
+    account_id: str, payload: PaperOrderCreate, session: Session = Depends(get_session)
+):
+    account = session.get(SimulatedAccount, account_id)
+    if account is None:
+        raise HTTPException(404, "account not found")
+    try:
+        request = MarketOrderRequest(**payload.model_dump())
+        broker = _PaperBrokerFacade(account_id, session)
+        existing = session.scalar(
+            select(BrokerOrderIntent).where(
+                BrokerOrderIntent.broker_mode == broker.mode.value,
+                BrokerOrderIntent.broker_account_id == account_id,
+                BrokerOrderIntent.client_order_id == request.client_order_id,
+            )
+        )
+        if existing is not None and existing.status in ("submitted", "rejected"):
+            snapshot = submit_idempotent_order(session, broker, account_id, request)
+            if snapshot.status == "rejected":
+                raise HTTPException(409, snapshot.rejection_reason)
+            return snapshot.model_dump(mode="json")
+
+        risk_rejection = None
+        risk = None
+        try:
+            if request.signal_session > previous_xnys_session(date.today()):
+                raise ValueError("future_signal_session")
+            if any(
+                _paper_snapshot(row).signal_session > request.signal_session
+                for row in _paper_orders(session, account_id)
+                if row.snapshot
+            ):
+                raise ValueError("backdated_order")
+            signal_bars = _paper_market_bars(
+                request.symbol, request.signal_session, request.signal_session
+            )
+            signal_bar = next(
+                (bar for bar in signal_bars if bar.session == request.signal_session), None
+            )
+            if signal_bar is None:
+                raise ValueError("missing_exact_signal_bar")
+            view, _, data_session = _paper_account_view(
+                account, _paper_orders(session, account_id), request.signal_session
+            )
+            positions = {position["symbol"]: position["quantity"] for position in view["positions"]}
+            reference_bars = {request.symbol: signal_bar}
+            for symbol in positions:
+                exact = _paper_market_bars(symbol, request.signal_session, request.signal_session)
+                bar = next((item for item in exact if item.session == request.signal_session), None)
+                if bar is None:
+                    raise ValueError("missing_exact_held_symbol_bar")
+                reference_bars[symbol] = bar
+            pending = []
+            for row in _paper_orders(session, account_id):
+                order = _paper_snapshot(row)
+                if order.status not in ("accepted", "partially_filled"):
+                    continue
+                pending.append(
+                    PendingOrder(order.symbol, order.side, order.quantity - order.filled_quantity)
+                )
+                if order.side == "buy" and order.symbol not in reference_bars:
+                    exact = _paper_market_bars(
+                        order.symbol, request.signal_session, request.signal_session
+                    )
+                    bar = next(
+                        (item for item in exact if item.session == request.signal_session), None
+                    )
+                    if bar is None:
+                        raise ValueError("missing_exact_pending_symbol_bar")
+                    reference_bars[order.symbol] = bar
+            risk = PreTradeRiskContext(
+                mode=broker.mode.value,
+                account_id=account_id,
+                signal_session=request.signal_session,
+                cash_usd=view["cash_usd"],
+                equity_usd=view["equity_usd"],
+                positions=positions,
+                pending_orders=pending,
+                reference_bars=list(reference_bars.values()),
+            )
+        except (OSError, ValueError, TypeError, KeyError) as error:
+            risk_rejection = (
+                str(error)
+                if str(error)
+                in {"future_signal_session", "missing_exact_signal_bar", "backdated_order"}
+                else "signal_data_unavailable"
+            )
+
+        snapshot = submit_idempotent_order(
+            session, broker, account_id, request, risk, risk_rejection=risk_rejection
+        )
+        if snapshot.status == "rejected":
+            raise HTTPException(409, snapshot.rejection_reason)
+        return snapshot.model_dump(mode="json")
+    except HTTPException:
+        raise
+    except OrderIntentConflict as error:
+        raise HTTPException(409, str(error)) from None
+    except OrderOutcomeUnknown as error:
+        raise HTTPException(409, str(error)) from None
+    except (OSError, ValueError, TypeError, KeyError):
+        raise HTTPException(409, "paper_order_validation_failed") from None
+
+
+@app.post("/api/paper-trading/accounts/{account_id}/process")
+@_paper_serialized
+def paper_process(account_id: str, session: Session = Depends(get_session)):
+    if session.get(SimulatedAccount, account_id) is None:
+        raise HTTPException(404, "account not found")
+    if session.get(BrokerEmergencyStop, ("local_simulated", account_id)):
+        raise HTTPException(409, "emergency_stop_active")
+    rows = _paper_orders(session, account_id)
+    if any(row.snapshot is None for row in rows):
+        raise HTTPException(409, "paper_order_outcome_unresolved")
+    last_completed = previous_xnys_session(date.today())
+    due = sorted(
+        (
+            r
+            for r in rows
+            if _paper_snapshot(r).status in ("accepted", "partially_filled")
+            and _paper_snapshot(r).eligible_session <= last_completed
+        ),
+        key=lambda r: (
+            _paper_snapshot(r).eligible_session,
+            _paper_snapshot(r).side != "sell",
+            r.client_order_id,
+        ),
+    )
+    for day in sorted({_paper_snapshot(r).eligible_session for r in due}):
+        todays = [r for r in due if _paper_snapshot(r).eligible_session == day]
+        try:
+            before, _, _ = _paper_account_view(
+                session.get(SimulatedAccount, account_id),
+                _paper_orders(session, account_id),
+                previous_xnys_session(day),
+            )
+            cash = before["cash_usd"]
+            positions = {p["symbol"]: p["quantity"] for p in before["positions"]}
+            bars = {}
+            for symbol in set(positions) | {_paper_snapshot(r).symbol for r in todays}:
+                bars[symbol] = next(
+                    (b for b in _paper_market_bars(symbol, day, day) if b.session == day), None
+                )
+            if any(bar is None for bar in bars.values()):
+                if any(bars.get(symbol) is None for symbol in positions):
+                    raise HTTPException(409, "missing_held_symbol_session")
+                raise HTTPException(409, "missing_exact_execution_bar")
+            for symbol, quantity in list(positions.items()):
+                bar = bars[symbol]
+                positions[symbol] = quantity * bar.split_factor
+                cash += positions[symbol] * bar.dividend_cash
+            # A daily bar cannot map a new order's quantity across an execution-day split.
+            for row in todays:
+                order = _paper_snapshot(row)
+                bar = bars[order.symbol]
+                if bar.split_factor != 1:
+                    row.snapshot = order.model_copy(
+                        update={"status": "rejected", "rejection_reason": "split_on_execution_date"}
+                    ).model_dump(mode="json")
+            todays = [
+                r for r in todays if _paper_snapshot(r).status in ("accepted", "partially_filled")
+            ]
+            used = {}
+            for row in todays:
+                order = _paper_snapshot(row)
+                if order.side != "sell":
+                    continue
+                bar = bars[order.symbol]
+                room = max(0, bar.volume * 0.01 - used.get(order.symbol, 0))
+                liquidity = simulate_market_order_fill(
+                    SimulatedMarketOrder(
+                        order.client_order_id,
+                        order.symbol,
+                        order.signal_session,
+                        order.side,
+                        order.quantity - order.filled_quantity,
+                    ),
+                    bar,
+                    0.01,
+                ).filled_quantity
+                qty = min(liquidity, room, positions.get(order.symbol, 0))
+                if qty:
+                    used[order.symbol] = used.get(order.symbol, 0) + qty
+                    cash += qty * bar.open
+                    positions[order.symbol] = positions.get(order.symbol, 0) - qty
+                    total = order.filled_quantity + qty
+                    row.snapshot = order.model_copy(
+                        update={
+                            "status": "filled" if total == order.quantity else "canceled",
+                            "filled_quantity": total,
+                            "average_fill_price_usd": bar.open,
+                        }
+                    ).model_dump(mode="json")
+                else:
+                    row.snapshot = order.model_copy(
+                        update={"status": "rejected", "rejection_reason": "no_executable_quantity"}
+                    ).model_dump(mode="json")
+            buys = []
+            for row in todays:
+                order = _paper_snapshot(row)
+                if order.side == "buy":
+                    bar = bars[order.symbol]
+                    room = max(0, bar.volume * 0.01 - used.get(order.symbol, 0))
+                    liquidity = simulate_market_order_fill(
+                        SimulatedMarketOrder(
+                            order.client_order_id,
+                            order.symbol,
+                            order.signal_session,
+                            order.side,
+                            order.quantity - order.filled_quantity,
+                        ),
+                        bar,
+                        0.01,
+                    ).filled_quantity
+                    qty = min(liquidity, room)
+                    if qty:
+                        buys.append((row, order, bar, qty))
+                        used[order.symbol] = used.get(order.symbol, 0) + qty
+                    else:
+                        row.snapshot = order.model_copy(
+                            update={
+                                "status": "rejected",
+                                "rejection_reason": "no_executable_quantity",
+                            }
+                        ).model_dump(mode="json")
+            total_cost = fsum(qty * bar.open for _, _, bar, qty in buys)
+            scale = min(1.0, cash / total_cost) if total_cost else 1.0
+            for row, order, bar, qty in buys:
+                qty *= scale
+                if qty:
+                    total = order.filled_quantity + qty
+                    row.snapshot = order.model_copy(
+                        update={
+                            "status": "filled" if total >= order.quantity else "canceled",
+                            "filled_quantity": min(total, order.quantity),
+                            "average_fill_price_usd": bar.open,
+                        }
+                    ).model_dump(mode="json")
+                else:
+                    row.snapshot = order.model_copy(
+                        update={"status": "rejected", "rejection_reason": "no_executable_quantity"}
+                    ).model_dump(mode="json")
+            session.commit()
+        except HTTPException:
+            session.rollback()
+            raise
+        except (OSError, ValueError, TypeError, KeyError):
+            session.rollback()
+            raise HTTPException(409, "paper_execution_data_unavailable") from None
+    return _paper_detail(account_id, session)
+
+
+@app.post("/api/paper-trading/accounts/{account_id}/orders/{client_order_id}/cancel")
+@_paper_serialized
+def paper_cancel(account_id: str, client_order_id: str, session: Session = Depends(get_session)):
+    if session.get(SimulatedAccount, account_id) is None:
+        raise HTTPException(404, "account not found")
+    row = session.scalar(
+        select(BrokerOrderIntent).where(
+            BrokerOrderIntent.broker_mode == "local_simulated",
+            BrokerOrderIntent.broker_account_id == account_id,
+            BrokerOrderIntent.client_order_id == client_order_id,
+        )
+    )
+    if row is None:
+        raise HTTPException(404, "order not found")
+    order = _paper_snapshot(row)
+    if order.status in ("accepted", "partially_filled"):
+        order = order.model_copy(update={"status": "canceled"})
+        row.snapshot = order.model_dump(mode="json")
+        session.commit()
+    return order.model_dump(mode="json")
+
+
+@app.post("/api/paper-trading/accounts/{account_id}/reconcile")
+def paper_reconcile(account_id: str, session: Session = Depends(get_session)):
+    if session.get(SimulatedAccount, account_id) is None:
+        raise HTTPException(404, "account not found")
+    return reconcile_broker_orders(session, _PaperBrokerFacade(account_id, session), account_id)
+
+
+@app.post("/api/paper-trading/accounts/{account_id}/emergency-stop")
+def paper_stop(account_id: str, session: Session = Depends(get_session)):
+    if session.get(SimulatedAccount, account_id) is None:
+        raise HTTPException(404, "account not found")
+    return emergency_stop(session, _PaperBrokerFacade(account_id, session), account_id)
+
+
+class _PaperBrokerFacade:
+    mode = ExecutionMode.LOCAL_SIMULATED
+
+    def __init__(self, account_id, session):
+        self.account_id, self.session = account_id, session
+
+    def get_account(self):
+        return AccountSnapshot(mode=self.mode, account_id=self.account_id, cash_usd=1, equity_usd=1)
+
+    def list_orders(self):
+        return [
+            _paper_snapshot(r) for r in _paper_orders(self.session, self.account_id) if r.snapshot
+        ]
+
+    def list_positions(self):
+        return []
+
+    def submit_order(self, request):
+        return OrderSnapshot(
+            mode=self.mode,
+            client_order_id=request.client_order_id,
+            symbol=request.symbol,
+            side=request.side,
+            quantity=request.quantity,
+            signal_session=request.signal_session,
+            eligible_session=request.eligible_session,
+            status="accepted",
+            filled_quantity=0,
+            average_fill_price_usd=None,
+        )
+
+    def get_order(self, client_order_id):
+        return next((o for o in self.list_orders() if o.client_order_id == client_order_id), None)
+
+    def cancel_order(self, client_order_id):
+        row = self.session.scalar(
+            select(BrokerOrderIntent).where(
+                BrokerOrderIntent.broker_mode == self.mode.value,
+                BrokerOrderIntent.broker_account_id == self.account_id,
+                BrokerOrderIntent.client_order_id == client_order_id,
+            )
+        )
+        if row is None or not row.snapshot:
+            raise ValueError("order not found")
+        order = _paper_snapshot(row)
+        if order.status in ("accepted", "partially_filled"):
+            order = order.model_copy(update={"status": "canceled"})
+            row.snapshot = order.model_dump(mode="json")
+            self.session.commit()
+        return order
+
+
+@app.delete("/api/paper-trading/accounts/{account_id}/emergency-stop")
+def paper_clear_stop(account_id: str, session: Session = Depends(get_session)):
+    if session.get(SimulatedAccount, account_id) is None:
+        raise HTTPException(404, "account not found")
+    try:
+        clear_emergency_stop(session, _PaperBrokerFacade(account_id, session), account_id)
+    except ValueError as error:
+        raise HTTPException(409, str(error)) from None
+    return {"emergency_stop": False}
 
 
 @app.get("/api/strategies", response_model=list[StrategyOut])

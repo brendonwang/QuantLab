@@ -1,0 +1,90 @@
+"use client";
+
+import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
+import { api, PaperTradingAccount, PaperTradingAccountDetail, PaperTradingOrder } from "./api-client";
+import { EquityChart } from "./backtesting-panel";
+
+const money = (value: number | null | undefined) => value == null || !Number.isFinite(value) ? "Unavailable" : `$${value.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const quantity = (value: number) => value.toLocaleString(undefined, { maximumFractionDigits: 6 });
+const terminal = new Set(["filled", "canceled", "rejected"]);
+
+export default function PaperTradingPanel() {
+  const [accounts, setAccounts] = useState<PaperTradingAccount[]>([]);
+  const [accountId, setAccountId] = useState("");
+  const [detail, setDetail] = useState<PaperTradingAccountDetail | null>(null);
+  const [cash, setCash] = useState("10000");
+  const [symbol, setSymbol] = useState("");
+  const [side, setSide] = useState<"buy" | "sell">("buy");
+  const [shares, setShares] = useState("1");
+  const [signalSession, setSignalSession] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+
+  const refresh = useCallback(async (preferredId = accountId) => {
+    setError("");
+    const rows = await api.listPaperTradingAccounts();
+    setAccounts(rows);
+    const selected = rows.find(row => row.id === preferredId) ?? rows[0];
+    setAccountId(selected?.id ?? "");
+    setDetail(selected ? await api.getPaperTradingAccount(selected.id) : null);
+  }, [accountId]);
+
+  useEffect(() => { refresh().catch(e => setError(e instanceof Error ? e.message : "Could not load paper accounts.")).finally(() => setLoading(false)); }, [refresh]);
+
+  async function run(action: () => Promise<unknown>, message: string) {
+    if (!accountId || busy) return;
+    setBusy(true); setError(""); setNotice("");
+    try { await action(); await refresh(accountId); setNotice(message); }
+    catch (e) { setError(e instanceof Error ? e.message : "Paper trading request failed."); }
+    finally { setBusy(false); }
+  }
+
+  async function createAccount(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const amount = Number(cash);
+    if (!Number.isFinite(amount) || amount <= 0 || busy) return;
+    setBusy(true); setError(""); setNotice("");
+    try { const created = await api.createPaperTradingAccount(amount); await refresh(created.id); setNotice("Local simulated paper account created."); }
+    catch (e) { setError(e instanceof Error ? e.message : "Could not create paper account."); }
+    finally { setBusy(false); }
+  }
+
+  async function submitOrder(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const amount = Number(shares), ticker = symbol.trim().toUpperCase();
+    if (!accountId || !ticker || !Number.isFinite(amount) || amount <= 0 || !signalSession || busy) return;
+    await run(() => api.submitPaperTradingOrder(accountId, { client_order_id: crypto.randomUUID(), symbol: ticker, side, quantity: amount, signal_session: signalSession }), "Order submitted for next-session processing.");
+  }
+
+  const orders = detail?.orders ?? [];
+  const fills = useMemo(() => orders.filter(order => order.filled_quantity > 0), [orders]);
+  const latestOrder = orders[orders.length - 1];
+  const riskStatus = !latestOrder ? "No order checked" : latestOrder.status === "rejected" ? `Rejected · ${latestOrder.rejection_reason ?? "check failed"}` : "Passed for latest order";
+  const sessionStatus = orders.some(order => order.status === "accepted" || order.status === "partially_filled") ? "Pending · manual processing" : "Idle · manual processing";
+
+  return <section className="paper-section" id="paper-trading" aria-labelledby="paper-title">
+    <div className="section-title"><div><span className="section-index">07</span><h2 id="paper-title">Paper Trading</h2></div><span className="count">LOCAL SIMULATION</span></div>
+    <div className="paper-banner"><strong>Local simulated paper trading</strong><span>Historical backtests are separate. Orders use replayed daily bars and the next eligible session’s raw open. Alpaca paper execution is not connected on this page; live-money trading is not supported.</span></div>
+    {error && <div className="bt-error" role="alert">{error}</div>}{notice && <p className="paper-notice" role="status">{notice}</p>}
+    <div className="paper-toolbar">
+      <label>ACCOUNT<select value={accountId} onChange={e => { setAccountId(e.target.value); if (e.target.value) void api.getPaperTradingAccount(e.target.value).then(setDetail).catch(e => setError(e.message)); else setDetail(null); }} disabled={loading || busy}><option value="">Select account</option>{accounts.map(row => <option key={row.id} value={row.id}>{row.id} · {money(row.equity_usd)}</option>)}</select></label>
+      <form className="paper-create" onSubmit={createAccount}><label htmlFor="paper-initial-cash">INITIAL CASH USD</label><input id="paper-initial-cash" type="number" min="0.01" step="0.01" value={cash} onChange={e => setCash(e.target.value)} required/><button className="market-button secondary" disabled={busy}>Create account</button></form>
+      <div className="paper-controls"><button className="market-button secondary" disabled={!accountId || busy} onClick={() => void run(() => api.processPaperTradingOrders(accountId), "Due orders processed.")}>Process due orders</button><button className="market-button secondary" disabled={!accountId || busy} onClick={() => void run(() => api.reconcilePaperTradingAccount(accountId), "Reconciliation completed.")}>Reconcile</button></div>
+    </div>
+    {detail && <>
+      <div className="paper-state"><strong className={detail.emergency_stop ? "stopped" : "running"}>{detail.emergency_stop ? "EMERGENCY STOP ACTIVE" : "ORDERS ENABLED"}</strong><span>Session · {sessionStatus}</span><span>Data · {detail.data_status === "available" ? `replayed bars${detail.data_session ? ` · ${detail.data_session}` : ""}` : "unavailable"}</span><span>Active strategy · manual orders</span><span>Risk check · {riskStatus}</span><div className="paper-stop-actions"><button className="market-button stop-button" disabled={busy || detail.emergency_stop} onClick={() => void run(() => api.stopPaperTradingAccount(accountId), "Emergency stop active; new orders are blocked.")}>Emergency stop</button><button className="market-button secondary" disabled={busy || !detail.emergency_stop} onClick={() => void run(() => api.clearPaperTradingStop(accountId), "Emergency stop cleared after server checks.")}>Clear stop</button></div></div>
+      <div className="paper-metrics"><div><span>CASH</span><strong>{money(detail.account.cash_usd)}</strong></div><div><span>EQUITY</span><strong>{money(detail.account.equity_usd)}</strong></div><div><span>POSITIONS</span><strong>{detail.account.positions.length}</strong></div><div><span>MODE</span><strong>LOCAL SIMULATED</strong></div></div>
+      <p className="paper-assumptions">Execution assumptions · {detail.execution_assumptions.commission_bps} bps commission · {detail.execution_assumptions.slippage_bps} bps slippage · {detail.execution_assumptions.participation_rate * 100}% daily volume participation cap</p>
+      <section className="paper-box paper-orders"><h3>Simulated equity history</h3><EquityChart portfolio={detail.equity_curve.map(({ session, equity_usd }) => ({ session, equity: equity_usd }))} benchmark={[]} /></section>
+      <div className="paper-layout">
+        <section className="paper-box"><h3>Submit market order</h3><p>Orders are validated and executed by the server. A signal session targets its next eligible session.</p><form className="paper-order-form" onSubmit={submitOrder}><label>SYMBOL<input value={symbol} onChange={e => setSymbol(e.target.value)} maxLength={20} required placeholder="AAPL"/></label><label>SIDE<select value={side} onChange={e => setSide(e.target.value as "buy" | "sell")}><option value="buy">Buy</option><option value="sell">Sell</option></select></label><label>QUANTITY<input type="number" min="0.000001" step="any" value={shares} onChange={e => setShares(e.target.value)} required/></label><label>SIGNAL SESSION<input type="date" value={signalSession} onChange={e => setSignalSession(e.target.value)} required/></label><button className="market-button" disabled={busy || !accountId || detail.emergency_stop}>Submit order</button></form></section>
+        <section className="paper-box"><h3>Current positions</h3>{detail.account.positions.length ? <div className="table-scroll"><table><thead><tr><th>SYMBOL</th><th>QUANTITY</th><th>MARKET VALUE</th></tr></thead><tbody>{detail.account.positions.map(position => <tr key={position.symbol}><td>{position.symbol}</td><td>{quantity(position.quantity)}</td><td>{money(position.market_value_usd)}</td></tr>)}</tbody></table></div> : <p className="paper-muted">No open positions.</p>}</section>
+      </div>
+      <section className="paper-box paper-orders"><h3>Orders and history</h3>{orders.length ? <div className="table-scroll"><table><thead><tr><th>CLIENT ID</th><th>SYMBOL</th><th>SIDE</th><th>REQUESTED</th><th>STATUS</th><th>ELIGIBLE</th><th>ACTION</th></tr></thead><tbody>{orders.map(order => <tr key={order.client_order_id}><td>{order.client_order_id}</td><td>{order.symbol}</td><td>{order.side}</td><td>{quantity(order.quantity)}</td><td>{order.status === "intent" ? "Intent · awaiting broker" : order.status === "unknown" ? "Unknown · review required" : order.status}{order.rejection_reason ? ` · ${order.rejection_reason}` : ""}</td><td>{order.eligible_session ?? "Unavailable"}</td><td>{!terminal.has(order.status) && order.status !== "unknown" ? <button className="paper-link" disabled={busy} onClick={() => void run(() => api.cancelPaperTradingOrder(accountId, order.client_order_id), "Cancellation requested.")}>Cancel</button> : "—"}</td></tr>)}</tbody></table></div> : <p className="paper-muted">No order history.</p>}</section>
+      <section className="paper-box paper-orders"><h3>Recorded fills</h3><p className="paper-muted">Aggregate fill summaries from order snapshots; no per-execution records are exposed by this API.</p>{fills.length ? <div className="table-scroll"><table><thead><tr><th>SYMBOL</th><th>SIDE</th><th>ELIGIBLE SESSION</th><th>FILLED QUANTITY</th><th>AVERAGE PRICE</th></tr></thead><tbody>{fills.map(order => <tr key={order.client_order_id}><td>{order.symbol}</td><td>{order.side}</td><td>{order.eligible_session ?? "Unavailable"}</td><td>{quantity(order.filled_quantity)}</td><td>{money(order.average_fill_price_usd)}</td></tr>)}</tbody></table></div> : <p className="paper-muted">No fills recorded.</p>}</section>
+    </>}
+    {!detail && !loading && <div className="paper-empty">Create a local simulated account to begin paper trading.</div>}
+  </section>;
+}

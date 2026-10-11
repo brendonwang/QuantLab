@@ -7,6 +7,9 @@ export type DailyBar = {
 };
 export type BacktestJob = { id: number; status: string; created_at: string; started_at: string | null; finished_at: string | null; error: string | null; artifact_id: string | null; strategy_id: number | null; strategy_version: number | null };
 export type BacktestArtifact = { run_id: string; manifest: Record<string, unknown>; result: { daily: { session: string; equity: number; cash: number; positions: Record<string, number> }[]; final_ledger: { fills: { fill: { symbol: string; session: string; side: string; requested_quantity: number; filled_quantity: number; unfilled_quantity: number; fill_price: number | null }; fee: number; cash_change: number }[] } }; performance: { strategy: Record<string, number | null>; benchmark: Record<string, number | null>; benchmark_equity: { session: string; equity: number }[] } };
+export type PaperTradingAccount = { id: string; mode: "local_simulated"; currency: "USD"; cash_usd: number; equity_usd: number; positions: { symbol: string; quantity: number; market_value_usd: number }[] };
+export type PaperTradingOrder = { mode: "local_simulated"; client_order_id: string; broker_order_id?: string | null; symbol: string; side: "buy" | "sell"; quantity: number; signal_session: string; eligible_session?: string; status: "intent" | "unknown" | "accepted" | "partially_filled" | "filled" | "canceled" | "rejected"; rejection_reason?: string | null; filled_quantity: number; average_fill_price_usd: number | null; commission_bps?: number; slippage_bps?: number; participation_cap?: number };
+export type PaperTradingAccountDetail = { account: PaperTradingAccount; orders: PaperTradingOrder[]; emergency_stop: boolean; data_session: string | null; data_status: "available" | "missing"; equity_curve: { session: string; equity_usd: number; cash_usd: number }[]; execution_assumptions: { commission_bps: 0; slippage_bps: 0; participation_rate: number } };
 
 const API_BASE = (process.env.NEXT_PUBLIC_API_URL ?? "").replace(/\/$/, "");
 
@@ -43,4 +46,13 @@ export const api = {
   listBacktests: () => request<BacktestJob[]>("/api/backtests"),
   submitBacktest: (payload: { strategy_id: number; start: string; end: string; initial_cash: number; participation_rate: number; commission_bps: number; slippage_bps: number }) => request<{ id: number; status: string }>("/api/backtests", { method: "POST", body: JSON.stringify(payload) }),
   getBacktestResult: (id: number) => request<BacktestArtifact>(`/api/backtests/${id}/result`),
+  listPaperTradingAccounts: () => request<PaperTradingAccount[]>("/api/paper-trading/accounts"),
+  createPaperTradingAccount: (initial_cash_usd: number) => request<PaperTradingAccount>("/api/paper-trading/accounts", { method: "POST", body: JSON.stringify({ initial_cash_usd }) }),
+  getPaperTradingAccount: (id: string) => request<PaperTradingAccountDetail>(`/api/paper-trading/accounts/${encodeURIComponent(id)}`),
+  submitPaperTradingOrder: (id: string, payload: { client_order_id: string; symbol: string; side: "buy" | "sell"; quantity: number; signal_session: string }) => request<PaperTradingOrder>(`/api/paper-trading/accounts/${encodeURIComponent(id)}/orders`, { method: "POST", body: JSON.stringify(payload) }),
+  processPaperTradingOrders: (id: string) => request<unknown>(`/api/paper-trading/accounts/${encodeURIComponent(id)}/process`, { method: "POST" }),
+  cancelPaperTradingOrder: (id: string, clientOrderId: string) => request<PaperTradingOrder>(`/api/paper-trading/accounts/${encodeURIComponent(id)}/orders/${encodeURIComponent(clientOrderId)}/cancel`, { method: "POST" }),
+  reconcilePaperTradingAccount: (id: string) => request<unknown>(`/api/paper-trading/accounts/${encodeURIComponent(id)}/reconcile`, { method: "POST" }),
+  stopPaperTradingAccount: (id: string) => request<unknown>(`/api/paper-trading/accounts/${encodeURIComponent(id)}/emergency-stop`, { method: "POST" }),
+  clearPaperTradingStop: (id: string) => request<unknown>(`/api/paper-trading/accounts/${encodeURIComponent(id)}/emergency-stop`, { method: "DELETE" }),
 };

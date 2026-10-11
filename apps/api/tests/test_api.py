@@ -19,11 +19,14 @@ from app.main import (
     ModelRegistration,
     OrderIntentConflict,
     OrderOutcomeUnknown,
+    SimulatedAccount,
     SimulatedAccountCreate,
     StrategyVersion,
     _engines,
     _execute_backtest,
     _migrated_databases,
+    _paper_ledger,
+    _paper_orders,
     app,
     clear_emergency_stop,
     emergency_stop,
@@ -242,10 +245,406 @@ class ApiTest(unittest.TestCase):
                 text("SELECT version_num FROM alembic_version")
             ).scalar_one()
         self.assertEqual(revision, "0007_broker_emergency_stops")
-
         archived = self.client.post(f"/api/strategies/{strategy['id']}/archive")
         self.assertTrue(archived.json()["archived"])
         self.assertEqual(self.client.post("/api/strategies/999/archive").status_code, 404)
+
+    def test_paper_trading_accounts_and_missing_signal_bar_fail_closed(self):
+        created = self.client.post("/api/paper-trading/accounts", json={"initial_cash_usd": 10000})
+        self.assertEqual(created.status_code, 201)
+        account = created.json()
+        self.assertEqual(account["mode"], "local_simulated")
+        self.assertEqual(account["cash_usd"], 10000)
+        self.assertEqual(self.client.get("/api/paper-trading/accounts").json(), [account])
+        self.assertEqual(
+            self.client.get(f"/api/paper-trading/accounts/{account['id']}").json()["account"],
+            account,
+        )
+        response = self.client.post(
+            f"/api/paper-trading/accounts/{account['id']}/orders",
+            json={
+                "client_order_id": "paper-1",
+                "symbol": "SPY",
+                "side": "buy",
+                "quantity": 1.0,
+                "signal_session": "2025-01-02",
+            },
+        )
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(response.json()["detail"], "missing_exact_signal_bar")
+        duplicate = self.client.post(
+            f"/api/paper-trading/accounts/{account['id']}/orders",
+            json={
+                "client_order_id": "paper-1",
+                "symbol": "SPY",
+                "side": "buy",
+                "quantity": 1.0,
+                "signal_session": "2025-01-02",
+            },
+        )
+        self.assertEqual(duplicate.status_code, 409)
+        self.assertEqual(duplicate.json()["detail"], "missing_exact_signal_bar")
+        engine = _engines[str((Path(self.temp_dir.name) / "quantlab.db").resolve())]
+        with Session(engine) as session:
+            intent = session.scalar(
+                select(BrokerOrderIntent).where(
+                    BrokerOrderIntent.broker_account_id == account["id"],
+                    BrokerOrderIntent.client_order_id == "paper-1",
+                )
+            )
+            self.assertEqual(
+                (intent.status, intent.snapshot["rejection_reason"]),
+                ("rejected", "missing_exact_signal_bar"),
+            )
+
+    def test_paper_risk_rejection_is_persisted_and_idempotent(self):
+        signal = DailyOHLCV("AAA", date(2025, 1, 2), 100, 100, 100, 100, 10000)
+        account = self.client.post(
+            "/api/paper-trading/accounts", json={"initial_cash_usd": 10000}
+        ).json()
+        payload = {
+            "client_order_id": "over-cap",
+            "symbol": "AAA",
+            "side": "buy",
+            "quantity": 21.0,
+            "signal_session": "2025-01-02",
+        }
+        with patch("app.main._paper_market_bars", return_value=(signal,)):
+            first = self.client.post(
+                f"/api/paper-trading/accounts/{account['id']}/orders", json=payload
+            )
+            second = self.client.post(
+                f"/api/paper-trading/accounts/{account['id']}/orders", json=payload
+            )
+        self.assertEqual((first.status_code, second.status_code), (409, 409))
+        self.assertEqual(first.json()["detail"], "symbol_exposure_limit")
+        self.assertEqual(second.json()["detail"], "symbol_exposure_limit")
+        engine = _engines[str((Path(self.temp_dir.name) / "quantlab.db").resolve())]
+        with Session(engine) as session:
+            intent = session.scalar(
+                select(BrokerOrderIntent).where(
+                    BrokerOrderIntent.broker_account_id == account["id"],
+                    BrokerOrderIntent.client_order_id == payload["client_order_id"],
+                )
+            )
+            self.assertEqual(
+                (intent.status, intent.snapshot["rejection_reason"]),
+                ("rejected", "symbol_exposure_limit"),
+            )
+        sell_payload = {
+            "client_order_id": "would-short",
+            "symbol": "AAA",
+            "side": "sell",
+            "quantity": 1.0,
+            "signal_session": "2025-01-02",
+        }
+        with patch("app.main._paper_market_bars", return_value=(signal,)):
+            short = self.client.post(
+                f"/api/paper-trading/accounts/{account['id']}/orders", json=sell_payload
+            )
+        self.assertEqual(short.status_code, 409)
+        self.assertEqual(short.json()["detail"], "sell_exceeds_position")
+        with Session(engine) as session:
+            short_intent = session.scalar(
+                select(BrokerOrderIntent).where(
+                    BrokerOrderIntent.broker_account_id == account["id"],
+                    BrokerOrderIntent.client_order_id == sell_payload["client_order_id"],
+                )
+            )
+            self.assertEqual(
+                (short_intent.status, short_intent.snapshot["rejection_reason"]),
+                ("rejected", "sell_exceeds_position"),
+            )
+
+    def test_paper_trading_stop_prevents_processing_and_can_clear(self):
+        account = self.client.post(
+            "/api/paper-trading/accounts", json={"initial_cash_usd": 10000}
+        ).json()
+        stopped = self.client.post(f"/api/paper-trading/accounts/{account['id']}/emergency-stop")
+        self.assertEqual(stopped.status_code, 200)
+        self.assertTrue(
+            self.client.get(f"/api/paper-trading/accounts/{account['id']}").json()["emergency_stop"]
+        )
+        self.assertEqual(
+            self.client.post(f"/api/paper-trading/accounts/{account['id']}/process").status_code,
+            409,
+        )
+        cleared = self.client.delete(f"/api/paper-trading/accounts/{account['id']}/emergency-stop")
+        self.assertEqual(cleared.status_code, 200)
+        self.assertFalse(
+            self.client.get(f"/api/paper-trading/accounts/{account['id']}").json()["emergency_stop"]
+        )
+
+    def test_paper_orders_are_idempotent_and_open_gap_buys_scale_proportionally(self):
+        signal = DailyOHLCV("AAA", date(2025, 1, 2), 10, 10, 10, 10, 10000)
+        execution = DailyOHLCV("AAA", date(2025, 1, 3), 80, 80, 80, 80, 10000)
+        signal_b = DailyOHLCV("BBB", date(2025, 1, 2), 10, 10, 10, 10, 10000)
+        execution_b = DailyOHLCV("BBB", date(2025, 1, 3), 80, 80, 80, 80, 10000)
+        fixture = {
+            ("AAA", signal.session): signal,
+            ("AAA", execution.session): execution,
+            ("BBB", signal_b.session): signal_b,
+            ("BBB", execution_b.session): execution_b,
+        }
+
+        def bars(symbol, start, end):
+            return tuple(
+                bar
+                for (ticker, day), bar in fixture.items()
+                if ticker == symbol and start <= day <= end
+            )
+
+        account = self.client.post(
+            "/api/paper-trading/accounts", json={"initial_cash_usd": 1000}
+        ).json()
+        with patch("app.main._paper_market_bars", side_effect=bars):
+            orders = [
+                {
+                    "client_order_id": symbol,
+                    "symbol": symbol,
+                    "side": "buy",
+                    "quantity": 10.0,
+                    "signal_session": "2025-01-02",
+                }
+                for symbol in ("AAA", "BBB")
+            ]
+            first = self.client.post(
+                f"/api/paper-trading/accounts/{account['id']}/orders", json=orders[0]
+            )
+            again = self.client.post(
+                f"/api/paper-trading/accounts/{account['id']}/orders", json=orders[0]
+            )
+            second = self.client.post(
+                f"/api/paper-trading/accounts/{account['id']}/orders", json=orders[1]
+            )
+            self.assertEqual(first.status_code, 200)
+            self.assertEqual(first.json(), again.json())
+            self.assertEqual(second.status_code, 200)
+            result = self.client.post(f"/api/paper-trading/accounts/{account['id']}/process")
+        self.assertEqual(result.status_code, 200)
+        fills = {order["symbol"]: order for order in result.json()["orders"]}
+        self.assertEqual(fills["AAA"]["status"], "canceled")
+        self.assertEqual(fills["BBB"]["status"], "canceled")
+        self.assertAlmostEqual(fills["AAA"]["filled_quantity"], 6.25)
+        self.assertAlmostEqual(fills["BBB"]["filled_quantity"], 6.25)
+        self.assertAlmostEqual(result.json()["account"]["cash_usd"], 0)
+
+    def test_paper_volume_cap_is_aggregated_and_missing_execution_bar_can_retry(self):
+        signal = DailyOHLCV("AAA", date(2025, 1, 2), 10, 10, 10, 10, 10000)
+        execution = DailyOHLCV("AAA", date(2025, 1, 3), 10, 10, 10, 10, 1000)
+        fixture = {signal.session: signal, execution.session: execution}
+
+        def bars(symbol, start, end):
+            return tuple(
+                bar for day, bar in fixture.items() if symbol == "AAA" and start <= day <= end
+            )
+
+        account = self.client.post(
+            "/api/paper-trading/accounts", json={"initial_cash_usd": 1000}
+        ).json()
+        payloads = [
+            {
+                "client_order_id": order_id,
+                "symbol": "AAA",
+                "side": "buy",
+                "quantity": 10.0,
+                "signal_session": "2025-01-02",
+            }
+            for order_id in ("a", "b")
+        ]
+        with patch("app.main._paper_market_bars", side_effect=bars):
+            for payload in payloads:
+                self.assertEqual(
+                    self.client.post(
+                        f"/api/paper-trading/accounts/{account['id']}/orders", json=payload
+                    ).status_code,
+                    200,
+                )
+            result = self.client.post(f"/api/paper-trading/accounts/{account['id']}/process")
+        orders = result.json()["orders"]
+        self.assertLessEqual(sum(order["filled_quantity"] for order in orders), 10)
+
+        retry_account = self.client.post(
+            "/api/paper-trading/accounts", json={"initial_cash_usd": 1000}
+        ).json()
+        retry_bars = {signal.session: signal}
+        with patch(
+            "app.main._paper_market_bars",
+            side_effect=lambda symbol, start, end: tuple(
+                bar for day, bar in retry_bars.items() if symbol == "AAA" and start <= day <= end
+            ),
+        ):
+            accepted = self.client.post(
+                f"/api/paper-trading/accounts/{retry_account['id']}/orders", json=payloads[0]
+            )
+            self.assertEqual(accepted.status_code, 200)
+            failed = self.client.post(f"/api/paper-trading/accounts/{retry_account['id']}/process")
+            self.assertEqual(failed.status_code, 409)
+            self.assertEqual(
+                self.client.get(f"/api/paper-trading/accounts/{retry_account['id']}").json()[
+                    "orders"
+                ][0]["status"],
+                "accepted",
+            )
+            retry_bars[execution.session] = execution
+            succeeded = self.client.post(
+                f"/api/paper-trading/accounts/{retry_account['id']}/process"
+            )
+        self.assertEqual(succeeded.status_code, 200)
+        self.assertEqual(succeeded.json()["orders"][0]["filled_quantity"], 10)
+
+    def test_paper_held_actions_replay_before_fill_and_cancel_stop_reconcile_clear(self):
+        bars_by_symbol = {
+            "AAA": [
+                DailyOHLCV("AAA", date(2025, 1, 2), 10, 10, 10, 10, 10000),
+                DailyOHLCV("AAA", date(2025, 1, 3), 10, 10, 10, 10, 10000),
+                DailyOHLCV(
+                    "AAA", date(2025, 1, 6), 5, 5, 5, 5, 10000, dividend_cash=1, split_factor=2
+                ),
+            ],
+            "BBB": [
+                DailyOHLCV("BBB", date(2025, 1, 3), 10, 10, 10, 10, 10000),
+                DailyOHLCV("BBB", date(2025, 1, 6), 10, 10, 10, 10, 10000),
+            ],
+        }
+
+        def bars(symbol, start, end):
+            return tuple(
+                bar for bar in bars_by_symbol.get(symbol, ()) if start <= bar.session <= end
+            )
+
+        account = self.client.post(
+            "/api/paper-trading/accounts", json={"initial_cash_usd": 1000}
+        ).json()
+        with patch("app.main._paper_market_bars", side_effect=bars):
+            first = self.client.post(
+                f"/api/paper-trading/accounts/{account['id']}/orders",
+                json={
+                    "client_order_id": "first",
+                    "symbol": "AAA",
+                    "side": "buy",
+                    "quantity": 2.0,
+                    "signal_session": "2025-01-02",
+                },
+            )
+            self.assertEqual(first.status_code, 200)
+            self.assertEqual(
+                self.client.post(
+                    f"/api/paper-trading/accounts/{account['id']}/process"
+                ).status_code,
+                200,
+            )
+            second = self.client.post(
+                f"/api/paper-trading/accounts/{account['id']}/orders",
+                json={
+                    "client_order_id": "second",
+                    "symbol": "BBB",
+                    "side": "buy",
+                    "quantity": 1.0,
+                    "signal_session": "2025-01-03",
+                },
+            )
+            self.assertEqual(second.status_code, 200)
+            self.assertEqual(
+                self.client.post(
+                    f"/api/paper-trading/accounts/{account['id']}/process"
+                ).status_code,
+                200,
+            )
+            detail = self.client.get(f"/api/paper-trading/accounts/{account['id']}").json()
+        self.assertEqual(detail["data_session"], "2025-01-06")
+        self.assertEqual(detail["data_status"], "available")
+        self.assertEqual(
+            {p["symbol"]: p["quantity"] for p in detail["account"]["positions"]},
+            {"AAA": 4, "BBB": 1},
+        )
+        self.assertAlmostEqual(detail["account"]["cash_usd"], 974)
+        self.assertGreaterEqual(detail["account"]["cash_usd"], 0)
+        self.assertTrue(
+            all(position["quantity"] >= 0 for position in detail["account"]["positions"])
+        )
+        self.assertTrue(detail["equity_curve"])
+        engine = _engines[str((Path(self.temp_dir.name) / "quantlab.db").resolve())]
+        with patch("app.main._paper_market_bars", side_effect=bars), Session(engine) as session:
+            persisted = session.get(SimulatedAccount, account["id"])
+            ledger, _, _ = _paper_ledger(persisted, _paper_orders(session, account["id"]))
+            self.assertEqual(ledger.positions, {"AAA": 4, "BBB": 1})
+            self.assertAlmostEqual(ledger.cash, 974)
+        self.client.__exit__(None, None, None)
+        self.client = TestClient(app)
+        self.client.__enter__()
+        with patch("app.main._paper_market_bars", side_effect=bars):
+            after_restart = self.client.get(f"/api/paper-trading/accounts/{account['id']}").json()
+        self.assertAlmostEqual(after_restart["account"]["cash_usd"], 974)
+        self.assertEqual(
+            {p["symbol"]: p["quantity"] for p in after_restart["account"]["positions"]},
+            {"AAA": 4, "BBB": 1},
+        )
+
+        cancel_account = self.client.post(
+            "/api/paper-trading/accounts", json={"initial_cash_usd": 1000}
+        ).json()
+        with patch("app.main._paper_market_bars", side_effect=bars):
+            order = self.client.post(
+                f"/api/paper-trading/accounts/{cancel_account['id']}/orders",
+                json={
+                    "client_order_id": "cancel-me",
+                    "symbol": "AAA",
+                    "side": "buy",
+                    "quantity": 1.0,
+                    "signal_session": "2025-01-02",
+                },
+            )
+            self.assertEqual(order.status_code, 200)
+            canceled = self.client.post(
+                f"/api/paper-trading/accounts/{cancel_account['id']}/orders/cancel-me/cancel"
+            )
+            self.assertEqual(canceled.json()["status"], "canceled")
+            self.assertEqual(
+                self.client.post(
+                    f"/api/paper-trading/accounts/{cancel_account['id']}/reconcile"
+                ).status_code,
+                200,
+            )
+            active = self.client.post(
+                f"/api/paper-trading/accounts/{cancel_account['id']}/orders",
+                json={
+                    "client_order_id": "stop-me",
+                    "symbol": "AAA",
+                    "side": "buy",
+                    "quantity": 1.0,
+                    "signal_session": "2025-01-02",
+                },
+            )
+            self.assertEqual(active.status_code, 200)
+            self.assertEqual(
+                self.client.post(
+                    f"/api/paper-trading/accounts/{cancel_account['id']}/emergency-stop"
+                ).status_code,
+                200,
+            )
+            self.assertEqual(
+                next(
+                    order
+                    for order in self.client.get(
+                        f"/api/paper-trading/accounts/{cancel_account['id']}"
+                    ).json()["orders"]
+                    if order["client_order_id"] == "stop-me"
+                )["status"],
+                "canceled",
+            )
+            self.assertEqual(
+                self.client.post(
+                    f"/api/paper-trading/accounts/{cancel_account['id']}/process"
+                ).status_code,
+                409,
+            )
+            self.assertEqual(
+                self.client.delete(
+                    f"/api/paper-trading/accounts/{cancel_account['id']}/emergency-stop"
+                ).status_code,
+                200,
+            )
 
     def test_local_simulated_accounts_persist_and_start_with_cash(self):
         first = self.client.post("/api/accounts", json={"initial_cash_usd": 12500.5})

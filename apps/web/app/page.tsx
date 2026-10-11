@@ -6,6 +6,7 @@ import MarketDataPanel from "./market-data-panel";
 import BacktestingPanel from "./backtesting-panel";
 import BacktestOverview from "./backtest-overview";
 import PortfolioPanel from "./portfolio-panel";
+import PaperTradingPanel from "./paper-trading-panel";
 
 export default function Home() {
   const [health, setHealth] = useState<"loading" | "online" | "offline">("loading");
@@ -19,10 +20,10 @@ export default function Home() {
   const [formError, setFormError] = useState("");
   const [saving, setSaving] = useState(false);
   const [actionBusy, setActionBusy] = useState(false);
-  const [activeSection, setActiveSection] = useState<"overview" | "strategies" | "market-data" | "backtesting" | "portfolio">("overview");
+  const [activeSection, setActiveSection] = useState<"overview" | "strategies" | "market-data" | "backtesting" | "portfolio" | "paper-trading">("overview");
 
   useEffect(() => {
-    const syncSection = () => setActiveSection(location.hash === "#strategies" ? "strategies" : location.hash === "#market-data" ? "market-data" : location.hash === "#backtesting" ? "backtesting" : location.hash === "#portfolio" ? "portfolio" : "overview");
+    const syncSection = () => setActiveSection(location.hash === "#strategies" ? "strategies" : location.hash === "#market-data" ? "market-data" : location.hash === "#backtesting" ? "backtesting" : location.hash === "#portfolio" ? "portfolio" : location.hash === "#paper-trading" ? "paper-trading" : "overview");
     syncSection();
     window.addEventListener("hashchange", syncSection);
     return () => window.removeEventListener("hashchange", syncSection);
@@ -134,12 +135,13 @@ export default function Home() {
           <a className={`nav-item${activeSection === "market-data" ? " active" : ""}`} aria-current={activeSection === "market-data" ? "location" : undefined} href="#market-data"><span>⌁</span> Market Data</a>
           <a className={`nav-item${activeSection === "backtesting" ? " active" : ""}`} aria-current={activeSection === "backtesting" ? "location" : undefined} href="#backtesting"><span>⌁</span> Backtesting</a>
           <a className={`nav-item${activeSection === "portfolio" ? " active" : ""}`} aria-current={activeSection === "portfolio" ? "location" : undefined} href="#portfolio"><span>▤</span> Portfolio</a>
+          <a className={`nav-item${activeSection === "paper-trading" ? " active" : ""}`} aria-current={activeSection === "paper-trading" ? "location" : undefined} href="#paper-trading"><span>↗</span> Paper Trading</a>
         </nav>
         <div className="sidebar-bottom"><div className="connection"><i className={health === "online" ? "dot good" : health === "offline" ? "dot bad" : "dot"} />API {health}</div><div className="version">RESEARCH ENVIRONMENT</div></div>
       </aside>
 
       <section className="main-pane" id="overview">
-        <header className="topbar"><div className="mobile-brand">TRADE<span>/LAB</span></div><nav className="mobile-nav" aria-label="Mobile navigation"><a className={activeSection === "overview" ? "active" : ""} aria-current={activeSection === "overview" ? "location" : undefined} href="#overview">Overview</a><a className={activeSection === "strategies" ? "active" : ""} aria-current={activeSection === "strategies" ? "location" : undefined} href="#strategies">Strategies</a><a className={activeSection === "market-data" ? "active" : ""} aria-current={activeSection === "market-data" ? "location" : undefined} href="#market-data">Market</a><a className={activeSection === "backtesting" ? "active" : ""} aria-current={activeSection === "backtesting" ? "location" : undefined} href="#backtesting">Backtest</a><a className={activeSection === "portfolio" ? "active" : ""} aria-current={activeSection === "portfolio" ? "location" : undefined} href="#portfolio">Portfolio</a></nav><div className="breadcrumb">Workspace <b>/</b> Overview</div><div className="top-status"><i className={health === "online" ? "dot good" : health === "offline" ? "dot bad" : "dot"} />{health === "online" ? "Connected" : health === "offline" ? "API unavailable" : "Connecting"}</div></header>
+        <header className="topbar"><div className="mobile-brand">TRADE<span>/LAB</span></div><nav className="mobile-nav" aria-label="Mobile navigation"><a className={activeSection === "overview" ? "active" : ""} aria-current={activeSection === "overview" ? "location" : undefined} href="#overview">Overview</a><a className={activeSection === "strategies" ? "active" : ""} aria-current={activeSection === "strategies" ? "location" : undefined} href="#strategies">Strategies</a><a className={activeSection === "market-data" ? "active" : ""} aria-current={activeSection === "market-data" ? "location" : undefined} href="#market-data">Market</a><a className={activeSection === "backtesting" ? "active" : ""} aria-current={activeSection === "backtesting" ? "location" : undefined} href="#backtesting">Backtest</a><a className={activeSection === "portfolio" ? "active" : ""} aria-current={activeSection === "portfolio" ? "location" : undefined} href="#portfolio">Portfolio</a><a className={activeSection === "paper-trading" ? "active" : ""} aria-current={activeSection === "paper-trading" ? "location" : undefined} href="#paper-trading">Paper</a></nav><div className="breadcrumb">Workspace <b>/</b> Overview</div><div className="top-status"><i className={health === "online" ? "dot good" : health === "offline" ? "dot bad" : "dot"} />{health === "online" ? "Connected" : health === "offline" ? "API unavailable" : "Connecting"}</div></header>
         <div className="content">
           <div className="heading-row"><div><div className="eyebrow">RESEARCH WORKSPACE</div><h1>Overview</h1><p className="subtitle">Portfolio performance and research activity.</p></div><div className="date-chip">LOCAL <span>·</span> RESEARCH</div></div>
 
@@ -174,6 +176,7 @@ export default function Home() {
           <BacktestingPanel strategies={strategies} />
           <MarketDataPanel />
           <PortfolioPanel />
+          <PaperTradingPanel />
           <footer>TRADING RESEARCH <span>·</span> DATA FROM CONFIGURED API</footer>
         </div>
       </section>
