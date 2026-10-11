@@ -5,6 +5,10 @@ if [ "$(uname -s)" != Darwin ] || [ "$(uname -m)" != arm64 ]; then
   echo "QuantLab installer requires macOS on Apple Silicon (ARM64)." >&2
   exit 1
 fi
+if ! command -v brew >/dev/null 2>&1 || [ -z "$(brew list --versions libomp 2>/dev/null)" ]; then
+  echo "Missing Homebrew libomp; install it with: brew install libomp" >&2
+  exit 1
+fi
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 if [ -x "$ROOT/tools/uv" ]; then
   UV_BIN="$ROOT/tools/uv"
