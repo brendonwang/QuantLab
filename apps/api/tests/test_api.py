@@ -494,6 +494,29 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(diagnostics["log"]["lines"][0], "line 25")
         self.assertEqual(diagnostics["log"]["lines"][-1], "line 124")
 
+    def test_settings_storage_usage_counts_regular_files_and_skips_symlinks(self):
+        settings = Settings(Path(self.temp_dir.name) / "storage-usage-fixture")
+        settings.ensure_directories()
+        (settings.database_path).write_bytes(b"db")
+        (settings.data_dir / "quantlab.db-wal").write_bytes(b"wal!")
+        (settings.data_dir / "quantlab.db-shm").write_bytes(b"shm??")
+        (settings.models_dir / "model.bin").write_bytes(b"1234567")
+        outside = settings.data_dir / "outside.bin"
+        outside.write_bytes(b"must not count")
+        try:
+            (settings.models_dir / "linked.bin").symlink_to(outside)
+        except (NotImplementedError, OSError):
+            pass
+
+        with patch("app.main.Settings.from_env", return_value=settings):
+            response = self.client.get("/api/settings/storage-usage")
+
+        self.assertEqual(response.status_code, 200)
+        usage = response.json()
+        self.assertEqual(usage["areas"]["database"], 11)
+        self.assertEqual(usage["areas"]["models"], 7)
+        self.assertEqual(usage["total_bytes"], sum(usage["areas"].values()))
+
     def test_settings_diagnostics_report_tiingo_provider_without_exposing_token(self):
         with patch.dict(os.environ, {"QUANTLAB_DATA_DIR": self.temp_dir.name}, clear=True):
             unconfigured = self.client.get("/api/settings/diagnostics")

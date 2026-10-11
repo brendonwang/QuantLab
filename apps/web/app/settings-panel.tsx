@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { ActiveModel, api, Diagnostics, RegisteredModel } from "./api-client";
+import { ActiveModel, api, Diagnostics, RegisteredModel, StorageUsage } from "./api-client";
 
 function bytes(value: number) {
   if (value < 1024) return `${value} B`;
@@ -22,12 +22,27 @@ export default function SettingsPanel() {
   const [activeModels, setActiveModels] = useState<ActiveModel[] | null | "unavailable">(null);
   const [executionAssumptions, setExecutionAssumptions] = useState<{ commission_bps: number; slippage_bps: number; participation_rate: number } | null | "unavailable">(null);
   const [brokerStatus, setBrokerStatus] = useState("Loading…");
+  const [storageUsage, setStorageUsage] = useState<StorageUsage | null>(null);
+  const [storageBusy, setStorageBusy] = useState(false);
+  const [storageError, setStorageError] = useState("");
 
   useEffect(() => {
     api.diagnostics().then(setDiagnostics).catch((err: unknown) => {
       setError(err instanceof Error ? err.message : "Could not load local diagnostics.");
     });
   }, []);
+
+  async function calculateStorageUsage() {
+    setStorageBusy(true);
+    setStorageError("");
+    try {
+      setStorageUsage(await api.storageUsage());
+    } catch (err) {
+      setStorageError(err instanceof Error ? err.message : "Could not calculate storage use.");
+    } finally {
+      setStorageBusy(false);
+    }
+  }
 
   useEffect(() => {
     api.listModels().then(setModels).catch(() => setModels("unavailable"));
@@ -81,8 +96,12 @@ export default function SettingsPanel() {
       </section>
       <section className="settings-box" aria-label="Storage locations">
         <h3>Storage locations</h3>
-        <div className="table-scroll"><table><thead><tr><th>AREA</th><th>PATH</th><th>STATUS</th></tr></thead><tbody>
-          {Object.entries(diagnostics.storage_paths).map(([name, item]) => <tr key={name}><td>{name.replaceAll("_", " ")}</td><td>{item.path}</td><td>{item.exists ? "Available" : "Not created"}</td></tr>)}
+        <p className="settings-state">Storage use scans managed files and may take time for large datasets. It runs only when requested.</p>
+        <button type="button" className="market-button secondary" onClick={() => void calculateStorageUsage()} disabled={storageBusy}>{storageBusy ? "Calculating…" : "Calculate storage use"}</button>
+        {storageError && <p className="error-banner" role="alert">{storageError}</p>}
+        {storageUsage && <p className="settings-state">Managed storage total: {bytes(storageUsage.total_bytes)}</p>}
+        <div className="table-scroll"><table><thead><tr><th>AREA</th><th>PATH</th><th>STATUS</th><th>SIZE</th></tr></thead><tbody>
+          {Object.entries(diagnostics.storage_paths).map(([name, item]) => <tr key={name}><td>{name.replaceAll("_", " ")}</td><td>{item.path}</td><td>{item.exists ? "Available" : "Not created"}</td><td>{storageUsage ? bytes(storageUsage.areas[name] ?? 0) : "Not calculated"}</td></tr>)}
         </tbody></table></div>
       </section>
       <section className="settings-box" aria-label="Backup and restore instructions">

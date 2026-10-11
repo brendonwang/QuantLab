@@ -15,6 +15,7 @@ export type PaperOrderReconciliation = PaperOrderActionResult & { updated_order_
 export type AlpacaPaperSnapshot = { account: { mode: "alpaca_paper"; account_id: string; currency: "USD"; cash_usd: number; equity_usd: number }; positions: { mode: "alpaca_paper"; symbol: string; quantity: number; market_value_usd: number }[]; orders: { mode: "alpaca_paper"; client_order_id: string; broker_order_id: string | null; symbol: string; side: "buy" | "sell"; quantity: number; signal_session: string; eligible_session: string; status: "accepted" | "partially_filled" | "filled" | "canceled" | "rejected"; rejection_reason: string | null; filled_quantity: number; average_fill_price_usd: number | null }[] };
 export type AlpacaPaperSnapshotResponse = { status: "connected"; snapshot: AlpacaPaperSnapshot } | { status: "not_configured" | "misconfigured" | "unavailable"; snapshot: null };
 export type Diagnostics = { status: string; app_version: string; market_data_provider: { provider: string; token_configured: boolean; persistent_storage_authorized: boolean }; risk_limits: { local_paper_max_symbol_weight: number }; data_dir: string; storage: { total_bytes: number; free_bytes: number }; storage_paths: Record<string, { path: string; exists: boolean }>; log: { name: string; size_bytes: number; lines: string[] } };
+export type StorageUsage = { areas: Record<string, number>; total_bytes: number };
 export type MarketDataQuality = {
   symbol: string; start: string; end: string; expected_sessions: number; observed_sessions: number;
   valid: boolean; missing_sessions: string[]; duplicate_sessions: string[];
@@ -57,6 +58,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 export const api = {
   health: () => request<{ status?: string }>("/api/health"),
   diagnostics: () => request<Diagnostics>("/api/settings/diagnostics"),
+  storageUsage: () => request<StorageUsage>("/api/settings/storage-usage"),
   listStrategies: () => request<Strategy[]>("/api/strategies"),
   createStrategy: (strategy: { name: string; description?: string | null; config?: Record<string, unknown> }) =>
     request<Strategy>("/api/strategies", {

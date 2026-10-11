@@ -3,6 +3,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import tempfile
 from contextlib import asynccontextmanager
@@ -1978,6 +1979,49 @@ def settings_diagnostics():
         "storage_paths": storage_paths,
         "log": {"name": log_path.name, "size_bytes": log_size, "lines": log_lines},
     }
+
+
+def _managed_storage_bytes(path: Path) -> int:
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return 0
+    if stat.S_ISREG(info.st_mode):
+        return info.st_size
+    if not stat.S_ISDIR(info.st_mode):
+        return 0
+    total = 0
+    for _, directories, files, directory_fd in os.fwalk(path, follow_symlinks=False):
+        for name in files:
+            try:
+                entry = os.stat(name, dir_fd=directory_fd, follow_symlinks=False)
+            except FileNotFoundError:
+                continue
+            if stat.S_ISREG(entry.st_mode):
+                total += entry.st_size
+    return total
+
+
+@app.get("/api/settings/storage-usage")
+def settings_storage_usage():
+    settings = Settings.from_env()
+    areas = {
+        "market_data": settings.market_data_dir,
+        "models": settings.models_dir,
+        "datasets": settings.datasets_dir,
+        "experiments": settings.experiments_dir,
+        "backtests": settings.backtests_dir,
+        "reports": settings.reports_dir,
+        "exports": settings.exports_dir,
+        "imports": settings.imports_dir,
+        "logs": settings.logs_dir,
+    }
+    usage = {name: _managed_storage_bytes(path) for name, path in areas.items()}
+    usage["database"] = sum(
+        _managed_storage_bytes(settings.data_dir / name)
+        for name in ("quantlab.db", "quantlab.db-wal", "quantlab.db-shm")
+    )
+    return {"areas": usage, "total_bytes": sum(usage.values())}
 
 
 @app.get("/api/accounts", response_model=list[SimulatedAccountOut])
