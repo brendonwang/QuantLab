@@ -21,6 +21,7 @@
 - T033 has stateless simulated market orders with stable IDs and deterministic next-session fills at raw opens, capped at 1% of reported daily volume by default. Daily opening liquidity is approximate; fees, spread, and slippage are deferred to T036. Focused tests pass on macOS ARM64; Colab/Linux verification remains pending.
 - T034 has an immutable long-only ledger with fractional positions, fee-aware fills, order replay protection, cash-change journal entries, and raw-price equity. Seven focused tests and Ruff pass on macOS ARM64; Colab/Linux verification remains pending.
 - D-015 now fixes corporate-action order and replay semantics before T035 implementation: apply splits and ex-date dividends to raw bars before opening fills; fractional shares remain; ex-date cash availability approximates payment timing because the bar contract lacks a payment date.
+- D-016 defines transparent commission/slippage bps on filled raw notional; callers must select rates explicitly, and T039 records them in backtest provenance.
 - T025 locally preserves raw and adjusted OHLCV plus dividend/split action fields, migrates the older DuckDB/Parquet schema, and refreshes adjusted history after a new tail action. Colab verification and T035 corporate-action ledger accounting remain pending.
 - T027 locally exposes read-only historical retrieval and an explicit Tiingo ingestion route backed by `quantlab_core`; endpoint tests use a mocked provider and never make network calls.
 
@@ -32,7 +33,7 @@ Edit source and do Git work locally. Run substantial model training/tuning, larg
 
 1. Add a fine-grained, repository-read-only GitHub token to Colab Secrets as `QUANTLAB_GITHUB_TOKEN`.
 2. Run the setup notebook in a fresh Colab runtime and record Linux results separately.
-3. Verify T008 and T021–T034 in Colab; implement T035 corporate-action accounting under D-015, then transaction costs.
+3. Verify T008 and T021–T035 in Colab; implement T036 costs under D-016, then the T037–T040 deterministic backtest foundation.
 4. Build deterministic backtesting, benchmark, and financial-invariant logic in `quantlab_core` before adding additional model or broker behavior.
 5. Verify the static frontend/API workflow in Colab and run the frontend typecheck there. Keep Colab, macOS ARM64 CI, and local Mac results distinct; do not dispatch Actions until included usage is known.
 
