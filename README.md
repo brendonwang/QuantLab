@@ -30,6 +30,10 @@ For local development, run `scripts/quantlab start`, check with `scripts/quantla
 
 On Apple Silicon, run `sh scripts/install-macos.sh` after syncing the Colab-built `apps/web/out` assets. It installs the app files under `~/Library/Application Support/QuantLab/app`, installs the locked Python dependencies, and adds `QuantLab.command` and `QuantLab Stop.command` to `~/Applications`. The installer requires `uv` to create the app's private Python environment; starting and stopping the installed app uses that environment directly. User data remains in the surrounding `QuantLab` directory.
 
+## Alpaca paper snapshot
+
+The Paper Trading page can display a point-in-time, read-only Alpaca paper account snapshot when the API process starts with both `ALPACA_PAPER_API_KEY` and `ALPACA_PAPER_SECRET_KEY` set in its environment. QuantLab does not write these credentials to application data or logs. The snapshot reads account, positions, and order history only; Alpaca order submission and cancellation are not exposed in the page. Local simulated trading remains separate.
+
 The API accepts browser requests only from the production origin `http://127.0.0.1:8765`. For local Next.js development, set `QUANTLAB_DEV_FRONTEND_ORIGIN` to the exact loopback origin (for example `http://localhost:3000`) before starting the API. Non-loopback development origins are rejected.
 
 ## Offline backup and restore

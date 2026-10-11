@@ -77,7 +77,15 @@ from sqlalchemy import (
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, relationship
 from starlette.middleware.cors import CORSMiddleware
 
-from app.broker import AccountSnapshot, Broker, ExecutionMode, MarketOrderRequest, OrderSnapshot
+from app.alpaca import AlpacaError, AlpacaPaperBroker
+from app.broker import (
+    AccountSnapshot,
+    Broker,
+    ExecutionMode,
+    MarketOrderRequest,
+    OrderSnapshot,
+    PositionSnapshot,
+)
 from app.config import Settings
 from app.instance_lock import LockUnavailableError, advisory_lock
 
@@ -234,6 +242,17 @@ class SimulatedAccountOut(BaseModel):
             cash_usd=account.initial_cash_usd,
             equity_usd=account.initial_cash_usd,
         )
+
+
+class AlpacaPaperSnapshot(BaseModel):
+    account: AccountSnapshot
+    positions: list[PositionSnapshot]
+    orders: list[OrderSnapshot]
+
+
+class AlpacaPaperSnapshotEnvelope(BaseModel):
+    status: Literal["not_configured", "misconfigured", "unavailable", "connected"]
+    snapshot: AlpacaPaperSnapshot | None
 
 
 class BacktestCreate(BaseModel):
@@ -1911,6 +1930,33 @@ def _paper_detail(account_id: str, session: Session):
             "participation_rate": 0.01,
         },
     }
+
+
+@app.get("/api/paper-trading/alpaca/snapshot", response_model=AlpacaPaperSnapshotEnvelope)
+def paper_alpaca_snapshot():
+    settings = Settings.from_env()
+    api_key, secret_key = settings.alpaca_paper_api_key, settings.alpaca_paper_secret_key
+    if api_key is None and secret_key is None:
+        return {"status": "not_configured", "snapshot": None}
+    if (
+        not api_key
+        or not api_key.strip()
+        or api_key != api_key.strip()
+        or not secret_key
+        or not secret_key.strip()
+        or secret_key != secret_key.strip()
+    ):
+        return {"status": "misconfigured", "snapshot": None}
+    try:
+        broker = AlpacaPaperBroker(api_key, secret_key)
+        snapshot = AlpacaPaperSnapshot(
+            account=broker.get_account(),
+            positions=broker.list_positions(),
+            orders=broker.list_orders(),
+        )
+    except (AlpacaError, KeyError, TypeError, ValueError):
+        return {"status": "unavailable", "snapshot": None}
+    return {"status": "connected", "snapshot": snapshot}
 
 
 @app.get("/api/paper-trading/accounts")

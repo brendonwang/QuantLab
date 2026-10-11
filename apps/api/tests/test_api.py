@@ -9,7 +9,14 @@ from unittest.mock import patch
 
 import numpy as np
 import polars as pl
-from app.broker import AccountSnapshot, ExecutionMode, MarketOrderRequest, OrderSnapshot
+from app.alpaca import AlpacaError
+from app.broker import (
+    AccountSnapshot,
+    ExecutionMode,
+    MarketOrderRequest,
+    OrderSnapshot,
+    PositionSnapshot,
+)
 from app.config import Settings
 from app.main import (
     BacktestJob,
@@ -262,6 +269,110 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(len(diagnostics["log"]["lines"]), 100)
         self.assertEqual(diagnostics["log"]["lines"][0], "line 25")
         self.assertEqual(diagnostics["log"]["lines"][-1], "line 124")
+
+    def test_alpaca_snapshot_reports_unconfigured_and_partial_credentials(self):
+        with patch.dict(os.environ, {"QUANTLAB_DATA_DIR": self.temp_dir.name}, clear=True):
+            response = self.client.get("/api/paper-trading/alpaca/snapshot")
+        self.assertEqual(response.json(), {"status": "not_configured", "snapshot": None})
+
+        with (
+            patch.dict(
+                os.environ,
+                {"QUANTLAB_DATA_DIR": self.temp_dir.name, "ALPACA_PAPER_API_KEY": "key"},
+                clear=True,
+            ),
+            patch("app.main.AlpacaPaperBroker") as broker,
+        ):
+            response = self.client.get("/api/paper-trading/alpaca/snapshot")
+        self.assertEqual(response.json(), {"status": "misconfigured", "snapshot": None})
+        broker.assert_not_called()
+
+        with patch.dict(
+            os.environ,
+            {
+                "QUANTLAB_DATA_DIR": self.temp_dir.name,
+                "ALPACA_PAPER_API_KEY": " padded ",
+                "ALPACA_PAPER_SECRET_KEY": "secret",
+            },
+        ):
+            response = self.client.get("/api/paper-trading/alpaca/snapshot")
+        self.assertEqual(response.json(), {"status": "misconfigured", "snapshot": None})
+
+    def test_alpaca_snapshot_returns_read_only_normalized_data(self):
+        account = AccountSnapshot(
+            mode=ExecutionMode.ALPACA_PAPER,
+            account_id="alpaca-account",
+            cash_usd=900,
+            equity_usd=1000,
+        )
+        position = PositionSnapshot(
+            mode=ExecutionMode.ALPACA_PAPER,
+            symbol="AAPL",
+            quantity=1,
+            market_value_usd=100,
+        )
+        order = OrderSnapshot(
+            mode=ExecutionMode.ALPACA_PAPER,
+            client_order_id="stable-id",
+            broker_order_id="remote-id",
+            symbol="AAPL",
+            side="buy",
+            quantity=1,
+            signal_session=date(2024, 4, 1),
+            eligible_session=date(2024, 4, 2),
+            status="accepted",
+            filled_quantity=0,
+            average_fill_price_usd=None,
+        )
+        with (
+            patch.dict(
+                os.environ,
+                {
+                    "QUANTLAB_DATA_DIR": self.temp_dir.name,
+                    "ALPACA_PAPER_API_KEY": "paper-key",
+                    "ALPACA_PAPER_SECRET_KEY": "paper-secret",
+                },
+            ),
+            patch("app.main.AlpacaPaperBroker") as constructor,
+        ):
+            broker = constructor.return_value
+            broker.get_account.return_value = account
+            broker.list_positions.return_value = [position]
+            broker.list_orders.return_value = [order]
+            response = self.client.get("/api/paper-trading/alpaca/snapshot")
+            self.assertNotIn("paper-secret", repr(Settings.from_env()))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["status"], "connected")
+        self.assertEqual(response.json()["snapshot"]["account"]["mode"], "alpaca_paper")
+        self.assertEqual(response.json()["snapshot"]["positions"][0]["symbol"], "AAPL")
+        self.assertEqual(response.json()["snapshot"]["orders"][0]["broker_order_id"], "remote-id")
+        broker.get_account.assert_called_once_with()
+        broker.list_positions.assert_called_once_with()
+        broker.list_orders.assert_called_once_with()
+        broker.submit_order.assert_not_called()
+        broker.cancel_order.assert_not_called()
+        self.assertNotIn("paper-secret", response.text)
+
+    def test_alpaca_snapshot_sanitizes_adapter_failure(self):
+        with (
+            patch.dict(
+                os.environ,
+                {
+                    "QUANTLAB_DATA_DIR": self.temp_dir.name,
+                    "ALPACA_PAPER_API_KEY": "paper-key",
+                    "ALPACA_PAPER_SECRET_KEY": "paper-secret",
+                },
+            ),
+            patch("app.main.AlpacaPaperBroker") as constructor,
+        ):
+            constructor.return_value.get_account.side_effect = AlpacaError(
+                "private provider detail"
+            )
+            response = self.client.get("/api/paper-trading/alpaca/snapshot")
+        self.assertEqual(response.json(), {"status": "unavailable", "snapshot": None})
+        self.assertNotIn("private provider detail", response.text)
+        self.assertNotIn("paper-secret", response.text)
 
     def test_strategy_lifecycle_and_initial_version(self):
         self.assertEqual(self.client.get("/api/health").json(), {"status": "ok"})

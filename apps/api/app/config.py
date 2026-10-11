@@ -1,6 +1,6 @@
 import os
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -9,6 +9,8 @@ from urllib.parse import urlsplit
 class Settings:
     data_dir: Path
     development_frontend_origin: str | None = None
+    alpaca_paper_api_key: str | None = field(default=None, repr=False)
+    alpaca_paper_secret_key: str | None = field(default=None, repr=False)
 
     @property
     def frontend_origins(self) -> tuple[str, ...]:
@@ -99,12 +101,26 @@ class Settings:
     def from_env(cls) -> "Settings":
         configured = os.environ.get("QUANTLAB_DATA_DIR")
         development_frontend_origin = os.environ.get("QUANTLAB_DEV_FRONTEND_ORIGIN")
+        alpaca_paper_api_key = os.environ.get("ALPACA_PAPER_API_KEY")
+        alpaca_paper_secret_key = os.environ.get("ALPACA_PAPER_SECRET_KEY")
         if configured:
-            return cls(Path(configured).expanduser().resolve(), development_frontend_origin)
+            return cls(
+                Path(configured).expanduser().resolve(),
+                development_frontend_origin,
+                alpaca_paper_api_key,
+                alpaca_paper_secret_key,
+            )
         if sys.platform == "darwin":
             return cls(
                 (Path.home() / "Library" / "Application Support" / "QuantLab").resolve(),
                 development_frontend_origin,
+                alpaca_paper_api_key,
+                alpaca_paper_secret_key,
             )
         base = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share"))
-        return cls((base.expanduser() / "QuantLab").resolve(), development_frontend_origin)
+        return cls(
+            (base.expanduser() / "QuantLab").resolve(),
+            development_frontend_origin,
+            alpaca_paper_api_key,
+            alpaca_paper_secret_key,
+        )

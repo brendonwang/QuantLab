@@ -1,7 +1,7 @@
 "use client";
 
 import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
-import { api, PaperTradingAccount, PaperTradingAccountDetail, PaperTradingOrder } from "./api-client";
+import { api, AlpacaPaperSnapshot, PaperTradingAccount, PaperTradingAccountDetail, PaperTradingOrder } from "./api-client";
 import { EquityChart } from "./backtesting-panel";
 
 const money = (value: number | null | undefined) => value == null || !Number.isFinite(value) ? "Unavailable" : `$${value.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -21,6 +21,25 @@ export default function PaperTradingPanel() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [alpacaStatus, setAlpacaStatus] = useState<"loading" | "not_configured" | "misconfigured" | "unavailable" | "connected">("loading");
+  const [alpacaSnapshot, setAlpacaSnapshot] = useState<AlpacaPaperSnapshot | null>(null);
+  const [alpacaBusy, setAlpacaBusy] = useState(true);
+
+  const refreshAlpaca = useCallback(async () => {
+    setAlpacaBusy(true);
+    setAlpacaStatus("loading");
+    setAlpacaSnapshot(null);
+    try {
+      const result = await api.getAlpacaPaperSnapshot();
+      setAlpacaStatus(result.status);
+      setAlpacaSnapshot(result.snapshot);
+    } catch {
+      setAlpacaStatus("unavailable");
+      setAlpacaSnapshot(null);
+    } finally {
+      setAlpacaBusy(false);
+    }
+  }, []);
 
   const refresh = useCallback(async (preferredId = accountId) => {
     setError("");
@@ -32,6 +51,7 @@ export default function PaperTradingPanel() {
   }, [accountId]);
 
   useEffect(() => { refresh().catch(e => setError(e instanceof Error ? e.message : "Could not load paper accounts.")).finally(() => setLoading(false)); }, [refresh]);
+  useEffect(() => { void refreshAlpaca(); }, [refreshAlpaca]);
 
   async function run(action: () => Promise<unknown>, message: string) {
     if (!accountId || busy) return;
@@ -65,8 +85,23 @@ export default function PaperTradingPanel() {
   const sessionStatus = orders.some(order => order.status === "accepted" || order.status === "partially_filled") ? "Pending · manual processing" : "Idle · manual processing";
 
   return <section className="paper-section" id="paper-trading" aria-labelledby="paper-title">
-    <div className="section-title"><div><span className="section-index">07</span><h2 id="paper-title">Paper Trading</h2></div><span className="count">LOCAL SIMULATION</span></div>
-    <div className="paper-banner"><strong>Local simulated paper trading</strong><span>Historical backtests are separate. Orders use replayed daily bars and the next eligible session’s raw open. Alpaca paper execution is not connected on this page; live-money trading is not supported.</span></div>
+    <div className="section-title"><div><span className="section-index">07</span><h2 id="paper-title">Paper Trading</h2></div><span className="count">LOCAL + ALPACA PAPER</span></div>
+    <div className="paper-banner"><strong>Paper trading modes</strong><span>Local simulation uses replayed bars. Alpaca paper data is a point-in-time, read-only snapshot. Live-money trading is not supported.</span></div>
+    <section className="paper-box paper-orders" aria-labelledby="alpaca-paper-title" aria-busy={alpacaBusy}>
+      <div className="paper-section-heading"><h3 id="alpaca-paper-title">Alpaca paper · read-only snapshot</h3><button className="market-button secondary" onClick={() => void refreshAlpaca()} disabled={alpacaBusy}>{alpacaBusy ? "Refreshing…" : "Refresh snapshot"}</button></div>
+      {alpacaStatus === "loading" && <p className="paper-muted" role="status">Loading Alpaca paper snapshot…</p>}
+      {alpacaStatus === "not_configured" && <p className="paper-muted" role="status">Alpaca paper credentials are not configured.</p>}
+      {alpacaStatus === "misconfigured" && <p className="paper-muted" role="status">Alpaca paper credentials are incomplete.</p>}
+      {alpacaStatus === "unavailable" && <p className="paper-muted" role="status">Alpaca paper snapshot is unavailable. Refresh to try again.</p>}
+      {alpacaSnapshot && <>
+        <p className="paper-muted" role="status">Connected · point-in-time account view · read-only · account {alpacaSnapshot.account.account_id}</p>
+        <div className="paper-metrics"><div><span>CASH</span><strong>{money(alpacaSnapshot.account.cash_usd)}</strong></div><div><span>EQUITY</span><strong>{money(alpacaSnapshot.account.equity_usd)}</strong></div><div><span>POSITIONS</span><strong>{alpacaSnapshot.positions.length}</strong></div><div><span>MODE</span><strong>ALPACA PAPER</strong></div></div>
+        <h3 className="paper-subheading">Positions</h3>
+        {alpacaSnapshot.positions.length ? <div className="table-scroll"><table><thead><tr><th>SYMBOL</th><th>QUANTITY</th><th>MARKET VALUE</th></tr></thead><tbody>{alpacaSnapshot.positions.map(position => <tr key={position.symbol}><td>{position.symbol}</td><td>{quantity(position.quantity)}</td><td>{money(position.market_value_usd)}</td></tr>)}</tbody></table></div> : <p className="paper-muted">No open positions.</p>}
+        <h3 className="paper-subheading">Orders</h3>
+        {alpacaSnapshot.orders.length ? <div className="table-scroll"><table><thead><tr><th>CLIENT ID</th><th>SYMBOL</th><th>SIDE</th><th>QUANTITY</th><th>STATUS</th><th>ELIGIBLE</th></tr></thead><tbody>{alpacaSnapshot.orders.map(order => <tr key={order.client_order_id}><td>{order.client_order_id}</td><td>{order.symbol}</td><td>{order.side}</td><td>{quantity(order.quantity)}</td><td>{order.status}</td><td>{order.eligible_session}</td></tr>)}</tbody></table></div> : <p className="paper-muted">No orders returned.</p>}
+      </>}
+    </section>
     {error && <div className="bt-error" role="alert">{error}</div>}{notice && <p className="paper-notice" role="status">{notice}</p>}
     <div className="paper-toolbar">
       <label>ACCOUNT<select value={accountId} onChange={e => { setAccountId(e.target.value); if (e.target.value) void api.getPaperTradingAccount(e.target.value).then(setDetail).catch(e => setError(e.message)); else setDetail(null); }} disabled={loading || busy}><option value="">Select account</option>{accounts.map(row => <option key={row.id} value={row.id}>{row.id} · {money(row.equity_usd)}</option>)}</select></label>
