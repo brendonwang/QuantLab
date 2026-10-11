@@ -213,3 +213,10 @@
 **Decision:** A local simulated account is created only with an explicit finite positive opening cash balance in USD. The API assigns an opaque persistent account ID and fixes its mode to `local_simulated`. New accounts start with no positions and equity equal to cash. Allow multiple accounts; provide create, list, and read operations, with no reset or delete route so account history is preserved. Store account records in the local SQLite database under D-002. Order execution, risk checks, fill accounting, and account reconciliation remain separate follow-up work.
 
 **Reason:** Explicit opening capital and persistent local identity make simulated balances reviewable and reproducible without introducing brokerage credentials or confusing simulation with external paper execution.
+
+## D-033 — Alpaca paper order timing and transport
+
+**Status:** Accepted
+**Decision:** Keep the Alpaca adapter in the API layer and hardcode the paper API origin. Submit only market-on-open (`opg`) orders after 19:00 ET on the signal session, which queues them for the following opening auction; reject fractional quantities because Alpaca does not support fractional OPG orders. Disable HTTP redirects, use a short timeout, and return sanitized transport errors. Never retry an ambiguous submission in the adapter; T077 must look up the stable client order ID before deciding whether a retry is safe. Keep credentials out of `quantlab_core`, persistent application records, and logs. See the [Alpaca create-order reference](https://docs.alpaca.markets/us/v1.1/reference/postorder), [order-list reference](https://docs.alpaca.markets/us/v1.1/reference/getallorders-1), and [authentication guide](https://docs.alpaca.markets/us/v1.1/docs/authentication-1).
+
+**Reason:** The paper-only origin, auction timing, and whole-share constraint keep broker execution aligned with D-004 while preventing credential leakage or unsafe duplicate submissions.
