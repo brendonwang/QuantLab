@@ -1,3 +1,4 @@
+import json
 import os
 import tempfile
 import time
@@ -8,17 +9,22 @@ from unittest.mock import patch
 
 import numpy as np
 import polars as pl
+from app.broker import ExecutionMode, MarketOrderRequest, OrderSnapshot
 from app.config import Settings
 from app.main import (
     BacktestJob,
+    BrokerOrderIntent,
     ModelActivation,
     ModelRegistration,
+    OrderIntentConflict,
+    OrderOutcomeUnknown,
     SimulatedAccountCreate,
     StrategyVersion,
     _engines,
     _execute_backtest,
     _migrated_databases,
     app,
+    submit_idempotent_order,
 )
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
@@ -97,6 +103,56 @@ def _valid_model_bundle() -> bytes:
     return export_model_bundle(model, features.tail(3), training_job=job, validation_mse=0.0025)
 
 
+def _order_snapshot(
+    request: MarketOrderRequest, mode: ExecutionMode = ExecutionMode.ALPACA_PAPER
+) -> OrderSnapshot:
+    return OrderSnapshot(
+        mode=mode,
+        client_order_id=request.client_order_id,
+        broker_order_id="remote-1",
+        symbol=request.symbol,
+        side=request.side,
+        quantity=request.quantity,
+        signal_session=request.signal_session,
+        eligible_session=request.eligible_session,
+        status="accepted",
+        filled_quantity=0,
+        average_fill_price_usd=None,
+    )
+
+
+class FakeBroker:
+    def __init__(self, mode=ExecutionMode.ALPACA_PAPER):
+        self.mode = mode
+        self.submits = 0
+        self.lookups = 0
+        self.snapshot = None
+        self.raise_submit = False
+
+    def submit_order(self, request):
+        self.submits += 1
+        if self.raise_submit:
+            raise RuntimeError("ambiguous broker outcome")
+        self.snapshot = _order_snapshot(request, self.mode)
+        return self.snapshot
+
+    def get_order(self, client_order_id):
+        self.lookups += 1
+        return self.snapshot
+
+    def get_account(self):
+        raise NotImplementedError
+
+    def list_positions(self):
+        raise NotImplementedError
+
+    def list_orders(self):
+        raise NotImplementedError
+
+    def cancel_order(self, client_order_id):
+        raise NotImplementedError
+
+
 class ApiTest(unittest.TestCase):
     def setUp(self):
         self.temp_dir = tempfile.TemporaryDirectory()
@@ -137,7 +193,7 @@ class ApiTest(unittest.TestCase):
             revision = connection.execute(
                 text("SELECT version_num FROM alembic_version")
             ).scalar_one()
-        self.assertEqual(revision, "0005_simulated_accounts")
+        self.assertEqual(revision, "0006_broker_order_intents")
 
         archived = self.client.post(f"/api/strategies/{strategy['id']}/archive")
         self.assertTrue(archived.json()["archived"])
@@ -175,6 +231,90 @@ class ApiTest(unittest.TestCase):
         self.client = TestClient(app)
         self.client.__enter__()
         self.assertEqual(self.client.get(f"/api/accounts/{account['id']}").json(), account)
+
+    def test_idempotent_order_intent_duplicate_conflict_and_restart_durability(self):
+        self.client.get("/api/health")
+        engine = _engines[str((Path(self.temp_dir.name) / "quantlab.db").resolve())]
+        request = MarketOrderRequest(
+            client_order_id="intent-1",
+            symbol="AAPL",
+            side="buy",
+            quantity=2,
+            signal_session=date(2024, 4, 1),
+        )
+        broker = FakeBroker()
+        with Session(engine) as session:
+            first = submit_idempotent_order(session, broker, "account-1", request)
+        self.client.__exit__(None, None, None)
+        self.client = TestClient(app)
+        self.client.__enter__()
+        with Session(engine) as session:
+            second = submit_idempotent_order(session, broker, "account-1", request)
+        self.assertEqual(first, second)
+        self.assertEqual(broker.submits, 1)
+        self.assertEqual(broker.lookups, 0)
+
+        changed = request.model_copy(update={"quantity": 3})
+        with Session(engine) as session:
+            with self.assertRaises(OrderIntentConflict):
+                submit_idempotent_order(session, broker, "account-1", changed)
+        with Session(engine) as session:
+            intent = session.scalar(select(BrokerOrderIntent))
+            self.assertEqual(intent.status, "submitted")
+            self.assertEqual(intent.broker_mode, "alpaca_paper")
+            self.assertNotIn("key", json.dumps(intent.request))
+
+        other_mode_broker = FakeBroker(ExecutionMode.LOCAL_SIMULATED)
+        with Session(engine) as session:
+            local_snapshot = submit_idempotent_order(
+                session, other_mode_broker, "account-1", request
+            )
+        self.assertEqual(other_mode_broker.submits, 1)
+        self.assertEqual(local_snapshot.mode, ExecutionMode.LOCAL_SIMULATED)
+
+    def test_idempotent_order_rejects_invalid_broker_account_id(self):
+        self.client.get("/api/health")
+        engine = _engines[str((Path(self.temp_dir.name) / "quantlab.db").resolve())]
+        request = MarketOrderRequest(
+            client_order_id="intent-invalid-account",
+            symbol="AAPL",
+            side="buy",
+            quantity=2,
+            signal_session=date(2024, 4, 1),
+        )
+        broker = FakeBroker()
+        for account_id in ("", " padded", "padded ", "a" * 129):
+            with Session(engine) as session, self.subTest(account_id=account_id):
+                with self.assertRaises(ValueError):
+                    submit_idempotent_order(session, broker, account_id, request)
+        self.assertEqual(broker.submits, 0)
+
+    def test_unknown_submission_never_resubmits_and_lookup_recovers(self):
+        self.client.get("/api/health")
+        engine = _engines[str((Path(self.temp_dir.name) / "quantlab.db").resolve())]
+        request = MarketOrderRequest(
+            client_order_id="intent-unknown",
+            symbol="AAPL",
+            side="buy",
+            quantity=2,
+            signal_session=date(2024, 4, 1),
+        )
+        broker = FakeBroker()
+        broker.raise_submit = True
+        with Session(engine) as session:
+            with self.assertRaises(OrderOutcomeUnknown):
+                submit_idempotent_order(session, broker, "account-1", request)
+        self.assertEqual(broker.submits, 1)
+        with Session(engine) as session:
+            intent = session.scalar(select(BrokerOrderIntent))
+            self.assertEqual(intent.status, "unknown")
+
+        broker.snapshot = _order_snapshot(request)
+        with Session(engine) as session:
+            recovered = submit_idempotent_order(session, broker, "account-1", request)
+        self.assertEqual(recovered, broker.snapshot)
+        self.assertEqual(broker.submits, 1)
+        self.assertEqual(broker.lookups, 2)
 
     def test_rejects_unknown_fields_and_blank_name(self):
         self.assertEqual(

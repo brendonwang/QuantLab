@@ -220,3 +220,10 @@
 **Decision:** Keep the Alpaca adapter in the API layer and hardcode the paper API origin. Submit only market-on-open (`opg`) orders after 19:00 ET on the signal session, which queues them for the following opening auction; reject fractional quantities because Alpaca does not support fractional OPG orders. Disable HTTP redirects, use a short timeout, and return sanitized transport errors. Never retry an ambiguous submission in the adapter; T077 must look up the stable client order ID before deciding whether a retry is safe. Keep credentials out of `quantlab_core`, persistent application records, and logs. See the [Alpaca create-order reference](https://docs.alpaca.markets/us/v1.1/reference/postorder), [order-list reference](https://docs.alpaca.markets/us/v1.1/reference/getallorders-1), and [authentication guide](https://docs.alpaca.markets/us/v1.1/docs/authentication-1).
 
 **Reason:** The paper-only origin, auction timing, and whole-share constraint keep broker execution aligned with D-004 while preventing credential leakage or unsafe duplicate submissions.
+
+## D-034 — Durable idempotent broker submission
+
+**Status:** Accepted
+**Decision:** Before calling a broker, persist the exact normalized order request under the broker execution mode, broker account ID, and stable client order ID, protected by a unique database constraint and D-002's process-local lock. Require the account ID to be nonblank, unpadded, and at most 128 characters. Return the stored canonical snapshot for exact duplicates and reject a reused key with different request data. If submission raises or returns a mismatched snapshot, look up the client order ID before recovery. When lookup cannot confirm a matching order, persist an unknown outcome and fail closed; later attempts look up first and never blindly resubmit. Persist no credentials. This primitive is not an external order route and does not enable submission before T078 risk controls.
+
+**Reason:** Durable intent plus broker lookup prevents local retries or restarts from duplicating an ambiguously acknowledged external order.

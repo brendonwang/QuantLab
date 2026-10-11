@@ -63,6 +63,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, relationship
 
+from app.broker import Broker, MarketOrderRequest, OrderSnapshot
 from app.config import Settings
 
 
@@ -158,6 +159,19 @@ class SimulatedAccount(Base):
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
     initial_cash_usd: Mapped[float] = mapped_column(Float, nullable=False)
+
+
+class BrokerOrderIntent(Base):
+    __tablename__ = "broker_order_intents"
+    __table_args__ = (UniqueConstraint("broker_mode", "broker_account_id", "client_order_id"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    broker_mode: Mapped[str] = mapped_column(String(32), nullable=False)
+    broker_account_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    client_order_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    request: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False)
+    snapshot: Mapped[dict[str, Any] | None] = mapped_column(JSON)
 
 
 class SimulatedAccountCreate(BaseModel):
@@ -384,8 +398,107 @@ _migrated_databases: set[str] = set()
 _database_lock = Lock()
 # shortcut: registry writes assume one process; add database locking before supporting workers.
 _model_registry_lock = Lock()
+_order_submission_lock = Lock()
 _worker: Thread | None = None
 _worker_stop: Event | None = None
+
+
+class OrderIntentConflict(ValueError):
+    pass
+
+
+class OrderOutcomeUnknown(RuntimeError):
+    pass
+
+
+def submit_idempotent_order(
+    session: Session, broker: Broker, broker_account_id: str, request: MarketOrderRequest
+) -> OrderSnapshot:
+    """Durably submit once per broker mode, account, and client order ID."""
+    if (
+        not isinstance(broker_account_id, str)
+        or not broker_account_id
+        or broker_account_id != broker_account_id.strip()
+        or len(broker_account_id) > 128
+    ):
+        raise ValueError("broker_account_id must be nonblank, unpadded, and at most 128 characters")
+    serialized = request.model_dump(mode="json")
+    with _order_submission_lock:
+        intent = session.scalar(
+            select(BrokerOrderIntent).where(
+                BrokerOrderIntent.broker_mode == broker.mode.value,
+                BrokerOrderIntent.broker_account_id == broker_account_id,
+                BrokerOrderIntent.client_order_id == request.client_order_id,
+            )
+        )
+        fresh = intent is None
+        if fresh:
+            intent = BrokerOrderIntent(
+                broker_mode=broker.mode.value,
+                broker_account_id=broker_account_id,
+                client_order_id=request.client_order_id,
+                request=serialized,
+                status="intent",
+            )
+            session.add(intent)
+            session.commit()
+        elif intent.request != serialized:
+            raise OrderIntentConflict("client order ID already has a different request")
+        elif intent.status == "submitted":
+            return OrderSnapshot.model_validate(intent.snapshot)
+
+        if not fresh:
+            snapshot = _lookup_order_intent(broker, request)
+            if snapshot is not None:
+                intent.status = "submitted"
+                intent.snapshot = snapshot.model_dump(mode="json")
+                session.commit()
+                return snapshot
+            intent.status = "unknown"
+            session.commit()
+            raise OrderOutcomeUnknown("order outcome is unknown; broker lookup did not confirm it")
+
+        try:
+            snapshot = broker.submit_order(request)
+        except Exception:
+            snapshot = None
+        if _snapshot_matches_request(snapshot, request, broker.mode):
+            intent.status = "submitted"
+            intent.snapshot = snapshot.model_dump(mode="json")
+            session.commit()
+            return snapshot
+
+        snapshot = _lookup_order_intent(broker, request)
+        if snapshot is not None:
+            intent.status = "submitted"
+            intent.snapshot = snapshot.model_dump(mode="json")
+            session.commit()
+            return snapshot
+        intent.status = "unknown"
+        session.commit()
+        raise OrderOutcomeUnknown("order outcome is unknown; broker lookup did not confirm it")
+
+
+def _lookup_order_intent(broker: Broker, request: MarketOrderRequest) -> OrderSnapshot | None:
+    try:
+        snapshot = broker.get_order(request.client_order_id)
+    except Exception:
+        return None
+    return snapshot if _snapshot_matches_request(snapshot, request, broker.mode) else None
+
+
+def _snapshot_matches_request(
+    snapshot: OrderSnapshot | None, request: MarketOrderRequest, broker_mode
+) -> bool:
+    return isinstance(snapshot, OrderSnapshot) and (
+        snapshot.client_order_id == request.client_order_id
+        and snapshot.symbol == request.symbol
+        and snapshot.side == request.side
+        and snapshot.quantity == request.quantity
+        and snapshot.signal_session == request.signal_session
+        and snapshot.eligible_session == request.eligible_session
+        and snapshot.mode == broker_mode
+    )
 
 
 def _ensure_database(settings: Settings):
