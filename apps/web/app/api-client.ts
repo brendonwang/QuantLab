@@ -56,7 +56,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const api = {
-  health: () => request<{ status?: string }>("/api/health"),
+  health: () => request<{ status: "ok" }>("/api/health"),
   diagnostics: () => request<Diagnostics>("/api/settings/diagnostics"),
   storageUsage: () => request<StorageUsage>("/api/settings/storage-usage"),
   listStrategies: () => request<Strategy[]>("/api/strategies"),
@@ -65,7 +65,7 @@ export const api = {
       method: "POST",
       body: JSON.stringify(strategy),
     }),
-  updateStrategy: (id: number, strategy: { name: string; description?: string | null; config: Record<string, unknown> }) =>
+  updateStrategy: (id: number, strategy: { name?: string; description?: string | null; config?: Record<string, unknown> }) =>
     request<Strategy>(`/api/strategies/${id}`, { method: "PATCH", body: JSON.stringify(strategy) }),
   archiveStrategy: (id: number) =>
     request<Strategy>(`/api/strategies/${id}/archive`, { method: "POST" }),

@@ -2,6 +2,7 @@
 
 import { ChangeEvent, useCallback, useEffect, useState } from "react";
 import { ActiveModel, api, Experiment, ImportedModel, ImportedModelComparison, ImportedTrainingResult, RegisteredModel } from "./api-client";
+import SectionHeading from "./section-heading";
 
 function show(value: unknown) { return JSON.stringify(value, null, 2); }
 
@@ -142,7 +143,7 @@ export default function ResearchModelsPanel() {
   }
 
   return <section id="research-models" className="research-models-section" aria-labelledby="research-models-title">
-    <div className="section-title"><div><span className="section-index">08</span><h2 id="research-models-title">Research / Models</h2></div><button type="button" className="bt-refresh" onClick={() => void refresh()}>Refresh</button></div>
+    <SectionHeading index="08" title="Research / Models" titleId="research-models-title" aside={<button type="button" className="bt-refresh" onClick={() => void refresh()}>Refresh</button>} />
     <p className="market-help">Experiments and imported model artifacts are unverified for provenance. Bundle integrity validation confirms file contents match the bundle digest; it does not verify who produced them or how.</p>
     {error && <p className="bt-error" role="alert">{error}</p>}
     <section className="bt-results bt-form" aria-label="Model bundle import"><h3>Import model bundle</h3><label htmlFor="model-bundle">MODEL BUNDLE (.zip or .qmodel)</label><input id="model-bundle" type="file" accept=".zip,.qmodel,application/zip,application/octet-stream" onChange={importBundle} disabled={busy} />

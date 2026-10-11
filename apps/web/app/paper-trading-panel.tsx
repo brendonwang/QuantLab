@@ -3,6 +3,7 @@
 import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import { api, AlpacaPaperSnapshot, PaperTradingAccount, PaperTradingAccountDetail, PaperTradingOrder } from "./api-client";
 import { EquityChart } from "./backtesting-panel";
+import SectionHeading from "./section-heading";
 
 const money = (value: number | null | undefined) => value == null || !Number.isFinite(value) ? "Unavailable" : `$${value.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const quantity = (value: number) => value.toLocaleString(undefined, { maximumFractionDigits: 6 });
@@ -88,7 +89,7 @@ export default function PaperTradingPanel() {
   const sessionStatus = orders.some(order => order.status === "accepted" || order.status === "partially_filled") ? "Pending · manual processing" : "Idle · manual processing";
 
   return <section className="paper-section" id="paper-trading" aria-labelledby="paper-title">
-    <div className="section-title"><div><span className="section-index">07</span><h2 id="paper-title">Paper Trading</h2></div><span className="count">LOCAL + ALPACA PAPER</span></div>
+    <SectionHeading index="07" title="Paper Trading" titleId="paper-title" aside={<span className="count">LOCAL + ALPACA PAPER</span>} />
     <div className="paper-banner"><strong>Paper trading modes</strong><span>Local simulation uses replayed bars. Alpaca paper data is a point-in-time, read-only snapshot. Live-money trading is not supported.</span></div>
     <section className="paper-box paper-orders" aria-labelledby="alpaca-paper-title" aria-busy={alpacaBusy}>
       <div className="paper-section-heading"><h3 id="alpaca-paper-title">Alpaca paper · read-only snapshot</h3><button className="market-button secondary" onClick={() => void refreshAlpaca()} disabled={alpacaBusy}>{alpacaBusy ? "Refreshing…" : "Refresh snapshot"}</button></div>

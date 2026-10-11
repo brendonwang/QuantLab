@@ -2,6 +2,7 @@
 
 import { FormEvent, useState } from "react";
 import { api, DailyBar, MarketDataQuality, Strategy } from "./api-client";
+import SectionHeading from "./section-heading";
 
 function localDate(date: Date) {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
@@ -141,7 +142,7 @@ export default function MarketDataPanel({ onDemoCreated }: { onDemoCreated: (str
   const coverage = bars?.length ? `${bars[0].session} – ${bars[bars.length - 1].session} · ${bars.length} returned sessions` : bars ? "No records returned" : "Not loaded";
 
   return <section id="market-data" className="market-data-section">
-    <div className="section-title"><div><span className="section-index">02</span><h2>Market Data</h2></div><span className="count">PERSISTED DAILY BARS</span></div>
+    <SectionHeading index="02" title="Market Data" aside={<span className="count">PERSISTED DAILY BARS</span>} />
     <section className="market-panel" aria-label="Market data lookup">
       <form className="market-controls" onSubmit={submit}>
         <label>INSTRUMENT SYMBOL<input aria-label="Instrument symbol" value={symbol} onChange={(event) => setSymbol(event.target.value)} maxLength={16} autoCapitalize="characters" placeholder="SPY" required /></label>

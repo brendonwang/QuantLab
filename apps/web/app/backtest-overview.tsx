@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { api, BacktestArtifact, BacktestJob } from "./api-client";
 import { EquityChart } from "./backtesting-panel";
+import SectionHeading from "./section-heading";
 
 function metric(value: number | null | undefined, percent = false) {
   if (value == null || !Number.isFinite(value)) return "Unavailable";
@@ -43,7 +44,7 @@ export default function BacktestOverview() {
   const strategy = result?.performance.strategy;
   const benchmark = result?.performance.benchmark;
   return <>
-    <div className="section-title"><div><span className="section-index">01</span><h2>Latest backtest</h2></div><span className="count">PERSISTED RESULTS</span></div>
+    <SectionHeading index="01" title="Latest backtest" aside={<span className="count">PERSISTED RESULTS</span>} />
     <section className="dashboard-panel" aria-label="Latest persisted backtest performance">
       <div className="equity-empty">
         {loading ? <><strong>Loading saved backtests…</strong><span>Reading persisted job and result records.</span></> : error ? <><strong>Backtest summary unavailable</strong><span role="alert">{error}</span></> : result ? <><strong>Latest completed backtest · run {result.run_id.slice(0, 10)}</strong><span>Final persisted equity ${lastEquity?.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) ?? "Unavailable"}. This is a historical simulation, not a live portfolio.</span><a href="#backtesting">Open backtest workspace</a></> : <><strong>No completed backtest results yet</strong><span>Saved completed runs will appear here. This view does not represent a live portfolio.</span><a href="#backtesting">Run a backtest</a></>}
@@ -63,7 +64,7 @@ export default function BacktestOverview() {
       </dl>
     </section>
 
-    <div className="section-title"><div><span className="section-index">02</span><h2>Activity</h2></div><span className="count">PERSISTED RECORDS</span></div>
+    <SectionHeading index="02" title="Activity" aside={<span className="count">PERSISTED RECORDS</span>} />
     <section className="activity-grid" aria-label="Recent research and paper-trading activity">
       <div className="activity-item"><strong>Recent backtests</strong>{loading ? <span>Loading saved jobs…</span> : jobs.length ? <ul className="overview-job-list">{jobs.slice(0, 5).map(job => <li key={job.id}><a href="#backtesting">Run #{job.id}</a><span className={`job-status status-${job.status}`}>{job.status}</span></li>)}</ul> : <span>{error || "No saved backtests yet."}</span>}</div>
       <div className="activity-item"><strong>Model training</strong><span>Training history is not available yet.</span></div>

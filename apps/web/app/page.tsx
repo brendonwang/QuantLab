@@ -9,6 +9,7 @@ import PortfolioPanel from "./portfolio-panel";
 import PaperTradingPanel from "./paper-trading-panel";
 import SettingsPanel from "./settings-panel";
 import ResearchModelsPanel from "./research-models-panel";
+import SectionHeading from "./section-heading";
 
 export default function Home() {
   const [health, setHealth] = useState<"loading" | "online" | "offline">("loading");
@@ -152,7 +153,7 @@ export default function Home() {
 
           <BacktestOverview />
 
-          <div className="section-title" id="strategies"><div><span className="section-index">03</span><h2>Strategies</h2></div><span className="count">{loading ? "—" : String(strategies.length).padStart(2, "0")}</span></div>
+          <SectionHeading index="03" title="Strategies" id="strategies" aside={<span className="count">{loading ? "—" : String(strategies.length).padStart(2, "0")}</span>} />
           {error && <div className="error-banner" role="alert"><span>{error}</span><button onClick={() => void loadStrategies()}>Retry</button></div>}
 
           <div className="workspace-grid">

@@ -48,9 +48,10 @@ Implement the following 92 tasks, splitting individual tasks further when approp
   - Allocation: Implement locally. Run API, static-serving, and Linux integration checks in Colab; use macOS ARM64 CI and targeted Mac acceptance for platform behavior.
 - [ ] **T015:** Initialize the Next.js frontend and shared UI components.
   - Allocation: Implement locally. Run API, static-serving, and Linux integration checks in Colab; use macOS ARM64 CI and targeted Mac acceptance for platform behavior.
+  - Progress: Added a shared section-heading component and replaced repeated heading markup across the dashboard, strategy, market-data, backtesting, portfolio, paper-trading, settings, and research/model panels. Existing heading IDs, anchor target, accessible section names, labels, and aside controls are preserved; Colab typecheck/build remains pending.
 - [ ] **T016:** Implement the typed frontend/API client.
   - Allocation: Implement locally. Run API, static-serving, and Linux integration checks in Colab; use macOS ARM64 CI and targeted Mac acceptance for platform behavior.
-  - Progress: Added response types for simulated order processing, broker reconciliation, emergency-stop actions, and stop clearing. Frontend typecheck and Colab/Linux integration verification remain pending.
+  - Progress: Aligned the health response and partial strategy-update input types with FastAPI contracts; reviewed exposed wrapper types against routes and frontend callers without finding other concrete gaps. Frontend typecheck and Colab/Linux integration verification remain pending.
 - [x] **T017:** Configure static frontend export and FastAPI serving.
   - Allocation: Implement locally. Run API, static-serving, and Linux integration checks in Colab; use macOS ARM64 CI and targeted Mac acceptance for platform behavior.
 - [x] **T018:** Implement local service startup, health checks, and graceful shutdown.
@@ -301,6 +302,7 @@ Implement the following 92 tasks, splitting individual tasks further when approp
   - Progress: Added offline CLI backup and restore for SQLite/WAL/SHM, market data, models, datasets, results, reports, exports, imports, and logs. Backup requires a stopped service and uses a pinned no-follow data root; restore validates ZIP paths and SHA-256 checksums, enforces size limits, and atomically publishes only to a new directory. Nine focused backup tests plus Ruff/format checks pass on macOS ARM64. Workflow [run #48](https://github.com/brendonwang/QuantLab/actions/runs/38145216221) passed in 1m14s, including backup/restore, macOS compatibility, service lifecycle, inference, risk, paper-trading, and wheel checks. Colab/Linux and installed-app acceptance remain pending.
 - [ ] **T087:** Polish all frontend pages and responsive layouts.
   - Allocation: Implement packaging and operations locally. Build compatible static assets and run release integration in Colab; check ARM64 packaging in short CI and targeted Mac acceptance. Production runs on the Mac.
+  - Progress: Added a reduced-motion override so in-page links and anchor navigation do not smoothly scroll for users who request reduced motion. Visual/browser verification remains pending.
 - [ ] **T088:** Complete backend, frontend, and browser regression tests in Colab.
   - Allocation: Implement packaging and operations locally. Build compatible static assets and run release integration in Colab; check ARM64 packaging in short CI and targeted Mac acceptance. Production runs on the Mac.
 - [ ] **T089:** Validate release contents and macOS runtime dependency compatibility.

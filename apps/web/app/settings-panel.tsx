@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { ActiveModel, api, Diagnostics, RegisteredModel, StorageUsage } from "./api-client";
+import SectionHeading from "./section-heading";
 
 function bytes(value: number) {
   if (value < 1024) return `${value} B`;
@@ -53,7 +54,7 @@ export default function SettingsPanel() {
   }, []);
 
   return <section id="settings" className="settings-section">
-    <div className="section-title"><div><span className="section-index">07</span><h2>Settings &amp; diagnostics</h2></div><span className="count">READ ONLY</span></div>
+    <SectionHeading index="07" title="Settings & diagnostics" aside={<span className="count">READ ONLY</span>} />
     {error && <div className="error-banner" role="alert">{error}</div>}
     {!diagnostics && !error ? <div className="settings-state">Loading local diagnostics…</div> : diagnostics && <>
       <dl className="settings-facts">

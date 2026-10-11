@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { api, BacktestArtifact, BacktestJob } from "./api-client";
+import SectionHeading from "./section-heading";
 
 function money(value: number | undefined) {
   return value == null || !Number.isFinite(value) ? "Unavailable" : `$${value.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -31,7 +32,7 @@ export default function PortfolioPanel() {
   const cashPercent = final && final.equity !== 0 ? final.cash / final.equity * 100 : undefined;
 
   return <section className="portfolio-section" id="portfolio" aria-labelledby="portfolio-title">
-    <div className="section-title"><div><span className="section-index">05</span><h2 id="portfolio-title">Portfolio</h2></div><span className="count">HISTORICAL SIMULATION</span></div>
+    <SectionHeading index="05" title="Portfolio" titleId="portfolio-title" aside={<span className="count">HISTORICAL SIMULATION</span>} />
     <p className="portfolio-disclaimer">Historical simulation data from the latest completed backtest. These are not live holdings or current portfolio weights.</p>
     {loading ? <div className="state">Loading persisted backtest…</div> : error ? <div className="state empty" role="alert">{error}</div> : !artifact ? <div className="state empty">No completed backtest results yet.</div> : <>
       <div className="portfolio-facts">

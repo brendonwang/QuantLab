@@ -2,6 +2,7 @@
 
 import { FormEvent, useCallback, useEffect, useState } from "react";
 import { api, BacktestArtifact, BacktestJob, Strategy } from "./api-client";
+import SectionHeading from "./section-heading";
 
 function safeMessage(value: unknown) {
   if (typeof value !== "string") return "The request could not be completed. Try again.";
@@ -62,7 +63,7 @@ export default function BacktestingPanel({ strategies, demoBacktest }: { strateg
   const drawdown = daily.map(point => { peak = Math.max(peak, point.equity); return peak ? point.equity / peak - 1 : 0; });
   const fills = artifact?.result.final_ledger.fills ?? [];
   return <section className="backtesting-section" id="backtesting" aria-labelledby="backtesting-title">
-    <div className="section-title"><div><span className="section-index">04</span><h2 id="backtesting-title">Backtesting</h2></div><span className="count">PERSISTED JOBS</span></div>
+    <SectionHeading index="04" title="Backtesting" titleId="backtesting-title" aside={<span className="count">PERSISTED JOBS</span>} />
     <div className="bt-layout">
       <section className="bt-form" aria-label="Configure backtest"><h3>New run</h3><p>Runs use the strategy version saved when the job is submitted.</p>
         <form onSubmit={submit}>
