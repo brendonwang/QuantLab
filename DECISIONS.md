@@ -248,3 +248,10 @@
 **Decision:** The market-data quality report compares the currently stored rows in the requested inclusive date range with XNYS sessions for that range and reports missing, duplicate, and unexpected sessions. Its `snapshot_sha256` is the shared-core canonical SHA-256 of those stored bar records, including their provider/license and corporate-action fields; it is `null` when no rows are stored. This fingerprint identifies content only. It does not identify a provider revision, prove data freshness, or authenticate the data source.
 
 **Reason:** A content fingerprint makes local snapshots comparable without implying a durable dataset registry or historical provider-vintage support.
+
+## D-038 — Research and model registry presentation
+
+**Status:** Accepted
+**Decision:** Show experiment dates, status, validation scores, and artifact IDs as unverified client-reported metadata under D-022. Show model-bundle content integrity separately from publisher provenance under D-028. Keep registration and per-target activation explicit under D-030; never activate a model based on its validation score or change inference's explicit artifact-ID selection.
+
+**Reason:** The Research / Models page should expose existing records without upgrading self-reported metadata into verified evidence or silently changing model selection.

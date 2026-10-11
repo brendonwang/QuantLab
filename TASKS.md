@@ -199,7 +199,8 @@ Implement the following 92 tasks, splitting individual tasks further when approp
   - Allocation: Implement features, labels, training code, and transfer contracts locally. Run training, tuning, large evaluations, and Linux parity tests in Colab; verify portable inference on macOS ARM64.
   - Progress: Shared core now exports Ridge coefficients/preprocessing and LightGBM text models in bounded checksummed bundles with feature/target/software metadata, a validated T058 training-job manifest, validation MSE, and reference predictions. Export/import checks model settings against the training job, validates checksums and prediction parity, and uses no pickle or archive extraction. Checksums detect corruption, not authorship; Colab-to-Mac transfer and ARM64 inference checks remain pending.
 - [ ] **T060:** Build the Research / Models page.
-  - Allocation: Implement features, labels, training code, and transfer contracts locally. Run training, tuning, large evaluations, and Linux parity tests in Colab; verify portable inference on macOS ARM64.
+  - Allocation: Implement the frontend and API client locally. Run frontend typecheck/build and Linux API/browser integration in Colab; verify the local app and ARM64 dependencies on macOS.
+  - Progress: Added experiment history and model registry/import views over the existing APIs. Experiments and model provenance remain visibly unverified, bundle integrity is labeled separately, and registration/activation require explicit actions. Colab typecheck/build and browser integration remain pending because the notebook has no `QUANTLAB_GITHUB_TOKEN` secret; macOS browser acceptance remains pending.
 - [ ] **T061:** Implement model comparison and robustness reports.
   - Allocation: Implement features, labels, training code, and transfer contracts locally. Run training, tuning, large evaluations, and Linux parity tests in Colab; verify portable inference on macOS ARM64.
 

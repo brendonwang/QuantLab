@@ -16,6 +16,10 @@ export type MarketDataQuality = {
   valid: boolean; missing_sessions: string[]; duplicate_sessions: string[];
   unexpected_sessions: string[]; snapshot_sha256: string | null;
 };
+export type Experiment = { verification_status: "unverified"; id: number; status: string; model: string; target: string; train_start: string; train_end: string; validation_start: string; validation_end: string; seed: number; model_settings: Record<string, unknown>; trials: { settings: Record<string, unknown>; validation_mse: number }[]; selected_validation_mse: number | null; code_revision: string; shared_core_version: string; artifact_id: string | null; failure_code: string | null; created_at: string };
+export type ImportedModel = { artifact_id: string; model_type: string; model_version: string; target: string; feature_columns: string[]; validation_mse: number; training_job_id: string; integrity_validated: true; provenance_verified: false };
+export type RegisteredModel = { artifact_id: string; target: string; model_type: string; bundle_version: string; feature_columns: string[]; validation_mse: number; registry_version: number; provenance_verified: false; created_at: string };
+export type ActiveModel = { target: string; artifact_id: string; registry_version: number; model_type: string; bundle_version: string; provenance_verified: false; activated_at: string };
 
 const API_BASE = (process.env.NEXT_PUBLIC_API_URL ?? "").replace(/\/$/, "");
 
@@ -50,6 +54,12 @@ export const api = {
     request<DailyBar[]>(`/api/market-data/${encodeURIComponent(symbol)}?start=${start}&end=${end}`),
   getMarketDataQuality: (symbol: string, start: string, end: string) =>
     request<MarketDataQuality>(`/api/market-data/${encodeURIComponent(symbol)}/quality?start=${start}&end=${end}`),
+  listExperiments: () => request<Experiment[]>("/api/experiments"),
+  importModel: (bundle: ArrayBuffer) => request<ImportedModel>("/api/models/import", { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: bundle }),
+  registerModel: (artifactId: string) => request<RegisteredModel>(`/api/models/${encodeURIComponent(artifactId)}/register`, { method: "POST" }),
+  listModels: () => request<RegisteredModel[]>("/api/models"),
+  activateModel: (artifactId: string) => request<ActiveModel>(`/api/models/${encodeURIComponent(artifactId)}/activate`, { method: "POST" }),
+  listActiveModels: () => request<ActiveModel[]>("/api/models/active"),
   ingestMarketData: (symbol: string, start: string, end: string) =>
     request<DailyBar[]>(`/api/market-data/${encodeURIComponent(symbol)}/ingest?start=${start}&end=${end}`, { method: "POST" }),
   listBacktests: () => request<BacktestJob[]>("/api/backtests"),
