@@ -3,6 +3,7 @@
 import { FormEvent, useCallback, useEffect, useState } from "react";
 import { api, Strategy } from "./api-client";
 import MarketDataPanel from "./market-data-panel";
+import BacktestingPanel from "./backtesting-panel";
 
 export default function Home() {
   const [health, setHealth] = useState<"loading" | "online" | "offline">("loading");
@@ -16,10 +17,10 @@ export default function Home() {
   const [formError, setFormError] = useState("");
   const [saving, setSaving] = useState(false);
   const [actionBusy, setActionBusy] = useState(false);
-  const [activeSection, setActiveSection] = useState<"overview" | "strategies" | "market-data">("overview");
+  const [activeSection, setActiveSection] = useState<"overview" | "strategies" | "market-data" | "backtesting">("overview");
 
   useEffect(() => {
-    const syncSection = () => setActiveSection(location.hash === "#strategies" ? "strategies" : location.hash === "#market-data" ? "market-data" : "overview");
+    const syncSection = () => setActiveSection(location.hash === "#strategies" ? "strategies" : location.hash === "#market-data" ? "market-data" : location.hash === "#backtesting" ? "backtesting" : "overview");
     syncSection();
     window.addEventListener("hashchange", syncSection);
     return () => window.removeEventListener("hashchange", syncSection);
@@ -129,12 +130,13 @@ export default function Home() {
           <a className={`nav-item${activeSection === "overview" ? " active" : ""}`} aria-current={activeSection === "overview" ? "location" : undefined} href="#overview"><span>▦</span> Overview</a>
           <a className={`nav-item${activeSection === "strategies" ? " active" : ""}`} aria-current={activeSection === "strategies" ? "location" : undefined} href="#strategies"><span>⌁</span> Strategies</a>
           <a className={`nav-item${activeSection === "market-data" ? " active" : ""}`} aria-current={activeSection === "market-data" ? "location" : undefined} href="#market-data"><span>⌁</span> Market Data</a>
+          <a className={`nav-item${activeSection === "backtesting" ? " active" : ""}`} aria-current={activeSection === "backtesting" ? "location" : undefined} href="#backtesting"><span>⌁</span> Backtesting</a>
         </nav>
         <div className="sidebar-bottom"><div className="connection"><i className={health === "online" ? "dot good" : health === "offline" ? "dot bad" : "dot"} />API {health}</div><div className="version">RESEARCH ENVIRONMENT</div></div>
       </aside>
 
       <section className="main-pane" id="overview">
-        <header className="topbar"><div className="mobile-brand">TRADE<span>/LAB</span></div><nav className="mobile-nav" aria-label="Mobile navigation"><a className={activeSection === "overview" ? "active" : ""} aria-current={activeSection === "overview" ? "location" : undefined} href="#overview">Overview</a><a className={activeSection === "strategies" ? "active" : ""} aria-current={activeSection === "strategies" ? "location" : undefined} href="#strategies">Strategies</a><a className={activeSection === "market-data" ? "active" : ""} aria-current={activeSection === "market-data" ? "location" : undefined} href="#market-data">Market</a></nav><div className="breadcrumb">Workspace <b>/</b> Overview</div><div className="top-status"><i className={health === "online" ? "dot good" : health === "offline" ? "dot bad" : "dot"} />{health === "online" ? "Connected" : health === "offline" ? "API unavailable" : "Connecting"}</div></header>
+        <header className="topbar"><div className="mobile-brand">TRADE<span>/LAB</span></div><nav className="mobile-nav" aria-label="Mobile navigation"><a className={activeSection === "overview" ? "active" : ""} aria-current={activeSection === "overview" ? "location" : undefined} href="#overview">Overview</a><a className={activeSection === "strategies" ? "active" : ""} aria-current={activeSection === "strategies" ? "location" : undefined} href="#strategies">Strategies</a><a className={activeSection === "market-data" ? "active" : ""} aria-current={activeSection === "market-data" ? "location" : undefined} href="#market-data">Market</a><a className={activeSection === "backtesting" ? "active" : ""} aria-current={activeSection === "backtesting" ? "location" : undefined} href="#backtesting">Backtest</a></nav><div className="breadcrumb">Workspace <b>/</b> Overview</div><div className="top-status"><i className={health === "online" ? "dot good" : health === "offline" ? "dot bad" : "dot"} />{health === "online" ? "Connected" : health === "offline" ? "API unavailable" : "Connecting"}</div></header>
         <div className="content">
           <div className="heading-row"><div><div className="eyebrow">RESEARCH WORKSPACE</div><h1>Overview</h1><p className="subtitle">Portfolio performance and research activity.</p></div><div className="date-chip">LOCAL <span>·</span> RESEARCH</div></div>
 
@@ -174,7 +176,7 @@ export default function Home() {
                 <textarea id="strategy-description" value={description} onChange={(event) => setDescription(event.target.value)} maxLength={2000} rows={3} placeholder="What are you researching?" />
                 <label htmlFor="strategy-config">CONFIGURATION JSON <span>OBJECT</span></label>
                 <textarea id="strategy-config" className="config-editor" value={configText} onChange={(event) => setConfigText(event.target.value)} rows={7} spellCheck={false} aria-describedby="strategy-config-help" />
-                <p className="config-help" id="strategy-config-help">Saved as versioned configuration only. Strategy parameters are not connected to backtests yet.</p>
+                <p className="config-help" id="strategy-config-help">Baseline backtests snapshot this version and require `eligibility_source` plus `eligible_symbols_by_session` for each requested and warm-up session. <a href="#backtesting">Configure a backtest</a>.</p>
                 {formError && <div className="form-error" role="alert">{formError}</div>}
                 <button className="submit" type="submit" disabled={saving || !name.trim()}>{saving ? "Saving…" : editingId === null ? "Create strategy" : "Save changes"}<span>↗</span></button>
                 {editingId !== null && <button className="cancel-edit" type="button" onClick={resetStrategyForm}>Cancel editing</button>}
@@ -182,6 +184,7 @@ export default function Home() {
               <div className="form-foot">Strategies are saved to your research API.</div>
             </section>
           </div>
+          <BacktestingPanel strategies={strategies} />
           <MarketDataPanel />
           <footer>TRADING RESEARCH <span>·</span> DATA FROM CONFIGURED API</footer>
         </div>

@@ -2,7 +2,11 @@ import unittest
 from datetime import date, timedelta
 
 import polars as pl
-from quantlab_core import purged_temporal_split, xnys_sessions
+from quantlab_core import (
+    purged_temporal_split,
+    purged_walk_forward_splits,
+    xnys_sessions,
+)
 
 
 class PurgedTemporalSplitTests(unittest.TestCase):
@@ -49,9 +53,7 @@ class PurgedTemporalSplitTests(unittest.TestCase):
             invalid_session = pl.DataFrame(
                 {"session": [date(2020, 1, 4)], "symbol": ["AAA"], "value": [0]}
             )
-            purged_temporal_split(
-                pl.concat([frame, invalid_session])
-            )
+            purged_temporal_split(pl.concat([frame, invalid_session]))
 
     def test_purge_uses_calendar_distance_when_an_observed_session_is_missing(self):
         frame = self.frame()
@@ -65,10 +67,43 @@ class PurgedTemporalSplitTests(unittest.TestCase):
         self.assertGreaterEqual(
             positions[first_validation] - positions[split.train_sessions[-1]], 6
         )
-        self.assertGreaterEqual(
-            positions[first_test] - positions[split.validation_sessions[-1]], 6
-        )
+        self.assertGreaterEqual(positions[first_test] - positions[split.validation_sessions[-1]], 6)
         self.assertNotIn(omitted, split.purged_train_sessions)
+
+    def test_walk_forward_expands_training_and_never_returns_final_holdout(self):
+        frame = self.frame()
+        result = purged_walk_forward_splits(frame)
+        sessions = tuple(sorted(frame["session"].unique().to_list()))
+        self.assertEqual(len(result.folds), 5)
+        self.assertEqual(result.holdout_sessions, sessions[85:])
+        self.assertEqual(len(result.holdout_sessions), 15)
+        fold_sessions = set().union(
+            *(set(fold.train_sessions) | set(fold.validation_sessions) for fold in result.folds)
+        )
+        self.assertTrue(fold_sessions.isdisjoint(result.holdout_sessions))
+        self.assertEqual(
+            [len(fold.train_sessions) for fold in result.folds],
+            sorted(len(fold.train_sessions) for fold in result.folds),
+        )
+        calendar = xnys_sessions(sessions[0], sessions[-1])
+        positions = {session: index for index, session in enumerate(calendar)}
+        for fold in result.folds:
+            self.assertLess(fold.train_sessions[-1], fold.validation_sessions[0])
+            self.assertGreaterEqual(
+                positions[fold.validation_sessions[0]] - positions[fold.train_sessions[-1]], 6
+            )
+            self.assertEqual(
+                fold.train.height,
+                2 * len(fold.train_sessions),
+            )
+            self.assertEqual(
+                fold.validation.height,
+                2 * len(fold.validation_sessions),
+            )
+
+    def test_walk_forward_rejects_insufficient_dates(self):
+        with self.assertRaisesRegex(ValueError, "not enough sessions"):
+            purged_walk_forward_splits(self.frame(10))
 
 
 if __name__ == "__main__":

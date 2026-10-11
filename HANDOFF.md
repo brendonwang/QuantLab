@@ -35,6 +35,10 @@
 - T036 estimates separate commission and slippage from actual filled raw notional; callers pass the total to the ledger fee. Four focused cost tests and Ruff pass on macOS ARM64; Colab/Linux verification remains pending.
 - T025 locally preserves raw and adjusted OHLCV plus dividend/split action fields, migrates the older DuckDB/Parquet schema, and refreshes adjusted history after a new tail action. Colab verification remains pending.
 - T027 locally exposes read-only historical retrieval and an explicit Tiingo ingestion route backed by `quantlab_core`; endpoint tests use a mocked provider and never make network calls.
+- T048 now has a bounded newest-first backtest history endpoint, completed-result retrieval, and JSON download. Results stay unavailable while a job is queued/running/failed. Focused API tests and Ruff pass locally; browser integration remains pending.
+- T055 now has deterministic shared-core Ridge/LightGBM candidate search over explicit training and validation partitions, capped at 16 candidates and ranked by validation MSE. Nine focused model-search/LightGBM tests and Ruff pass locally; no holdout or profitability claim is made, and Colab parity remains pending.
+- T047 now has a Backtesting workspace with saved strategy/version inputs, job polling and errors, performance metrics, hoverable portfolio/SPY and drawdown charts, fill history, and JSON export. Local API tests and static diff checks pass; frontend typecheck and browser flows remain pending.
+- T056 now has five expanding chronological validation folds with overlapping-label purges and a final 15% holdout that the splitter does not return. Focused split tests and Ruff pass locally; no model evaluations have been run on these folds.
 
 ## Execution allocation
 
@@ -44,13 +48,13 @@ Edit source and do Git work locally. Run substantial model training/tuning, larg
 
 1. Add a fine-grained, repository-read-only GitHub token to Colab Secrets as `QUANTLAB_GITHUB_TOKEN`.
 2. Run the setup notebook in a fresh Colab runtime and record Linux results separately.
-3. Verify T008 and T021–T042 in Colab, then continue implementation at T043 while retaining T042's honest empty states until persisted data APIs exist.
-4. Keep Colab, macOS ARM64 CI, and local Mac results distinct; check included usage before each manual Actions dispatch.
-5. Verify the static frontend/API workflow in Colab and run the frontend typecheck there.
+3. Run the frontend typecheck and verify T047/T048 in the Colab browser; keep T049 unchecked until the full strategy-to-backtest workflow passes.
+4. Continue the remaining model registry, optimization, inference, paper-trading, release, and documentation tasks from `TASKS.md`; preserve all 92 task IDs and leave platform/Colab gates unchecked until their allocated checks pass.
+5. Keep Colab, macOS ARM64 CI, and local Mac results distinct; check included usage before each manual Actions dispatch.
 
 ## Current blockers
 
-- The Colab bootstrap cell is repaired and saved. Its Secrets panel still needs a `QUANTLAB_GITHUB_TOKEN` entry before private-repository sync and Linux verification can run.
+- The Colab bootstrap cell is repaired and saved. I checked the open notebook in Chrome; its Secrets panel says no secrets are saved, so a `QUANTLAB_GITHUB_TOKEN` entry is still required before private-repository sync and Linux verification can run.
 - The Colab notebook has not been run; no Linux integration, training, large backtest, or compatible build has been verified.
 - The macOS ARM64 workflow sets its isolated data directory through `$GITHUB_ENV`, avoiding the unsupported job-level `runner.temp` expression. Runs #28 and #29 passed; check included Actions usage before each future manual dispatch.
 - The product remains an early scaffold; all remaining unchecked items in `TASKS.md` are still required.

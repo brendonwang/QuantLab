@@ -129,3 +129,10 @@
 **Decision:** A backtest job must use explicit `eligible_symbols_by_session` data from the selected, versioned strategy configuration. Require membership for each XNYS session supplied to feature generation, including warm-up sessions; record the eligibility source with the immutable job snapshot. Never infer historical membership from currently stored symbols or today's universe. Reject missing membership, missing eligible-session bars, or required execution/held-position bars rather than filling gaps or silently changing the universe.
 
 **Reason:** D-009 requires historical eligibility for cross-sectional ranks. Pinning the input to the selected strategy version makes asynchronous execution reproducible and prevents survivorship-biased universe reconstruction.
+
+## D-021 — Walk-forward validation windows
+
+**Status:** Accepted
+**Decision:** Use five expanding training windows over the first 85% of the supplied XNYS signal sessions. Each validation block spans 10% of that development period; the final 15% is reserved as an untouched holdout and is not returned by the walk-forward splitter. Purge training dates until each retained label ends at least six XNYS sessions before the first validation date, matching the five-session forward label in D-004. Fail when the input cannot provide nonempty purged folds and a holdout.
+
+**Reason:** Expanding chronological folds provide repeated out-of-sample windows while keeping overlapping labels out of training and keeping final holdout rows away from model selection. Fold metrics remain research diagnostics and are not evidence of profitability by themselves.

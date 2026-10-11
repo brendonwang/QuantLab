@@ -11,7 +11,8 @@ from typing import Any
 import polars as pl
 from alembic import command
 from alembic.config import Config
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException, Query
+from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 from quantlab_core import (
@@ -544,6 +545,32 @@ def submit_backtest(payload: BacktestCreate, session: Session = Depends(get_sess
     return {"id": job.id, "status": job.status}
 
 
+@app.get("/api/backtests")
+def list_backtests(
+    limit: int = Query(default=50, ge=1, le=100), session: Session = Depends(get_session)
+):
+    jobs = session.scalars(select(BacktestJob).order_by(BacktestJob.id.desc()).limit(limit)).all()
+    output = []
+    for job in jobs:
+        parameters = job.snapshot.get("parameters", {}) if isinstance(job.snapshot, dict) else {}
+        if not isinstance(parameters, dict):
+            parameters = {}
+        output.append(
+            {
+                "id": job.id,
+                "status": job.status,
+                "created_at": job.created_at,
+                "started_at": job.started_at,
+                "finished_at": job.finished_at,
+                "error": job.error,
+                "artifact_id": job.artifact_id,
+                "strategy_id": parameters.get("strategy_id"),
+                "strategy_version": parameters.get("strategy_version"),
+            }
+        )
+    return output
+
+
 @app.get("/api/backtests/{job_id}")
 def get_backtest(job_id: int, session: Session = Depends(get_session)):
     job = session.get(BacktestJob, job_id)
@@ -558,6 +585,34 @@ def get_backtest(job_id: int, session: Session = Depends(get_session)):
         "error": job.error,
         "artifact_id": job.artifact_id,
     }
+
+
+def _completed_backtest_artifact(job: BacktestJob) -> dict[str, object]:
+    if job.status != "completed" or job.artifact_id is None:
+        raise HTTPException(status_code=409, detail="backtest result is not available")
+    try:
+        return BacktestArtifactStore(Settings.from_env().backtests_dir).read(job.artifact_id)
+    except (OSError, ValueError, TypeError, KeyError, AttributeError):
+        raise HTTPException(status_code=500, detail="backtest result is unavailable") from None
+
+
+@app.get("/api/backtests/{job_id}/result")
+def get_backtest_result(job_id: int, session: Session = Depends(get_session)):
+    job = session.get(BacktestJob, job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="backtest job not found")
+    return _completed_backtest_artifact(job)
+
+
+@app.get("/api/backtests/{job_id}/export")
+def export_backtest(job_id: int, session: Session = Depends(get_session)):
+    job = session.get(BacktestJob, job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="backtest job not found")
+    return JSONResponse(
+        content=_completed_backtest_artifact(job),
+        headers={"Content-Disposition": f'attachment; filename="quantlab-backtest-{job.id}.json"'},
+    )
 
 
 STATIC_DIR = (

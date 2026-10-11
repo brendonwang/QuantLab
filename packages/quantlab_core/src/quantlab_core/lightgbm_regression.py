@@ -13,18 +13,46 @@ from .preprocessing import FeatureStandardizer
 class LightGBMRegressor:
     """Fit LightGBM on an explicit partition and predict without refitting."""
 
-    def __init__(self) -> None:
+    def __init__(
+        self,
+        learning_rate: float = 0.05,
+        num_leaves: int = 15,
+        num_boost_round: int = 100,
+    ) -> None:
+        if isinstance(learning_rate, (bool, np.bool_)) or not isinstance(
+            learning_rate, (int, float, np.integer, np.floating)
+        ):
+            raise ValueError("learning_rate must be positive, finite, and at most 1")
+        try:
+            learning_rate = float(learning_rate)
+        except OverflowError:
+            raise ValueError("learning_rate must be positive, finite, and at most 1") from None
+        if not np.isfinite(learning_rate) or not 0 < learning_rate <= 1:
+            raise ValueError("learning_rate must be positive, finite, and at most 1")
+        if (
+            isinstance(num_leaves, bool)
+            or not isinstance(num_leaves, int)
+            or not 2 <= num_leaves <= 255
+        ):
+            raise ValueError("num_leaves must be an integer from 2 to 255")
+        if (
+            isinstance(num_boost_round, bool)
+            or not isinstance(num_boost_round, int)
+            or not 1 <= num_boost_round <= 1000
+        ):
+            raise ValueError("num_boost_round must be an integer from 1 to 1000")
         self._params = {
             "objective": "regression",
             "metric": "l2",
-            "learning_rate": 0.05,
-            "num_leaves": 15,
+            "learning_rate": float(learning_rate),
+            "num_leaves": num_leaves,
             "deterministic": True,
             "force_col_wise": True,
             "num_threads": 1,
             "seed": 0,
             "verbosity": -1,
         }
+        self._num_boost_round = num_boost_round
         self._model: lgb.Booster | None = None
 
     @staticmethod
@@ -46,7 +74,7 @@ class LightGBMRegressor:
         if not np.isfinite(y).all():
             raise ValueError("targets must be finite absolute returns")
         dataset = lgb.Dataset(x, label=y, feature_name=list(FEATURE_COLUMNS))
-        self._model = lgb.train(self._params, dataset, num_boost_round=100)
+        self._model = lgb.train(self._params, dataset, num_boost_round=self._num_boost_round)
         return self
 
     def predict(self, features: pl.DataFrame) -> np.ndarray:

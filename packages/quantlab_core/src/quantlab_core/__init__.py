@@ -32,6 +32,11 @@ from .market_data import (
     TiingoMarketDataProvider,
     Universe,
 )
+from .model_search import (
+    HyperparameterSearchResult,
+    SearchTrial,
+    bounded_hyperparameter_search,
+)
 from .orders import SimulatedMarketOrder, SimulatedOrderFill, simulate_market_order_fill
 from .performance import BacktestPerformance, EquityPoint, PerformanceMetrics, analyze_backtest
 from .preprocessing import FeatureStandardizer
@@ -39,7 +44,13 @@ from .ridge import RidgeRegressor
 from .storage import ParquetMarketDataStore
 from .strategies import momentum_baseline_predictions
 from .synthetic import synthetic_daily_bars
-from .temporal_split import PurgedTemporalSplit, purged_temporal_split
+from .temporal_split import (
+    PurgedTemporalSplit,
+    WalkForwardFold,
+    WalkForwardValidation,
+    purged_temporal_split,
+    purged_walk_forward_splits,
+)
 from .transaction_costs import TransactionCostEstimate, TransactionCostModel
 
 __all__ = [
@@ -80,6 +91,9 @@ __all__ = [
     "FeatureStandardizer",
     "RidgeRegressor",
     "LightGBMRegressor",
+    "HyperparameterSearchResult",
+    "SearchTrial",
+    "bounded_hyperparameter_search",
     "momentum_baseline_predictions",
     "EqualWeightTargets",
     "equal_weight_targets",
@@ -88,5 +102,8 @@ __all__ = [
     "build_rebalance_events",
     "weekly_rebalance_sessions",
     "PurgedTemporalSplit",
+    "WalkForwardFold",
+    "WalkForwardValidation",
     "purged_temporal_split",
+    "purged_walk_forward_splits",
 ]

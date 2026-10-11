@@ -313,6 +313,49 @@ class ApiTest(unittest.TestCase):
             self.assertEqual(status["error"], "interrupted by restart")
             self.client = restarted
 
+    def test_backtest_history_and_result_export_hide_strategy_snapshot(self):
+        engine = _engines[str((Path(self.temp_dir.name) / "quantlab.db").resolve())]
+        artifact = {
+            "run_id": "a" * 64,
+            "manifest": {"parameters": {"initial_cash": 1000}},
+            "result": {"daily": [], "final_ledger": {"fills": []}},
+            "performance": {"strategy": {}, "benchmark": {}, "benchmark_equity": []},
+        }
+        with Session(engine) as session:
+            completed = BacktestJob(
+                status="completed",
+                snapshot={
+                    "parameters": {"strategy_id": 7, "strategy_version": 2},
+                    "strategy_config": {"eligibility_source": "private-universe"},
+                },
+                created_at=datetime.now(timezone.utc),
+                artifact_id=artifact["run_id"],
+            )
+            pending = BacktestJob(
+                status="queued",
+                snapshot={"parameters": {"strategy_id": 8, "strategy_version": 1}},
+                created_at=datetime.now(timezone.utc),
+            )
+            session.add_all([completed, pending])
+            session.commit()
+            completed_id, pending_id = completed.id, pending.id
+
+        jobs = self.client.get("/api/backtests").json()
+        self.assertEqual([job["id"] for job in jobs[:2]], [pending_id, completed_id])
+        self.assertEqual(jobs[1]["strategy_version"], 2)
+        self.assertNotIn("strategy_config", str(jobs))
+        self.assertEqual(self.client.get(f"/api/backtests/{pending_id}/result").status_code, 409)
+
+        with patch("app.main.BacktestArtifactStore.read", return_value=artifact):
+            response = self.client.get(f"/api/backtests/{completed_id}/result")
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.json(), artifact)
+            exported = self.client.get(f"/api/backtests/{completed_id}/export")
+            self.assertEqual(exported.status_code, 200)
+            disposition = exported.headers["content-disposition"]
+            self.assertIn(f'filename="quantlab-backtest-{completed_id}.json"', disposition)
+            self.assertEqual(exported.json(), artifact)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -150,14 +150,16 @@ Implement the following 92 tasks, splitting individual tasks further when approp
   - Allocation: Implement UI and API code locally. Run full builds, browser workflows, and frontend/backend integration in Colab; verify Mac startup and browser acceptance on ARM64.
 - [ ] **T045:** Build the Strategies page.
   - Allocation: Implement UI and API code locally. Run full builds, browser workflows, and frontend/backend integration in Colab; verify Mac startup and browser acceptance on ARM64.
-  - Progress: Existing Strategies section supports persisted create/edit/duplicate/archive and JSON config versioning. Parameters are explicitly labeled as not wired to backtests; Colab browser and Mac acceptance remain pending.
+  - Progress: Existing Strategies section supports persisted create/edit/duplicate/archive and JSON config versioning. Baseline configs now supply threshold, max weight, and explicit per-session eligibility to submitted backtests; ML strategy parameters are not integrated. Colab browser and Mac acceptance remain pending.
 - [ ] **T046:** Implement local background backtesting jobs.
   - Allocation: Implement UI and API code locally. Run full builds, browser workflows, and frontend/backend integration in Colab; verify Mac startup and browser acceptance on ARM64.
   - Progress: SQLite-backed queued jobs now snapshot a validated strategy version, run through the shared quantitative core, persist artifact IDs, expose status, and fail closed on missing point-in-time membership or bars. Focused API tests and the macOS ARM64 server/persistence/shutdown smoke check pass; Colab/Linux integration and browser acceptance remain pending.
 - [ ] **T047:** Build the Backtesting page with interactive charts and trade history.
   - Allocation: Implement UI and API code locally. Run full builds, browser workflows, and frontend/backend integration in Colab; verify Mac startup and browser acceptance on ARM64.
+  - Progress: Added a Backtesting workspace with saved-strategy/date/cost inputs, persisted job history, hover details on equity/drawdown charts, metrics, and fill history. `git diff --check` passes; frontend typecheck and Colab/Mac browser acceptance remain pending.
 - [ ] **T048:** Implement job progress, error handling, and result export.
   - Allocation: Implement UI and API code locally. Run full builds, browser workflows, and frontend/backend integration in Colab; verify Mac startup and browser acceptance on ARM64.
+  - Progress: Added bounded newest-first job history, completed-result retrieval, sanitized job errors, polling, and JSON export; non-completed jobs do not expose results. Focused API tests and Ruff pass locally; frontend typecheck, Colab/Linux browser integration, and Mac browser acceptance remain pending.
 - [ ] **T049:** Verify the complete strategy-to-backtest browser workflow.
   - Allocation: Implement UI and API code locally. Run full builds, browser workflows, and frontend/backend integration in Colab; verify Mac startup and browser acceptance on ARM64.
 
@@ -182,8 +184,10 @@ Implement the following 92 tasks, splitting individual tasks further when approp
   - Progress: Shared-core LightGBM uses deterministic single-threaded CPU training, validates feature schema and targets, predicts without refitting, and saves/loads portable text models with schema checks. Focused tests, Ruff, and the macOS ARM64 model-load smoke check pass; Colab parity remains pending.
 - [ ] **T055:** Implement bounded hyperparameter search.
   - Allocation: Implement features, labels, training code, and transfer contracts locally. Run training, tuning, large evaluations, and Linux parity tests in Colab; verify portable inference on macOS ARM64.
+  - Progress: Shared-core search accepts explicit train/validation partitions, caps requests at 16 candidates, ranks by validation MSE with stable candidate-order tie-breaking, and records trial settings/scores. Nine focused model-search and LightGBM tests and Ruff pass locally; Colab parity and full training integration remain pending.
 - [ ] **T056:** Implement walk-forward validation.
   - Allocation: Implement features, labels, training code, and transfer contracts locally. Run training, tuning, large evaluations, and Linux parity tests in Colab; verify portable inference on macOS ARM64.
+  - Progress: Added five expanding purged folds over the first 85% of supplied XNYS sessions, with the final 15% held out and not returned to callers. Calendar-distance purge matches the six-session separation in T052/D-004. Focused local split tests and Ruff pass; Colab/model-evaluation parity remains pending.
 - [ ] **T057:** Implement experiment tracking and artifact metadata.
   - Allocation: Implement features, labels, training code, and transfer contracts locally. Run training, tuning, large evaluations, and Linux parity tests in Colab; verify portable inference on macOS ARM64.
 - [ ] **T058:** Implement reproducible Colab training bundles.

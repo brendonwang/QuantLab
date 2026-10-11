@@ -1,0 +1,90 @@
+"use client";
+
+import { FormEvent, useCallback, useEffect, useState } from "react";
+import { api, BacktestArtifact, BacktestJob, Strategy } from "./api-client";
+
+function safeMessage(value: unknown) {
+  if (typeof value !== "string") return "The request could not be completed. Try again.";
+  try { const parsed = JSON.parse(value); value = parsed.detail ?? parsed.message ?? ""; } catch { /* plain API text */ }
+  return typeof value === "string" && value.length < 220 && !/traceback|stack| at .*\(|\/Users\/|\/home\//i.test(value)
+    ? value : "The request could not be completed. Check the inputs and try again.";
+}
+
+function LineChart({ values, label, color }: { values: { session: string; value: number }[]; label: string; color: string }) {
+  if (!values.length) return <div className="chart-empty">No persisted observations.</div>;
+  const amounts = values.map(point => point.value), min = Math.min(...amounts), max = Math.max(...amounts), span = max - min || 1;
+  const samples = values.map((point, index) => ({
+    ...point,
+    x: values.length === 1 ? 350 : 12 + index * 676 / (values.length - 1),
+    y: 164 - (point.value - min) / span * 145,
+  }));
+  const points = samples.map(point => `${point.x},${point.y}`).join(" ");
+  return <svg className="backtest-chart" viewBox="0 0 700 180" role="img" aria-label={label}><line x1="12" y1="164" x2="688" y2="164" className="chart-grid"/><polyline points={points} fill="none" stroke={color} strokeWidth="2" vectorEffect="non-scaling-stroke"/><g className="chart-points">{samples.map(point => <circle key={point.session} cx={point.x} cy={point.y} r="7"><title>{point.session}: {(point.value * 100).toFixed(2)}%</title></circle>)}</g><text x="12" y="12" className="chart-label">{(max * 100).toLocaleString(undefined,{maximumFractionDigits:2})}%</text><text x="12" y="178" className="chart-label">{(min * 100).toLocaleString(undefined,{maximumFractionDigits:2})}%</text></svg>;
+}
+function EquityChart({ portfolio, benchmark }: { portfolio: { session: string; equity: number }[]; benchmark: { session: string; equity: number }[] }) {
+  if (!portfolio.length || !benchmark.length) return <div className="chart-empty">No persisted observations.</div>;
+  const values = [...portfolio, ...benchmark].map(point => point.equity), min = Math.min(...values), max = Math.max(...values), span = max - min || 1;
+  const coordinates = (series: { session: string; equity: number }[]) => series.map((point, index) => ({
+    x: series.length === 1 ? 350 : 12 + index * 676 / (series.length - 1),
+    y: 164 - (point.equity - min) / span * 145,
+    ...point,
+  }));
+  const portfolioPoints = coordinates(portfolio), benchmarkPoints = coordinates(benchmark);
+  const line = (series: { x: number; y: number }[]) => series.map(point => `${point.x},${point.y}`).join(" ");
+  return <svg className="backtest-chart" viewBox="0 0 700 180" role="img" aria-label="Portfolio and SPY benchmark equity over time"><line x1="12" y1="164" x2="688" y2="164" className="chart-grid"/><polyline points={line(portfolioPoints)} fill="none" stroke="#9bd5b1" strokeWidth="2" vectorEffect="non-scaling-stroke"/><polyline points={line(benchmarkPoints)} fill="none" stroke="#91a5d8" strokeWidth="2" vectorEffect="non-scaling-stroke"/><g className="chart-points">{portfolioPoints.map(point => <circle key={`portfolio-${point.session}`} cx={point.x} cy={point.y} r="7"><title>Portfolio · {point.session}: ${point.equity.toFixed(2)}</title></circle>)}{benchmarkPoints.map(point => <circle key={`benchmark-${point.session}`} cx={point.x} cy={point.y} r="7"><title>SPY · {point.session}: ${point.equity.toFixed(2)}</title></circle>)}</g><text x="12" y="12" className="chart-label">${max.toLocaleString(undefined,{maximumFractionDigits:2})}</text><text x="12" y="178" className="chart-label">${min.toLocaleString(undefined,{maximumFractionDigits:2})}</text></svg>;
+}
+
+const metricNames: Record<string, string> = { total_return: "Total return", annualized_return: "Annualized return", annualized_volatility: "Annualized volatility", sharpe_ratio: "Sharpe ratio", max_drawdown: "Maximum drawdown" };
+const percentMetrics = new Set(["total_return", "annualized_return", "annualized_volatility", "max_drawdown"]);
+function MetricGrid({ values }: { values: Record<string, number | null> }) {
+  return <dl className="bt-metrics">{Object.entries(values).map(([key,value]) => typeof value === "number" && Number.isFinite(value) ? <div key={key}><dt>{metricNames[key] ?? key.replaceAll("_", " ")}</dt><dd>{percentMetrics.has(key) ? `${(value * 100).toFixed(2)}%` : value.toFixed(3)}</dd></div> : null)}</dl>;
+}
+
+export default function BacktestingPanel({ strategies }: { strategies: Strategy[] }) {
+  const [jobs, setJobs] = useState<BacktestJob[]>([]), [selected, setSelected] = useState<number | null>(null), [artifact, setArtifact] = useState<BacktestArtifact | null>(null);
+  const [loading, setLoading] = useState(true), [busy, setBusy] = useState(false), [error, setError] = useState("");
+  const [strategyId, setStrategyId] = useState(""), [start, setStart] = useState("2024-01-01"), [end, setEnd] = useState("2024-12-31");
+  const [cash, setCash] = useState("100000"), [participation, setParticipation] = useState("0.01"), [commission, setCommission] = useState("1"), [slippage, setSlippage] = useState("5");
+  const refresh = useCallback(async () => { try { const rows = await api.listBacktests(); setJobs(rows); setSelected(current => current ?? rows[0]?.id ?? null); setError(""); } catch (e) { setError(safeMessage(e instanceof Error ? e.message : "")); } finally { setLoading(false); } }, []);
+  useEffect(() => { void refresh(); }, [refresh]);
+  const active = jobs.some(j => ["queued", "running"].includes(j.status));
+  useEffect(() => { if (!active) return; const timer = window.setInterval(() => { void refresh(); }, 1500); return () => window.clearInterval(timer); }, [active, refresh]);
+  const job = jobs.find(j => j.id === selected) ?? null;
+  useEffect(() => { let cancelled = false; setArtifact(null); if (!job || job.status !== "completed") return; api.getBacktestResult(job.id).then(value => { if (!cancelled) setArtifact(value); }).catch(e => { if (!cancelled) setError(safeMessage(e instanceof Error ? e.message : "")); }); return () => { cancelled = true; }; }, [job?.id, job?.status]);
+  async function submit(event: FormEvent) {
+    event.preventDefault(); setError(""); setBusy(true);
+    try { const created = await api.submitBacktest({ strategy_id: Number(strategyId), start, end, initial_cash: Number(cash), participation_rate: Number(participation), commission_bps: Number(commission), slippage_bps: Number(slippage) }); setSelected(created.id); await refresh(); }
+    catch (e) { setError(safeMessage(e instanceof Error ? e.message : "")); } finally { setBusy(false); }
+  }
+  const daily = artifact?.result.daily ?? [];
+  let peak = 0;
+  const drawdown = daily.map(point => { peak = Math.max(peak, point.equity); return peak ? point.equity / peak - 1 : 0; });
+  const fills = artifact?.result.final_ledger.fills ?? [];
+  return <section className="backtesting-section" id="backtesting" aria-labelledby="backtesting-title">
+    <div className="section-title"><div><span className="section-index">04</span><h2 id="backtesting-title">Backtesting</h2></div><span className="count">PERSISTED JOBS</span></div>
+    <div className="bt-layout">
+      <section className="bt-form" aria-label="Configure backtest"><h3>New run</h3><p>Runs use the strategy version saved when the job is submitted.</p>
+        <form onSubmit={submit}>
+          <label htmlFor="bt-strategy">STRATEGY</label><select id="bt-strategy" value={strategyId} onChange={e => setStrategyId(e.target.value)} required><option value="">Choose a saved strategy</option>{strategies.filter(s => !s.archived).map(s => <option key={s.id} value={s.id}>{s.name}</option>)}</select>
+          <div className="bt-fields"><label>START DATE<input type="date" value={start} onChange={e => setStart(e.target.value)} required /></label><label>END DATE<input type="date" value={end} onChange={e => setEnd(e.target.value)} required /></label>
+          <label>INITIAL CASH ($)<input type="number" min="1" step="any" value={cash} onChange={e => setCash(e.target.value)} required /></label><label>VOLUME PARTICIPATION<input type="number" min="0" max="1" step="0.001" value={participation} onChange={e => setParticipation(e.target.value)} required /></label>
+          <label>COMMISSION (BPS)<input type="number" min="0" step="any" value={commission} onChange={e => setCommission(e.target.value)} required /></label><label>SLIPPAGE (BPS)<input type="number" min="0" step="any" value={slippage} onChange={e => setSlippage(e.target.value)} required /></label></div>
+          <p className="bt-note">Eligibility is evaluated from the strategy’s explicit per-session membership snapshot. Historical sessions are not assigned today’s universe retroactively. Opening-price fills are simulated approximations.</p>
+          <button className="market-button" disabled={busy || !strategies.some(s => String(s.id) === strategyId && !s.archived) || start > end}>{busy ? "Submitting…" : "Run backtest"}</button>
+        </form>
+      </section>
+      <section className="bt-results" aria-label="Backtest jobs and results">
+        <div className="bt-job-head"><h3>Run history</h3><button type="button" className="bt-refresh" onClick={() => void refresh()}>Refresh</button></div>
+        {loading ? <p className="state">Loading saved runs…</p> : jobs.length ? <label className="bt-job-select">SELECT RUN<select value={selected ?? ""} onChange={e => setSelected(Number(e.target.value))}>{jobs.map(item => <option key={item.id} value={item.id}>#{item.id} · {item.status} · {new Date(item.created_at).toLocaleString()}</option>)}</select></label> : <p className="state empty">No saved backtests yet.</p>}
+        {error && <p role="alert" className="bt-error">{error}</p>}
+        {job && <><div className="bt-status"><strong>Run #{job.id} · {job.status}</strong><span>{job.strategy_id ? `Strategy ${job.strategy_id}` : "Strategy unavailable"} · version {job.strategy_version ?? "unavailable"}</span>{job.started_at && <span>Started {new Date(job.started_at).toLocaleString()}</span>}{job.status === "queued" || job.status === "running" ? <progress aria-label={`${job.status} backtest`} /> : null}{job.status === "failed" && job.error && <p className="bt-error" role="alert">{safeMessage(job.error)}</p>}</div>
+          {artifact && <><div className="bt-job-head"><h3>Performance</h3><a className="bt-export" href={`${(process.env.NEXT_PUBLIC_API_URL ?? "").replace(/\/$/, "")}/api/backtests/${job.id}/export`}>Download JSON</a></div><div className="bt-metric-groups"><div><h4>Strategy</h4><MetricGrid values={artifact.performance.strategy} /></div><div><h4>SPY benchmark</h4><MetricGrid values={artifact.performance.benchmark} /></div></div>
+            <div className="bt-chart"><h4>Equity and SPY benchmark</h4><div className="bt-legend"><span><i/>Portfolio</span><span><i className="benchmark-line"/>SPY benchmark</span></div><EquityChart portfolio={daily.map(({session,equity}) => ({session,equity}))} benchmark={artifact.performance.benchmark_equity} /></div>
+            <div className="bt-chart"><h4>Drawdown</h4><LineChart values={daily.map((point,index) => ({session:point.session,value:drawdown[index]}))} label="Portfolio drawdown from previous peak" color="#e58c83"/></div>
+            <div className="bt-chart"><h4>Fill history <span>{fills.length} fills</span></h4>{fills.length ? <div className="table-scroll"><table><thead><tr><th>SESSION</th><th>SYMBOL</th><th>SIDE</th><th>REQUESTED</th><th>FILLED</th><th>PRICE</th><th>FEE</th></tr></thead><tbody>{fills.map((row, i) => <tr key={`${row.fill.session}-${row.fill.symbol}-${i}`}><td>{row.fill.session}</td><td>{row.fill.symbol}</td><td>{row.fill.side}</td><td>{row.fill.requested_quantity.toFixed(4)}</td><td>{row.fill.filled_quantity.toFixed(4)}</td><td>{row.fill.fill_price?.toFixed(2) ?? "—"}</td><td>{row.fee.toFixed(2)}</td></tr>)}</tbody></table></div> : <div className="chart-empty">No fills in this run.</div>}</div>
+          </>}
+        </>}
+      </section>
+    </div>
+  </section>;
+}

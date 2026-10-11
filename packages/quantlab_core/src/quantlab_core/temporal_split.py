@@ -23,6 +23,25 @@ class PurgedTemporalSplit:
     purged_validation_sessions: tuple[date, ...]
 
 
+@dataclass(frozen=True)
+class WalkForwardFold:
+    """One expanding-window training partition and its later validation block."""
+
+    train: pl.DataFrame
+    validation: pl.DataFrame
+    train_sessions: tuple[date, ...]
+    validation_sessions: tuple[date, ...]
+    purged_train_sessions: tuple[date, ...]
+
+
+@dataclass(frozen=True)
+class WalkForwardValidation:
+    """Five chronological folds and dates reserved for final holdout evaluation."""
+
+    folds: tuple[WalkForwardFold, ...]
+    holdout_sessions: tuple[date, ...]
+
+
 def purged_temporal_split(
     frame: pl.DataFrame,
     train_fraction: float = 0.70,
@@ -72,11 +91,13 @@ def purged_temporal_split(
     validation_start = calendar_index[validation_dates[0]] if validation_dates else None
     test_start = calendar_index[test_dates[0]] if test_dates else None
     kept_train = tuple(
-        session for session in train_dates
+        session
+        for session in train_dates
         if validation_start is not None and validation_start - calendar_index[session] >= 6
     )
     kept_validation = tuple(
-        session for session in validation_dates
+        session
+        for session in validation_dates
         if test_start is not None and test_start - calendar_index[session] >= 6
     )
     if not kept_train or not kept_validation or not test_dates:
@@ -101,3 +122,73 @@ def purged_temporal_split(
             session for session in validation_dates if session not in kept_validation
         ),
     )
+
+
+def purged_walk_forward_splits(
+    frame: pl.DataFrame, session_column: str = "session"
+) -> WalkForwardValidation:
+    """Build five expanding folds, leaving the final 15% of dates untouched.
+
+    Each validation block uses 10% of the pre-holdout dates. Training rows whose
+    five-session labels could overlap validation are purged by XNYS distance.
+    Holdout rows are never returned to callers.
+    """
+    if not isinstance(frame, pl.DataFrame):
+        raise TypeError("frame must be a Polars DataFrame")
+    if not isinstance(session_column, str) or not session_column:
+        raise ValueError("session_column must be a nonempty string")
+    if session_column not in frame.columns:
+        raise ValueError(f"frame must contain {session_column!r}")
+    if frame.schema[session_column] != pl.Date:
+        raise TypeError("session column must use Polars Date values")
+    if frame[session_column].null_count():
+        raise ValueError("session column must not contain nulls")
+
+    sessions = tuple(sorted(frame[session_column].unique().to_list()))
+    if not sessions:
+        raise ValueError("not enough sessions for walk-forward validation")
+    calendar_sessions = xnys_sessions(sessions[0], sessions[-1])
+    calendar_index = {session: index for index, session in enumerate(calendar_sessions)}
+    if any(session not in calendar_index for session in sessions):
+        raise ValueError("session column must contain only XNYS sessions")
+
+    development_end = int(len(sessions) * 0.85)
+    development_sessions = sessions[:development_end]
+    holdout_sessions = sessions[development_end:]
+    validation_size = max(1, len(development_sessions) // 10)
+    first_validation = len(development_sessions) - 5 * validation_size
+    if first_validation <= 0 or not holdout_sessions:
+        raise ValueError("not enough sessions for five purged folds and a final holdout")
+
+    def rows_on(dates: tuple[date, ...]) -> pl.DataFrame:
+        return frame.filter(pl.col(session_column).is_in(dates)).sort(
+            session_column, maintain_order=True
+        )
+
+    folds = []
+    for fold_index in range(5):
+        start = first_validation + fold_index * validation_size
+        validation_sessions = development_sessions[start : start + validation_size]
+        candidate_train = development_sessions[:start]
+        validation_start = calendar_index[validation_sessions[0]]
+        train_sessions = tuple(
+            session
+            for session in candidate_train
+            if validation_start - calendar_index[session] >= 6
+        )
+        if not train_sessions:
+            raise ValueError("not enough sessions after purging walk-forward labels")
+        retained_train = set(train_sessions)
+        purged_train_sessions = tuple(
+            session for session in candidate_train if session not in retained_train
+        )
+        folds.append(
+            WalkForwardFold(
+                train=rows_on(train_sessions),
+                validation=rows_on(validation_sessions),
+                train_sessions=train_sessions,
+                validation_sessions=validation_sessions,
+                purged_train_sessions=purged_train_sessions,
+            )
+        )
+    return WalkForwardValidation(tuple(folds), holdout_sessions)
