@@ -21,7 +21,7 @@ Implement the following 92 tasks, splitting individual tasks further when approp
   - Progress: The notebook pins Python, Node.js, uv, pnpm, and Playwright and installs Chromium system dependencies; fresh Colab execution remains pending.
 - [ ] **T006:** Implement persistent Git synchronization.
   - Allocation: Source, dependency, notebook, and Git work is done locally. Colab runs installs, meaningful setup checks, and Linux verification; macOS ARM64 checks cover platform compatibility.
-  - Progress: Colab validates branch/tag/full-SHA refs before fetch, exposes the resolved commit as `QUANTLAB_SOURCE_REVISION`, and writes that SHA beside each training output; it rejects symlinked artifacts before Drive copy. Added a no-secret transfer path that verifies an uploaded Git bundle, requires its advertised full SHA, checks out detached, and compares `HEAD` before setting the revision. Fresh-runtime Colab verification remains pending.
+  - Progress: Colab validates branch/tag/full-SHA refs before fetch, verifies a requested full SHA against the resolved commit, exposes the commit as `QUANTLAB_SOURCE_REVISION`, and writes that SHA beside each training output; it rejects symlinked artifacts before Drive copy. The no-secret path verifies an uploaded Git bundle, requires its advertised full SHA, checks out detached, and compares `HEAD` before setting the revision. Fresh-runtime Linux verification remains pending.
 - [x] **T007:** Configure backend and frontend test commands.
   - Allocation: Source, dependency, notebook, and Git work is done locally. Colab runs installs, meaningful setup checks, and Linux verification; macOS ARM64 checks cover platform compatibility.
 - [ ] **T008:** Create reproducible synthetic datasets and test fixtures.
@@ -31,7 +31,7 @@ Implement the following 92 tasks, splitting individual tasks further when approp
   - Allocation: Source, dependency, notebook, and Git work is done locally. Colab runs installs, meaningful setup checks, and Linux verification; macOS ARM64 checks cover platform compatibility.
 - [ ] **T010:** Verify the complete setup from a fresh Colab runtime.
   - Allocation: Source, dependency, notebook, and Git work is done locally. Colab runs installs, meaningful setup checks, and Linux verification; macOS ARM64 checks cover platform compatibility.
-  - Progress: Added a reproducible Colab notebook with pinned Python, Node, uv, and pnpm versions and private-repository sync through either the read-only `QUANTLAB_GITHUB_TOKEN` Secret or a verified exact-SHA Git bundle. The copied notebook has a disconnected runtime and a prior canceled Git-bundle upload, so fresh-runtime Linux verification has not run.
+  - Progress: Added a reproducible Colab notebook with pinned Python, Node, uv, and pnpm versions and private-repository sync through either the read-only `QUANTLAB_GITHUB_TOKEN` Secret or a verified exact-SHA Git bundle. Runtime startup succeeded, but Chrome did not expose the file chooser; the upload was canceled and the notebook's empty-upload guard fired. No source was synced, so fresh-runtime Linux verification has not run.
 
 **Gate A:** Colab can build and test the project without using the user's Mac.
   - Verification allocation: Source, dependency, notebook, and Git work is done locally. Colab runs installs, meaningful setup checks, and Linux verification; macOS ARM64 checks cover platform compatibility.

@@ -71,7 +71,7 @@ Edit source and do Git work locally. Run substantial model training/tuning, larg
 
 ## Next work
 
-1. Enable Chrome file upload access for the ChatGPT browser extension or add a fine-grained, repository-read-only GitHub token to Colab Secrets as `QUANTLAB_GITHUB_TOKEN`.
+1. Enable Chrome file upload access for the ChatGPT browser extension, or add a fine-grained, repository-read-only GitHub token to Colab Secrets as `QUANTLAB_GITHUB_TOKEN`; then rerun the setup cell and verify `QUANTLAB_SOURCE_REVISION` before continuing.
 2. Run the setup notebook in a fresh Colab runtime and record Linux results separately.
 3. Run the frontend typecheck/build and verify T047/T048 in the Colab browser; keep T049 unchecked until the full strategy-to-backtest workflow passes.
 4. Run the remaining T074–T080 broker and paper-trading integration in Colab after source sync is available; typecheck and browser-check the new read-only Alpaca snapshot alongside the existing local simulated order lifecycle, then continue the release and documentation tasks in `TASKS.md`.
@@ -79,7 +79,7 @@ Edit source and do Git work locally. Run substantial model training/tuning, larg
 
 ## Current blockers
 
-- The Colab bootstrap cell is repaired and saved. A token-free, exact-SHA Git-bundle upload is implemented, but Chrome's current browser policy blocks access to `chrome://extensions`; the user must enable the ChatGPT extension's file URL access or add the read-only repository token in Colab Secrets before private-repository sync and Linux verification can run.
-- The Colab notebook has not been run; no Linux integration, training, large backtest, or compatible build has been verified.
+- The local Colab bootstrap now verifies requested full-SHA fetches against the resolved commit. The copied Drive notebook's setup cell was started on a CPU runtime, but Chrome did not expose the file chooser; canceling the upload triggered the intended empty-upload error. No source reached Colab. Manual Chrome extension file-URL access or a read-only `QUANTLAB_GITHUB_TOKEN` Secret is required before retrying source sync.
+- No Colab tests, Linux integration, training, large backtest, or compatible build has been verified.
 - The macOS ARM64 workflow is manual with a 12-minute timeout, installs Homebrew `libomp`, runs the Mac smoke, focused model parity and API checks, and builds core/API wheels. Run #52 passed in 1m22s job time. The refreshed GitHub usage page now shows $1.98 gross Actions usage for October, fully offset by included usage ($0 billed); confirm usage before any later dispatch.
 - The product remains an early scaffold; all remaining unchecked items in `TASKS.md` are still required.
