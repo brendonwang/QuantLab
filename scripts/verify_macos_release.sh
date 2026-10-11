@@ -24,6 +24,7 @@ TEST_HOME="$TEST_ROOT/home"
 SOURCE="$TEST_ROOT/source"
 APP="$TEST_HOME/Library/Application Support/QuantLab/app"
 cleanup() {
+  exit_status=$?
   if [ -x "$APP/scripts/quantlab" ]; then
     "$APP/scripts/quantlab" stop >/dev/null 2>&1 || true
   fi
@@ -35,10 +36,14 @@ cleanup() {
       *)
         if kill -0 "$pid" 2>/dev/null; then
           echo "QuantLab PID $pid remains; preserving isolated files at $TEST_ROOT." >&2
-          return
+          return "$exit_status"
         fi
         ;;
     esac
+  fi
+  if [ "$exit_status" -ne 0 ]; then
+    echo "Acceptance failed; preserving isolated files at $TEST_ROOT." >&2
+    return "$exit_status"
   fi
   rm -rf "$TEST_ROOT"
 }

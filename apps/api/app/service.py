@@ -108,7 +108,7 @@ def _start(settings: Settings) -> bool:
             start_new_session=True,
         )
     pid_path.write_text(f"{process.pid}\n")
-    deadline = time.monotonic() + 15
+    deadline = time.monotonic() + 60
     while time.monotonic() < deadline:
         if process.poll() is not None:
             pid_path.unlink(missing_ok=True)
@@ -116,7 +116,12 @@ def _start(settings: Settings) -> bool:
         if _healthy():
             return True
         time.sleep(0.1)
-    _stop(settings)
+    process.terminate()
+    try:
+        process.wait(timeout=10)
+    except subprocess.TimeoutExpired as error:
+        raise RuntimeError(f"service PID {process.pid} did not stop after SIGTERM") from error
+    pid_path.unlink(missing_ok=True)
     raise RuntimeError(f"service did not become healthy; see {log}")
 
 

@@ -76,6 +76,53 @@ class ServiceTests(unittest.TestCase):
             kill.assert_not_called()
             self.assertEqual(pid_path.read_text(), "123\n")
 
+    def test_start_allows_a_cold_import_to_become_healthy_after_30_seconds(self):
+        with tempfile.TemporaryDirectory() as data_dir:
+            settings = Settings(Path(data_dir))
+            with (
+                patch.object(service, "_healthy", side_effect=(False, False, True)),
+                patch.object(service.subprocess, "Popen") as popen,
+                patch.object(service.time, "monotonic", side_effect=(0, 44, 46)),
+                patch.object(service.time, "sleep"),
+            ):
+                popen.return_value.pid = 123
+                popen.return_value.poll.return_value = None
+                self.assertTrue(service.start(settings))
+            self.assertEqual(service._pid(service._pid_path(settings)), 123)
+
+    def test_start_reaps_child_after_readiness_timeout(self):
+        with tempfile.TemporaryDirectory() as data_dir:
+            settings = Settings(Path(data_dir))
+            with (
+                patch.object(service, "_healthy", return_value=False),
+                patch.object(service.subprocess, "Popen") as popen,
+                patch.object(service.time, "monotonic", side_effect=(0, 60)),
+            ):
+                popen.return_value.pid = 123
+                with self.assertRaisesRegex(RuntimeError, "did not become healthy"):
+                    service.start(settings)
+                popen.return_value.terminate.assert_called_once_with()
+                popen.return_value.wait.assert_called_once_with(timeout=10)
+            self.assertIsNone(service._pid(service._pid_path(settings)))
+
+    def test_start_keeps_pid_file_if_timed_out_child_cannot_be_reaped(self):
+        with tempfile.TemporaryDirectory() as data_dir:
+            settings = Settings(Path(data_dir))
+            with (
+                patch.object(service, "_healthy", return_value=False),
+                patch.object(service.subprocess, "Popen") as popen,
+                patch.object(service.time, "monotonic", side_effect=(0, 60)),
+            ):
+                popen.return_value.pid = 123
+                popen.return_value.wait.side_effect = service.subprocess.TimeoutExpired(
+                    "uvicorn", 10
+                )
+                with self.assertRaisesRegex(RuntimeError, "did not stop after SIGTERM"):
+                    service.start(settings)
+                popen.return_value.terminate.assert_called_once_with()
+                popen.return_value.wait.assert_called_once_with(timeout=10)
+            self.assertEqual(service._pid(service._pid_path(settings)), 123)
+
 
 if __name__ == "__main__":
     unittest.main()
