@@ -260,6 +260,7 @@ class ApiTest(unittest.TestCase):
 
         self.assertEqual(response.status_code, 200)
         diagnostics = response.json()
+        self.assertEqual(diagnostics["app_version"], "0.1.0")
         self.assertEqual(diagnostics["data_dir"], str(Path(self.temp_dir.name).resolve()))
         self.assertGreater(diagnostics["storage"]["total_bytes"], 0)
         self.assertIn("database", diagnostics["storage_paths"])

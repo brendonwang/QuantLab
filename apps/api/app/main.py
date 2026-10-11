@@ -8,6 +8,7 @@ from contextlib import asynccontextmanager
 from dataclasses import replace
 from datetime import date, datetime, timedelta, timezone
 from functools import wraps
+from importlib.metadata import version
 from math import fsum, isfinite
 from pathlib import Path
 from threading import Event, Lock, RLock, Thread
@@ -1720,6 +1721,7 @@ def settings_diagnostics():
         log_lines, log_size = [], 0
     return {
         "status": "ok",
+        "app_version": version("quantlab-api"),
         "data_dir": str(settings.data_dir),
         "storage": {"total_bytes": usage.total, "free_bytes": usage.free},
         "storage_paths": storage_paths,

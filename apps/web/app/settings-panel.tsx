@@ -31,6 +31,7 @@ export default function SettingsPanel() {
     {!diagnostics && !error ? <div className="settings-state">Loading local diagnostics…</div> : diagnostics && <>
       <dl className="settings-facts">
         <div><dt>APPLICATION</dt><dd>{diagnostics.status}</dd></div>
+        <div><dt>VERSION</dt><dd>{diagnostics.app_version}</dd></div>
         <div><dt>DATA DIRECTORY</dt><dd>{diagnostics.data_dir}</dd></div>
         <div><dt>DISK AVAILABLE</dt><dd>{bytes(diagnostics.storage.free_bytes)} / {bytes(diagnostics.storage.total_bytes)}</dd></div>
       </dl>
