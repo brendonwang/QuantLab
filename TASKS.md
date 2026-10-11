@@ -78,6 +78,7 @@ Implement the following 92 tasks, splitting individual tasks further when approp
   - Progress: Local Tiingo mapping and DuckDB/Parquet persistence preserve raw and adjusted OHLCV plus ex-date dividend/split fields; new tail actions trigger a requested-range refresh. Colab verification and portfolio-ledger accounting remain pending.
 - [ ] **T026:** Implement provider provenance and data-licensing metadata.
   - Allocation: Implement schemas and adapters locally. Run ingestion, preprocessing, larger fixtures, and integration checks in Colab; retain ARM64 dependency checks.
+  - Progress: The Tiingo adapter stamps provider/license metadata and DuckDB/Parquet persist and check it; focused coverage exists. Colab/Linux verification remains pending.
 - [ ] **T027:** Implement historical data retrieval APIs.
   - Allocation: Implement schemas and adapters locally. Run ingestion, preprocessing, larger fixtures, and integration checks in Colab; retain ARM64 dependency checks.
   - Progress: Local read-from-store and Tiingo ingestion endpoints use the shared core package and environment-only credentials; mock API coverage is present. Colab/Linux verification remains pending.
@@ -89,6 +90,7 @@ Implement the following 92 tasks, splitting individual tasks further when approp
 
 - [ ] **T028:** Implement exchange-calendar handling.
   - Allocation: Implement financial logic locally. Run large historical backtests and expensive quantitative suites in Colab; use small deterministic checks and ARM64 compatibility verification on Mac.
+  - Progress: Shared-core XNYS helpers use `exchange_calendars` for inclusive sessions, membership, and strict neighbors; focused tests pass on macOS ARM64. Colab/Linux verification remains pending.
 - [ ] **T029:** Implement point-in-time feature generation.
   - Allocation: Implement financial logic locally. Run large historical backtests and expensive quantitative suites in Colab; use small deterministic checks and ARM64 compatibility verification on Mac.
 - [ ] **T030:** Implement the momentum baseline strategy.

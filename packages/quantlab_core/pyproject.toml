@@ -2,7 +2,12 @@
 name = "quantlab-core"
 version = "0.1.0"
 requires-python = ">=3.11"
-dependencies = ["duckdb>=1.2,<2", "numpy>=2.0,<3"]
+dependencies = [
+    "duckdb>=1.2,<2",
+    "exchange-calendars>=4.13.2,<5",
+    "numpy>=2.0,<3",
+    "pandas>=2,<3",
+]
 
 [build-system]
 requires = ["hatchling"]
