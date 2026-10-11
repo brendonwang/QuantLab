@@ -45,7 +45,7 @@
 - T062 now has immutable shared-core contracts for five-session simple-return forecasts and unannualized five-session covariance. Contracts enforce XNYS signal dates, sorted normalized symbols, finite inputs, scale-aware symmetry/PSD checks, and date/horizon/universe alignment. Fifteen focused tests and Ruff pass locally; Colab integration remains pending.
 - T063 now estimates five-session risk from 252 trailing non-overlapping adjusted-open returns, applying OAS shrinkage to a scaled-identity target and failing closed on missing bars or unsafe raw-price fallback. Estimator tests/Ruff pass locally; Colab parity and ARM64 execution remain pending.
 - T064 now has a shared-core CVXPY/Clarabel mean-variance optimizer using matched five-session inputs, explicit risk aversion, the D-004 20% default per-ETF cap, and residual cash. Four focused tests, Ruff, and lock validation pass locally. ARM64 CI run #33 passed the optimizer smoke; the local Mac smoke ran optimizer/model/database checks, then hit the sandbox's localhost bind denial before API startup. Colab scenarios remain pending.
-- T065 now accepts same-session current weights and adds explicit gross turnover/cost penalties, cash reserve, per-symbol caps, dollar-ADV participation limits, and caller-supplied sector look-through caps. Eleven focused tests and Ruff pass locally. Mac ARM64 verification and Colab optimization scenarios remain pending.
+- T065 now accepts same-session current weights and adds explicit gross turnover/cost penalties, cash reserve, per-symbol caps, dollar-ADV participation limits, and caller-supplied sector look-through caps. Eleven focused tests and Ruff pass locally. macOS ARM64 workflow run #34 on `e25d7e9` passed in 25 seconds; Colab optimization scenarios remain pending.
 
 ## Execution allocation
 
@@ -63,5 +63,5 @@ Edit source and do Git work locally. Run substantial model training/tuning, larg
 
 - The Colab bootstrap cell is repaired and saved. I checked the open notebook in Chrome; its Secrets panel says no secrets are saved, so a `QUANTLAB_GITHUB_TOKEN` entry is still required before private-repository sync and Linux verification can run.
 - The Colab notebook has not been run; no Linux integration, training, large backtest, or compatible build has been verified.
-- The macOS ARM64 workflow sets its isolated data directory through `$GITHUB_ENV`, installs Homebrew `libomp` for LightGBM, and builds local wheels. Run #33 passed on `4daaa1d` in 26 seconds. Actions usage after the run showed 6 macOS minutes and $0 billed.
+- The macOS ARM64 workflow sets its isolated data directory through `$GITHUB_ENV`, installs Homebrew `libomp` for LightGBM, and builds local wheels. T064 run #33 passed on `4daaa1d` in 26 seconds; T065 run #34 passed on `e25d7e9` in 25 seconds. The Actions usage page after run #34 showed 6 macOS minutes for October and $0 billed.
 - The product remains an early scaffold; all remaining unchecked items in `TASKS.md` are still required.
