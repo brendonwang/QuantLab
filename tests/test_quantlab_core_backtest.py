@@ -1,0 +1,148 @@
+import unittest
+from datetime import date
+
+from quantlab_core import (
+    DailyOHLCV,
+    RebalanceEvent,
+    TransactionCostModel,
+    run_historical_backtest,
+)
+
+
+def bar(symbol, session, open_price=100, close=100, volume=100_000, split=1):
+    return DailyOHLCV(
+        symbol,
+        session,
+        open_price,
+        max(open_price, close),
+        min(open_price, close),
+        close,
+        volume,
+        adjusted_open=1,
+        adjusted_high=2,
+        adjusted_low=0.5,
+        adjusted_close=1,
+        split_factor=split,
+    )
+
+
+def event(signal, targets):
+    return RebalanceEvent(signal, date(2024, 4, 2), (), targets, 1 - sum(targets.values()))
+
+
+class HistoricalBacktestTests(unittest.TestCase):
+    def test_sizes_from_signal_close_and_scales_buys_for_open_gap_and_cost(self):
+        signal, execution = date(2024, 4, 1), date(2024, 4, 2)
+        result = run_historical_backtest(
+            [bar("SPY", signal), bar("SPY", execution, open_price=120, close=125)],
+            [event(signal, {"SPY": 1})],
+            1000,
+            TransactionCostModel(100, 0),
+        )
+        entry = result.final_ledger.entries[0]
+        self.assertEqual(entry.fill.requested_quantity, 10)
+        self.assertAlmostEqual(result.final_ledger.cash, 0, places=10)
+        self.assertAlmostEqual(result.final_ledger.positions["SPY"], 1000 / 121.2)
+        self.assertAlmostEqual(result.daily[-1].equity, result.final_ledger.equity({"SPY": 125}))
+        self.assertGreater(result.daily[-1].equity, result.final_ledger.equity({"SPY": 1}))
+
+    def test_execution_split_adjusts_pending_shares_and_rotations_sell_first(self):
+        first, second, third = date(2024, 4, 1), date(2024, 4, 2), date(2024, 4, 3)
+        events = [
+            event(first, {"SPY": 1}),
+            RebalanceEvent(second, third, (), {"QQQ": 1}, 0),
+        ]
+        bars = [
+            bar("SPY", first),
+            bar("SPY", second, open_price=50, close=50, split=2),
+            bar("QQQ", second),
+            bar("SPY", third),
+            bar("QQQ", third),
+        ]
+        result = run_historical_backtest(bars, events, 1000, TransactionCostModel(0, 0))
+        self.assertEqual(result.final_ledger.positions, {"QQQ": 10})
+        self.assertEqual(result.final_ledger.cash, 1000)
+        self.assertEqual(result.final_ledger.entries[0].fill.requested_quantity, 20)
+        self.assertEqual(result.final_ledger.equity({"QQQ": 100}), 2000)
+        self.assertEqual(len(result.final_ledger.corporate_actions), 1)
+
+    def test_fails_closed_when_signal_target_bar_is_missing(self):
+        session = date(2024, 4, 1)
+        with self.assertRaisesRegex(ValueError, "missing signal-session bars"):
+            run_historical_backtest(
+                [bar("QQQ", session), bar("SPY", date(2024, 4, 2))],
+                [event(session, {"SPY": 1})],
+                1000,
+                TransactionCostModel(0, 0),
+            )
+
+    def test_volume_cap_and_missing_execution_or_held_bars(self):
+        signal, execution, later = (
+            date(2024, 4, 1),
+            date(2024, 4, 2),
+            date(2024, 4, 3),
+        )
+        capped = run_historical_backtest(
+            [bar("SPY", signal), bar("SPY", execution, volume=500)],
+            [event(signal, {"SPY": 1})],
+            1000,
+            TransactionCostModel(0, 0),
+        )
+        self.assertEqual(capped.final_ledger.entries[0].fill.filled_quantity, 5)
+        self.assertEqual(capped.final_ledger.entries[0].fill.unfilled_quantity, 5)
+
+        with self.assertRaisesRegex(ValueError, "missing execution session"):
+            run_historical_backtest(
+                [bar("SPY", signal)],
+                [event(signal, {"SPY": 1})],
+                1000,
+                TransactionCostModel(0, 0),
+            )
+        with self.assertRaisesRegex(ValueError, "missing held-position bar"):
+            run_historical_backtest(
+                [bar("SPY", signal), bar("SPY", execution), bar("QQQ", later)],
+                [event(signal, {"SPY": 1})],
+                1000,
+                TransactionCostModel(0, 0),
+            )
+
+    def test_scales_simultaneous_buy_fills_proportionally_to_available_cash(self):
+        signal, execution = date(2024, 4, 1), date(2024, 4, 2)
+        result = run_historical_backtest(
+            [
+                bar("SPY", signal),
+                bar("QQQ", signal),
+                bar("SPY", execution, open_price=120),
+                bar("QQQ", execution, open_price=120),
+            ],
+            [event(signal, {"SPY": 0.5, "QQQ": 0.5})],
+            1000,
+            TransactionCostModel(0, 0),
+        )
+
+        self.assertAlmostEqual(
+            result.final_ledger.positions["SPY"],
+            result.final_ledger.positions["QQQ"],
+        )
+        self.assertGreaterEqual(result.final_ledger.cash, 0)
+        self.assertAlmostEqual(result.final_ledger.cash, 0, places=10)
+
+    def test_rejects_off_session_bars_and_signal_dates(self):
+        with self.assertRaisesRegex(ValueError, "bar sessions must be XNYS"):
+            run_historical_backtest(
+                [bar("SPY", date(2024, 3, 30))],
+                [],
+                1000,
+                TransactionCostModel(0, 0),
+            )
+        with self.assertRaisesRegex(ValueError, "next XNYS session"):
+            run_historical_backtest(
+                [bar("SPY", date(2024, 4, 1))],
+                [RebalanceEvent(date(2024, 3, 29), date(2024, 4, 1), (), {}, 1)],
+                1000,
+                TransactionCostModel(0, 0),
+            )
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,6 +1,11 @@
 """Small shared primitives for QuantLab."""
 
 from .allocation import EqualWeightTargets, equal_weight_targets
+from .backtest import (
+    DailyBacktestSnapshot,
+    HistoricalBacktestResult,
+    run_historical_backtest,
+)
 from .calendar import (
     is_xnys_session,
     next_xnys_session,
@@ -33,6 +38,9 @@ from .transaction_costs import TransactionCostEstimate, TransactionCostModel
 
 __all__ = [
     "DailyOHLCV",
+    "DailyBacktestSnapshot",
+    "HistoricalBacktestResult",
+    "run_historical_backtest",
     "CorporateActionEntry",
     "TransactionCostEstimate",
     "TransactionCostModel",
