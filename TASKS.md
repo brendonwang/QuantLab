@@ -50,6 +50,7 @@ Implement the following 92 tasks, splitting individual tasks further when approp
   - Allocation: Implement locally. Run API, static-serving, and Linux integration checks in Colab; use macOS ARM64 CI and targeted Mac acceptance for platform behavior.
 - [ ] **T016:** Implement the typed frontend/API client.
   - Allocation: Implement locally. Run API, static-serving, and Linux integration checks in Colab; use macOS ARM64 CI and targeted Mac acceptance for platform behavior.
+  - Progress: Added response types for simulated order processing, broker reconciliation, emergency-stop actions, and stop clearing. Frontend typecheck and Colab/Linux integration verification remain pending.
 - [x] **T017:** Configure static frontend export and FastAPI serving.
   - Allocation: Implement locally. Run API, static-serving, and Linux integration checks in Colab; use macOS ARM64 CI and targeted Mac acceptance for platform behavior.
 - [x] **T018:** Implement local service startup, health checks, and graceful shutdown.

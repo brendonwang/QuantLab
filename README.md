@@ -47,7 +47,7 @@ scripts/quantlab restore "$HOME/QuantLab-backup.zip" "$HOME/Library/Application 
 QUANTLAB_DATA_DIR="$HOME/Library/Application Support/QuantLab-restored" scripts/quantlab start
 ```
 
-Keep the archive outside the active `QUANTLAB_DATA_DIR`. Restore validates archive paths and SHA-256 checksums before publishing the restored directory.
+Keep the archive outside the active `QUANTLAB_DATA_DIR`. Create the restore destination's parent directory first; restore validates archive paths and SHA-256 checksums, and refuses to replace an existing destination.
 
 ## Historical market data
 
