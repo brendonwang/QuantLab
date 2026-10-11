@@ -99,6 +99,7 @@ Implement the following 92 tasks, splitting individual tasks further when approp
   - Progress: Shared-core five-session asset, SPY, and excess-return forecasts from 20-session momentum pass focused tests and Ruff on macOS ARM64. Colab/Linux verification remains pending.
 - [ ] **T031:** Implement equal-weight portfolio allocation.
   - Allocation: Implement financial logic locally. Run large historical backtests and expensive quantitative suites in Colab; use small deterministic checks and ARM64 compatibility verification on Mac.
+  - Progress: Shared-core equal-weight targets cap selected symbols and retain the remainder as explicit cash. Focused edge-case tests and Ruff pass on macOS ARM64. Colab/Linux verification remains pending.
 - [ ] **T032:** Implement signals and trading events.
   - Allocation: Implement financial logic locally. Run large historical backtests and expensive quantitative suites in Colab; use small deterministic checks and ARM64 compatibility verification on Mac.
 - [ ] **T033:** Implement simulated order submission and fills.

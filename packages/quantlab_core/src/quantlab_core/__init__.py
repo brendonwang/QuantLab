@@ -1,5 +1,6 @@
 """Small shared primitives for QuantLab."""
 
+from .allocation import EqualWeightTargets, equal_weight_targets
 from .calendar import is_xnys_session, next_xnys_session, previous_xnys_session, xnys_sessions
 from .data_quality import DailyDataQualityReport, check_daily_data_quality
 from .features import build_point_in_time_features
@@ -34,4 +35,6 @@ __all__ = [
     "check_daily_data_quality",
     "build_point_in_time_features",
     "momentum_baseline_predictions",
+    "EqualWeightTargets",
+    "equal_weight_targets",
 ]

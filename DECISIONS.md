@@ -59,3 +59,10 @@
 **Decision:** The T030 baseline predicts the next five-session absolute return by extending the last 20-session adjusted-close geometric return at a constant daily rate: `(1 + momentum_20)^(5/20) - 1`. Also emit the matching SPY baseline forecast and the asset forecast minus that SPY forecast as a separately named expected excess return. Use the D-004 five-session open-to-open horizon; keep T030 to prediction output and leave selection, target weights, rebalance timing, and execution to later tasks.
 
 **Reason:** This gives the simplest deterministic absolute-return baseline while keeping benchmark-relative predictions distinct for cash-aware portfolio construction. It is a transparent heuristic, not a calibrated or profitability claim.
+
+## D-011 — Equal-weight allocation and cash
+
+**Status:** Accepted
+**Decision:** T031 accepts the already selected eligible symbols and assigns each the same target weight, capped at 20% of total portfolio equity by default. Do not redistribute weight removed by the cap; leave it as explicit cash. With no selected symbols, target 100% cash. Normalize and sort symbols for deterministic output, and reject duplicates after normalization. Signal selection and rebalance timing remain outside this allocator.
+
+**Reason:** This satisfies the long-only, unlevered, cash-aware ETF baseline and avoids silently exceeding the configured concentration limit when fewer than five ETFs are selected.

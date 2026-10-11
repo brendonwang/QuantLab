@@ -86,8 +86,8 @@ class PointInTimeFeaturesTests(unittest.TestCase):
                         50 + i,
                         1000,
                         adjusted_open=adjusted_close,
-                        adjusted_high=adjusted_close + 1,
-                        adjusted_low=adjusted_close - 1,
+                        adjusted_high=adjusted_close + 0.2,
+                        adjusted_low=adjusted_close - 0.2,
                         adjusted_close=adjusted_close,
                         adjusted_volume=adjusted_volume,
                     )
@@ -95,7 +95,9 @@ class PointInTimeFeaturesTests(unittest.TestCase):
         membership = {session: ("AAA",) for session in self.sessions}
         result = build_point_in_time_features(bars, membership)
         row = result.filter((pl.col("session") == self.sessions[-1]) & (pl.col("symbol") == "AAA"))
+        self.assertAlmostEqual(row["momentum_5"][0], 319 / 314 - 1)
         self.assertAlmostEqual(row["momentum_20"][0], 319 / 299 - 1)
+        self.assertAlmostEqual(row["momentum_60"][0], 319 / 259 - 1)
         self.assertAlmostEqual(row["relative_volume_20"][0], 2.0)
         self.assertAlmostEqual(row["dollar_volume"][0], (50 + len(self.sessions) - 1) * 1000)
         expected_returns = [
@@ -103,9 +105,11 @@ class PointInTimeFeaturesTests(unittest.TestCase):
         ]
         self.assertAlmostEqual(row["short_term_reversal"][0], -expected_returns[-1])
         self.assertAlmostEqual(row["volatility_20"][0], stdev(expected_returns) * sqrt(252))
-        self.assertAlmostEqual(row["atr_14"][0], 2 / 319)
+        self.assertAlmostEqual(row["atr_14"][0], 1.2 / 319)
         self.assertAlmostEqual(row["moving_average_distance_20"][0], 319 / 309.5 - 1)
         spy_momentum = 419 / 399 - 1
+        self.assertAlmostEqual(row["spy_momentum_20"][0], spy_momentum)
+        self.assertAlmostEqual(row["spy_momentum_60"][0], 419 / 359 - 1)
         self.assertAlmostEqual(
             row["market_relative_strength_20"][0], (319 / 299 - 1) - spy_momentum
         )
