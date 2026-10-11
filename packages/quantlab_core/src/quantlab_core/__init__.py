@@ -32,6 +32,7 @@ from .market_data import (
     TiingoMarketDataProvider,
     Universe,
 )
+from .model_bundle import export_model_bundle, load_model_bundle
 from .model_search import (
     HyperparameterSearchResult,
     SearchTrial,
@@ -51,6 +52,7 @@ from .temporal_split import (
     purged_temporal_split,
     purged_walk_forward_splits,
 )
+from .training_job import load_training_job_bundle, make_training_job_bundle, validate_training_job
 from .transaction_costs import TransactionCostEstimate, TransactionCostModel
 
 __all__ = [
@@ -94,6 +96,8 @@ __all__ = [
     "HyperparameterSearchResult",
     "SearchTrial",
     "bounded_hyperparameter_search",
+    "export_model_bundle",
+    "load_model_bundle",
     "momentum_baseline_predictions",
     "EqualWeightTargets",
     "equal_weight_targets",
@@ -106,4 +110,7 @@ __all__ = [
     "WalkForwardValidation",
     "purged_temporal_split",
     "purged_walk_forward_splits",
+    "load_training_job_bundle",
+    "make_training_job_bundle",
+    "validate_training_job",
 ]

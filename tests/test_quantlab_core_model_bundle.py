@@ -1,0 +1,215 @@
+import hashlib
+import io
+import json
+import unittest
+import zipfile
+from datetime import date
+
+import numpy as np
+import polars as pl
+from quantlab_core import (
+    FEATURE_COLUMNS,
+    LightGBMRegressor,
+    RidgeRegressor,
+    export_model_bundle,
+    load_model_bundle,
+    make_training_job_bundle,
+)
+from quantlab_core.calendar import xnys_sessions
+
+
+def features(rows: int = 12) -> pl.DataFrame:
+    return pl.DataFrame(
+        [[float(i + j) for j in range(len(FEATURE_COLUMNS))] for i in range(rows)],
+        schema=FEATURE_COLUMNS,
+        orient="row",
+    )
+
+
+def rewrite(bundle: bytes, change) -> bytes:
+    with zipfile.ZipFile(io.BytesIO(bundle)) as source:
+        members = {name: source.read(name) for name in source.namelist()}
+    change(members)
+    output = io.BytesIO()
+    with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED) as target:
+        for name, data in members.items():
+            target.writestr(name, data)
+    return output.getvalue()
+
+
+def training_job(model_config: dict) -> bytes:
+    purge = xnys_sessions(date(2024, 6, 28), date(2024, 7, 10))
+    return make_training_job_bundle(
+        {
+            "format": "quantlab-training-job-v1",
+            "job_id": "bundle-test",
+            "strategy": {"name": "momentum_baseline", "market_symbol": "SPY"},
+            "features": list(FEATURE_COLUMNS),
+            "target": {
+                "name": "absolute_five_session_open_to_open_return",
+                "horizon_sessions": 5,
+                "entry": "next_open",
+                "exit": "open_after_five_sessions",
+            },
+            "dataset": {
+                "provider": "tiingo",
+                "manifest_sha256": "a" * 64,
+                "retrieval": (
+                    "Tiingo adjusted daily OHLCV; retrieve by date range and universe "
+                    "using a Colab Secret."
+                ),
+                "development_start": "2024-01-02",
+                "development_end": "2024-12-31",
+                "holdout_start": "2025-01-10",
+                "holdout_end": "2025-06-30",
+            },
+            "split": {
+                "train_start": "2024-01-02",
+                "train_end": purge[0].isoformat(),
+                "validation_start": purge[6].isoformat(),
+                "validation_end": "2024-12-20",
+                "purge_sessions": 6,
+            },
+            "seed": 42,
+            "model": model_config,
+            "output_schema": {
+                "format": "quantlab-training-result-v1",
+                "required": [
+                    "job_id",
+                    "model_type",
+                    "settings",
+                    "train_rows",
+                    "validation_rows",
+                    "validation_mse",
+                    "model_bundle_sha256",
+                ],
+            },
+        }
+    )
+
+
+class ModelBundleTests(unittest.TestCase):
+    def test_ridge_round_trip_includes_train_only_preprocessing_and_metadata(self) -> None:
+        x = features()
+        model = RidgeRegressor(alpha=0.5).fit(x, np.linspace(-0.02, 0.03, x.height))
+        sample = x.tail(3)
+        bundle = export_model_bundle(
+            model,
+            sample,
+            training_job=training_job({"type": "ridge", "alpha": 0.5}),
+            validation_mse=0.0025,
+        )
+        restored, manifest = load_model_bundle(bundle)
+        np.testing.assert_allclose(
+            restored.predict(sample), model.predict(sample), rtol=0, atol=1e-12
+        )
+        self.assertEqual(manifest["feature_columns"], list(FEATURE_COLUMNS))
+        self.assertEqual(manifest["target"], "absolute_five_session_open_to_open_return")
+        self.assertEqual(manifest["model_type"], "ridge")
+        self.assertEqual(manifest["validation_mse"], 0.0025)
+        self.assertEqual(manifest["training_job"]["job_id"], "bundle-test")
+        np.testing.assert_array_equal(restored._standardizer._mean, model._standardizer._mean)
+
+    def test_lightgbm_text_round_trip(self) -> None:
+        x = features()
+        config = {
+            "type": "lightgbm",
+            "learning_rate": 0.2,
+            "num_leaves": 7,
+            "num_boost_round": 5,
+        }
+        model = LightGBMRegressor(
+            learning_rate=config["learning_rate"],
+            num_leaves=config["num_leaves"],
+            num_boost_round=config["num_boost_round"],
+        ).fit(x, np.linspace(-0.02, 0.03, x.height))
+        bundle = export_model_bundle(
+            model,
+            x.tail(3),
+            training_job=training_job(config),
+            validation_mse=0.0025,
+        )
+        restored, manifest = load_model_bundle(bundle)
+        np.testing.assert_allclose(
+            restored.predict(x.tail(3)), model.predict(x.tail(3)), rtol=0, atol=1e-12
+        )
+        self.assertEqual(manifest["model_type"], "lightgbm")
+
+    def test_rejects_schema_checksum_and_reference_mismatch(self) -> None:
+        model = RidgeRegressor().fit(features(), np.linspace(0, 0.1, 12))
+        bundle = export_model_bundle(
+            model,
+            features().tail(2),
+            training_job=training_job({"type": "ridge", "alpha": 1.0}),
+            validation_mse=0.0,
+        )
+
+        def bad_schema(members):
+            manifest = json.loads(members["manifest.json"])
+            manifest["feature_columns"][0] = "unexpected"
+            members["manifest.json"] = json.dumps(manifest).encode()
+
+        def bad_checksum(members):
+            data = json.loads(members["ridge.json"])
+            data["intercept"] += 1
+            members["ridge.json"] = json.dumps(data).encode()
+
+        def bad_reference(members):
+            references = json.loads(members["references.json"])
+            references["predictions"][0] += 1
+            members["references.json"] = json.dumps(references).encode()
+            manifest = json.loads(members["manifest.json"])
+            import hashlib
+
+            manifest["checksums"]["references.json"] = hashlib.sha256(
+                members["references.json"]
+            ).hexdigest()
+            members["manifest.json"] = json.dumps(manifest).encode()
+
+        def bad_training_checksum(members):
+            training = json.loads(members["training.json"])
+            training["validation_mse"] = 0.5
+            members["training.json"] = json.dumps(training).encode()
+
+        def mismatch_training_model(members):
+            training = json.loads(members["training.json"])
+            training["training_job"]["model"]["alpha"] = 2.0
+            data = json.dumps(training).encode()
+            members["training.json"] = data
+            manifest = json.loads(members["manifest.json"])
+            manifest["checksums"]["training.json"] = hashlib.sha256(data).hexdigest()
+            members["manifest.json"] = json.dumps(manifest).encode()
+
+        for malformed, message in (
+            (rewrite(bundle, bad_schema), "feature schema"),
+            (rewrite(bundle, bad_checksum), "checksum"),
+            (rewrite(bundle, bad_reference), "parity"),
+            (rewrite(bundle, bad_training_checksum), "checksum"),
+            (rewrite(bundle, mismatch_training_model), "configuration"),
+        ):
+            with self.subTest(message=message), self.assertRaisesRegex(ValueError, message):
+                load_model_bundle(malformed)
+
+    def test_export_requires_matching_training_config_and_validation_score(self) -> None:
+        model = RidgeRegressor(alpha=0.5).fit(
+            features(), np.linspace(-0.02, 0.03, features().height)
+        )
+        with self.assertRaisesRegex(ValueError, "configuration"):
+            export_model_bundle(
+                model,
+                features().tail(2),
+                training_job=training_job({"type": "ridge", "alpha": 1.0}),
+                validation_mse=0.01,
+            )
+        for score in (-0.1, np.nan, True):
+            with self.subTest(score=score), self.assertRaisesRegex(ValueError, "validation_mse"):
+                export_model_bundle(
+                    model,
+                    features().tail(2),
+                    training_job=training_job({"type": "ridge", "alpha": 0.5}),
+                    validation_mse=score,
+                )
+
+
+if __name__ == "__main__":
+    unittest.main()

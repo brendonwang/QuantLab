@@ -6,15 +6,16 @@ from datetime import date, datetime, timedelta, timezone
 from math import isfinite
 from pathlib import Path
 from threading import Event, Lock, Thread
-from typing import Any
+from typing import Any, Literal
 
 import polars as pl
 from alembic import command
 from alembic.config import Config
-from fastapi import Depends, FastAPI, HTTPException, Query
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 from quantlab_core import (
     BacktestArtifactStore,
     ParquetMarketDataStore,
@@ -24,6 +25,7 @@ from quantlab_core import (
     build_point_in_time_features,
     build_rebalance_events,
     ingest_daily,
+    is_xnys_session,
     momentum_baseline_predictions,
     next_xnys_session,
     previous_xnys_session,
@@ -34,7 +36,9 @@ from quantlab_core.market_data import _symbol
 from sqlalchemy import (
     JSON,
     Boolean,
+    Date,
     DateTime,
+    Float,
     ForeignKey,
     Index,
     Integer,
@@ -87,6 +91,28 @@ class BacktestJob(Base):
     artifact_id: Mapped[str | None] = mapped_column(String(64))
 
 
+class ExperimentRun(Base):
+    __tablename__ = "experiment_runs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    status: Mapped[str] = mapped_column(String(10), nullable=False)
+    model: Mapped[str] = mapped_column(String(24), nullable=False)
+    target: Mapped[str] = mapped_column(String(40), nullable=False)
+    train_start: Mapped[date] = mapped_column(Date, nullable=False)
+    train_end: Mapped[date] = mapped_column(Date, nullable=False)
+    validation_start: Mapped[date] = mapped_column(Date, nullable=False)
+    validation_end: Mapped[date] = mapped_column(Date, nullable=False)
+    seed: Mapped[int] = mapped_column(Integer, nullable=False)
+    model_settings: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False)
+    trials: Mapped[list[dict[str, Any]]] = mapped_column(JSON, nullable=False)
+    selected_validation_mse: Mapped[float | None] = mapped_column(Float)
+    code_revision: Mapped[str] = mapped_column(String(64), nullable=False)
+    shared_core_version: Mapped[str] = mapped_column(String(32), nullable=False)
+    artifact_id: Mapped[str | None] = mapped_column(String(64))
+    failure_code: Mapped[str | None] = mapped_column(String(32))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
 class BacktestCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -97,6 +123,136 @@ class BacktestCreate(BaseModel):
     participation_rate: float = Field(ge=0, le=1, allow_inf_nan=False, strict=True)
     commission_bps: float = Field(ge=0, allow_inf_nan=False, strict=True)
     slippage_bps: float = Field(ge=0, allow_inf_nan=False, strict=True)
+
+
+class ExperimentTrial(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    settings: dict[str, Any]
+    validation_mse: float = Field(ge=0, allow_inf_nan=False, strict=True)
+
+
+def _validate_model_settings(model: str, settings: dict[str, Any]) -> None:
+    allowed = {
+        "momentum_baseline": set(),
+        "ridge": {"alpha"},
+        "lightgbm": {"learning_rate", "num_leaves", "num_boost_round"},
+    }[model]
+    if set(settings) != allowed:
+        raise ValueError("model settings must contain exactly the supported fields")
+    for key, value in settings.items():
+        try:
+            finite = isfinite(float(value))
+        except (OverflowError, TypeError, ValueError):
+            finite = False
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not finite:
+            raise ValueError("model settings must be finite numbers")
+        if key == "alpha" and value <= 0:
+            raise ValueError("alpha must be positive")
+        if key == "learning_rate" and not 0 < value <= 1:
+            raise ValueError("learning_rate must be from 0 to 1")
+        if key == "num_leaves" and (not isinstance(value, int) or not 2 <= value <= 255):
+            raise ValueError("num_leaves must be an integer from 2 to 255")
+        if key == "num_boost_round" and (not isinstance(value, int) or not 1 <= value <= 1000):
+            raise ValueError("num_boost_round must be an integer from 1 to 1000")
+
+
+class ExperimentCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    status: Literal["completed", "failed"]
+    model: Literal["momentum_baseline", "ridge", "lightgbm"]
+    target: Literal["absolute_five_session_open_to_open_return"]
+    train_start: date
+    train_end: date
+    validation_start: date
+    validation_end: date
+    seed: int = Field(ge=0, le=2**32 - 1, strict=True)
+    model_settings: dict[str, Any]
+    trials: list[ExperimentTrial] = Field(default_factory=list, max_length=16)
+    selected_validation_mse: float | None = Field(
+        default=None, ge=0, allow_inf_nan=False, strict=True
+    )
+    code_revision: str = Field(pattern=r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
+    shared_core_version: str = Field(
+        pattern=r"^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$", max_length=32
+    )
+    artifact_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+    failure_code: (
+        Literal[
+            "data_unavailable",
+            "insufficient_samples",
+            "training_error",
+            "validation_error",
+        ]
+        | None
+    ) = None
+
+    @model_validator(mode="after")
+    def validate_experiment(self):
+        if not (
+            self.train_start <= self.train_end
+            and self.train_end < self.validation_start
+            and self.validation_start <= self.validation_end
+        ):
+            raise ValueError("experiment date boundaries are not chronological")
+        boundaries = (self.train_start, self.train_end, self.validation_start, self.validation_end)
+        try:
+            valid_boundaries = all(is_xnys_session(boundary) for boundary in boundaries)
+            purge_sessions = xnys_sessions(self.train_end, self.validation_start)
+        except (OverflowError, ValueError):
+            raise ValueError("experiment dates are outside the supported XNYS calendar") from None
+        if not valid_boundaries:
+            raise ValueError("experiment boundaries must be XNYS sessions")
+        if len(purge_sessions) - 1 < 6:
+            raise ValueError("training labels must be purged six XNYS sessions before validation")
+        _validate_model_settings(self.model, self.model_settings)
+        for trial in self.trials:
+            _validate_model_settings(self.model, trial.settings)
+        if self.status == "completed":
+            if (
+                self.failure_code is not None
+                or not self.trials
+                or self.selected_validation_mse is None
+            ):
+                raise ValueError(
+                    "completed experiments require trials and a selected validation MSE"
+                )
+            best_mse = min(trial.validation_mse for trial in self.trials)
+            if self.selected_validation_mse != best_mse or not any(
+                trial.validation_mse == best_mse and trial.settings == self.model_settings
+                for trial in self.trials
+            ):
+                raise ValueError("selected model settings must match the best validation trial")
+        else:
+            if self.failure_code is None:
+                raise ValueError("failed experiments require a failure code")
+            if self.selected_validation_mse is not None:
+                raise ValueError("failed experiments cannot claim a selected validation MSE")
+        return self
+
+
+class ExperimentOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    verification_status: Literal["unverified"] = "unverified"
+    id: int
+    status: str
+    model: str
+    target: str
+    train_start: date
+    train_end: date
+    validation_start: date
+    validation_end: date
+    seed: int
+    model_settings: dict[str, Any]
+    trials: list[dict[str, Any]]
+    selected_validation_mse: float | None
+    code_revision: str
+    shared_core_version: str
+    artifact_id: str | None
+    failure_code: str | None
+    created_at: datetime
 
 
 class StrategyCreate(BaseModel):
@@ -170,6 +326,15 @@ async def lifespan(_: FastAPI):
 
 
 app = FastAPI(title="QuantLab API", lifespan=lifespan)
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_error_response(_: Request, error: RequestValidationError):
+    # Pydantic's default 422 body echoes the submitted input, which may contain credentials.
+    details = [
+        {key: item[key] for key in ("loc", "msg", "type") if key in item} for item in error.errors()
+    ]
+    return JSONResponse(status_code=422, content={"detail": details})
 
 
 def _code_revision() -> str:
@@ -503,6 +668,28 @@ def archive_strategy(strategy_id: int, session: Session = Depends(get_session)):
 @app.delete("/api/strategies/{strategy_id}", response_model=StrategyOut)
 def delete_strategy(strategy_id: int, session: Session = Depends(get_session)):
     return _archive_strategy(strategy_id, session)
+
+
+@app.post("/api/experiments", response_model=ExperimentOut, status_code=201)
+def create_experiment(payload: ExperimentCreate, session: Session = Depends(get_session)):
+    experiment = ExperimentRun(
+        **payload.model_dump(exclude={"trials"}),
+        trials=[trial.model_dump() for trial in payload.trials],
+        created_at=datetime.now(timezone.utc),
+    )
+    session.add(experiment)
+    session.commit()
+    session.refresh(experiment)
+    return experiment
+
+
+@app.get("/api/experiments", response_model=list[ExperimentOut])
+def list_experiments(
+    limit: int = Query(default=50, ge=1, le=100), session: Session = Depends(get_session)
+):
+    return session.scalars(
+        select(ExperimentRun).order_by(ExperimentRun.id.desc()).limit(limit)
+    ).all()
 
 
 @app.post("/api/backtests", status_code=202)

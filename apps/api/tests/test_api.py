@@ -53,7 +53,7 @@ class ApiTest(unittest.TestCase):
             revision = connection.execute(
                 text("SELECT version_num FROM alembic_version")
             ).scalar_one()
-        self.assertEqual(revision, "0002_backtest_jobs")
+        self.assertEqual(revision, "0003_experiment_runs")
 
         archived = self.client.post(f"/api/strategies/{strategy['id']}/archive")
         self.assertTrue(archived.json()["archived"])
@@ -355,6 +355,97 @@ class ApiTest(unittest.TestCase):
             disposition = exported.headers["content-disposition"]
             self.assertIn(f'filename="quantlab-backtest-{completed_id}.json"', disposition)
             self.assertEqual(exported.json(), artifact)
+
+    @staticmethod
+    def _experiment_payload(**changes):
+        payload = {
+            "status": "completed",
+            "model": "ridge",
+            "target": "absolute_five_session_open_to_open_return",
+            "train_start": "2024-01-02",
+            "train_end": "2024-01-12",
+            "validation_start": "2024-01-23",
+            "validation_end": "2024-01-26",
+            "seed": 42,
+            "model_settings": {"alpha": 1.0},
+            "trials": [{"settings": {"alpha": 1.0}, "validation_mse": 0.01}],
+            "selected_validation_mse": 0.01,
+            "code_revision": "a" * 40,
+            "shared_core_version": "0.1.0",
+            "artifact_id": "b" * 64,
+        }
+        payload.update(changes)
+        return payload
+
+    def test_experiment_history_is_metadata_only_and_newest_first(self):
+        first = self.client.post("/api/experiments", json=self._experiment_payload())
+        self.assertEqual(first.status_code, 201, first.text)
+        self.assertEqual(first.json()["verification_status"], "unverified")
+        second = self.client.post(
+            "/api/experiments",
+            json=self._experiment_payload(
+                status="failed",
+                failure_code="training_error",
+                trials=[],
+                selected_validation_mse=None,
+                artifact_id=None,
+            ),
+        )
+        self.assertEqual(second.status_code, 201, second.text)
+        history = self.client.get("/api/experiments?limit=1")
+        self.assertEqual(history.status_code, 200)
+        self.assertEqual([run["id"] for run in history.json()], [second.json()["id"]])
+        self.assertEqual(second.json()["failure_code"], "training_error")
+        self.assertEqual(second.json()["target"], "absolute_five_session_open_to_open_return")
+        self.assertNotIn("path", str(first.json()).lower())
+        self.assertNotIn("traceback", str(history.json()).lower())
+
+    def test_experiment_validation_rejects_leakage_and_unapproved_fields(self):
+        invalid_payloads = (
+            self._experiment_payload(validation_start="2024-01-18"),
+            self._experiment_payload(validation_end="9999-01-01"),
+            self._experiment_payload(final_holdout_mse=0.02),
+            self._experiment_payload(model_settings={"api_key": "secret"}),
+            self._experiment_payload(model_settings={}),
+            self._experiment_payload(model_settings={"alpha": 10**400}),
+            self._experiment_payload(trials=[{"settings": {}, "validation_mse": 0.01}]),
+            self._experiment_payload(
+                model_settings={"alpha": 2.0},
+                trials=[
+                    {"settings": {"alpha": 1.0}, "validation_mse": 0.01},
+                    {"settings": {"alpha": 2.0}, "validation_mse": 0.02},
+                ],
+                selected_validation_mse=0.02,
+            ),
+            self._experiment_payload(
+                trials=[{"settings": {"alpha": 1.0}, "validation_mse": 0.01}] * 17
+            ),
+            self._experiment_payload(artifact_id="B" * 64),
+            self._experiment_payload(code_revision="short"),
+            self._experiment_payload(selected_validation_mse=True),
+            self._experiment_payload(trials=[{"settings": {"alpha": 1.0}, "validation_mse": True}]),
+        )
+        for payload in invalid_payloads:
+            with self.subTest(payload=payload):
+                response = self.client.post("/api/experiments", json=payload)
+                self.assertEqual(response.status_code, 422)
+                self.assertNotIn("secret", response.text)
+
+    def test_experiment_failure_code_is_an_enum(self):
+        payload = self._experiment_payload(
+            status="failed",
+            failure_code="database traceback: /private/path",
+            trials=[],
+            selected_validation_mse=None,
+            artifact_id=None,
+        )
+        response = self.client.post("/api/experiments", json=payload)
+        self.assertEqual(response.status_code, 422)
+
+        payload["failure_code"] = "training_error"
+        payload["selected_validation_mse"] = 0.01
+        response = self.client.post("/api/experiments", json=payload)
+        self.assertEqual(response.status_code, 422)
 
 
 if __name__ == "__main__":

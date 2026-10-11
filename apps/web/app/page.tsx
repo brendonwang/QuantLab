@@ -4,6 +4,7 @@ import { FormEvent, useCallback, useEffect, useState } from "react";
 import { api, Strategy } from "./api-client";
 import MarketDataPanel from "./market-data-panel";
 import BacktestingPanel from "./backtesting-panel";
+import BacktestOverview from "./backtest-overview";
 
 export default function Home() {
   const [health, setHealth] = useState<"loading" | "online" | "offline">("loading");
@@ -140,23 +141,7 @@ export default function Home() {
         <div className="content">
           <div className="heading-row"><div><div className="eyebrow">RESEARCH WORKSPACE</div><h1>Overview</h1><p className="subtitle">Portfolio performance and research activity.</p></div><div className="date-chip">LOCAL <span>·</span> RESEARCH</div></div>
 
-          <div className="section-title"><div><span className="section-index">01</span><h2>Portfolio</h2></div><span className="count">PERSISTED PERFORMANCE</span></div>
-          <section className="dashboard-panel" aria-label="Portfolio performance">
-            <div className="equity-empty"><strong>Portfolio results are not connected yet</strong><span>Persisted backtest and paper-trading results will populate the equity curve and risk metrics.</span><a href="#strategies">Create a strategy</a></div>
-            <dl className="metrics-grid">
-              {["Simulated portfolio value", "Total return", "Benchmark return", "Sharpe ratio", "Maximum drawdown", "Volatility"].map((metric) => <div key={metric}><dt>{metric}</dt><dd>—</dd></div>)}
-            </dl>
-          </section>
-
-          <div className="section-title"><div><span className="section-index">02</span><h2>Activity</h2></div><span className="count">PERSISTED RECORDS</span></div>
-          <section className="activity-grid" aria-label="Recent research and paper-trading activity">
-            <div className="activity-item"><strong>Recent backtests</strong><span>Completed runs will appear when results are persisted.</span></div>
-            <div className="activity-item"><strong>Model training</strong><span>Training history will appear when model bundles are saved.</span></div>
-            <div className="activity-item"><strong>Active strategy</strong><span>Active selection is not available yet.</span></div>
-            <div className="activity-item"><strong>Paper trading</strong><span>Paper-trading status is not available yet.</span></div>
-            <div className="activity-item"><strong>Recent trades</strong><span>Trades will appear when paper trading is connected.</span></div>
-            <div className="activity-item"><strong>Alerts</strong><span>Persisted alerts are not available yet.</span></div>
-          </section>
+          <BacktestOverview />
 
           <div className="section-title" id="strategies"><div><span className="section-index">03</span><h2>Strategies</h2></div><span className="count">{loading ? "—" : String(strategies.length).padStart(2, "0")}</span></div>
           {error && <div className="error-banner" role="alert"><span>{error}</span><button onClick={() => void loadStrategies()}>Retry</button></div>}

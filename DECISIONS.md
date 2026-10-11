@@ -3,7 +3,7 @@
 ## D-001 — Development and compute allocation
 
 **Status:** Accepted
-**Decision:** Source editing, refactoring, repository management, and ordinary lightweight inspection happen in the local Mac workspace. Google Colab is the execution environment for model training and tuning, large backtests, dataset preprocessing, expensive tests, Linux integration/browser tests, and compatible production builds. Use free Colab resources, persist source in the private `QuantLab` GitHub repository and artifacts outside temporary runtimes, and do not provision paid infrastructure. macOS ARM64 CI and targeted local acceptance checks cover Apple Silicon compatibility. Production runs entirely on the Mac without an active Colab session; Colab remains an optional retraining/export workflow.
+**Decision:** Source editing, refactoring, repository management, and ordinary lightweight inspection happen in the local Mac workspace. Google Colab is the execution environment for model training and tuning, large backtests, dataset preprocessing, expensive tests, Linux integration/browser tests, and compatible production builds. Use free Colab resources, using a GPU when it benefits the workload and CPU otherwise or when a GPU is unavailable. Persist source in the private `QuantLab` GitHub repository and artifacts outside temporary runtimes; do not provision paid infrastructure. macOS ARM64 CI and targeted local acceptance checks cover Apple Silicon compatibility. Production runs entirely on the Mac without an active Colab session; Colab remains an optional retraining/export workflow.
 
 **Reason:** This supersedes the original Colab-only development restriction while preserving Colab as the substantial-compute environment and keeping Mac production verification explicit.
 
@@ -136,3 +136,10 @@
 **Decision:** Use five expanding training windows over the first 85% of the supplied XNYS signal sessions. Each validation block spans 10% of that development period; the final 15% is reserved as an untouched holdout and is not returned by the walk-forward splitter. Purge training dates until each retained label ends at least six XNYS sessions before the first validation date, matching the five-session forward label in D-004. Fail when the input cannot provide nonempty purged folds and a holdout.
 
 **Reason:** Expanding chronological folds provide repeated out-of-sample windows while keeping overlapping labels out of training and keeping final holdout rows away from model selection. Fold metrics remain research diagnostics and are not evidence of profitability by themselves.
+
+## D-022 — Experiment history contains validation metadata only
+
+**Status:** Accepted
+**Decision:** Store each completed or failed model experiment as a bounded SQLite metadata record. Fix the target to the five-session absolute return and require chronological XNYS training and validation boundaries with at least six sessions between the final training label boundary and validation start. Record model settings, at most 16 validation trials, selected validation MSE, seed, code revision, shared-core version, and an optional artifact checksum. Do not store holdout metrics, raw market bars, credentials, filesystem paths, or tracebacks in experiment records. Failed runs use a short failure-code enum and cannot claim a selected validation score. Treat run status, validation scores, artifact checksums, and submitted dates as caller-reported metadata. API responses must expose them as unverified until T057 resolves the dataset-manifest hash to an immutable local manifest declaring development and holdout boundaries and verifies a result artifact.
+
+**Reason:** Experiment history must support reproducibility and record negative runs without exposing secrets or letting model selection consume the untouched final holdout.

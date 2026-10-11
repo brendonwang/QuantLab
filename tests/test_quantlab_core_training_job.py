@@ -1,0 +1,114 @@
+import unittest
+from datetime import date
+
+from quantlab_core import FEATURE_COLUMNS, load_training_job_bundle, make_training_job_bundle
+from quantlab_core.calendar import xnys_sessions
+
+
+def sample_job():
+    purge = xnys_sessions(date(2024, 6, 28), date(2024, 7, 10))
+    return {
+        "format": "quantlab-training-job-v1",
+        "job_id": "daily-ridge-001",
+        "strategy": {"name": "momentum_baseline", "market_symbol": "SPY"},
+        "features": list(FEATURE_COLUMNS),
+        "target": {
+            "name": "absolute_five_session_open_to_open_return",
+            "horizon_sessions": 5,
+            "entry": "next_open",
+            "exit": "open_after_five_sessions",
+        },
+        "dataset": {
+            "provider": "tiingo",
+            "manifest_sha256": "a" * 64,
+            "retrieval": (
+                "Tiingo adjusted daily OHLCV; retrieve by date range and universe "
+                "using a Colab Secret."
+            ),
+            "development_start": "2024-01-02",
+            "development_end": "2024-12-31",
+            "holdout_start": "2025-01-10",
+            "holdout_end": "2025-06-30",
+        },
+        "split": {
+            "train_start": "2024-01-02",
+            "train_end": purge[0].isoformat(),
+            "validation_start": purge[6].isoformat(),
+            "validation_end": "2024-12-20",
+            "purge_sessions": 6,
+        },
+        "seed": 42,
+        "model": {"type": "ridge", "alpha": 1.0},
+        "output_schema": {
+            "format": "quantlab-training-result-v1",
+            "required": [
+                "job_id",
+                "model_type",
+                "settings",
+                "train_rows",
+                "validation_rows",
+                "validation_mse",
+                "model_bundle_sha256",
+            ],
+        },
+    }
+
+
+class TrainingJobBundleTests(unittest.TestCase):
+    def test_round_trip_is_canonical(self):
+        encoded = make_training_job_bundle(sample_job())
+        self.assertEqual(load_training_job_bundle(encoded), sample_job())
+        self.assertEqual(make_training_job_bundle(load_training_job_bundle(encoded)), encoded)
+
+    def test_rejects_unknown_sensitive_and_bar_fields(self):
+        for key in ("api_key", "path", "bars"):
+            with self.subTest(key=key):
+                job = sample_job()
+                job["dataset"][key] = "not-allowed"
+                with self.assertRaises(ValueError):
+                    make_training_job_bundle(job)
+
+    def test_rejects_non_xnys_and_leakage_prone_gap(self):
+        job = sample_job()
+        job["split"]["train_end"] = "2024-07-04"
+        with self.assertRaises(ValueError):
+            make_training_job_bundle(job)
+        job = sample_job()
+        job["split"]["validation_start"] = xnys_sessions(date(2024, 6, 28), date(2024, 7, 10))[
+            5
+        ].isoformat()
+        with self.assertRaises(ValueError):
+            make_training_job_bundle(job)
+
+    def test_rejects_validation_outside_development_and_holdout_overlap(self):
+        job = sample_job()
+        job["split"]["validation_end"] = "2025-01-10"
+        with self.assertRaises(ValueError):
+            make_training_job_bundle(job)
+
+    def test_rejects_model_settings_outside_shared_core_bounds(self):
+        for model in (
+            {"type": "ridge", "alpha": 0},
+            {"type": "ridge", "alpha": 10**400},
+            {"type": "lightgbm", "learning_rate": 0.1, "num_leaves": 256, "num_boost_round": 10},
+            {"type": "lightgbm", "learning_rate": 0.1, "num_leaves": 15, "num_boost_round": 1001},
+        ):
+            with self.subTest(model=model):
+                job = sample_job()
+                job["model"] = model
+                with self.assertRaises(ValueError):
+                    make_training_job_bundle(job)
+
+    def test_rejects_dates_outside_calendar_range(self):
+        job = sample_job()
+        job["dataset"]["holdout_end"] = "9999-12-31"
+        with self.assertRaises(ValueError):
+            make_training_job_bundle(job)
+
+    def test_rejects_duplicate_json_fields(self):
+        with self.assertRaises(ValueError):
+            load_training_job_bundle(b'{"format":"x","format":"y"}')
+
+
+if __name__ == "__main__":
+    unittest.main()
