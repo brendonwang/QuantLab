@@ -7,7 +7,24 @@ from quantlab_core import DailyOHLCV, ParquetMarketDataStore
 
 def test_parquet_store_round_trips_metadata_and_rejects_conflicts(tmp_path):
     database = tmp_path / "market.duckdb"
-    bar = DailyOHLCV("spy", date(2024, 1, 2), 100, 102, 99, 101, 50, "provider", "license")
+    bar = DailyOHLCV(
+        "spy",
+        date(2024, 1, 2),
+        100,
+        102,
+        99,
+        101,
+        50,
+        "provider",
+        "license",
+        99,
+        101,
+        98,
+        100,
+        51,
+        0.25,
+        2,
+    )
 
     with ParquetMarketDataStore(database) as store:
         store.put([bar])
@@ -17,12 +34,67 @@ def test_parquet_store_round_trips_metadata_and_rejects_conflicts(tmp_path):
             store.put(
                 [DailyOHLCV("SPY", bar.session, 100, 103, 99, 101, 50, "provider", "license")]
             )
-
     parquet = database.with_suffix(".parquet")
     assert parquet.exists()
     database.unlink()
     with ParquetMarketDataStore(database) as store:
         assert store.get_daily("SPY", bar.session, bar.session) == (bar,)
+
+
+def test_adjusted_values_refresh_only_when_raw_and_actions_match(tmp_path):
+    database = tmp_path / "market.duckdb"
+    raw = DailyOHLCV("SPY", date(2024, 1, 2), 100, 102, 99, 101, 50, "p", "l", 99, 101, 98, 100, 51)
+    revised = DailyOHLCV(
+        "SPY", date(2024, 1, 2), 100, 102, 99, 101, 50, "p", "l", 98, 100, 97, 99, 52
+    )
+    with ParquetMarketDataStore(database) as store:
+        store.put([raw])
+        store.put([revised])
+        assert store.get_daily("SPY", raw.session, raw.session) == (revised,)
+        store.put([DailyOHLCV("SPY", raw.session, 100, 102, 99, 101, 50, "p", "l")])
+        assert store.get_daily("SPY", raw.session, raw.session) == (revised,)
+        with pytest.raises(ValueError, match="conflicts"):
+            store.put(
+                [
+                    DailyOHLCV(
+                        "SPY", raw.session, 100, 102, 99, 101, 50, "p", "l", 98, 100, 97, 99, 52, 1
+                    )
+                ]
+            )
+
+
+def test_migrates_legacy_database_and_parquet_snapshot(tmp_path):
+    database = tmp_path / "market.duckdb"
+    connection = duckdb.connect(str(database))
+    connection.execute("""CREATE TABLE daily_bars (
+        symbol VARCHAR NOT NULL, session DATE NOT NULL, open DOUBLE NOT NULL, high DOUBLE NOT NULL,
+        low DOUBLE NOT NULL, close DOUBLE NOT NULL, volume DOUBLE NOT NULL,
+        provider VARCHAR NOT NULL, license VARCHAR NOT NULL, PRIMARY KEY(symbol, session))""")
+    connection.execute(
+        "INSERT INTO daily_bars VALUES ('SPY', '2024-01-02', 100, 102, 99, 101, 50, 'p', 'l')"
+    )
+    connection.close()
+    with ParquetMarketDataStore(database) as store:
+        assert store.get_daily("SPY", date(2024, 1, 2), date(2024, 1, 2)) == (
+            DailyOHLCV("SPY", date(2024, 1, 2), 100, 102, 99, 101, 50, "p", "l"),
+        )
+
+    legacy_db = tmp_path / "legacy.duckdb"
+    connection = duckdb.connect(str(legacy_db))
+    connection.execute(
+        """CREATE TABLE daily_bars (symbol VARCHAR, session DATE, open DOUBLE, high DOUBLE,
+        low DOUBLE, close DOUBLE, volume DOUBLE, provider VARCHAR, license VARCHAR)"""
+    )
+    connection.execute(
+        "INSERT INTO daily_bars VALUES ('QQQ', '2024-01-03', 50, 52, 49, 51, 20, 'p', 'l')"
+    )
+    parquet = legacy_db.with_suffix(".parquet")
+    escaped = str(parquet).replace("'", "''")
+    connection.execute(f"COPY daily_bars TO '{escaped}' (FORMAT PARQUET)")
+    connection.close()
+    legacy_db.unlink()
+    with ParquetMarketDataStore(legacy_db) as store:
+        assert store.get_daily("QQQ", date(2024, 1, 3), date(2024, 1, 3))[0].split_factor == 1
 
 
 def test_parquet_store_rejects_duplicate_batch_keys(tmp_path):
@@ -39,7 +111,8 @@ def test_existing_catalog_refreshes_its_parquet_snapshot(tmp_path):
 
     connection = duckdb.connect(str(database))
     connection.execute(
-        """INSERT INTO daily_bars VALUES
+        """INSERT INTO daily_bars (symbol, session, open, high, low, close, volume,
+           provider, license) VALUES
            ('SPY', '2024-01-02', 100, 102, 99, 101, 50, 'provider', 'license')"""
     )
     connection.close()

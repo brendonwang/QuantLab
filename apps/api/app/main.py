@@ -1,5 +1,6 @@
 import os
 from contextlib import asynccontextmanager
+from datetime import date
 from pathlib import Path
 from threading import Lock
 from typing import Any
@@ -9,6 +10,8 @@ from alembic.config import Config
 from fastapi import Depends, FastAPI, HTTPException
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
+from quantlab_core import ParquetMarketDataStore, TiingoMarketDataProvider, ingest_daily
+from quantlab_core.market_data import _symbol
 from sqlalchemy import JSON, Boolean, ForeignKey, Integer, String, create_engine, func, select
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, relationship
 
@@ -97,6 +100,58 @@ async def lifespan(_: FastAPI):
 
 
 app = FastAPI(title="QuantLab API", lifespan=lifespan)
+
+
+def _bar_payload(bar):
+    return {
+        "symbol": bar.symbol,
+        "session": bar.session,
+        "open": bar.open,
+        "high": bar.high,
+        "low": bar.low,
+        "close": bar.close,
+        "volume": bar.volume,
+        "provider": bar.provider,
+        "license": bar.license,
+        "adjusted_open": bar.adjusted_open,
+        "adjusted_high": bar.adjusted_high,
+        "adjusted_low": bar.adjusted_low,
+        "adjusted_close": bar.adjusted_close,
+        "adjusted_volume": bar.adjusted_volume,
+        "dividend_cash": bar.dividend_cash,
+        "split_factor": bar.split_factor,
+    }
+
+
+@app.get("/api/market-data/{symbol}")
+def get_market_data(symbol: str, start: date, end: date):
+    settings = Settings.from_env()
+    try:
+        with ParquetMarketDataStore(settings.market_data_dir / "market.duckdb") as store:
+            return [_bar_payload(bar) for bar in store.get_daily(symbol, start, end)]
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from None
+
+
+@app.post("/api/market-data/{symbol}/ingest")
+def ingest_market_data(symbol: str, start: date, end: date):
+    if start > end:
+        raise HTTPException(status_code=422, detail="start must be on or before end")
+    try:
+        # Validate the symbol before checking credentials or opening storage.
+        _symbol(symbol)
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from None
+    token = os.environ.get("TIINGO_API_TOKEN")
+    if not token or not token.strip():
+        raise HTTPException(status_code=503, detail="market-data provider is not configured")
+    settings = Settings.from_env()
+    try:
+        with ParquetMarketDataStore(settings.market_data_dir / "market.duckdb") as store:
+            bars = ingest_daily(TiingoMarketDataProvider(token), store, symbol, start, end)
+            return [_bar_payload(bar) for bar in bars]
+    except Exception:
+        raise HTTPException(status_code=503, detail="market-data ingestion failed") from None
 
 
 @app.get("/api/health")

@@ -31,14 +31,71 @@ class ParquetMarketDataStore:
                     open DOUBLE NOT NULL, high DOUBLE NOT NULL, low DOUBLE NOT NULL,
                     close DOUBLE NOT NULL, volume DOUBLE NOT NULL,
                     provider VARCHAR NOT NULL, license VARCHAR NOT NULL,
+                    adjusted_open DOUBLE, adjusted_high DOUBLE, adjusted_low DOUBLE,
+                    adjusted_close DOUBLE, adjusted_volume DOUBLE,
+                    dividend_cash DOUBLE NOT NULL DEFAULT 0,
+                    split_factor DOUBLE NOT NULL DEFAULT 1,
                     PRIMARY KEY (symbol, session)
                 )"""
             )
+            columns = {
+                row[1]
+                for row in self._connection.execute("PRAGMA table_info('daily_bars')").fetchall()
+            }
+            for name, kind, default in (
+                ("adjusted_open", "DOUBLE", ""),
+                ("adjusted_high", "DOUBLE", ""),
+                ("adjusted_low", "DOUBLE", ""),
+                ("adjusted_close", "DOUBLE", ""),
+                ("adjusted_volume", "DOUBLE", ""),
+                ("dividend_cash", "DOUBLE", "DEFAULT 0"),
+                ("split_factor", "DOUBLE", "DEFAULT 1"),
+            ):
+                if name not in columns:
+                    self._connection.execute(
+                        f"ALTER TABLE daily_bars ADD COLUMN {name} {kind} {default}"
+                    )
             if not had_table and self._parquet_path.exists():
                 recovered_snapshot = True
                 parquet = str(self._parquet_path).replace("'", "''")
+                snapshot_columns = {
+                    row[0]
+                    for row in self._connection.execute(
+                        f"DESCRIBE SELECT * FROM read_parquet('{parquet}')"
+                    ).fetchall()
+                }
+                fields = (
+                    "symbol",
+                    "session",
+                    "open",
+                    "high",
+                    "low",
+                    "close",
+                    "volume",
+                    "provider",
+                    "license",
+                    "adjusted_open",
+                    "adjusted_high",
+                    "adjusted_low",
+                    "adjusted_close",
+                    "adjusted_volume",
+                    "dividend_cash",
+                    "split_factor",
+                )
+                defaults = {
+                    "adjusted_open": "NULL",
+                    "adjusted_high": "NULL",
+                    "adjusted_low": "NULL",
+                    "adjusted_close": "NULL",
+                    "adjusted_volume": "NULL",
+                    "dividend_cash": "0",
+                    "split_factor": "1",
+                }
+                select_fields = ", ".join(
+                    field if field in snapshot_columns else defaults[field] for field in fields
+                )
                 self._connection.execute(
-                    f"INSERT INTO daily_bars SELECT * FROM read_parquet('{parquet}')"
+                    f"INSERT INTO daily_bars SELECT {select_fields} FROM read_parquet('{parquet}')"
                 )
             self._connection.execute("COMMIT")
         except Exception:
@@ -66,7 +123,24 @@ class ParquetMarketDataStore:
         if len(keys) != len(set(keys)):
             raise ValueError("bars must have unique symbol/session pairs")
         rows = [
-            (b.symbol, b.session, b.open, b.high, b.low, b.close, b.volume, b.provider, b.license)
+            (
+                b.symbol,
+                b.session,
+                b.open,
+                b.high,
+                b.low,
+                b.close,
+                b.volume,
+                b.provider,
+                b.license,
+                b.adjusted_open,
+                b.adjusted_high,
+                b.adjusted_low,
+                b.adjusted_close,
+                b.adjusted_volume,
+                b.dividend_cash,
+                b.split_factor,
+            )
             for b in records
         ]
         if not rows:
@@ -74,18 +148,29 @@ class ParquetMarketDataStore:
         self._connection.execute("CREATE TEMP TABLE incoming AS SELECT * FROM daily_bars LIMIT 0")
         try:
             self._connection.executemany(
-                "INSERT INTO incoming VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", rows
+                "INSERT INTO incoming VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", rows
             )
             conflict = self._connection.execute(
                 """SELECT 1 FROM incoming i JOIN daily_bars d USING (symbol, session)
-                   WHERE i.open != d.open OR i.high != d.high OR i.low != d.low
-                      OR i.close != d.close OR i.volume != d.volume
-                      OR i.provider != d.provider OR i.license != d.license LIMIT 1"""
+                   WHERE i.open IS DISTINCT FROM d.open OR i.high IS DISTINCT FROM d.high
+                      OR i.low IS DISTINCT FROM d.low OR i.close IS DISTINCT FROM d.close
+                      OR i.volume IS DISTINCT FROM d.volume
+                      OR i.provider IS DISTINCT FROM d.provider
+                      OR i.license IS DISTINCT FROM d.license
+                      OR i.dividend_cash IS DISTINCT FROM d.dividend_cash
+                      OR i.split_factor IS DISTINCT FROM d.split_factor LIMIT 1"""
             ).fetchone()
             if conflict:
                 raise ValueError("stored bar conflicts with incoming symbol/session pair")
             self._connection.execute(
-                "INSERT INTO daily_bars SELECT * FROM incoming ON CONFLICT DO NOTHING"
+                """INSERT INTO daily_bars SELECT * FROM incoming
+                   ON CONFLICT (symbol, session) DO UPDATE SET
+                   adjusted_open = COALESCE(excluded.adjusted_open, daily_bars.adjusted_open),
+                   adjusted_high = COALESCE(excluded.adjusted_high, daily_bars.adjusted_high),
+                   adjusted_low = COALESCE(excluded.adjusted_low, daily_bars.adjusted_low),
+                   adjusted_close = COALESCE(excluded.adjusted_close, daily_bars.adjusted_close),
+                   adjusted_volume = COALESCE(excluded.adjusted_volume,
+                                              daily_bars.adjusted_volume)"""
             )
         finally:
             self._connection.execute("DROP TABLE incoming")
@@ -127,7 +212,9 @@ class ParquetMarketDataStore:
         ):
             raise ValueError("start and end must be dates with start <= end")
         rows = self._connection.execute(
-            """SELECT symbol, session, open, high, low, close, volume, provider, license
+            """SELECT symbol, session, open, high, low, close, volume, provider, license,
+                      adjusted_open, adjusted_high, adjusted_low, adjusted_close, adjusted_volume,
+                      dividend_cash, split_factor
                FROM daily_bars WHERE symbol = ? AND session BETWEEN ? AND ? ORDER BY session""",
             [ticker, start, end],
         ).fetchall()

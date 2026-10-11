@@ -30,6 +30,16 @@ class MarketDataTests(unittest.TestCase):
             {"low": 104},
             {"close": float("nan")},
             {"volume": -1},
+            {"adjusted_open": 100},
+            {
+                "adjusted_close": float("nan"),
+                "adjusted_open": 99,
+                "adjusted_high": 102,
+                "adjusted_low": 98,
+            },
+            {"adjusted_open": 99, "adjusted_high": 98, "adjusted_low": 97, "adjusted_close": 99},
+            {"dividend_cash": -1},
+            {"split_factor": 0},
         ):
             values = dict(
                 symbol="SPY",
@@ -89,6 +99,8 @@ class MarketDataTests(unittest.TestCase):
                             "adjLow": 1,
                             "adjClose": 1,
                             "adjVolume": 999,
+                            "divCash": 0.5,
+                            "splitFactor": 2,
                         }
                     ]
                 ).encode()
@@ -105,6 +117,11 @@ class MarketDataTests(unittest.TestCase):
             {"startDate": ["2024-01-02"], "endDate": ["2024-01-03"]},
         )
         self.assertEqual((result[0].open, result[0].close, result[0].volume), (101, 102, 12))
+        self.assertEqual(
+            (result[0].adjusted_open, result[0].adjusted_close, result[0].adjusted_volume),
+            (1, 1, 999),
+        )
+        self.assertEqual((result[0].dividend_cash, result[0].split_factor), (0.5, 2))
         self.assertEqual(
             (result[0].provider, result[0].license),
             ("Tiingo", "Tiingo EOD API — personal/internal use only"),

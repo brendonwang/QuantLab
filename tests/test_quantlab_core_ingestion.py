@@ -92,3 +92,35 @@ def test_existing_bar_conflicts_keep_store_behavior(tmp_path):
         store.put([existing])
         with pytest.raises(ValueError, match="conflicts"):
             ingest_daily(provider, store, "SPY", existing.session, existing.session)
+
+
+def test_new_action_refetches_full_range_once_and_stored_overlap_does_not(tmp_path):
+    first = bar("2024-01-02")
+    action = DailyOHLCV(
+        "SPY",
+        date(2024, 1, 3),
+        100,
+        102,
+        99,
+        101,
+        10,
+        dividend_cash=0.25,
+        adjusted_open=99,
+        adjusted_high=101,
+        adjusted_low=98,
+        adjusted_close=100,
+    )
+    provider = RecordingProvider([first, action])
+    with ParquetMarketDataStore(tmp_path / "market.duckdb") as store:
+        store.put([first])
+        assert ingest_daily(provider, store, "SPY", first.session, action.session) == (
+            first,
+            action,
+        )
+        assert provider.calls == [
+            ("SPY", first.session, action.session),
+            ("SPY", first.session, action.session),
+        ]
+        ingest_daily(provider, store, "SPY", first.session, action.session)
+        assert provider.calls[-1] == ("SPY", action.session, action.session)
+        assert len(provider.calls) == 3

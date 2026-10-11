@@ -20,7 +20,7 @@
 ## D-004 — Trading clock and portfolio constraints
 
 **Status:** Accepted
-**Decision:** For signal session `t`, generate signals after its close, execute at the next eligible open `t+1`, and define the five-session open-to-open training label as `open[t+6] / open[t+1] - 1`. Use daily US-listed ETF OHLCV, a long-only unlevered portfolio, weekly rebalancing, SPY comparison, configurable transaction costs, and a configurable 20% default maximum ETF position. Use raw prices for execution and account for corporate actions without double-counting. Prevent look-ahead and survivorship leakage.
+**Decision:** For signal session `t`, generate signals after its close, execute at the next eligible open `t+1`, and define the five-session open-to-open training label as `open[t+6] / open[t+1] - 1`. Use daily US-listed ETF OHLCV, a long-only unlevered portfolio, weekly rebalancing, SPY comparison, configurable transaction costs, and a configurable 20% default maximum ETF position. Use raw prices for execution and account for corporate actions without double-counting; adjusted OHLCV may support analysis but must not be combined with separate action cashflows in the same return. Prevent look-ahead and survivorship leakage.
 
 **Reason:** Training, inference, backtesting, benchmark comparison, and paper trading must share one executable timing convention.
 

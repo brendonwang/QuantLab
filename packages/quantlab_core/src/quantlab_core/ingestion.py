@@ -35,5 +35,19 @@ def ingest_daily(
         )
     if len({bar.session for bar in bars}) != len(bars):
         raise ValueError("provider returned duplicate daily bars")
+    latest = existing[-1].session if existing else None
+    if latest is not None and any(
+        bar.session > latest and (bar.dividend_cash != 0 or bar.split_factor != 1) for bar in bars
+    ):
+        bars = tuple(provider.get_daily(symbol, start, end))
+        if any(
+            not isinstance(bar, DailyOHLCV)
+            or bar.symbol != ticker
+            or not start <= bar.session <= end
+            for bar in bars
+        ) or len({bar.session for bar in bars}) != len(bars):
+            raise ValueError(
+                "provider returned invalid bars or bars outside the requested symbol/range"
+            )
     store.put(bars)
     return store.get_daily(symbol, start, end)

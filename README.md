@@ -31,3 +31,7 @@ For local development, run `scripts/quantlab start`, check with `scripts/quantla
 ## Historical market data
 
 `quantlab_core.TiingoMarketDataProvider` retrieves raw daily OHLCV bars from Tiingo's EOD API using a token supplied by the caller. The free Starter tier currently allows 500 unique symbols per month, 50 requests per hour, and 1,000 per day. Tiingo licenses this data for personal/internal use; keep it local and do not redistribute it. Check [current pricing and limits](https://www.tiingo.com/pricing) and [API terms](https://www.tiingo.com/documentation/) before use, since provider plans and terms can change. QuantLab does not store the token in source or market-data files.
+
+The adapter also preserves Tiingo's split- and dividend-adjusted OHLCV, `divCash`, and `splitFactor`; Tiingo assigns dividend cash to the ex-date. Use raw prices for execution and book corporate actions separately. Adjusted prices are available for analysis and must not be combined with those separate cashflows in the same return. Portfolio-ledger action accounting is still a later implementation task.
+
+`GET /api/market-data/{symbol}?start=YYYY-MM-DD&end=YYYY-MM-DD` reads the local store. `POST /api/market-data/{symbol}/ingest?start=...&end=...` fetches and stores Tiingo history; set `TIINGO_API_TOKEN` in the local service environment to enable it. The API does not persist the token.

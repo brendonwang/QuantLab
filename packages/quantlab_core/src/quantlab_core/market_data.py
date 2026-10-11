@@ -58,6 +58,13 @@ class DailyOHLCV:
     volume: float
     provider: str = ""
     license: str = ""
+    adjusted_open: float | None = None
+    adjusted_high: float | None = None
+    adjusted_low: float | None = None
+    adjusted_close: float | None = None
+    adjusted_volume: float | None = None
+    dividend_cash: float = 0
+    split_factor: float = 1
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "symbol", _symbol(self.symbol))
@@ -72,6 +79,25 @@ class DailyOHLCV:
             raise ValueError("OHLC values are inconsistent")
         if not isfinite(self.volume) or self.volume < 0:
             raise ValueError("volume must be finite and nonnegative")
+        adjusted = (self.adjusted_open, self.adjusted_high, self.adjusted_low, self.adjusted_close)
+        if any(value is None for value in adjusted) != all(value is None for value in adjusted):
+            raise ValueError("adjusted OHLC prices must be all present or all absent")
+        if all(value is not None for value in adjusted):
+            prices = adjusted
+            if not all(isfinite(value) and value > 0 for value in prices):
+                raise ValueError("adjusted OHLC prices must be finite and positive")
+            if prices[1] < max(prices[0], prices[2], prices[3]) or prices[2] > min(
+                prices[0], prices[1], prices[3]
+            ):
+                raise ValueError("adjusted OHLC values are inconsistent")
+        if self.adjusted_volume is not None and (
+            not isfinite(self.adjusted_volume) or self.adjusted_volume < 0
+        ):
+            raise ValueError("adjusted volume must be finite and nonnegative")
+        if not isfinite(self.dividend_cash) or self.dividend_cash < 0:
+            raise ValueError("dividend cash must be finite and nonnegative")
+        if not isfinite(self.split_factor) or self.split_factor <= 0:
+            raise ValueError("split factor must be finite and positive")
 
 
 class FixtureMarketDataProvider:
@@ -146,6 +172,16 @@ class TiingoMarketDataProvider:
                 session = date.fromisoformat(raw_session[:10])
                 if not start <= session <= end:
                     raise ValueError
+                adjusted = (
+                    tuple(
+                        float(record[field])
+                        for field in ("adjOpen", "adjHigh", "adjLow", "adjClose")
+                    )
+                    if any(
+                        field in record for field in ("adjOpen", "adjHigh", "adjLow", "adjClose")
+                    )
+                    else (None, None, None, None)
+                )
                 bar = DailyOHLCV(
                     ticker,
                     session,
@@ -156,6 +192,10 @@ class TiingoMarketDataProvider:
                     float(record["volume"]),
                     "Tiingo",
                     "Tiingo EOD API — personal/internal use only",
+                    *adjusted,
+                    float(record["adjVolume"]) if "adjVolume" in record else None,
+                    float(record.get("divCash", 0)),
+                    float(record.get("splitFactor", 1)),
                 )
                 bars.append(bar)
         except (KeyError, TypeError, ValueError, OverflowError):

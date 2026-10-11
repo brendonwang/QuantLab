@@ -75,10 +75,12 @@ Implement the following 92 tasks, splitting individual tasks further when approp
   - Progress: Missing, duplicate, and unexpected sessions are checked against caller-supplied expected sessions; Colab verification remains pending.
 - [ ] **T025:** Implement corporate-action handling.
   - Allocation: Implement schemas and adapters locally. Run ingestion, preprocessing, larger fixtures, and integration checks in Colab; retain ARM64 dependency checks.
+  - Progress: Local Tiingo mapping and DuckDB/Parquet persistence preserve raw and adjusted OHLCV plus ex-date dividend/split fields; new tail actions trigger a requested-range refresh. Colab verification and portfolio-ledger accounting remain pending.
 - [ ] **T026:** Implement provider provenance and data-licensing metadata.
   - Allocation: Implement schemas and adapters locally. Run ingestion, preprocessing, larger fixtures, and integration checks in Colab; retain ARM64 dependency checks.
 - [ ] **T027:** Implement historical data retrieval APIs.
   - Allocation: Implement schemas and adapters locally. Run ingestion, preprocessing, larger fixtures, and integration checks in Colab; retain ARM64 dependency checks.
+  - Progress: Local read-from-store and Tiingo ingestion endpoints use the shared core package and environment-only credentials; mock API coverage is present. Colab/Linux verification remains pending.
 
 **Gate C:** Historical data can be acquired, validated, stored, and queried reliably.
   - Verification allocation: Implement schemas and adapters locally. Run ingestion, preprocessing, larger fixtures, and integration checks in Colab; retain ARM64 dependency checks.
