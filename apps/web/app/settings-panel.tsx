@@ -1,0 +1,49 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { api, Diagnostics } from "./api-client";
+
+function bytes(value: number) {
+  if (value < 1024) return `${value} B`;
+  const units = ["KB", "MB", "GB", "TB"];
+  let size = value / 1024;
+  let unit = 0;
+  while (size >= 1024 && unit < units.length - 1) {
+    size /= 1024;
+    unit += 1;
+  }
+  return `${size.toFixed(1)} ${units[unit]}`;
+}
+
+export default function SettingsPanel() {
+  const [diagnostics, setDiagnostics] = useState<Diagnostics | null>(null);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    api.diagnostics().then(setDiagnostics).catch((err: unknown) => {
+      setError(err instanceof Error ? err.message : "Could not load local diagnostics.");
+    });
+  }, []);
+
+  return <section id="settings" className="settings-section">
+    <div className="section-title"><div><span className="section-index">07</span><h2>Settings &amp; diagnostics</h2></div><span className="count">READ ONLY</span></div>
+    {error && <div className="error-banner" role="alert">{error}</div>}
+    {!diagnostics && !error ? <div className="settings-state">Loading local diagnostics…</div> : diagnostics && <>
+      <dl className="settings-facts">
+        <div><dt>APPLICATION</dt><dd>{diagnostics.status}</dd></div>
+        <div><dt>DATA DIRECTORY</dt><dd>{diagnostics.data_dir}</dd></div>
+        <div><dt>DISK AVAILABLE</dt><dd>{bytes(diagnostics.storage.free_bytes)} / {bytes(diagnostics.storage.total_bytes)}</dd></div>
+      </dl>
+      <section className="settings-box" aria-label="Storage locations">
+        <h3>Storage locations</h3>
+        <div className="table-scroll"><table><thead><tr><th>AREA</th><th>PATH</th><th>STATUS</th></tr></thead><tbody>
+          {Object.entries(diagnostics.storage_paths).map(([name, item]) => <tr key={name}><td>{name.replaceAll("_", " ")}</td><td>{item.path}</td><td>{item.exists ? "Available" : "Not created"}</td></tr>)}
+        </tbody></table></div>
+      </section>
+      <section className="settings-box" aria-label="Recent service log">
+        <h3>{diagnostics.log.name}<span>{bytes(diagnostics.log.size_bytes)} · latest 100 lines</span></h3>
+        {diagnostics.log.lines.length ? <pre className="settings-log">{diagnostics.log.lines.join("\n")}</pre> : <p className="settings-state">No service log has been written yet.</p>}
+      </section>
+    </>}
+  </section>;
+}

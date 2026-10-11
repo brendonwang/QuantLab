@@ -2,6 +2,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 from contextlib import asynccontextmanager
 from datetime import date, datetime, timedelta, timezone
@@ -1435,6 +1436,40 @@ def ingest_market_data(symbol: str, start: date, end: date):
 @app.get("/api/health")
 def health():
     return {"status": "ok"}
+
+
+@app.get("/api/settings/diagnostics")
+def settings_diagnostics():
+    settings = Settings.from_env()
+    usage = shutil.disk_usage(settings.data_dir)
+    storage_paths = {
+        name: {"path": str(path), "exists": path.exists()}
+        for name, path in (
+            ("database", settings.database_path),
+            ("market_data", settings.market_data_dir),
+            ("models", settings.models_dir),
+            ("datasets", settings.datasets_dir),
+            ("experiments", settings.experiments_dir),
+            ("backtests", settings.backtests_dir),
+            ("logs", settings.logs_dir),
+        )
+    }
+    log_path = settings.logs_dir / "service.log"
+    try:
+        with log_path.open("rb") as log:
+            log.seek(0, os.SEEK_END)
+            log.seek(max(0, log.tell() - 32768))
+            log_lines = log.read().decode("utf-8", errors="replace").splitlines()[-100:]
+        log_size = log_path.stat().st_size
+    except FileNotFoundError:
+        log_lines, log_size = [], 0
+    return {
+        "status": "ok",
+        "data_dir": str(settings.data_dir),
+        "storage": {"total_bytes": usage.total, "free_bytes": usage.free},
+        "storage_paths": storage_paths,
+        "log": {"name": log_path.name, "size_bytes": log_size, "lines": log_lines},
+    }
 
 
 @app.get("/api/accounts", response_model=list[SimulatedAccountOut])

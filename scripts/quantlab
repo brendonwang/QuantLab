@@ -4,4 +4,4 @@ set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 PYTHONPATH="$ROOT/apps/api:$ROOT/packages/quantlab_core/src${PYTHONPATH:+:$PYTHONPATH}"
 export PYTHONPATH
-exec uv run --project "$ROOT" python -m app.service "$@"
+exec uv run --no-dev --no-sync --project "$ROOT" python -m app.service "$@"

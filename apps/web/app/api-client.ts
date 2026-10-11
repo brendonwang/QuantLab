@@ -10,6 +10,7 @@ export type BacktestArtifact = { run_id: string; manifest: Record<string, unknow
 export type PaperTradingAccount = { id: string; mode: "local_simulated"; currency: "USD"; cash_usd: number; equity_usd: number; positions: { symbol: string; quantity: number; market_value_usd: number }[] };
 export type PaperTradingOrder = { mode: "local_simulated"; client_order_id: string; broker_order_id?: string | null; symbol: string; side: "buy" | "sell"; quantity: number; signal_session: string; eligible_session?: string; status: "intent" | "unknown" | "accepted" | "partially_filled" | "filled" | "canceled" | "rejected"; rejection_reason?: string | null; filled_quantity: number; average_fill_price_usd: number | null; commission_bps?: number; slippage_bps?: number; participation_cap?: number };
 export type PaperTradingAccountDetail = { account: PaperTradingAccount; orders: PaperTradingOrder[]; emergency_stop: boolean; data_session: string | null; data_status: "available" | "missing"; equity_curve: { session: string; equity_usd: number; cash_usd: number }[]; execution_assumptions: { commission_bps: 0; slippage_bps: 0; participation_rate: number } };
+export type Diagnostics = { status: string; data_dir: string; storage: { total_bytes: number; free_bytes: number }; storage_paths: Record<string, { path: string; exists: boolean }>; log: { name: string; size_bytes: number; lines: string[] } };
 
 const API_BASE = (process.env.NEXT_PUBLIC_API_URL ?? "").replace(/\/$/, "");
 
@@ -27,6 +28,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
 export const api = {
   health: () => request<{ status?: string }>("/api/health"),
+  diagnostics: () => request<Diagnostics>("/api/settings/diagnostics"),
   listStrategies: () => request<Strategy[]>("/api/strategies"),
   createStrategy: (strategy: { name: string; description?: string | null; config?: Record<string, unknown> }) =>
     request<Strategy>("/api/strategies", {

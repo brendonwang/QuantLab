@@ -224,6 +224,24 @@ class ApiTest(unittest.TestCase):
             engine.dispose()
         self.temp_dir.cleanup()
 
+    def test_settings_diagnostics_report_local_storage_and_bounded_log_tail(self):
+        settings = Settings(Path(self.temp_dir.name))
+        log_path = settings.logs_dir / "service.log"
+        log_path.write_text("".join(f"line {index}\n" for index in range(125)))
+
+        response = self.client.get("/api/settings/diagnostics")
+
+        self.assertEqual(response.status_code, 200)
+        diagnostics = response.json()
+        self.assertEqual(diagnostics["data_dir"], str(Path(self.temp_dir.name).resolve()))
+        self.assertGreater(diagnostics["storage"]["total_bytes"], 0)
+        self.assertIn("database", diagnostics["storage_paths"])
+        self.assertTrue(diagnostics["storage_paths"]["logs"]["exists"])
+        self.assertEqual(diagnostics["log"]["size_bytes"], log_path.stat().st_size)
+        self.assertEqual(len(diagnostics["log"]["lines"]), 100)
+        self.assertEqual(diagnostics["log"]["lines"][0], "line 25")
+        self.assertEqual(diagnostics["log"]["lines"][-1], "line 124")
+
     def test_strategy_lifecycle_and_initial_version(self):
         self.assertEqual(self.client.get("/api/health").json(), {"status": "ok"})
         created = self.client.post(
