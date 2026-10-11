@@ -1,0 +1,183 @@
+from __future__ import annotations
+
+import argparse
+import gzip
+import hashlib
+import io
+import json
+import os
+import platform
+import shutil
+import stat
+import subprocess
+import sys
+import tarfile
+import tempfile
+from pathlib import Path, PurePosixPath
+
+UV_VERSION = "0.11.14"
+EXCLUDED_PARTS = {
+    ".git",
+    ".next",
+    ".pnpm-store",
+    ".pytest_cache",
+    ".ruff_cache",
+    ".venv",
+    "__pycache__",
+    "node_modules",
+}
+
+
+def run(*command: str) -> str:
+    return subprocess.run(command, check=True, capture_output=True, text=True).stdout.strip()
+
+
+def blocked_path(path: PurePosixPath) -> bool:
+    return any(
+        part in EXCLUDED_PARTS or (part.startswith(".env") and part != ".env.example")
+        for part in path.parts
+    )
+
+
+def add_file(archive: tarfile.TarFile, root: Path, path: Path, mtime: int) -> None:
+    relative = path.relative_to(root).as_posix()
+    info = tarfile.TarInfo(f"QuantLab/{relative}")
+    info.size = path.stat().st_size
+    info.mode = stat.S_IMODE(path.stat().st_mode)
+    info.mtime = mtime
+    info.uid = info.gid = 0
+    info.uname = info.gname = ""
+    with path.open("rb") as source:
+        archive.addfile(info, source)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(
+        description="Package committed QuantLab source for macOS ARM64"
+    )
+    parser.add_argument("static_export", type=Path, help="Supplied Next.js static export directory")
+    parser.add_argument(
+        "output", type=Path, nargs="?", help="Output .tar.gz path (defaults to dist/)"
+    )
+    args = parser.parse_args()
+
+    if platform.system() != "Darwin" or platform.machine() != "arm64":
+        parser.error("must run on macOS ARM64")
+    root = Path(__file__).resolve().parents[1]
+    if run("git", "-C", str(root), "status", "--porcelain", "--untracked-files=no"):
+        parser.error("tracked source is dirty; commit it before packaging")
+    revision = run("git", "-C", str(root), "rev-parse", "HEAD")
+    source_date = int(run("git", "-C", str(root), "show", "-s", "--format=%ct", revision))
+    uv = os.environ.get("UV_BIN") or shutil.which("uv")
+    if not uv or not Path(uv).is_file() or not os.access(uv, os.X_OK):
+        parser.error("uv 0.11.14 is required to create the release package")
+    uv_version = run(uv, "--version").split()[1]
+    if uv_version != UV_VERSION:
+        parser.error(f"expected uv {UV_VERSION}, found {uv_version}")
+    if "arm64" not in run("file", "-b", uv).lower():
+        parser.error("bundled uv executable is not an ARM64 macOS binary")
+
+    if args.static_export.is_symlink():
+        parser.error("static export must not be a symlink")
+    try:
+        static_export = args.static_export.resolve(strict=True)
+    except OSError as error:
+        parser.error(f"cannot read static export: {error}")
+    if not static_export.is_dir():
+        parser.error("static export must be a directory")
+    subprocess.run(
+        [sys.executable, str(root / "scripts/validate_static_export.py"), str(static_export)],
+        check=True,
+    )
+    output = (
+        args.output or root / "dist" / f"QuantLab-macos-arm64-{revision[:12]}.tar.gz"
+    ).resolve()
+    if output.is_relative_to(static_export):
+        parser.error("output archive must be outside the static export directory")
+    output.parent.mkdir(parents=True, exist_ok=True)
+
+    digest = hashlib.sha256()
+    with tempfile.TemporaryDirectory(prefix="quantlab-package-") as temporary:
+        stage = Path(temporary) / "QuantLab"
+        stage.mkdir()
+        source_tar = subprocess.run(
+            ["git", "-C", str(root), "archive", "--format=tar", revision],
+            check=True,
+            capture_output=True,
+        ).stdout
+        with tarfile.open(fileobj=io.BytesIO(source_tar), mode="r:") as source:
+            for member in source:
+                path = PurePosixPath(member.name)
+                if blocked_path(path):
+                    continue
+                if not (member.isfile() or member.isdir()):
+                    parser.error(f"source contains unsupported non-file entry: {path}")
+                target = stage.joinpath(*path.parts)
+                if member.isdir():
+                    target.mkdir(parents=True, exist_ok=True)
+                else:
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    data = source.extractfile(member)
+                    if data is None:
+                        parser.error(f"cannot read committed source file: {path}")
+                    target.write_bytes(data.read())
+                    target.chmod(member.mode)
+
+        export_root = stage / "apps/web/out"
+        for item in sorted(static_export.rglob("*")):
+            relative = item.relative_to(static_export)
+            target = export_root / relative
+            if item.is_symlink():
+                parser.error(f"static export contains a symlink: {relative}")
+            if blocked_path(PurePosixPath(relative.as_posix())):
+                parser.error(f"static export contains a forbidden path: {relative}")
+            if item.is_dir():
+                target.mkdir(parents=True, exist_ok=True)
+            elif item.is_file():
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(item, target)
+                target.chmod(0o755 if item.stat().st_mode & 0o111 else 0o644)
+                digest.update(relative.as_posix().encode() + b"\0")
+                digest.update(hashlib.sha256(item.read_bytes()).digest())
+            else:
+                parser.error(f"static export contains an unsupported entry: {relative}")
+
+        tools = stage / "tools"
+        tools.mkdir()
+        shutil.copyfile(uv, tools / "uv")
+        (tools / "uv").chmod(0o755)
+        manifest = {
+            "format": "quantlab-macos-arm64-v1",
+            "source_commit": revision,
+            "static_export_sha256": digest.hexdigest(),
+            "uv_version": uv_version,
+        }
+        (stage / "release-manifest.json").write_text(
+            json.dumps(manifest, sort_keys=True, separators=(",", ":")) + "\n",
+            encoding="utf-8",
+        )
+
+        temporary_output = output.with_name(output.name + ".tmp")
+        with temporary_output.open("wb") as compressed:
+            with gzip.GzipFile(
+                fileobj=compressed, filename="", mode="wb", mtime=0, compresslevel=9
+            ) as gz:
+                with tarfile.open(fileobj=gz, mode="w", format=tarfile.PAX_FORMAT) as archive:
+                    for path in sorted(stage.rglob("*")):
+                        if path.is_dir():
+                            relative = path.relative_to(stage).as_posix()
+                            info = tarfile.TarInfo(f"QuantLab/{relative}/")
+                            info.type = tarfile.DIRTYPE
+                            info.mode = 0o755
+                            info.mtime = source_date
+                            info.uid = info.gid = 0
+                            info.uname = info.gname = ""
+                            archive.addfile(info)
+                        else:
+                            add_file(archive, stage, path, source_date)
+        temporary_output.replace(output)
+    print(f"Packaged {output} from {revision} with uv {uv_version}")
+
+
+if __name__ == "__main__":
+    main()

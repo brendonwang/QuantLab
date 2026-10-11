@@ -6,7 +6,7 @@ if [ "$(uname -s)" != Darwin ] || [ "$(uname -m)" != arm64 ]; then
   exit 1
 fi
 
-for tool in curl lsof rsync uv; do
+for tool in curl file git lsof python3 rsync tar uv; do
   if ! command -v "$tool" >/dev/null 2>&1; then
     echo "Missing required command: $tool" >&2
     exit 1
@@ -21,7 +21,8 @@ fi
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 TEST_ROOT=$(mktemp -d "${TMPDIR:-/tmp}/quantlab-release.XXXXXX")
 TEST_HOME="$TEST_ROOT/home"
-SOURCE="$TEST_ROOT/source"
+PACKAGE="$TEST_ROOT/QuantLab-macos-arm64.tar.gz"
+SOURCE="$TEST_ROOT/package/QuantLab"
 APP="$TEST_HOME/Library/Application Support/QuantLab/app"
 cleanup() {
   exit_status=$?
@@ -51,31 +52,56 @@ trap cleanup EXIT
 trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
-mkdir -p "$TEST_HOME" "$SOURCE"
+mkdir -p "$TEST_HOME"
 
-# Test the real installer from an isolated source copy and never alter this checkout.
-rsync -a --delete \
-  --exclude .git --exclude '.env' --exclude '.env.*' \
-  --exclude .venv --exclude node_modules --exclude .next --exclude /apps/web/out \
-  --exclude .pnpm-store --exclude .pytest_cache --exclude .ruff_cache \
-  --exclude __pycache__ \
-  "$ROOT/" "$SOURCE/"
-mkdir -p "$SOURCE/apps/web/out"
-cat > "$SOURCE/apps/web/out/index.html" <<'HTML'
+# Package committed source with a tiny acceptance export; production assets are supplied by Colab.
+mkdir -p "$TEST_ROOT/static-export"
+cat > "$TEST_ROOT/static-export/index.html" <<'HTML'
 <!doctype html><html><title>QuantLab release acceptance</title></html>
 HTML
+python3 "$ROOT/scripts/package_macos.py" "$TEST_ROOT/static-export" "$PACKAGE"
+mkdir -p "$TEST_ROOT/package"
+tar -xzf "$PACKAGE" -C "$TEST_ROOT/package"
+test -x "$SOURCE/tools/uv"
+"$SOURCE/tools/uv" --version | grep -F 'uv 0.11.14'
+python3 - "$SOURCE/release-manifest.json" "$(git -C "$ROOT" rev-parse HEAD)" "$TEST_ROOT/static-export" <<'PY'
+import hashlib
+import json
+import sys
+from pathlib import Path
+
+manifest = json.load(open(sys.argv[1], encoding="utf-8"))
+assert manifest["source_commit"] == sys.argv[2]
+assert manifest["uv_version"] == "0.11.14"
+assert len(manifest["static_export_sha256"]) == 64
+root = Path(sys.argv[3])
+digest = hashlib.sha256()
+for path in sorted(root.rglob("*")):
+    if path.is_file():
+        digest.update(path.relative_to(root).as_posix().encode() + b"\0")
+        digest.update(hashlib.sha256(path.read_bytes()).digest())
+assert manifest["static_export_sha256"] == digest.hexdigest()
+PY
 
 if [ -z "${UV_CACHE_DIR:-}" ]; then
-  UV_CACHE_DIR=$(uv cache dir)
+  UV_CACHE_DIR=$("$SOURCE/tools/uv" cache dir)
   export UV_CACHE_DIR
 fi
 if [ -z "${UV_PYTHON_INSTALL_DIR:-}" ]; then
-  UV_PYTHON_INSTALL_DIR=$(uv python dir)
+  UV_PYTHON_INSTALL_DIR=$("$SOURCE/tools/uv" python dir)
   export UV_PYTHON_INSTALL_DIR
 fi
+UV_PYTHON=$("$SOURCE/tools/uv" python find 3.12)
+export UV_PYTHON
 export HOME="$TEST_HOME"
 export QUANTLAB_DATA_DIR="$TEST_ROOT/data"
 export UV_OFFLINE=1
+PATH=/usr/bin:/bin:/usr/sbin:/sbin
+export PATH
+if command -v uv >/dev/null 2>&1; then
+  echo "Release acceptance PATH unexpectedly contains uv." >&2
+  exit 1
+fi
 sh "$SOURCE/scripts/install-macos.sh"
 test -x "$TEST_HOME/Applications/QuantLab.command"
 test -x "$TEST_HOME/Applications/QuantLab Stop.command"
