@@ -55,8 +55,8 @@ from quantlab_core import (
     RidgeRegressor,
     export_model_bundle,
     input_bars_sha256,
-    make_training_job_bundle,
     load_model_bundle,
+    make_training_job_bundle,
     next_xnys_session,
     previous_xnys_session,
     xnys_sessions,
@@ -378,7 +378,9 @@ class ApiTest(unittest.TestCase):
         missing_bundle = self.client.post("/api/training-results/import", json=result)
         self.assertEqual(missing_bundle.status_code, 409)
         self.client.post(
-            "/api/models/import", content=bundle, headers={"Content-Type": "application/octet-stream"}
+            "/api/models/import",
+            content=bundle,
+            headers={"Content-Type": "application/octet-stream"},
         )
         engine = _engines[str((Path(self.temp_dir.name) / "quantlab.db").resolve())]
         with engine.begin() as connection:
@@ -392,7 +394,9 @@ class ApiTest(unittest.TestCase):
     def test_training_result_import_validates_linkage_and_is_idempotent(self):
         _, bundle, result = self._training_result_fixture()
         imported_bundle = self.client.post(
-            "/api/models/import", content=bundle, headers={"Content-Type": "application/octet-stream"}
+            "/api/models/import",
+            content=bundle,
+            headers={"Content-Type": "application/octet-stream"},
         )
         self.assertEqual(imported_bundle.status_code, 201)
         first = self.client.post("/api/training-results/import", json=result)
@@ -411,9 +415,14 @@ class ApiTest(unittest.TestCase):
     def test_training_result_import_rejects_hash_and_bundle_metadata_mismatches(self):
         manifest, bundle, result = self._training_result_fixture()
         self.client.post(
-            "/api/models/import", content=bundle, headers={"Content-Type": "application/octet-stream"}
+            "/api/models/import",
+            content=bundle,
+            headers={"Content-Type": "application/octet-stream"},
         )
-        wrong_file_hashes = dict(result, input_files_sha256={**manifest["files"], "bars.parquet": "c" * 64})
+        wrong_file_hashes = dict(
+            result,
+            input_files_sha256={**manifest["files"], "bars.parquet": "c" * 64},
+        )
         wrong_bundle_hash = dict(result, model_bundle_sha256="d" * 64)
         wrong_job = dict(result, job_id="another-job")
         wrong_settings = dict(result, settings={"alpha": 9.0})
@@ -529,12 +538,18 @@ class ApiTest(unittest.TestCase):
             ],
             0.20,
         )
-        for invalid in (0.201, -0.001, True, "0.1", float("nan")):
+        for invalid in (0.201, -0.001, True, "0.1"):
             response = self.client.put(
                 "/api/settings/risk-limits",
                 json={"local_paper_max_symbol_weight": invalid},
             )
             self.assertEqual(response.status_code, 422, response.text)
+        non_finite = self.client.put(
+            "/api/settings/risk-limits",
+            content=b'{"local_paper_max_symbol_weight":NaN}',
+            headers={"content-type": "application/json"},
+        )
+        self.assertEqual(non_finite.status_code, 422, non_finite.text)
         self.assertEqual(
             self.client.get("/api/settings/diagnostics").json()["risk_limits"][
                 "local_paper_max_symbol_weight"
