@@ -3,7 +3,7 @@
 ## Current state
 
 - The local Mac checkout contains the seeded 92-task implementation backlog and decisions for the corrected local-development / Colab-compute / Mac-production model.
-- The private GitHub repository `brendonwang/QuantLab` is configured as `origin`; implementation through `96f08b3` is pushed to `main` over SSH. The GitHub CLI credential is invalid, but it is not needed for the Git sync.
+- The private GitHub repository `brendonwang/QuantLab` is configured as `origin`; `main` sync uses SSH. The GitHub CLI credential is invalid, but it is not needed for the Git sync.
 - The FastAPI slice has SQLite-backed strategy create/read/update/archive operations, Alembic migrations, typed settings, persistent macOS data paths, and static frontend serving. API startup/status/shutdown and migrations passed a targeted local Mac acceptance check.
 - `quantlab_core` contains the five-session executable-horizon label, validated instrument/universe/OHLCV contracts, a deterministic fixture provider, point-in-time features, the D-010 momentum forecast baseline, D-011 capped equal-weight target allocation, D-012 weekly rebalance events, D-013 simulated opening fills, D-014/D-015 immutable portfolio and corporate-action ledgers, and D-016 transaction-cost estimates.
 - The Next.js shell calls the health and strategy APIs through a typed client.
@@ -31,6 +31,7 @@
 - T039 provides atomic canonical JSON persistence with a manifest-derived run ID, result and metrics, provenance labels derived from validated input bars, validated T037 fill IDs, and input-bar fingerprint verification; licensed raw bars are not stored. Focused tests and Ruff pass on macOS ARM64; Colab/Linux verification remains pending.
 - T040 adds a deterministic end-to-end financial invariant for the 50% SPY target, 10 bps commission, 20 bps slippage, 2-for-1 split, $0.50 dividend, raw-close equity identity, nonnegative cash/positions, and reversed bar/event input order. The focused local test passes; Colab/Linux verification remains pending.
 - T041 adds mobile Overview/Strategies navigation with shared hash-synced active state, `aria-current`, and keyboard focus styling. Colab build/browser verification remains pending; local browser launch was blocked because frontend dependencies are not cached and npm registry access is unavailable in this environment.
+- T042 adds portfolio metric and research-activity panels with explicit empty states and a working link to strategy creation. Only the strategy count is backed by current persisted API data; backtest, training, active-strategy, paper-trading, trade, and alert endpoints are not implemented yet. Keep T042 unchecked until the relevant data flow and Colab browser verification are complete.
 - T036 estimates separate commission and slippage from actual filled raw notional; callers pass the total to the ledger fee. Four focused cost tests and Ruff pass on macOS ARM64; Colab/Linux verification remains pending.
 - T025 locally preserves raw and adjusted OHLCV plus dividend/split action fields, migrates the older DuckDB/Parquet schema, and refreshes adjusted history after a new tail action. Colab verification remains pending.
 - T027 locally exposes read-only historical retrieval and an explicit Tiingo ingestion route backed by `quantlab_core`; endpoint tests use a mocked provider and never make network calls.
@@ -43,7 +44,7 @@ Edit source and do Git work locally. Run substantial model training/tuning, larg
 
 1. Add a fine-grained, repository-read-only GitHub token to Colab Secrets as `QUANTLAB_GITHUB_TOKEN`.
 2. Run the setup notebook in a fresh Colab runtime and record Linux results separately.
-3. Verify T008 and T021–T041 in Colab, then continue the remaining backlog from T042.
+3. Verify T008 and T021–T042 in Colab, then continue implementation at T043 while retaining T042's honest empty states until persisted data APIs exist.
 4. Keep Colab, macOS ARM64 CI, and local Mac results distinct; check included usage before each manual Actions dispatch.
 5. Verify the static frontend/API workflow in Colab and run the frontend typecheck there.
 

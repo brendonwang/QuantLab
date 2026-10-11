@@ -140,6 +140,7 @@ Implement the following 92 tasks, splitting individual tasks further when approp
   - Progress: Mobile Overview/Strategies links now navigate by section hash and share the active state with desktop navigation, including `aria-current` and visible keyboard focus. Colab build/browser verification and Mac browser acceptance remain pending.
 - [ ] **T042:** Build the Dashboard.
   - Allocation: Implement UI and API code locally. Run full builds, browser workflows, and frontend/backend integration in Colab; verify Mac startup and browser acceptance on ARM64.
+  - Progress: Portfolio metrics and activity panels show honest empty states; the strategy count still comes from persisted API records. Data-backed backtests, training, active-strategy, paper-trading, trade, and alert views await their persistence/API tasks. Colab build and browser verification remain pending.
 - [ ] **T043:** Build the Market Data page.
   - Allocation: Implement UI and API code locally. Run full builds, browser workflows, and frontend/backend integration in Colab; verify Mac startup and browser acceptance on ARM64.
 - [x] **T044:** Implement persistent strategy CRUD APIs.
