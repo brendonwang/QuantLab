@@ -68,6 +68,7 @@ Implement the following 92 tasks, splitting individual tasks further when approp
   - Progress: Local implementation and unit coverage are present; Colab/Linux verification remains pending.
 - [ ] **T023:** Implement incremental market-data ingestion.
   - Allocation: Implement schemas and adapters locally. Run ingestion, preprocessing, larger fixtures, and integration checks in Colab; retain ARM64 dependency checks.
+  - Progress: Local suffix ingestion, overlap handling, validation, and unit coverage are implemented; Colab/Linux verification remains pending.
 - [ ] **T024:** Implement data-quality checks.
   - Allocation: Implement schemas and adapters locally. Run ingestion, preprocessing, larger fixtures, and integration checks in Colab; retain ARM64 dependency checks.
 - [ ] **T025:** Implement corporate-action handling.

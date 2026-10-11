@@ -7,9 +7,10 @@
 - The FastAPI slice has SQLite-backed strategy create/read/update/archive operations, Alembic migrations, typed settings, persistent macOS data paths, and static frontend serving. API startup/status/shutdown and migrations passed a targeted local Mac acceptance check.
 - `quantlab_core` contains the five-session executable-horizon label, validated instrument/universe/OHLCV contracts, and a deterministic fixture provider.
 - The Next.js shell calls the health and strategy APIs through a typed client.
-- The `scripts/quantlab` command starts, checks, and stops the local service. The current suite has 22 passing tests and Ruff checks pass locally. The macOS ARM64 acceptance script covers SQLite, DuckDB/Parquet, API startup, persistence, and shutdown. Colab/Linux and GitHub ARM64 CI have not run.
+- The `scripts/quantlab` command starts, checks, and stops the local service. The current suite has 29 passing tests and Ruff checks pass locally. The macOS ARM64 acceptance script covers SQLite, DuckDB/Parquet, API startup, persistence, and shutdown. Colab/Linux and GitHub ARM64 CI have not run.
 - T022 has a local DuckDB/Parquet implementation and small unit coverage. Keep it unchecked until the allocated Colab Linux/integration verification passes.
 - T021 has a local Tiingo EOD adapter and mock-only coverage. Its free-tier request limits and personal/internal-use license are documented; keep it unchecked until Linux/Colab execution is verified.
+- T023 has a local idempotent suffix ingestor with provider-row validation and unit coverage; keep it unchecked until Colab/Linux integration verification passes.
 
 ## Execution allocation
 
@@ -19,7 +20,7 @@ Edit source and do Git work locally. Run substantial model training/tuning, larg
 
 1. Commit and push the local source over SSH, then run the setup notebook in a fresh Colab runtime.
 2. Add a fine-grained, repository-read-only GitHub token to Colab Secrets as `QUANTLAB_GITHUB_TOKEN`; record Linux results separately.
-3. Verify T021/T022 in Colab, then continue market-data ingestion, quality checks, corporate actions, and retrieval APIs.
+3. Verify T021/T022/T023 in Colab, then continue data-quality checks, corporate actions, and retrieval APIs.
 4. Build deterministic backtesting, ledger, cost, benchmark, and financial-invariant logic in `quantlab_core` before adding model or broker behavior.
 5. Verify the static frontend/API workflow in Colab and run the frontend typecheck there. Keep Colab, macOS ARM64 CI, and local Mac results distinct; do not dispatch Actions until included usage is known.
 
