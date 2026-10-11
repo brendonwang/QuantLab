@@ -10,8 +10,6 @@ jobs:
   smoke:
     runs-on: macos-15
     timeout-minutes: 12
-    env:
-      QUANTLAB_DATA_DIR: ${{ runner.temp }}/QuantLab
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
@@ -19,6 +17,8 @@ jobs:
           version: 0.11.14
       - name: Confirm Apple Silicon runner
         run: test "$(uname -m)" = arm64
+      - name: Set isolated data directory
+        run: echo "QUANTLAB_DATA_DIR=$RUNNER_TEMP/QuantLab" >> "$GITHUB_ENV"
       - name: Install locked Python workspace
         run: uv sync --locked --all-packages --all-groups
       - name: Run focused tests

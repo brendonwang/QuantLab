@@ -46,5 +46,5 @@ Edit source and do Git work locally. Run substantial model training/tuning, larg
 
 - The Colab notebook has not been run; its Secrets panel currently needs a `QUANTLAB_GITHUB_TOKEN` entry for private-repository sync.
 - The Colab notebook has not been run; no Linux integration, training, large backtest, or compatible build has been verified.
-- The macOS ARM64 workflow is manual and undispatched because included Actions usage has not been checked.
+- The macOS ARM64 workflow now sets its isolated data directory through `$GITHUB_ENV`, avoiding the unsupported job-level `runner.temp` expression. It remains manual and undispatched until included Actions usage is checked.
 - The product remains an early scaffold; all remaining unchecked items in `TASKS.md` are still required.
