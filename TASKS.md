@@ -114,6 +114,7 @@ Implement the following 92 tasks, splitting individual tasks further when approp
   - Progress: Shared-core ledger applies raw ex-date splits before dividends with replay protection, including zero-position actions. Focused tests and Ruff pass on macOS ARM64; Colab/Linux verification remains pending.
 - [ ] **T036:** Implement transaction-cost modeling.
   - Allocation: Implement financial logic locally. Run large historical backtests and expensive quantitative suites in Colab; use small deterministic checks and ARM64 compatibility verification on Mac.
+  - Progress: Shared-core explicit commission and slippage rates estimate separate costs on filled raw notional and return their total for ledger fees. Focused tests and Ruff pass on macOS ARM64; Colab/Linux verification remains pending.
 - [ ] **T037:** Implement the historical backtesting loop.
   - Allocation: Implement financial logic locally. Run large historical backtests and expensive quantitative suites in Colab; use small deterministic checks and ARM64 compatibility verification on Mac.
 - [ ] **T038:** Implement benchmark calculation and performance metrics.

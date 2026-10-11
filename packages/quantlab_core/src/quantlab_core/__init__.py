@@ -29,10 +29,13 @@ from .orders import SimulatedMarketOrder, SimulatedOrderFill, simulate_market_or
 from .storage import ParquetMarketDataStore
 from .strategies import momentum_baseline_predictions
 from .synthetic import synthetic_daily_bars
+from .transaction_costs import TransactionCostEstimate, TransactionCostModel
 
 __all__ = [
     "DailyOHLCV",
     "CorporateActionEntry",
+    "TransactionCostEstimate",
+    "TransactionCostModel",
     "LedgerEntry",
     "PortfolioLedger",
     "SimulatedMarketOrder",
