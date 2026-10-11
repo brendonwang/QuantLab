@@ -5,6 +5,7 @@ import signal
 import subprocess
 import sys
 import time
+import zipfile
 from pathlib import Path
 from urllib.error import URLError
 from urllib.request import urlopen
@@ -153,8 +154,16 @@ def main() -> None:
     import argparse
 
     parser = argparse.ArgumentParser(description="Manage the local QuantLab API service")
-    parser.add_argument("command", choices=("start", "status", "stop"))
-    command = parser.parse_args().command
+    commands = parser.add_subparsers(dest="command", required=True)
+    for name in ("start", "status", "stop"):
+        commands.add_parser(name)
+    backup_parser = commands.add_parser("backup", help="create an offline data archive")
+    backup_parser.add_argument("archive", type=Path)
+    restore_parser = commands.add_parser("restore", help="restore an archive to a new directory")
+    restore_parser.add_argument("archive", type=Path)
+    restore_parser.add_argument("destination", type=Path)
+    arguments = parser.parse_args()
+    command = arguments.command
     settings = Settings.from_env()
     try:
         if command == "start":
@@ -163,9 +172,19 @@ def main() -> None:
             running = status(settings)
             print("running" if running else "stopped")
             raise SystemExit(0 if running else 1)
-        else:
+        elif command == "stop":
             print("stopped" if stop(settings) else "already stopped")
-    except RuntimeError as error:
+        elif command == "backup":
+            from app.backup import backup
+
+            backup(settings, arguments.archive)
+            print(f"backup created: {arguments.archive}")
+        else:
+            from app.backup import restore
+
+            restore(arguments.archive, arguments.destination)
+            print(f"restored to {arguments.destination}; set QUANTLAB_DATA_DIR to this directory")
+    except (RuntimeError, OSError, zipfile.BadZipFile) as error:
         parser.exit(1, f"{error}\n")
 
 

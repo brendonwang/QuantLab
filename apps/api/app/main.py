@@ -1451,6 +1451,9 @@ def settings_diagnostics():
             ("datasets", settings.datasets_dir),
             ("experiments", settings.experiments_dir),
             ("backtests", settings.backtests_dir),
+            ("reports", settings.reports_dir),
+            ("exports", settings.exports_dir),
+            ("imports", settings.imports_dir),
             ("logs", settings.logs_dir),
         )
     }

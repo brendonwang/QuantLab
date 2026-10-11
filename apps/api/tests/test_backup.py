@@ -1,0 +1,185 @@
+import json
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+from unittest.mock import patch
+
+from app.backup import MANIFEST, _data_root, _open_data_file, backup, restore
+from app.config import Settings
+from app.instance_lock import advisory_lock
+
+
+class BackupTests(unittest.TestCase):
+    def test_roundtrip_preserves_settings_data_and_sqlite_sidecars(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            settings = Settings(root / "data")
+            settings.ensure_directories()
+            expected = {
+                "quantlab.db": b"sqlite-main",
+                "quantlab.db-wal": b"sqlite-wal",
+                "quantlab.db-shm": b"sqlite-shm",
+                "market-data/market.duckdb": b"duckdb",
+                "market-data/prices.parquet": b"parquet",
+                "models/model.bin": b"model",
+                "datasets/input.csv": b"dataset",
+                "experiments/run.json": b"experiment",
+                "backtests/result.json": b"backtest",
+                "reports/result.html": b"report",
+                "exports/output.csv": b"export",
+                "imports/source.csv": b"import",
+                "logs/service.log": b"log",
+            }
+            for name, value in expected.items():
+                path = settings.data_dir / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(value)
+            archive = root / "backup.zip"
+            destination = root / "restored"
+
+            backup(settings, archive)
+            restore(archive, destination)
+
+            self.assertEqual(
+                {name: (destination / name).read_bytes() for name in expected}, expected
+            )
+            with zipfile.ZipFile(archive) as bundle:
+                self.assertIn(MANIFEST, bundle.namelist())
+                manifest = json.loads(bundle.read(MANIFEST))
+                self.assertEqual(len(manifest["files"]), len(expected))
+                self.assertNotIn("config/instance.lock", bundle.namelist())
+
+    def test_backup_refuses_a_live_instance_lock(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            settings = Settings(root / "data")
+            settings.ensure_directories()
+            archive = root / "backup.zip"
+            with advisory_lock(settings.config_dir / "instance.lock", blocking=False):
+                with self.assertRaisesRegex(RuntimeError, "must be stopped"):
+                    backup(settings, archive)
+            self.assertFalse(archive.exists())
+
+    def test_backup_rejects_source_symlink_outside_data_dir(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            settings = Settings(root / "data")
+            settings.ensure_directories()
+            outside = root / "outside.txt"
+            outside.write_text("do not archive")
+            (settings.models_dir / "external.txt").symlink_to(outside)
+            archive = root / "backup.zip"
+
+            with self.assertRaisesRegex(RuntimeError, "non-regular data"):
+                backup(settings, archive)
+            self.assertFalse(archive.exists())
+
+    def test_backup_file_open_does_not_follow_directory_symlink(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            settings = Settings(root / "data")
+            settings.ensure_directories()
+            outside = root / "outside"
+            outside.mkdir()
+            (outside / "secret.txt").write_text("private")
+            settings.models_dir.rmdir()
+            settings.models_dir.symlink_to(outside, target_is_directory=True)
+
+            with _data_root(settings.data_dir.resolve()) as root_fd:
+                with self.assertRaises(OSError):
+                    _open_data_file(root_fd, "models/secret.txt")
+
+    def test_backup_refuses_existing_archive_and_archive_inside_data_dir(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            settings = Settings(root / "data")
+            settings.ensure_directories()
+            existing = root / "existing.zip"
+            existing.write_bytes(b"keep")
+            with self.assertRaises(FileExistsError):
+                backup(settings, existing)
+            with self.assertRaisesRegex(RuntimeError, "inside QUANTLAB_DATA_DIR"):
+                backup(settings, settings.data_dir / "backup.zip")
+            self.assertEqual(existing.read_bytes(), b"keep")
+
+    def test_backup_stops_at_archive_member_limit(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            settings = Settings(root / "data")
+            settings.ensure_directories()
+            archive = root / "too-many.zip"
+
+            with patch("app.backup.MAX_ARCHIVE_MEMBERS", 2):
+                with self.assertRaisesRegex(RuntimeError, "too many files and directories"):
+                    backup(settings, archive)
+            self.assertFalse(archive.exists())
+
+    def test_restore_enforces_total_size_limit(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            settings = Settings(root / "data")
+            settings.ensure_directories()
+            (settings.models_dir / "model.bin").write_bytes(b"four")
+            archive = root / "backup.zip"
+            backup(settings, archive)
+            destination = root / "restored"
+
+            with patch("app.backup.MAX_RESTORE_BYTES", 3):
+                with self.assertRaisesRegex(RuntimeError, "100 GiB restore limit"):
+                    restore(archive, destination)
+            self.assertFalse(destination.exists())
+
+    def test_corrupt_and_traversal_archives_leave_destination_absent(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            settings = Settings(root / "data")
+            settings.ensure_directories()
+            source = settings.models_dir / "model.bin"
+            source.write_bytes(b"good")
+            valid = root / "valid.zip"
+            backup(settings, valid)
+            with zipfile.ZipFile(valid) as bundle:
+                members = {name: bundle.read(name) for name in bundle.namelist()}
+            manifest = json.loads(members[MANIFEST])
+            record = next(item for item in manifest["files"] if item["path"] == "models/model.bin")
+
+            corrupt = root / "corrupt.zip"
+            members["models/model.bin"] = b"bad!"
+            with zipfile.ZipFile(corrupt, "w") as bundle:
+                for name, value in members.items():
+                    bundle.writestr(name, value)
+            corrupt_destination = root / "corrupt-destination"
+            with self.assertRaisesRegex(RuntimeError, "SHA-256 or size mismatch"):
+                restore(corrupt, corrupt_destination)
+            self.assertFalse(corrupt_destination.exists())
+
+            traversal = root / "traversal.zip"
+            record["path"] = "../escaped"
+            with zipfile.ZipFile(traversal, "w") as bundle:
+                bundle.writestr("../escaped", b"bad")
+                bundle.writestr(MANIFEST, json.dumps(manifest))
+            traversal_destination = root / "traversal-destination"
+            with self.assertRaisesRegex(RuntimeError, "unsafe archive member"):
+                restore(traversal, traversal_destination)
+            self.assertFalse(traversal_destination.exists())
+            self.assertFalse((root / "escaped").exists())
+
+    def test_restore_refuses_existing_destination(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            settings = Settings(root / "data")
+            settings.ensure_directories()
+            archive = root / "backup.zip"
+            backup(settings, archive)
+            destination = root / "existing"
+            destination.mkdir()
+            marker = destination / "keep"
+            marker.write_text("preserve")
+            with self.assertRaises(FileExistsError):
+                restore(archive, destination)
+            self.assertEqual(marker.read_text(), "preserve")
+
+
+if __name__ == "__main__":
+    unittest.main()

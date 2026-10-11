@@ -236,6 +236,7 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(diagnostics["data_dir"], str(Path(self.temp_dir.name).resolve()))
         self.assertGreater(diagnostics["storage"]["total_bytes"], 0)
         self.assertIn("database", diagnostics["storage_paths"])
+        self.assertTrue(diagnostics["storage_paths"]["imports"]["exists"])
         self.assertTrue(diagnostics["storage_paths"]["logs"]["exists"])
         self.assertEqual(diagnostics["log"]["size_bytes"], log_path.stat().st_size)
         self.assertEqual(len(diagnostics["log"]["lines"]), 100)
