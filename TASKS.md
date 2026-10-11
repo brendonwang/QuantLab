@@ -21,7 +21,7 @@ Implement the following 92 tasks, splitting individual tasks further when approp
   - Progress: The notebook pins Python, Node.js, uv, pnpm, and Playwright and installs Chromium system dependencies; fresh Colab execution remains pending.
 - [ ] **T006:** Implement persistent Git synchronization.
   - Allocation: Source, dependency, notebook, and Git work is done locally. Colab runs installs, meaningful setup checks, and Linux verification; macOS ARM64 checks cover platform compatibility.
-  - Progress: Colab validates branch/tag/full-SHA refs before fetch and rejects symlinked artifacts before Drive copy; local helper self-checks pass. Fresh-runtime verification remains pending.
+  - Progress: Colab validates branch/tag/full-SHA refs before fetch, exposes the resolved commit as `QUANTLAB_SOURCE_REVISION`, and writes that SHA beside each training output; it rejects symlinked artifacts before Drive copy. Fresh-runtime verification remains pending.
 - [x] **T007:** Configure backend and frontend test commands.
   - Allocation: Source, dependency, notebook, and Git work is done locally. Colab runs installs, meaningful setup checks, and Linux verification; macOS ARM64 checks cover platform compatibility.
 - [ ] **T008:** Create reproducible synthetic datasets and test fixtures.

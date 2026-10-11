@@ -136,6 +136,7 @@ class TrainingRunTests(unittest.TestCase):
             "job_bundle": job_bundle,
             "dataset_manifest": self.manifest,
             "training_job": training_job,
+            "SOURCE_REVISION": "a" * 40,
         }
 
         exec(compile(cell, "colab/00_setup.ipynb#training", "exec"), namespace)
@@ -143,8 +144,14 @@ class TrainingRunTests(unittest.TestCase):
         run_directory = output_root / training_job["job_id"]
         self.assertEqual(
             {path.name for path in run_directory.iterdir()},
-            {"model.qmodel", "training-result.json", "dataset-manifest.json"},
+            {
+                "model.qmodel",
+                "training-result.json",
+                "dataset-manifest.json",
+                "source-revision.txt",
+            },
         )
+        self.assertEqual((run_directory / "source-revision.txt").read_text(), "a" * 40 + "\n")
         result = json.loads((run_directory / "training-result.json").read_bytes())
         model, metadata = load_model_bundle((run_directory / "model.qmodel").read_bytes())
         self.assertGreater(len(model._coefficients), 0)
