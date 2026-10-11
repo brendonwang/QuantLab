@@ -122,6 +122,56 @@ def _valid_model_bundle() -> bytes:
     return export_model_bundle(model, features.tail(3), training_job=job, validation_mse=0.0025)
 
 
+def _model_comparison_payload():
+    fold_dates = ("2024-01-02", "2024-01-03", "2024-01-04", "2024-01-05", "2024-01-08")
+
+    def summary(model, delta):
+        mse = 0.1 if model == "momentum_baseline" else 0.09
+        return {
+            "model": model,
+            "sample_count": 5,
+            "pooled_mse": mse,
+            "pooled_mae": 0.2,
+            "best_fold_mse": mse,
+            "median_fold_mse": mse,
+            "worst_fold_mse": mse,
+            "fold_mse_range": 0.0,
+            "pooled_mse_delta_vs_momentum_baseline": delta,
+            "folds": [
+                {
+                    "fold": index,
+                    "validation_start": fold_dates[index - 1],
+                    "validation_end": fold_dates[index - 1],
+                    "sample_count": 1,
+                    "mse": mse,
+                    "mae": 0.2,
+                    "mse_delta_vs_momentum_baseline": delta,
+                }
+                for index in range(1, 6)
+            ],
+        }
+
+    return {
+        "format": "quantlab-model-comparison-v1",
+        "job_id": "comparison-test",
+        "dataset_manifest_sha256": "a" * 64,
+        "input_files_sha256": {"bars.parquet": "b" * 64, "eligibility.parquet": "c" * 64},
+        "license_review": {
+            "provider_plan": "test plan",
+            "terms_url": "https://example.com/terms",
+            "reviewed_on": "2024-01-02",
+            "source_retention_allowed": True,
+            "derived_artifacts_allowed": True,
+        },
+        "report": {
+            "target": "absolute_five_session_open_to_open_return",
+            "verification_status": "unverified",
+            "baseline_model": "momentum_baseline",
+            "models": [summary("momentum_baseline", 0.0), summary("ridge", -0.01)],
+        },
+    }
+
+
 def _order_snapshot(
     request: MarketOrderRequest, mode: ExecutionMode = ExecutionMode.ALPACA_PAPER
 ) -> OrderSnapshot:
@@ -250,6 +300,51 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(rejected.status_code, 403)
         self.assertEqual(rejected.json(), {"detail": "origin not allowed"})
         self.assertEqual(self.client.get("/api/strategies").json(), [])
+
+    def test_model_comparison_import_is_content_addressed_and_listed(self):
+        payload = _model_comparison_payload()
+        imported = self.client.post("/api/model-comparisons/import", json=payload)
+        self.assertEqual(imported.status_code, 201)
+        result = imported.json()
+        self.assertEqual(len(result["artifact_id"]), 64)
+        self.assertEqual(result["report"]["report"]["verification_status"], "unverified")
+        report_path = (
+            Path(self.temp_dir.name)
+            / "reports"
+            / f"model-comparison-{result['artifact_id']}.json"
+        )
+        self.assertTrue(report_path.is_file())
+
+        duplicate = self.client.post("/api/model-comparisons/import", json=payload)
+        self.assertEqual(duplicate.status_code, 201)
+        self.assertEqual(duplicate.json(), result)
+        self.assertEqual(self.client.get("/api/model-comparisons").json(), {"reports": [result]})
+
+    def test_model_comparison_import_rejects_invalid_schema_and_oversized_body(self):
+        payload = _model_comparison_payload()
+        payload["report"]["models"][1]["pooled_mse"] = -1
+        invalid = self.client.post("/api/model-comparisons/import", json=payload)
+        self.assertEqual(invalid.status_code, 422)
+        self.assertEqual(self.client.get("/api/model-comparisons").json(), {"reports": []})
+
+        payload = _model_comparison_payload()
+        payload["license_review"]["derived_artifacts_allowed"] = False
+        invalid_license = self.client.post("/api/model-comparisons/import", json=payload)
+        self.assertEqual(invalid_license.status_code, 422)
+
+        oversized = self.client.post(
+            "/api/model-comparisons/import",
+            content=b" " * (128 * 1024 + 1),
+            headers={"content-type": "application/json"},
+        )
+        self.assertEqual(oversized.status_code, 413)
+
+    def test_model_comparison_import_rejects_mismatched_fold_dates(self):
+        payload = _model_comparison_payload()
+        payload["report"]["models"][1]["folds"][0]["validation_start"] = "2024-01-09"
+        response = self.client.post("/api/model-comparisons/import", json=payload)
+        self.assertEqual(response.status_code, 422)
+        self.assertEqual(self.client.get("/api/model-comparisons").json(), {"reports": []})
 
     def test_settings_diagnostics_report_local_storage_and_bounded_log_tail(self):
         settings = Settings(Path(self.temp_dir.name))

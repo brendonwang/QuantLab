@@ -31,6 +31,12 @@ export type Experiment = { verification_status: "unverified"; id: number; status
 export type ImportedModel = { artifact_id: string; model_type: string; model_version: string; target: string; feature_columns: string[]; validation_mse: number; training_job_id: string; integrity_validated: true; provenance_verified: false };
 export type RegisteredModel = { artifact_id: string; target: string; model_type: string; bundle_version: string; feature_columns: string[]; validation_mse: number; registry_version: number; provenance_verified: false; created_at: string };
 export type ActiveModel = { target: string; artifact_id: string; registry_version: number; model_type: string; bundle_version: string; provenance_verified: false; activated_at: string };
+export type ModelComparisonFold = { fold: number; validation_start: string; validation_end: string; sample_count: number; mse: number; mae: number; mse_delta_vs_momentum_baseline: number };
+export type ModelComparisonSummary = { model: string; sample_count: number; pooled_mse: number; pooled_mae: number; best_fold_mse: number; median_fold_mse: number; worst_fold_mse: number; fold_mse_range: number; pooled_mse_delta_vs_momentum_baseline: number; folds: ModelComparisonFold[] };
+export type ModelComparisonLicenseReview = { provider_plan: string; reviewed_on: string; terms_url: string; source_retention_allowed: boolean; derived_artifacts_allowed: boolean };
+export type ModelComparisonMetrics = { target: string; verification_status: "unverified"; baseline_model: string; models: ModelComparisonSummary[] };
+export type ModelComparisonEnvelope = { format: "quantlab-model-comparison-v1"; job_id: string; dataset_manifest_sha256: string; input_files_sha256: Record<string, string>; license_review: ModelComparisonLicenseReview; report: ModelComparisonMetrics };
+export type ImportedModelComparison = { artifact_id: string; imported_at: string; report: ModelComparisonEnvelope };
 
 const API_BASE = (process.env.NEXT_PUBLIC_API_URL ?? "").replace(/\/$/, "");
 
@@ -72,6 +78,8 @@ export const api = {
   registerModel: (artifactId: string) => request<RegisteredModel>(`/api/models/${encodeURIComponent(artifactId)}/register`, { method: "POST" }),
   listModels: () => request<RegisteredModel[]>("/api/models"),
   activateModel: (artifactId: string) => request<ActiveModel>(`/api/models/${encodeURIComponent(artifactId)}/activate`, { method: "POST" }),
+  listModelComparisons: () => request<{ reports: ImportedModelComparison[] }>("/api/model-comparisons"),
+  importModelComparison: (bytes: ArrayBuffer) => request<ImportedModelComparison>("/api/model-comparisons/import", { method: "POST", headers: { "Content-Type": "application/json" }, body: bytes }),
   listActiveModels: () => request<ActiveModel[]>("/api/models/active"),
   ingestMarketData: (symbol: string, start: string, end: string) =>
     request<MarketDataIngestionRequest>(`/api/market-data/${encodeURIComponent(symbol)}/ingest?start=${start}&end=${end}`, { method: "POST" }),

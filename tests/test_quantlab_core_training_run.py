@@ -13,6 +13,7 @@ from quantlab_core import (
     make_training_dataset_manifest,
     make_training_job_bundle,
     run_training_job,
+    run_walk_forward_comparison,
     synthetic_daily_bars,
     xnys_sessions,
 )
@@ -124,6 +125,31 @@ class TrainingRunTests(unittest.TestCase):
         self.assertEqual(metadata["validation_mse"], result["validation_mse"])
         self.assertGreater(len(model._coefficients), 0)
 
+    def test_walk_forward_report_uses_five_unverified_development_folds(self):
+        result = json.loads(
+            run_walk_forward_comparison(_job(self.manifest), self.manifest, self.directory)
+        )
+        self.assertEqual(result["format"], "quantlab-model-comparison-v1")
+        self.assertEqual(result["job_id"], "training-run-test")
+        self.assertEqual(result["dataset_manifest_sha256"], hashlib.sha256(self.manifest).hexdigest())
+        self.assertEqual(result["license_review"], json.loads(self.manifest)["license_review"])
+        self.assertEqual(result["report"]["verification_status"], "unverified")
+        self.assertEqual(
+            {model["model"] for model in result["report"]["models"]},
+            {"momentum_baseline", "ridge"},
+        )
+        folds = next(
+            model["folds"]
+            for model in result["report"]["models"]
+            if model["model"] == "ridge"
+        )
+        self.assertEqual(len(folds), 5)
+        self.assertTrue(all(isinstance(fold["validation_start"], str) for fold in folds))
+        declared_holdout_start = xnys_sessions(date(2022, 1, 3), date(2024, 12, 31))[338]
+        self.assertTrue(
+            all(fold["validation_end"] < declared_holdout_start.isoformat() for fold in folds)
+        )
+
     def test_colab_training_cell_validates_and_publishes_complete_output(self):
         notebook = json.loads(Path("colab/00_setup.ipynb").read_text())
         cell = "".join(notebook["cells"][13]["source"])
@@ -226,6 +252,8 @@ class TrainingRunTests(unittest.TestCase):
         )
         with self.assertRaisesRegex(ValueError, "derived artifacts"):
             run_training_job(_job(denied), denied, self.directory)
+        with self.assertRaisesRegex(ValueError, "derived artifacts"):
+            run_walk_forward_comparison(_job(denied), denied, self.directory)
 
         sessions = xnys_sessions(date(2022, 1, 3), date(2024, 12, 31))
         extra = tuple(

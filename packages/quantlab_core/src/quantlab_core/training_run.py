@@ -9,7 +9,7 @@ import math
 import os
 import re
 import stat
-from dataclasses import fields
+from dataclasses import asdict, fields
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -23,8 +23,11 @@ from .features import FEATURE_COLUMNS, build_point_in_time_features
 from .labels import five_session_forward_return
 from .lightgbm_regression import LightGBMRegressor
 from .market_data import DailyOHLCV, _symbol
+from .model_evaluation import compare_walk_forward_predictions
 from .model_bundle import export_model_bundle
 from .ridge import RidgeRegressor
+from .strategies import momentum_baseline_predictions
+from .temporal_split import purged_walk_forward_splits
 from .training_job import load_training_job_bundle
 
 _HEX = re.compile(r"^[0-9a-f]{64}$")
@@ -111,23 +114,177 @@ def run_training_job(
     dataset_directory: str | Path,
 ) -> tuple[bytes, bytes]:
     """Train on development data only and return a model bundle and result JSON."""
+    job, manifest, bars, eligible_by_session = _load_training_inputs(
+        job_bundle, dataset_manifest, dataset_directory
+    )
+    sessions = {bar.session for bar in bars}
+    split = job["split"]
+    data = job["dataset"]
+    validation_end = date.fromisoformat(split["validation_end"])
+    holdout_start = date.fromisoformat(data["holdout_start"])
+    validation_to_holdout = xnys_sessions(validation_end, holdout_start)
+    if len(validation_to_holdout) <= 7 or validation_to_holdout[6] >= holdout_start:
+        raise ValueError("validation labels must finish before the untouched final holdout")
+    final_label_session = validation_to_holdout[6]
+    if any(session >= holdout_start for session in sessions):
+        raise ValueError("training inputs must not contain final-holdout observations")
+    if max(sessions) < final_label_session:
+        raise ValueError("training inputs must include every validation label session")
+    bars = tuple(bar for bar in bars if bar.session <= final_label_session)
+    eligible_by_session = {
+        session: symbols
+        for session, symbols in eligible_by_session.items()
+        if session <= final_label_session
+    }
+    features = build_point_in_time_features(
+        bars,
+        eligible_by_session,
+        market_symbol=job["strategy"]["market_symbol"],
+    )
+    labeled = _labeled_development_features(bars, features, job)
+
+    train_start = date.fromisoformat(split["train_start"])
+    train_end = date.fromisoformat(split["train_end"])
+    validation_start = date.fromisoformat(split["validation_start"])
+    validation_end = date.fromisoformat(split["validation_end"])
+    expected_features = features.filter(
+        pl.col("session").is_between(train_start, train_end)
+        | pl.col("session").is_between(validation_start, validation_end)
+    ).select("session", "symbol")
+    if expected_features.join(
+        labeled.select("session", "symbol"), on=["session", "symbol"], how="anti"
+    ).height:
+        raise ValueError(
+            "every train and validation feature row must have a complete forward label"
+        )
+    training = labeled.filter(pl.col("session").is_between(train_start, train_end))
+    validation = labeled.filter(pl.col("session").is_between(validation_start, validation_end))
+    if not training.height or not validation.height:
+        raise ValueError(
+            "training and validation partitions must both contain labeled feature rows"
+        )
+
+    training_features = training.select(FEATURE_COLUMNS)
+    validation_features = validation.select(FEATURE_COLUMNS)
+    training_targets = training["target"].to_numpy()
+    validation_targets = validation["target"].to_numpy()
+    model = _configured_model(job)
+    model.fit(training_features, training_targets)
+    predictions = model.predict(validation_features)
+    validation_mse = float(np.mean((predictions - validation_targets) ** 2))
+    if not math.isfinite(validation_mse) or validation_mse < 0:
+        raise ValueError("validation MSE must be finite and nonnegative")
+    model_bundle = export_model_bundle(
+        model,
+        validation_features.head(min(32, validation.height)),
+        training_job=job_bundle,
+        validation_mse=validation_mse,
+        model_version=job["job_id"],
+    )
+    result = {
+        "job_id": job["job_id"],
+        "model_type": job["model"]["type"],
+        "settings": job["model"],
+        "train_rows": training.height,
+        "validation_rows": validation.height,
+        "validation_mse": validation_mse,
+        "model_bundle_sha256": hashlib.sha256(model_bundle).hexdigest(),
+        "dataset_manifest_sha256": hashlib.sha256(dataset_manifest).hexdigest(),
+        "input_files_sha256": manifest["files"],
+    }
+    return model_bundle, _canonical_json(result)
+
+
+def run_walk_forward_comparison(
+    job_bundle: bytes,
+    dataset_manifest: bytes,
+    dataset_directory: str | Path,
+) -> bytes:
+    """Compare configured-model forecasts with momentum on purged development folds."""
+    job, manifest, bars, eligible_by_session = _load_training_inputs(
+        job_bundle, dataset_manifest, dataset_directory
+    )
+    sessions = {bar.session for bar in bars}
+    data = job["dataset"]
+    development_start = date.fromisoformat(data["development_start"])
+    development_end = date.fromisoformat(data["development_end"])
+    holdout_start = date.fromisoformat(data["holdout_start"])
+    if any(session >= holdout_start for session in sessions):
+        raise ValueError("training inputs must not contain final-holdout observations")
+    features = build_point_in_time_features(
+        bars,
+        eligible_by_session,
+        market_symbol=job["strategy"]["market_symbol"],
+    )
+    labeled = _labeled_development_features(bars, features, job).filter(
+        pl.col("session").is_between(development_start, development_end)
+    )
+    validation = purged_walk_forward_splits(labeled.select("session", "symbol", "target"))
+    predictions: dict[str, list[pl.DataFrame]] = {
+        "momentum_baseline": [],
+        job["model"]["type"]: [],
+    }
+    for fold in validation.folds:
+        training = fold.train.join(
+            labeled.select("session", "symbol", *FEATURE_COLUMNS),
+            on=["session", "symbol"],
+            how="inner",
+        ).sort(["session", "symbol"])
+        actual_validation = fold.validation.sort(["session", "symbol"])
+        validation_features = actual_validation.join(
+            labeled.select("session", "symbol", *FEATURE_COLUMNS),
+            on=["session", "symbol"],
+            how="inner",
+        ).sort(["session", "symbol"])
+        model = _configured_model(job)
+        model.fit(training.select(FEATURE_COLUMNS), training["target"].to_numpy())
+        model_values = model.predict(validation_features.select(FEATURE_COLUMNS))
+        predictions[job["model"]["type"]].append(
+            pl.DataFrame(
+                {
+                    "session": validation_features["session"],
+                    "symbol": validation_features["symbol"],
+                    "prediction": model_values,
+                }
+            )
+        )
+        baseline = momentum_baseline_predictions(validation_features)
+        predictions["momentum_baseline"].append(
+            baseline.select(
+                "session", "symbol", pl.col("expected_absolute_return_5d").alias("prediction")
+            )
+        )
+        if actual_validation.select("session", "symbol").rows() != (
+            validation_features.select("session", "symbol").rows()
+        ):
+            raise ValueError("walk-forward prediction rows do not match validation targets")
+    report = asdict(compare_walk_forward_predictions(validation, predictions))
+    payload = {
+        "format": "quantlab-model-comparison-v1",
+        "job_id": job["job_id"],
+        "dataset_manifest_sha256": hashlib.sha256(dataset_manifest).hexdigest(),
+        "input_files_sha256": manifest["files"],
+        "license_review": manifest["license_review"],
+        "report": report,
+    }
+    return _canonical_json(_dates_to_iso(payload))
+
+
+def _load_training_inputs(
+    job_bundle: bytes, job_manifest: bytes, dataset_directory: str | Path
+) -> tuple[dict[str, Any], dict[str, Any], tuple[DailyOHLCV, ...], dict[date, tuple[str, ...]]]:
     job = load_training_job_bundle(job_bundle)
-    manifest = _load_dataset_manifest(dataset_manifest, job)
+    manifest = _load_dataset_manifest(job_manifest, job)
     root = _data_directory(dataset_directory)
     bars_bytes = _read_hashed_file(root / "bars.parquet", manifest["files"]["bars.parquet"])
-    try:
-        bars_frame = pl.read_parquet(io.BytesIO(bars_bytes))
-    except Exception as exc:
-        raise ValueError("training dataset Parquet files are invalid") from exc
-    del bars_bytes
     eligibility_bytes = _read_hashed_file(
         root / "eligibility.parquet", manifest["files"]["eligibility.parquet"]
     )
     try:
+        bars_frame = pl.read_parquet(io.BytesIO(bars_bytes))
         eligibility_frame = pl.read_parquet(io.BytesIO(eligibility_bytes))
     except Exception as exc:
         raise ValueError("training dataset Parquet files are invalid") from exc
-    del eligibility_bytes
     if (
         set(bars_frame.columns) != _BAR_FIELDS
         or bars_frame.schema.get("session") != pl.Date
@@ -146,7 +303,6 @@ def run_training_job(
         eligibility_frame.schema.get(name) != dtype for name, dtype in _ELIGIBILITY_SCHEMA.items()
     ):
         raise ValueError("eligibility.parquet must contain Date session and List(String) symbols")
-
     try:
         bars = tuple(DailyOHLCV(**row) for row in bars_frame.iter_rows(named=True))
     except (AttributeError, TypeError, ValueError, OverflowError) as exc:
@@ -172,38 +328,18 @@ def run_training_job(
         eligible_by_session[session] = normalized
     if set(eligible_by_session) != sessions:
         raise ValueError("eligibility sessions must exactly match bar sessions")
+    return job, manifest, bars, eligible_by_session
 
-    split = job["split"]
-    data = job["dataset"]
-    validation_end = date.fromisoformat(split["validation_end"])
-    holdout_start = date.fromisoformat(data["holdout_start"])
-    validation_to_holdout = xnys_sessions(validation_end, holdout_start)
-    if len(validation_to_holdout) <= 7 or validation_to_holdout[6] >= holdout_start:
-        raise ValueError("validation labels must finish before the untouched final holdout")
-    final_label_session = validation_to_holdout[6]
-    if any(session >= holdout_start for session in sessions):
-        raise ValueError("training inputs must not contain final-holdout observations")
-    if max(sessions) < final_label_session:
-        raise ValueError("training inputs must include every validation label session")
-    bars = tuple(bar for bar in bars if bar.session <= final_label_session)
-    eligible_by_session = {
-        session: symbols
-        for session, symbols in eligible_by_session.items()
-        if session <= final_label_session
-    }
 
-    features = build_point_in_time_features(
-        bars,
-        eligible_by_session,
-        market_symbol=job["strategy"]["market_symbol"],
-    )
+def _labeled_development_features(
+    bars: tuple[DailyOHLCV, ...], features: pl.DataFrame, job: dict[str, Any]
+) -> pl.DataFrame:
+    start = date.fromisoformat(job["dataset"]["development_start"])
+    end = date.fromisoformat(job["dataset"]["development_end"])
     bar_rows: dict[str, list[DailyOHLCV]] = {}
     for bar in bars:
         bar_rows.setdefault(bar.symbol, []).append(bar)
     target_rows = []
-    train_start = date.fromisoformat(split["train_start"])
-    train_end = date.fromisoformat(split["train_end"])
-    validation_start = date.fromisoformat(split["validation_start"])
     for symbol, history in bar_rows.items():
         history.sort(key=lambda bar: bar.session)
         if len(history) < 7:
@@ -214,76 +350,38 @@ def run_training_job(
         )
         targets = five_session_forward_return(opens)
         for signal_session, target in zip((bar.session for bar in history[:-6]), targets):
-            if train_start <= signal_session <= validation_end:
+            if start <= signal_session <= end:
                 target_rows.append(
                     {"session": signal_session, "symbol": symbol, "target": float(target)}
                 )
-    targets_frame = pl.DataFrame(
-        target_rows,
-        schema={"session": pl.Date, "symbol": pl.String, "target": pl.Float64},
+    targets = pl.DataFrame(
+        target_rows, schema={"session": pl.Date, "symbol": pl.String, "target": pl.Float64}
     )
-    expected_features = features.filter(
-        pl.col("session").is_between(train_start, train_end)
-        | pl.col("session").is_between(validation_start, validation_end)
-    ).select("session", "symbol")
-    missing_labels = expected_features.join(
-        targets_frame.select("session", "symbol"),
-        on=["session", "symbol"],
-        how="anti",
-    )
-    if missing_labels.height:
-        raise ValueError(
-            "every train and validation feature row must have a complete forward label"
-        )
-    labeled = features.join(targets_frame, on=["session", "symbol"], how="inner").sort(
+    return features.join(targets, on=["session", "symbol"], how="inner").sort(
         ["session", "symbol"]
     )
-    validation_end = date.fromisoformat(split["validation_end"])
-    training = labeled.filter(pl.col("session").is_between(train_start, train_end))
-    validation = labeled.filter(pl.col("session").is_between(validation_start, validation_end))
-    if not training.height or not validation.height:
-        raise ValueError(
-            "training and validation partitions must both contain labeled feature rows"
-        )
 
-    training_features = training.select(FEATURE_COLUMNS)
-    validation_features = validation.select(FEATURE_COLUMNS)
-    training_targets = training["target"].to_numpy()
-    validation_targets = validation["target"].to_numpy()
-    model_config = job["model"]
-    if model_config["type"] == "ridge":
-        model = RidgeRegressor(alpha=model_config["alpha"])
-    else:
-        model = LightGBMRegressor(
-            learning_rate=model_config["learning_rate"],
-            num_leaves=model_config["num_leaves"],
-            num_boost_round=model_config["num_boost_round"],
-            seed=job["seed"],
-        )
-    model.fit(training_features, training_targets)
-    predictions = model.predict(validation_features)
-    validation_mse = float(np.mean((predictions - validation_targets) ** 2))
-    if not math.isfinite(validation_mse) or validation_mse < 0:
-        raise ValueError("validation MSE must be finite and nonnegative")
-    model_bundle = export_model_bundle(
-        model,
-        validation_features.head(min(32, validation.height)),
-        training_job=job_bundle,
-        validation_mse=validation_mse,
-        model_version=job["job_id"],
+
+def _configured_model(job: dict[str, Any]) -> RidgeRegressor | LightGBMRegressor:
+    config = job["model"]
+    if config["type"] == "ridge":
+        return RidgeRegressor(alpha=config["alpha"])
+    return LightGBMRegressor(
+        learning_rate=config["learning_rate"],
+        num_leaves=config["num_leaves"],
+        num_boost_round=config["num_boost_round"],
+        seed=job["seed"],
     )
-    result = {
-        "job_id": job["job_id"],
-        "model_type": model_config["type"],
-        "settings": model_config,
-        "train_rows": training.height,
-        "validation_rows": validation.height,
-        "validation_mse": validation_mse,
-        "model_bundle_sha256": hashlib.sha256(model_bundle).hexdigest(),
-        "dataset_manifest_sha256": hashlib.sha256(dataset_manifest).hexdigest(),
-        "input_files_sha256": manifest["files"],
-    }
-    return model_bundle, _canonical_json(result)
+
+
+def _dates_to_iso(value: Any) -> Any:
+    if isinstance(value, date):
+        return value.isoformat()
+    if isinstance(value, dict):
+        return {key: _dates_to_iso(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_dates_to_iso(item) for item in value]
+    return value
 
 
 def _load_dataset_manifest(data: bytes, job: dict[str, Any]) -> dict[str, Any]:

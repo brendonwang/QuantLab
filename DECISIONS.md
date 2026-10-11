@@ -42,9 +42,9 @@
 ## D-008 — Initial historical data provider
 
 **Status:** Accepted
-**Decision:** Use Tiingo's EOD daily API as the initial free historical-data adapter. Store its raw OHLCV values and attach provider and license provenance. The free Starter tier has limited symbol and request quotas, and its data is for personal/internal use only; keep it local, do not redistribute it, and recheck current plan terms before operational use.
+**Decision:** Keep Tiingo's EOD daily API as an adapter for plans whose current terms permit the required local retention. Attach provider and license provenance, and do not redistribute its data. Personal/internal-use language does not itself grant durable storage rights: Tiingo Starter and trial data must not enter QuantLab's persistent store, as specified by D-040.
 
-**Reason:** It provides a token-authenticated historical daily endpoint suitable for a single-user local research application without adding a paid infrastructure requirement.
+**Reason:** The adapter remains useful when an eligible plan is selected, while the local persistence requirement must follow the active plan's terms.
 
 ## D-009 — Point-in-time daily features
 

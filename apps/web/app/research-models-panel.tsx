@@ -1,7 +1,7 @@
 "use client";
 
 import { ChangeEvent, useCallback, useEffect, useState } from "react";
-import { ActiveModel, api, Experiment, ImportedModel, RegisteredModel } from "./api-client";
+import { ActiveModel, api, Experiment, ImportedModel, ImportedModelComparison, RegisteredModel } from "./api-client";
 
 function show(value: unknown) { return JSON.stringify(value, null, 2); }
 
@@ -59,6 +59,7 @@ export default function ResearchModelsPanel() {
   const [experiments, setExperiments] = useState<Experiment[]>([]);
   const [models, setModels] = useState<RegisteredModel[]>([]);
   const [active, setActive] = useState<ActiveModel[]>([]);
+  const [comparisonReports, setComparisonReports] = useState<ImportedModelComparison[]>([]);
   const [imported, setImported] = useState<ImportedModel | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
@@ -83,8 +84,8 @@ export default function ResearchModelsPanel() {
   const refresh = useCallback(async () => {
     setError("");
     try {
-      const [runs, registered, activated] = await Promise.all([api.listExperiments(), api.listModels(), api.listActiveModels()]);
-      setExperiments(runs); setModels(registered); setActive(activated);
+      const [runs, registered, activated, comparisons] = await Promise.all([api.listExperiments(), api.listModels(), api.listActiveModels(), api.listModelComparisons()]);
+      setExperiments(runs); setModels(registered); setActive(activated); setComparisonReports(comparisons.reports);
     } catch (err) { setError(err instanceof Error ? err.message : "Could not load research models."); }
     finally { setLoading(false); }
   }, []);
@@ -102,6 +103,18 @@ export default function ResearchModelsPanel() {
     finally { setBusy(false); }
   }
 
+  async function importComparison(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    setError("");
+    if (file.size === 0 || file.size > 128 * 1024) { setError("Comparison reports must be nonempty and no larger than 128 KiB."); return; }
+    setBusy(true);
+    try { await api.importModelComparison(await file.arrayBuffer()); await refresh(); }
+    catch (err) { setError(err instanceof Error ? err.message : "Could not import comparison report."); }
+    finally { setBusy(false); }
+  }
+
   async function act(action: () => Promise<unknown>) {
     setBusy(true); setError("");
     try { await action(); await refresh(); }
@@ -115,6 +128,25 @@ export default function ResearchModelsPanel() {
     {error && <p className="bt-error" role="alert">{error}</p>}
     <section className="bt-results bt-form" aria-label="Model bundle import"><h3>Import model bundle</h3><label htmlFor="model-bundle">MODEL BUNDLE (.zip or .qmodel)</label><input id="model-bundle" type="file" accept=".zip,.qmodel,application/zip,application/octet-stream" onChange={importBundle} disabled={busy} />
       {imported && <div className="bt-status" role="status"><strong>Content integrity validated · provenance unverified</strong><span>Artifact ID: <code>{imported.artifact_id}</code></span><span>Type / version: {imported.model_type} / {imported.model_version}</span><span>Target: {imported.target}</span><span>Training job: {imported.training_job_id}</span><span>Validation MSE: {imported.validation_mse}</span><details><summary>Feature schema</summary><pre>{show(imported.feature_columns)}</pre></details><button type="button" className="market-button" disabled={busy || models.some(model => model.artifact_id === imported.artifact_id)} onClick={() => void act(() => api.registerModel(imported.artifact_id))}>Register this artifact</button></div>}
+    </section>
+    <section className="bt-results bt-form" aria-label="Model comparison reports">
+      <h3>Import comparison report</h3>
+      <p className="market-help"><strong>Unverified imported report.</strong> Diagnostics only: imported metrics are not independently verified and do not establish profitability, statistical significance, or model suitability. Reports cannot register or activate a model.</p>
+      <label htmlFor="model-comparison-report">COMPARISON REPORT (.json, up to 128 KiB)</label>
+      <input id="model-comparison-report" type="file" accept=".json,application/json" onChange={importComparison} disabled={busy} />
+      <h4>Persisted imported reports</h4>
+      {loading ? <p className="state">Loading comparison reports…</p> : comparisonReports.length ? comparisonReports.map(record => <article className="bt-status" key={record.artifact_id}>
+        <strong>Unverified imported report · diagnostics only</strong>
+        <span>Artifact ID: <code>{record.artifact_id}</code></span>
+        <span>Imported {new Date(record.imported_at).toLocaleString()} · target {record.report.report.target}</span>
+        <div className="market-help"><strong>Unverified human attestation</strong><span>Provider plan: {record.report.license_review.provider_plan} · reviewed {record.report.license_review.reviewed_on} · terms: <code>{record.report.license_review.terms_url}</code></span><span>Source retention allowed: {record.report.license_review.source_retention_allowed ? "Yes" : "No"} · derived artifacts allowed: {record.report.license_review.derived_artifacts_allowed ? "Yes" : "No"}</span><span>This attestation is supplied with the imported report and is not independently verified. Diagnostics only; it does not imply profitability, significance, or model promotion.</span></div>
+        {record.report.report.models.map(summary => <div key={summary.model}>
+          <h4>{summary.model === record.report.report.baseline_model ? "Baseline" : "Candidate"}: {summary.model}</h4>
+          <span>Samples: {summary.sample_count} · pooled MSE: {summary.pooled_mse} · pooled MAE: {summary.pooled_mae}</span>
+          {summary.model !== record.report.report.baseline_model && <span>Paired pooled MSE delta vs {record.report.report.baseline_model}: {summary.pooled_mse_delta_vs_momentum_baseline}</span>}
+          <div className="table-scroll"><table><thead><tr><th>FOLD</th><th>VALIDATION</th><th>SAMPLES</th><th>MSE</th><th>MAE</th><th>PAIRED MSE DELTA VS BASELINE</th></tr></thead><tbody>{summary.folds.map(fold => <tr key={fold.fold}><td>{fold.fold}</td><td>{fold.validation_start} – {fold.validation_end}</td><td>{fold.sample_count}</td><td>{fold.mse}</td><td>{fold.mae}</td><td>{summary.model === record.report.report.baseline_model ? "Baseline" : fold.mse_delta_vs_momentum_baseline}</td></tr>)}</tbody></table></div>
+        </div>)}
+      </article>) : <p className="state empty">No imported comparison reports.</p>}
     </section>
     <section className="bt-results bt-form" aria-label="Export Colab training job"><h3>Prepare Colab training job</h3>
       <p className="market-help">This downloads a canonical job configuration only. Place the matching immutable <code>bars.parquet</code> and <code>eligibility.parquet</code> snapshots in the Colab dataset directory separately. No remote job starts automatically. The manifest and file digests must match those snapshots.</p>

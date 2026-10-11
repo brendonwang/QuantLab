@@ -4,15 +4,17 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 from contextlib import asynccontextmanager
 from dataclasses import replace
 from datetime import date, datetime, timedelta, timezone
 from functools import wraps
 from importlib.metadata import version
-from math import fsum, isfinite
+from math import fsum, isclose, isfinite
 from pathlib import Path
 from threading import Event, Lock, RLock, Thread
 from typing import Any, Literal
+from urllib.parse import urlsplit
 from uuid import uuid4
 
 import polars as pl
@@ -304,6 +306,200 @@ class ExperimentTrial(BaseModel):
 
     settings: dict[str, Any]
     validation_mse: float = Field(ge=0, allow_inf_nan=False, strict=True)
+
+
+_MODEL_COMPARISON_MODELS = Literal["momentum_baseline", "ridge", "lightgbm"]
+
+
+class ModelComparisonFold(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    fold: int = Field(ge=1, le=5, strict=True)
+    validation_start: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
+    validation_end: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
+    sample_count: int = Field(gt=0, strict=True)
+    mse: float = Field(ge=0, allow_inf_nan=False, strict=True)
+    mae: float = Field(ge=0, allow_inf_nan=False, strict=True)
+    mse_delta_vs_momentum_baseline: float = Field(allow_inf_nan=False, strict=True)
+
+    @model_validator(mode="after")
+    def validate_dates(self):
+        try:
+            start = date.fromisoformat(self.validation_start)
+            end = date.fromisoformat(self.validation_end)
+        except ValueError:
+            raise ValueError("validation dates must be ISO calendar dates") from None
+        if start.isoformat() != self.validation_start or end.isoformat() != self.validation_end:
+            raise ValueError("validation dates must be ISO calendar dates")
+        if start > end:
+            raise ValueError("validation_start must not follow validation_end")
+        if not is_xnys_session(start) or not is_xnys_session(end):
+            raise ValueError("validation dates must be XNYS sessions")
+        return self
+
+
+class ModelComparisonSummary(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    model: _MODEL_COMPARISON_MODELS
+    sample_count: int = Field(gt=0, strict=True)
+    pooled_mse: float = Field(ge=0, allow_inf_nan=False, strict=True)
+    pooled_mae: float = Field(ge=0, allow_inf_nan=False, strict=True)
+    best_fold_mse: float = Field(ge=0, allow_inf_nan=False, strict=True)
+    median_fold_mse: float = Field(ge=0, allow_inf_nan=False, strict=True)
+    worst_fold_mse: float = Field(ge=0, allow_inf_nan=False, strict=True)
+    fold_mse_range: float = Field(ge=0, allow_inf_nan=False, strict=True)
+    pooled_mse_delta_vs_momentum_baseline: float = Field(allow_inf_nan=False, strict=True)
+    folds: list[ModelComparisonFold] = Field(min_length=5, max_length=5)
+
+    @model_validator(mode="after")
+    def validate_folds(self):
+        if [fold.fold for fold in self.folds] != [1, 2, 3, 4, 5]:
+            raise ValueError("folds must be ordered from 1 through 5")
+        if sum(fold.sample_count for fold in self.folds) != self.sample_count:
+            raise ValueError("summary sample_count must equal the fold total")
+        fold_mses = [fold.mse for fold in self.folds]
+        best, worst = min(fold_mses), max(fold_mses)
+        expected = (best, sorted(fold_mses)[2], worst, worst - best)
+        actual = (
+            self.best_fold_mse,
+            self.median_fold_mse,
+            self.worst_fold_mse,
+            self.fold_mse_range,
+        )
+        if any(
+            not isclose(value, expected_value, rel_tol=1e-9, abs_tol=1e-12)
+            for value, expected_value in zip(actual, expected)
+        ):
+            raise ValueError("fold summary metrics must agree with the five folds")
+        expected_mse = fsum(fold.mse * fold.sample_count for fold in self.folds) / self.sample_count
+        expected_mae = fsum(fold.mae * fold.sample_count for fold in self.folds) / self.sample_count
+        if not isclose(self.pooled_mse, expected_mse, rel_tol=1e-9, abs_tol=1e-12) or not isclose(
+            self.pooled_mae, expected_mae, rel_tol=1e-9, abs_tol=1e-12
+        ):
+            raise ValueError("pooled metrics must agree with the five folds")
+        return self
+
+
+class ModelComparisonReport(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    target: Literal["absolute_five_session_open_to_open_return"]
+    verification_status: Literal["unverified"]
+    baseline_model: Literal["momentum_baseline"]
+    models: list[ModelComparisonSummary] = Field(min_length=2, max_length=3)
+
+    @model_validator(mode="after")
+    def validate_models(self):
+        names = [model.model for model in self.models]
+        if "momentum_baseline" not in names or len(names) < 2:
+            raise ValueError("report must contain at least one candidate model")
+        if len(set(names)) != len(names):
+            raise ValueError("report model names must be unique")
+        baseline = next(model for model in self.models if model.model == "momentum_baseline")
+        for model in self.models:
+            if model.model != "momentum_baseline" and (
+                model.sample_count != baseline.sample_count
+                or any(
+                    (fold.validation_start, fold.validation_end, fold.sample_count)
+                    != (
+                        baseline_fold.validation_start,
+                        baseline_fold.validation_end,
+                        baseline_fold.sample_count,
+                    )
+                    for fold, baseline_fold in zip(model.folds, baseline.folds)
+                )
+            ):
+                raise ValueError("models must use identical validation folds and rows")
+            for fold, baseline_fold in zip(model.folds, baseline.folds):
+                expected_delta = fold.mse - baseline_fold.mse
+                if not isclose(
+                    fold.mse_delta_vs_momentum_baseline,
+                    expected_delta,
+                    rel_tol=1e-9,
+                    abs_tol=1e-12,
+                ):
+                    raise ValueError("fold paired deltas must agree with baseline metrics")
+            expected_pooled_delta = model.pooled_mse - baseline.pooled_mse
+            if not isclose(
+                model.pooled_mse_delta_vs_momentum_baseline,
+                expected_pooled_delta,
+                rel_tol=1e-9,
+                abs_tol=1e-12,
+            ):
+                raise ValueError("pooled paired deltas must agree with baseline metrics")
+        return self
+
+
+class ModelComparisonLicenseReview(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    provider_plan: str = Field(min_length=1, max_length=128, strict=True)
+    terms_url: str = Field(min_length=1, max_length=2048, strict=True)
+    reviewed_on: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$", strict=True)
+    source_retention_allowed: bool = Field(strict=True)
+    derived_artifacts_allowed: bool = Field(strict=True)
+
+    @model_validator(mode="after")
+    def validate_attestation(self):
+        if not self.provider_plan.strip():
+            raise ValueError("provider_plan must not be blank")
+        try:
+            parsed_url = urlsplit(self.terms_url)
+            parsed_url.port
+        except ValueError:
+            raise ValueError("terms_url must be an HTTPS URL") from None
+        if (
+            parsed_url.scheme != "https"
+            or not parsed_url.hostname
+            or parsed_url.username
+            or parsed_url.password
+            or any(character.isspace() for character in self.terms_url)
+        ):
+            raise ValueError("terms_url must be an HTTPS URL")
+        try:
+            reviewed = date.fromisoformat(self.reviewed_on)
+        except ValueError:
+            raise ValueError("reviewed_on must be an ISO calendar date") from None
+        if reviewed.isoformat() != self.reviewed_on or reviewed > datetime.now(timezone.utc).date():
+            raise ValueError("reviewed_on must be a valid date no later than today")
+        if self.source_retention_allowed is not True or self.derived_artifacts_allowed is not True:
+            raise ValueError("both retention permissions must be affirmatively attested")
+        return self
+
+
+class ModelComparisonEnvelope(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    format: Literal["quantlab-model-comparison-v1"]
+    job_id: str = Field(min_length=1, max_length=128, pattern=r"^[A-Za-z0-9._-]+$")
+    dataset_manifest_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    input_files_sha256: dict[str, str]
+    license_review: ModelComparisonLicenseReview
+    report: ModelComparisonReport
+
+    @model_validator(mode="after")
+    def validate_input_hashes(self):
+        if set(self.input_files_sha256) != {"bars.parquet", "eligibility.parquet"} or any(
+            not re.fullmatch(r"[0-9a-f]{64}", digest)
+            for digest in self.input_files_sha256.values()
+        ):
+            raise ValueError("input_files_sha256 must contain the two expected file digests")
+        return self
+
+
+class ImportedModelComparison(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    artifact_id: str = Field(pattern=r"^[0-9a-f]{64}$")
+    imported_at: datetime
+    report: ModelComparisonEnvelope
+
+    @model_validator(mode="after")
+    def validate_timestamp(self):
+        if self.imported_at.utcoffset() is None:
+            raise ValueError("imported_at must include a timezone")
+        return self
 
 
 def _validate_model_settings(model: str, settings: dict[str, Any]) -> None:
@@ -2583,6 +2779,109 @@ def _load_registered_bundle(artifact_id: str) -> tuple[Any, dict[str, Any]]:
         raise HTTPException(status_code=404, detail="model artifact not found") from None
     except (OSError, ValueError, TypeError, KeyError):
         raise HTTPException(status_code=409, detail="model artifact is invalid") from None
+
+
+_MODEL_COMPARISON_MAX_BYTES = 128 * 1024
+
+
+def _model_comparison_path(artifact_id: str) -> Path:
+    return Settings.from_env().reports_dir / f"model-comparison-{artifact_id}.json"
+
+
+def _model_comparison_artifact_id(report: ModelComparisonEnvelope) -> str:
+    canonical = json.dumps(
+        report.model_dump(mode="json"), sort_keys=True, separators=(",", ":"), allow_nan=False
+    ).encode("utf-8")
+    return hashlib.sha256(canonical).hexdigest()
+
+
+@app.post("/api/model-comparisons/import", status_code=201)
+async def import_model_comparison(request: Request):
+    content_type = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+    if content_type != "application/json":
+        raise HTTPException(status_code=415, detail="model comparison must use application/json")
+    content_length = request.headers.get("content-length")
+    if content_length is not None:
+        try:
+            declared_size = int(content_length)
+        except ValueError:
+            raise HTTPException(status_code=400, detail="invalid content length") from None
+        if declared_size < 0:
+            raise HTTPException(status_code=400, detail="invalid content length")
+        if declared_size > _MODEL_COMPARISON_MAX_BYTES:
+            raise HTTPException(status_code=413, detail="model comparison exceeds size limit")
+
+    body = bytearray()
+    async for chunk in request.stream():
+        if len(body) + len(chunk) > _MODEL_COMPARISON_MAX_BYTES:
+            raise HTTPException(status_code=413, detail="model comparison exceeds size limit")
+        body.extend(chunk)
+
+    def reject_duplicate_keys(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError("duplicate JSON key")
+            result[key] = value
+        return result
+
+    try:
+        payload = json.loads(body, object_pairs_hook=reject_duplicate_keys)
+        report = ModelComparisonEnvelope.model_validate(payload)
+    except (UnicodeDecodeError, json.JSONDecodeError, RecursionError, TypeError, ValueError):
+        raise HTTPException(status_code=422, detail="invalid model comparison report") from None
+
+    artifact_id = _model_comparison_artifact_id(report)
+    destination = _model_comparison_path(artifact_id)
+    if destination.exists():
+        try:
+            existing = ImportedModelComparison.model_validate_json(destination.read_bytes())
+            if existing.artifact_id != artifact_id or _model_comparison_artifact_id(existing.report) != artifact_id:
+                raise ValueError("stored content hash does not match")
+            return existing.model_dump(mode="json")
+        except (OSError, ValueError):
+            raise HTTPException(status_code=500, detail="stored model comparison is invalid") from None
+
+    imported = ImportedModelComparison(
+        artifact_id=artifact_id,
+        imported_at=datetime.now(timezone.utc),
+        report=report,
+    )
+    serialized = json.dumps(
+        imported.model_dump(mode="json"), sort_keys=True, separators=(",", ":"), allow_nan=False
+    ).encode("utf-8")
+    directory = destination.parent
+    directory.mkdir(parents=True, exist_ok=True)
+    temporary_path = None
+    try:
+        with tempfile.NamedTemporaryFile(dir=directory, prefix=".model-comparison-", delete=False) as stream:
+            temporary_path = Path(stream.name)
+            stream.write(serialized)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary_path, destination)
+    except OSError:
+        if temporary_path is not None:
+            temporary_path.unlink(missing_ok=True)
+        raise HTTPException(status_code=500, detail="could not persist model comparison") from None
+    return imported.model_dump(mode="json")
+
+
+@app.get("/api/model-comparisons")
+def list_model_comparisons():
+    reports = []
+    for path in Settings.from_env().reports_dir.glob("model-comparison-*.json"):
+        if path.is_symlink() or not re.fullmatch(r"model-comparison-[0-9a-f]{64}\.json", path.name):
+            continue
+        try:
+            item = ImportedModelComparison.model_validate_json(path.read_bytes())
+            expected_id = path.name.removeprefix("model-comparison-").removesuffix(".json")
+            if item.artifact_id == expected_id == _model_comparison_artifact_id(item.report):
+                reports.append(item)
+        except (OSError, ValueError):
+            continue
+    reports.sort(key=lambda item: (item.imported_at, item.artifact_id), reverse=True)
+    return {"reports": [item.model_dump(mode="json") for item in reports]}
 
 
 @app.post("/api/models/import", status_code=201)

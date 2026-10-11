@@ -69,7 +69,11 @@ from .temporal_split import (
     purged_walk_forward_splits,
 )
 from .training_job import load_training_job_bundle, make_training_job_bundle, validate_training_job
-from .training_run import make_training_dataset_manifest, run_training_job
+from .training_run import (
+    make_training_dataset_manifest,
+    run_training_job,
+    run_walk_forward_comparison,
+)
 from .transaction_costs import TransactionCostEstimate, TransactionCostModel
 
 __all__ = [
@@ -149,4 +153,5 @@ __all__ = [
     "validate_training_job",
     "make_training_dataset_manifest",
     "run_training_job",
+    "run_walk_forward_comparison",
 ]
