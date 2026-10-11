@@ -80,3 +80,10 @@
 **Decision:** T033 uses stateless, deterministic simulated market orders with stable caller-supplied order IDs. An order submitted after signal session `t` is eligible only on the next XNYS session. Fill against the matching bar's raw open and cap filled quantity at 1% of reported daily volume by default; return any remainder as unfilled. Use fractional share quantities. Opening prices and daily-volume participation are approximations because daily bars do not show executable opening liquidity. Fills exclude fees, spreads, and slippage; T036 applies transaction costs. T034's ledger must apply each stable order ID no more than once.
 
 **Reason:** This gives historical backtests and local simulation one reproducible execution rule, with an explicit liquidity limit and an idempotent ledger boundary.
+
+## D-014 — Portfolio ledger and valuation
+
+**Status:** Accepted
+**Decision:** T034 represents ledger state as immutable cash, normalized long-only fractional share positions, and an ordered fill journal. Keep internal USD and share arithmetic as unrounded Python floats, and round only for display/export. Applying a fill deducts buy notional plus a finite nonnegative fee, or adds sell proceeds less fee; reject any buy that would make cash negative, any sell above the held quantity, or a fee on a zero-quantity fill. An exact replay of an order ID and fee is a no-op; reuse of that ID with different fill data or fee is an error. Record each applied fill and cash change. Compute equity as cash plus each held quantity times its finite positive raw mark price, requiring a mark for every open position. Corporate actions and cost estimation remain in T035 and T036.
+
+**Reason:** This keeps backtest and paper-trading accounting auditable, long-only, unlevered, replay-safe, and consistent with the raw-price execution rule in D-004.
