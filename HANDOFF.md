@@ -23,6 +23,7 @@
 - T035 applies raw-bar splits before ex-date dividends, records zero-position actions, prevents replay/conflicting data, and enforces chronological actions-before-fills. Eleven focused tests and Ruff pass on macOS ARM64; Colab/Linux verification remains pending.
 - D-015 fixes corporate-action order and replay semantics: apply splits and ex-date dividends to raw bars before opening fills; fractional shares remain; ex-date cash availability approximates payment timing because the bar contract lacks a payment date.
 - D-016 defines transparent commission/slippage bps on filled raw notional; callers must select rates explicitly, and T039 records them in backtest provenance.
+- D-017 fixes causal backtest ordering: size at signal-session raw close, apply next-session actions before open fills, sell before buy, proportionally clip buys to available cash after costs, and mark at raw close; required missing bars fail closed.
 - T036 estimates separate commission and slippage from actual filled raw notional; callers pass the total to the ledger fee. Four focused cost tests and Ruff pass on macOS ARM64; Colab/Linux verification remains pending.
 - T025 locally preserves raw and adjusted OHLCV plus dividend/split action fields, migrates the older DuckDB/Parquet schema, and refreshes adjusted history after a new tail action. Colab verification remains pending.
 - T027 locally exposes read-only historical retrieval and an explicit Tiingo ingestion route backed by `quantlab_core`; endpoint tests use a mocked provider and never make network calls.
@@ -35,8 +36,8 @@ Edit source and do Git work locally. Run substantial model training/tuning, larg
 
 1. Add a fine-grained, repository-read-only GitHub token to Colab Secrets as `QUANTLAB_GITHUB_TOKEN`.
 2. Run the setup notebook in a fresh Colab runtime and record Linux results separately.
-3. Verify T008 and T021–T036 in Colab; implement T037–T040 as the deterministic backtest foundation under D-004 and record its cost assumptions with T039.
-4. Build deterministic backtesting, benchmark, and financial-invariant logic in `quantlab_core` before adding additional model or broker behavior.
+3. Verify T008 and T021–T036 in Colab; implement T037–T040 as the deterministic backtest foundation under D-004 and D-017, and record its cost assumptions with T039.
+4. Implement the D-017 event-driven backtest loop in `quantlab_core`, then add benchmark metrics, result persistence/provenance, and financial invariants.
 5. Verify the static frontend/API workflow in Colab and run the frontend typecheck there. Keep Colab, macOS ARM64 CI, and local Mac results distinct; do not dispatch Actions until included usage is known.
 
 ## Current blockers

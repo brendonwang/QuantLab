@@ -101,3 +101,10 @@
 **Decision:** Model commission and slippage as separate, explicit nonnegative basis-point rates applied to the actual filled notional at the raw fill price: `filled_quantity × raw_fill_price × rate_bps / 10,000`. Unfilled quantity incurs no cost. Return the two cost components and their total; pass the total to the T034 ledger as the fill fee so buys and sells reduce cash consistently. The cost-model object requires explicit rates; `(0, 0)` is an explicit zero-cost scenario, not an implicit default. Persist the selected rates with backtest provenance in T039. This deterministic model is an estimate and does not infer market impact from daily bars.
 
 **Reason:** Separate inputs make the baseline assumptions visible and reproducible while preserving T033's raw-open reference price and T034's single fee-aware accounting path.
+
+## D-017 — Causal historical backtest execution
+
+**Status:** Accepted
+**Decision:** At each rebalance signal close, compute target share quantities from that session's raw close marks and ledger equity; do not size orders from the next session's open. Keep the resulting order quantities fixed until execution, adjusting pending quantities by an execution-session split factor before fills. For each XNYS session, apply raw corporate actions before fills, execute sells before buys at matching raw opens under the D-013 daily-volume cap, apply D-016 costs through the T-034 ledger, then mark held positions at raw closes. Require exact signal, execution, and held-position marks; fail closed on missing required bars rather than carrying stale or adjusted prices. If an overnight gap makes buys unaffordable, scale that session's volume-capped buy fills proportionally to the available cash after sells and costs; leave the remainder unfilled. The cash clip changes only executable quantity and never recomputes the signal-close order target. Do not use adjusted prices in execution or ledger valuation.
+
+**Reason:** This keeps signal generation causal and separates target sizing from execution-price effects, while preserving long-only, unlevered accounting when next-open prices gap beyond close-based targets.
