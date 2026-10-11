@@ -199,3 +199,10 @@
 **Decision:** Register only locally stored bundles that pass content-address and bundle validation. Assign an immutable, monotonically increasing registry version per prediction target; derive model type, bundle version, feature schema, and validation MSE from the validated bundle while keeping publisher provenance unverified. Activation is an explicit user action recorded in append-only history, with the current selection resolved per target. Never promote a model by validation score or silently change the explicit-artifact inference route. Registry writes use a process-local lock under D-002's single-process local application boundary; add database-level serialization before supporting multiple API workers.
 
 **Reason:** Content-addressed artifacts and explicit activation make model selection reviewable and reversible without treating validation metadata as evidence of a financially superior model.
+
+## D-031 — Paper-trading broker boundary
+
+**Status:** Accepted
+**Decision:** Keep the broker port and its normalized account, position, and order snapshots in the API application layer; brokerage credentials and network adapters do not belong in `quantlab_core`. A market-order request carries a stable client order ID, normalized symbol, side, fractional quantity, and XNYS signal session; its eligible session is the next XNYS session under D-004. Expose only `local_simulated` and `alpaca_paper` execution modes. Backtesting remains separate, and live trading has no mode or adapter. Snapshots identify their execution mode; any acknowledged Alpaca order requires its remote broker order ID, while a rejection before acknowledgment may omit it. The port supports account and position snapshots, order listing and lookup, order submission, and cancellation. Adapters return validated snapshots; risk checks, durable account/order state, idempotent submission, and reconciliation remain in T075 and T077–T079.
+
+**Reason:** A small API-layer port lets the local simulator and Alpaca paper adapter share an order lifecycle without mixing broker state with quantitative logic or treating simulated fills as external broker executions.

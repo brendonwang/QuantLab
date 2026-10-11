@@ -251,6 +251,7 @@ Implement the following 92 tasks, splitting individual tasks further when approp
   - Progress: Added a SQLite registry keyed by artifact SHA with per-target registry versions and explicit append-only activation history. Registration and activation revalidate the local bundle; metadata comes from its manifest, publisher provenance stays unverified, and inference still requires an explicit artifact ID. Six focused API tests, Ruff, and diff checks pass locally; ARM64 workflow run #38 passed the model API checks. Colab/Linux verification remains pending.
 - [ ] **T074:** Implement the broker abstraction.
   - Allocation: Implement local inference and paper-trading behavior locally. Use Colab for expensive and cross-platform tests; keep paper execution local and Alpaca paper-only; verify Mac ARM64 compatibility.
+  - Progress: Added a frozen API-layer broker port with XNYS-timed fractional market-order requests and USD account, position, and order snapshots. Modes are limited to local simulation and Alpaca paper; acknowledged Alpaca orders require the provider order ID. Four focused tests and Ruff pass locally. The ARM64 workflow now includes the contract test; Colab/Linux verification is pending.
 - [ ] **T075:** Implement persistent simulated paper-trading accounts.
   - Allocation: Implement local inference and paper-trading behavior locally. Use Colab for expensive and cross-platform tests; keep paper execution local and Alpaca paper-only; verify Mac ARM64 compatibility.
 - [ ] **T076:** Implement Alpaca paper-trading integration.

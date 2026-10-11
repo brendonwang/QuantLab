@@ -29,6 +29,8 @@ jobs:
         run: uv run pytest tests/test_quantlab_core_model_bundle.py -k ridge_round_trip -q
       - name: Check model import, inference, and registry APIs
         run: uv run pytest apps/api/tests/test_api.py -k 'model_import or model_registry or local_inference' -q
+      - name: Check paper-trading broker contract
+        run: uv run pytest apps/api/tests/test_broker.py -q
       - name: Build local Python wheels
         run: |
           uv build --wheel --out-dir "$RUNNER_TEMP/quantlab-wheels" packages/quantlab_core

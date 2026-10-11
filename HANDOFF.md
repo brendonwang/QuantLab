@@ -55,6 +55,7 @@
 - T071 checks the exact supported feature schema before inference; focused schema tests pass on Mac, and ARM64 workflow run #38 passed the model API checks. Linux prediction parity remains pending with Colab.
 - T072 adds a fixed synthetic Ridge prediction vector to the portable bundle test and wires that check into the manual ARM64 workflow. Local Mac and ARM64 workflow run #38 pass; Colab/Linux execution remains pending.
 - T073 adds immutable SHA-keyed model registrations with monotonically increasing per-target versions and explicit activation history. Registration and activation revalidate the artifact; metadata is bundle-derived and provenance remains unverified. Six focused API tests and Ruff pass locally; ARM64 workflow run #38 passed the API checks. Registry writes rely on the product's single-process boundary; multi-worker deployment would need database-level locking. Colab/Linux remains pending.
+- T074 adds a frozen API-layer broker port with next-XNYS-session market-order requests and normalized USD account, position, and order snapshots. Only local simulation and Alpaca paper modes exist; acknowledged Alpaca orders require the provider order ID. Four focused tests and Ruff pass locally. No concrete adapter or account persistence is added in this slice; the updated ARM64 workflow and Colab/Linux checks remain pending.
 
 ## Execution allocation
 
