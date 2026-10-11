@@ -59,6 +59,7 @@ from quantlab_core import (
     xnys_sessions,
 )
 from quantlab_core.market_data import _symbol
+from quantlab_core.risk import MAX_SYMBOL_WEIGHT
 from sqlalchemy import (
     JSON,
     Boolean,
@@ -1730,6 +1731,7 @@ def settings_diagnostics():
                 os.environ.get("TIINGO_PERSISTENT_STORAGE_AUTHORIZED") == "1"
             ),
         },
+        "risk_limits": {"local_paper_max_symbol_weight": MAX_SYMBOL_WEIGHT},
         "data_dir": str(settings.data_dir),
         "storage": {"total_bytes": usage.total, "free_bytes": usage.free},
         "storage_paths": storage_paths,

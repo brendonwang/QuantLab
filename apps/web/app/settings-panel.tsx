@@ -44,6 +44,13 @@ export default function SettingsPanel() {
         </dl>
         <p className="settings-state">Provider credentials are read from the local service environment and are never displayed here.</p>
       </section>
+      <section className="settings-box" aria-label="Local paper trading risk limits">
+        <h3>Risk limits</h3>
+        <dl className="settings-facts">
+          <div><dt>LOCAL PAPER MAX SYMBOL WEIGHT</dt><dd>{(diagnostics.risk_limits.local_paper_max_symbol_weight * 100).toFixed(0)}% of equity</dd></div>
+        </dl>
+        <p className="settings-state">The limit includes held shares and pending or proposed buys.</p>
+      </section>
       <section className="settings-box" aria-label="Storage locations">
         <h3>Storage locations</h3>
         <div className="table-scroll"><table><thead><tr><th>AREA</th><th>PATH</th><th>STATUS</th></tr></thead><tbody>

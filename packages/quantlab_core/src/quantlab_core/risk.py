@@ -11,6 +11,8 @@ from typing import Literal, Mapping, Sequence
 from .calendar import is_xnys_session
 from .market_data import DailyOHLCV, _symbol
 
+MAX_SYMBOL_WEIGHT = 0.20
+
 
 @dataclass(frozen=True)
 class PendingOrder:
@@ -29,7 +31,7 @@ class PreTradeRiskContext:
     positions: Mapping[str, float]
     pending_orders: Sequence[PendingOrder]
     reference_bars: Sequence[DailyOHLCV]
-    symbol_max_weight: float = 0.20
+    symbol_max_weight: float = MAX_SYMBOL_WEIGHT
 
 
 def evaluate_pretrade_risk(
@@ -72,7 +74,7 @@ def evaluate_pretrade_risk(
         or context.cash_usd < 0
         or context.cash_usd > context.equity_usd
         or not _finite(context.symbol_max_weight)
-        or not 0 <= context.symbol_max_weight <= 0.20
+        or not 0 <= context.symbol_max_weight <= MAX_SYMBOL_WEIGHT
     ):
         return "invalid_account_values"
     if side not in ("buy", "sell") or not _finite(quantity) or quantity <= 0:
