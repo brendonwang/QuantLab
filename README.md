@@ -27,3 +27,7 @@ Large backtests, model training/tuning, preprocessing, full browser integration,
 ## Production target
 
 For local development, run `scripts/quantlab start`, check with `scripts/quantlab status`, and stop with `scripts/quantlab stop`. The command serves static frontend files and the API at `http://127.0.0.1:8765`, with persistent Mac data under `~/Library/Application Support/QuantLab`.
+
+## Historical market data
+
+`quantlab_core.TiingoMarketDataProvider` retrieves raw daily OHLCV bars from Tiingo's EOD API using a token supplied by the caller. The free Starter tier currently allows 500 unique symbols per month, 50 requests per hour, and 1,000 per day. Tiingo licenses this data for personal/internal use; keep it local and do not redistribute it. Check [current pricing and limits](https://www.tiingo.com/pricing) and [API terms](https://www.tiingo.com/documentation/) before use, since provider plans and terms can change. QuantLab does not store the token in source or market-data files.

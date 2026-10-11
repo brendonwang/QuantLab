@@ -62,8 +62,10 @@ Implement the following 92 tasks, splitting individual tasks further when approp
   - Allocation: Implement schemas and adapters locally. Run ingestion, preprocessing, larger fixtures, and integration checks in Colab; retain ARM64 dependency checks.
 - [ ] **T021:** Implement a free historical market-data adapter.
   - Allocation: Implement schemas and adapters locally. Run ingestion, preprocessing, larger fixtures, and integration checks in Colab; retain ARM64 dependency checks.
+  - Progress: Local Tiingo EOD adapter and mock coverage are implemented; keep unchecked until Colab/Linux verification passes.
 - [ ] **T022:** Implement Parquet storage and DuckDB queries.
   - Allocation: Implement schemas and adapters locally. Run ingestion, preprocessing, larger fixtures, and integration checks in Colab; retain ARM64 dependency checks.
+  - Progress: Local implementation and unit coverage are present; Colab/Linux verification remains pending.
 - [ ] **T023:** Implement incremental market-data ingestion.
   - Allocation: Implement schemas and adapters locally. Run ingestion, preprocessing, larger fixtures, and integration checks in Colab; retain ARM64 dependency checks.
 - [ ] **T024:** Implement data-quality checks.

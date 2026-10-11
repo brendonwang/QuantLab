@@ -1,9 +1,12 @@
 """Small validated market-data contracts and deterministic fixtures."""
 
+import json
 from dataclasses import dataclass
 from datetime import date, datetime
 from math import isfinite
 from typing import Iterable
+from urllib.parse import urlencode
+from urllib.request import Request, urlopen
 
 
 def _symbol(value: str) -> str:
@@ -96,3 +99,68 @@ class FixtureMarketDataProvider:
                 key=lambda bar: bar.session,
             )
         )
+
+
+class TiingoMarketDataProvider:
+    """Fetches daily EOD bars from Tiingo using a private API token."""
+
+    _ENDPOINT = "https://api.tiingo.com/tiingo/daily/{symbol}/prices"
+
+    def __init__(self, token: str) -> None:
+        if not isinstance(token, str) or not token.strip():
+            raise ValueError("Tiingo token must not be empty")
+        self._token = token.strip()
+
+    def get_daily(self, symbol: str, start: date, end: date) -> tuple[DailyOHLCV, ...]:
+        ticker = _symbol(symbol)
+        if (
+            not isinstance(start, date)
+            or isinstance(start, datetime)
+            or not isinstance(end, date)
+            or isinstance(end, datetime)
+            or start > end
+        ):
+            raise ValueError("start and end must be dates with start <= end")
+        url = (
+            self._ENDPOINT.format(symbol=ticker)
+            + "?"
+            + urlencode({"startDate": start.isoformat(), "endDate": end.isoformat()})
+        )
+        request = Request(url, headers={"Authorization": f"Token {self._token}"})
+        try:
+            with urlopen(request, timeout=30) as response:
+                payload = json.loads(response.read())
+        except Exception:
+            # Never include the request or upstream exception, either can contain secrets.
+            raise RuntimeError("Tiingo market-data request failed") from None
+        if not isinstance(payload, list):
+            raise ValueError("invalid Tiingo response")
+        bars = []
+        try:
+            for record in payload:
+                if not isinstance(record, dict):
+                    raise ValueError
+                raw_session = record["date"]
+                if not isinstance(raw_session, str):
+                    raise ValueError
+                session = date.fromisoformat(raw_session[:10])
+                if not start <= session <= end:
+                    raise ValueError
+                bar = DailyOHLCV(
+                    ticker,
+                    session,
+                    float(record["open"]),
+                    float(record["high"]),
+                    float(record["low"]),
+                    float(record["close"]),
+                    float(record["volume"]),
+                    "Tiingo",
+                    "Tiingo EOD API — personal/internal use only",
+                )
+                bars.append(bar)
+        except (KeyError, TypeError, ValueError, OverflowError):
+            raise ValueError("invalid Tiingo daily record") from None
+        bars.sort(key=lambda bar: bar.session)
+        if len({bar.session for bar in bars}) != len(bars):
+            raise ValueError("duplicate Tiingo daily record")
+        return tuple(bars)

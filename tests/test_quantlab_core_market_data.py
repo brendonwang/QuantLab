@@ -1,7 +1,16 @@
+import json
 import unittest
 from datetime import date, datetime
+from unittest.mock import patch
+from urllib.parse import parse_qs, urlparse
 
-from quantlab_core import DailyOHLCV, FixtureMarketDataProvider, Instrument, Universe
+from quantlab_core import (
+    DailyOHLCV,
+    FixtureMarketDataProvider,
+    Instrument,
+    TiingoMarketDataProvider,
+    Universe,
+)
 
 
 class MarketDataTests(unittest.TestCase):
@@ -56,6 +65,70 @@ class MarketDataTests(unittest.TestCase):
             FixtureMarketDataProvider(self.bars).get_daily(
                 "SPY", datetime(2024, 1, 2), date(2024, 1, 3)
             )
+
+    def test_tiingo_sends_token_in_header_and_preserves_raw_daily_fields(self):
+        class Response:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                pass
+
+            def read(self):
+                return json.dumps(
+                    [
+                        {
+                            "date": "2024-01-03T00:00:00Z",
+                            "open": 101,
+                            "high": 103,
+                            "low": 100,
+                            "close": 102,
+                            "volume": 12,
+                            "adjOpen": 1,
+                            "adjHigh": 1,
+                            "adjLow": 1,
+                            "adjClose": 1,
+                            "adjVolume": 999,
+                        }
+                    ]
+                ).encode()
+
+        with patch("quantlab_core.market_data.urlopen", return_value=Response()) as fetch:
+            result = TiingoMarketDataProvider("secret-token").get_daily(
+                "spy", date(2024, 1, 2), date(2024, 1, 3)
+            )
+        request = fetch.call_args.args[0]
+        self.assertEqual(request.get_header("Authorization"), "Token secret-token")
+        self.assertNotIn("secret-token", request.full_url)
+        self.assertEqual(
+            parse_qs(urlparse(request.full_url).query),
+            {"startDate": ["2024-01-02"], "endDate": ["2024-01-03"]},
+        )
+        self.assertEqual((result[0].open, result[0].close, result[0].volume), (101, 102, 12))
+        self.assertEqual(
+            (result[0].provider, result[0].license),
+            ("Tiingo", "Tiingo EOD API — personal/internal use only"),
+        )
+
+    def test_tiingo_rejects_bad_records_and_sanitizes_request_errors(self):
+        class Response:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                pass
+
+            def read(self):
+                return b'[{"date":"2024-01-03","open":0}]'
+
+        provider = TiingoMarketDataProvider("secret-token")
+        with patch("quantlab_core.market_data.urlopen", return_value=Response()):
+            with self.assertRaisesRegex(ValueError, "invalid Tiingo daily record"):
+                provider.get_daily("SPY", date(2024, 1, 2), date(2024, 1, 3))
+        with patch("quantlab_core.market_data.urlopen", side_effect=RuntimeError("secret-token")):
+            with self.assertRaisesRegex(RuntimeError, "request failed") as error:
+                provider.get_daily("SPY", date(2024, 1, 2), date(2024, 1, 3))
+        self.assertNotIn("secret-token", str(error.exception))
 
 
 if __name__ == "__main__":

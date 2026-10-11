@@ -38,3 +38,10 @@
 
 **Status:** Accepted
 **Decision:** Report Colab Linux execution, GitHub macOS ARM64 CI, and local Mac acceptance separately. A Colab pass does not prove ARM64 compatibility. Keep the ARM64 workflow manual and short until included Actions usage is confirmed; never intentionally consume billable runner minutes.
+
+## D-008 — Initial historical data provider
+
+**Status:** Accepted
+**Decision:** Use Tiingo's EOD daily API as the initial free historical-data adapter. Store its raw OHLCV values and attach provider and license provenance. The free Starter tier has limited symbol and request quotas, and its data is for personal/internal use only; keep it local, do not redistribute it, and recheck current plan terms before operational use.
+
+**Reason:** It provides a token-authenticated historical daily endpoint suitable for a single-user local research application without adding a paid infrastructure requirement.
