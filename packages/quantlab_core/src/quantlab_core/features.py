@@ -30,10 +30,11 @@ _READY_FEATURES = (
     "spy_momentum_60",
     "spy_ma_200_distance",
 )
+FEATURE_COLUMNS = (*_READY_FEATURES, *(target for _, target in _RANKS))
 _OUTPUT_SCHEMA = {
     "session": pl.Date,
     "symbol": pl.String,
-    **{name: pl.Float64 for name in (*_READY_FEATURES, *(rank for _, rank in _RANKS))},
+    **{name: pl.Float64 for name in FEATURE_COLUMNS},
 }
 
 

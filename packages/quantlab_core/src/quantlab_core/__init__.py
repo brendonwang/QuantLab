@@ -20,7 +20,7 @@ from .events import (
     build_rebalance_events,
     weekly_rebalance_sessions,
 )
-from .features import build_point_in_time_features
+from .features import FEATURE_COLUMNS, build_point_in_time_features
 from .ingestion import ingest_daily
 from .labels import five_session_forward_return
 from .ledger import CorporateActionEntry, LedgerEntry, PortfolioLedger
@@ -33,9 +33,12 @@ from .market_data import (
 )
 from .orders import SimulatedMarketOrder, SimulatedOrderFill, simulate_market_order_fill
 from .performance import BacktestPerformance, EquityPoint, PerformanceMetrics, analyze_backtest
+from .preprocessing import FeatureStandardizer
+from .ridge import RidgeRegressor
 from .storage import ParquetMarketDataStore
 from .strategies import momentum_baseline_predictions
 from .synthetic import synthetic_daily_bars
+from .temporal_split import PurgedTemporalSplit, purged_temporal_split
 from .transaction_costs import TransactionCostEstimate, TransactionCostModel
 
 __all__ = [
@@ -72,6 +75,9 @@ __all__ = [
     "five_session_forward_return",
     "check_daily_data_quality",
     "build_point_in_time_features",
+    "FEATURE_COLUMNS",
+    "FeatureStandardizer",
+    "RidgeRegressor",
     "momentum_baseline_predictions",
     "EqualWeightTargets",
     "equal_weight_targets",
@@ -79,4 +85,6 @@ __all__ = [
     "SymbolSignal",
     "build_rebalance_events",
     "weekly_rebalance_sessions",
+    "PurgedTemporalSplit",
+    "purged_temporal_split",
 ]

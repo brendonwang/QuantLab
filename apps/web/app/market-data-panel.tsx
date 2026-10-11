@@ -1,0 +1,123 @@
+"use client";
+
+import { FormEvent, useState } from "react";
+import { api, DailyBar } from "./api-client";
+
+function localDate(date: Date) {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+}
+
+function dataOrigin(bar: DailyBar) {
+  const labels = `${bar.provider} ${bar.license}`;
+  if (/\b(synthetic|fixture|mock|test)\b/i.test(labels)) return "Synthetic / test data";
+  if (/\btiingo\b/i.test(bar.provider)) return "Provider-reported historical data";
+  return "Origin unspecified";
+}
+
+function priceChart(bars: DailyBar[]) {
+  if (!bars.length) return null;
+  const width = 760;
+  const volumeBottom = 292;
+  const values = bars.flatMap((bar) => [bar.low, bar.high]);
+  const min = Math.min(...values);
+  const max = Math.max(...values);
+  const span = max - min || 1;
+  const maxVolume = Math.max(...bars.map((bar) => bar.volume), 1);
+  const step = width / bars.length;
+  const y = (value: number) => 18 + ((max - value) / span) * 194;
+  return (
+    <svg className="ohlcv-chart" viewBox={`0 0 ${width} 310`} role="img" aria-label={`Daily OHLC and volume for ${bars[0].symbol}`}>
+      {[0, 1, 2, 3].map((line) => {
+        const lineY = 18 + (194 * line) / 3;
+        const value = max - (span * line) / 3;
+        return <g key={line}><line x1="0" x2={width} y1={lineY} y2={lineY} className="chart-grid" /><text x="4" y={lineY - 4} className="chart-label">{value.toFixed(2)}</text></g>;
+      })}
+      <line x1="0" x2={width} y1="245" y2="245" className="chart-grid" />
+      {bars.map((bar, index) => {
+        const x = (index + 0.5) * step;
+        const rising = bar.close >= bar.open;
+        const top = y(Math.max(bar.open, bar.close));
+        const bodyHeight = Math.max(1, Math.abs(y(bar.open) - y(bar.close)));
+        const bodyWidth = Math.max(1, Math.min(8, step * 0.62));
+        const volumeHeight = (bar.volume / maxVolume) * 38;
+        return <g key={bar.session}>
+          <title>{`${bar.session} O ${bar.open} H ${bar.high} L ${bar.low} C ${bar.close} V ${bar.volume}`}</title>
+          <line x1={x} x2={x} y1={y(bar.high)} y2={y(bar.low)} className={rising ? "candle-up" : "candle-down"} />
+          <rect x={x - bodyWidth / 2} y={top} width={bodyWidth} height={bodyHeight} className={rising ? "candle-up" : "candle-down"} />
+          <rect x={x - Math.max(1, step * 0.32)} y={volumeBottom - volumeHeight} width={Math.max(2, step * 0.64)} height={volumeHeight} className={rising ? "volume-up" : "volume-down"} />
+        </g>;
+      })}
+      <text x="4" y="258" className="chart-label">VOLUME</text>
+      <text x="4" y="304" className="chart-label">{bars[0].session}</text>
+      {bars.length > 1 && <text x={width - 4} y="304" textAnchor="end" className="chart-label">{bars[bars.length - 1].session}</text>}
+    </svg>
+  );
+}
+
+export default function MarketDataPanel() {
+  const today = new Date();
+  const yearAgo = new Date(today);
+  yearAgo.setFullYear(yearAgo.getFullYear() - 1);
+  const [symbol, setSymbol] = useState("SPY");
+  const [start, setStart] = useState(localDate(yearAgo));
+  const [end, setEnd] = useState(localDate(today));
+  const [bars, setBars] = useState<DailyBar[] | null>(null);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState<"read" | "ingest" | "">("");
+
+  async function load(ingest: boolean) {
+    if (!symbol.trim() || !start || !end || start > end) {
+      setError("Enter a symbol and a valid date range.");
+      return;
+    }
+    setBusy(ingest ? "ingest" : "read");
+    setError("");
+    setBars(null);
+    try {
+      setBars(ingest
+        ? await api.ingestMarketData(symbol.trim(), start, end)
+        : await api.getMarketData(symbol.trim(), start, end));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Market data request failed.");
+    } finally {
+      setBusy("");
+    }
+  }
+
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    void load(false);
+  }
+
+  const providers = bars ? [...new Set(bars.map((bar) => `${bar.provider || "Unspecified provider"} / ${bar.license || "license unspecified"}`))] : [];
+  const actions = bars?.filter((bar) => bar.dividend_cash !== 0 || bar.split_factor !== 1) ?? [];
+  const coverage = bars?.length ? `${bars[0].session} – ${bars[bars.length - 1].session} · ${bars.length} returned sessions` : bars ? "No records returned" : "Not loaded";
+
+  return <section id="market-data" className="market-data-section">
+    <div className="section-title"><div><span className="section-index">02</span><h2>Market Data</h2></div><span className="count">PERSISTED DAILY BARS</span></div>
+    <section className="market-panel" aria-label="Market data lookup">
+      <form className="market-controls" onSubmit={submit}>
+        <label>INSTRUMENT SYMBOL<input aria-label="Instrument symbol" value={symbol} onChange={(event) => setSymbol(event.target.value)} maxLength={16} autoCapitalize="characters" placeholder="SPY" required /></label>
+        <label>FROM<input aria-label="Start date" type="date" value={start} onChange={(event) => setStart(event.target.value)} required /></label>
+        <label>TO<input aria-label="End date" type="date" value={end} onChange={(event) => setEnd(event.target.value)} required /></label>
+        <button className="market-button secondary" type="submit" disabled={!!busy}>{busy === "read" ? "Loading…" : "Retrieve history"}</button>
+        <button className="market-button" type="button" disabled={!!busy} onClick={() => void load(true)}>{busy === "ingest" ? "Updating…" : "Download / update"}</button>
+      </form>
+      <p className="market-help">Enter a ticker symbol and date range. Retrieval reads locally persisted records; download/update requests the configured Tiingo provider only when pressed.</p>
+      {error && <div className="error-banner" role="alert">{error}</div>}
+      <div className="market-facts">
+        <div><span>COVERAGE</span><strong>{coverage}</strong></div>
+        <div><span>PROVIDER / LICENSE</span><strong>{providers.length ? providers.join("; ") : bars ? "Unavailable in returned records" : "Not loaded"}</strong></div>
+        <div><span>DATA TYPE</span><strong>{bars?.length ? [...new Set(bars.map(dataOrigin))].join("; ") : bars ? "Unavailable in returned records" : "Not loaded"}</strong></div>
+      </div>
+      {bars && bars.length > 0 && <div className="chart-wrap"><div className="market-subhead">DAILY OHLC · VOLUME</div>{priceChart(bars)}</div>}
+      {bars?.length === 0 && <div className="market-empty">No persisted bars were returned for this symbol and date range.</div>}
+      <div className="market-reports">
+        <div><span>DATA QUALITY</span><strong>Unavailable — no quality-report endpoint</strong></div>
+        <div><span>MISSING-BAR DETECTION</span><strong>Unavailable — expected-session endpoint not connected</strong></div>
+        <div><span>DATASET VERSION</span><strong>Unavailable — dataset-version endpoint not connected</strong></div>
+      </div>
+      <div className="market-actions"><div className="market-subhead">CORPORATE ACTIONS</div>{!bars ? <p>Retrieve history to inspect returned dividend and split fields.</p> : actions.length === 0 ? <p>No dividend or split values were reported in these records.</p> : <div className="table-scroll"><table><thead><tr><th>SESSION</th><th>DIVIDEND CASH</th><th>SPLIT FACTOR</th></tr></thead><tbody>{actions.map((bar) => <tr key={bar.session}><td>{bar.session}</td><td>{bar.dividend_cash}</td><td>{bar.split_factor}</td></tr>)}</tbody></table></div>}</div>
+    </section>
+  </section>;
+}

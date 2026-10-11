@@ -122,3 +122,10 @@
 **Decision:** Store each completed run as a canonical JSON artifact under the local app's persistent `backtests` directory. Include a reproducibility manifest with the code revision, shared-core version, exact run parameters and rebalance events, input bar fingerprint, and provider/license provenance, alongside daily snapshots, fills, corporate actions, and T038 metrics. Compute the run ID as SHA-256 of the canonical manifest; exact repeated writes are idempotent and conflicting contents under an existing ID are errors. Write through a temporary file and atomic replacement so an interrupted save cannot leave a partial result. Keep licensed raw market data and credentials out of run artifacts; replay requires the local dataset to match the recorded fingerprint.
 
 **Reason:** Content-addressed manifests make local runs comparable and auditable across Mac and Colab without relying on temporary runtime storage or copying licensed source data into experiment outputs.
+
+## D-020 — Historical eligibility for backtest jobs
+
+**Status:** Accepted
+**Decision:** A backtest job must use explicit `eligible_symbols_by_session` data from the selected, versioned strategy configuration. Require membership for each XNYS session supplied to feature generation, including warm-up sessions; record the eligibility source with the immutable job snapshot. Never infer historical membership from currently stored symbols or today's universe. Reject missing membership, missing eligible-session bars, or required execution/held-position bars rather than filling gaps or silently changing the universe.
+
+**Reason:** D-009 requires historical eligibility for cross-sectional ranks. Pinning the input to the selected strategy version makes asynchronous execution reproducible and prevents survivorship-biased universe reconstruction.

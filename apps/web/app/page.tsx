@@ -2,6 +2,7 @@
 
 import { FormEvent, useCallback, useEffect, useState } from "react";
 import { api, Strategy } from "./api-client";
+import MarketDataPanel from "./market-data-panel";
 
 export default function Home() {
   const [health, setHealth] = useState<"loading" | "online" | "offline">("loading");
@@ -10,11 +11,15 @@ export default function Home() {
   const [error, setError] = useState("");
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
+  const [configText, setConfigText] = useState("{}");
+  const [editingId, setEditingId] = useState<number | null>(null);
+  const [formError, setFormError] = useState("");
   const [saving, setSaving] = useState(false);
-  const [activeSection, setActiveSection] = useState<"overview" | "strategies">("overview");
+  const [actionBusy, setActionBusy] = useState(false);
+  const [activeSection, setActiveSection] = useState<"overview" | "strategies" | "market-data">("overview");
 
   useEffect(() => {
-    const syncSection = () => setActiveSection(location.hash === "#strategies" ? "strategies" : "overview");
+    const syncSection = () => setActiveSection(location.hash === "#strategies" ? "strategies" : location.hash === "#market-data" ? "market-data" : "overview");
     syncSection();
     window.addEventListener("hashchange", syncSection);
     return () => window.removeEventListener("hashchange", syncSection);
@@ -37,23 +42,81 @@ export default function Home() {
     void loadStrategies();
   }, [loadStrategies]);
 
-  async function createStrategy(event: FormEvent<HTMLFormElement>) {
+  function editStrategy(strategy: Strategy) {
+    setEditingId(strategy.id);
+    setName(strategy.name);
+    setDescription(strategy.description ?? "");
+    setConfigText(JSON.stringify(strategy.config, null, 2));
+    setFormError("");
+    location.hash = "#strategies";
+  }
+
+  function resetStrategyForm() {
+    setEditingId(null);
+    setName("");
+    setDescription("");
+    setConfigText("{}");
+    setFormError("");
+  }
+
+  async function saveStrategy(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!name.trim()) return;
+    let config: Record<string, unknown>;
+    try {
+      const parsed: unknown = JSON.parse(configText);
+      if (!parsed || Array.isArray(parsed) || typeof parsed !== "object") throw new Error();
+      config = parsed as Record<string, unknown>;
+    } catch {
+      setFormError("Configuration must be a valid JSON object.");
+      return;
+    }
     setSaving(true);
     setError("");
+    setFormError("");
     try {
-      await api.createStrategy({
+      const payload = {
         name: name.trim(),
-        description: description.trim() || undefined,
-      });
-      setName("");
-      setDescription("");
+        description: description.trim() || null,
+        config,
+      };
+      if (editingId === null) await api.createStrategy(payload);
+      else await api.updateStrategy(editingId, payload);
+      resetStrategyForm();
       await loadStrategies();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not create strategy.");
+      setError(err instanceof Error ? err.message : "Could not save strategy.");
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function duplicateStrategy(strategy: Strategy) {
+    if (actionBusy) return;
+    setActionBusy(true);
+    setError("");
+    try {
+      await api.duplicateStrategy({ name: `${strategy.name.slice(0, 195)} copy`, description: strategy.description ?? undefined, config: strategy.config });
+      await loadStrategies();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not duplicate strategy.");
+    } finally {
+      setActionBusy(false);
+    }
+  }
+
+  async function archiveStrategy(strategy: Strategy) {
+    if (actionBusy) return;
+    setActionBusy(true);
+    setError("");
+    try {
+      await api.archiveStrategy(strategy.id);
+      if (editingId === strategy.id) resetStrategyForm();
+      await loadStrategies();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not archive strategy.");
+    } finally {
+      setActionBusy(false);
     }
   }
 
@@ -65,12 +128,13 @@ export default function Home() {
         <nav aria-label="Main navigation">
           <a className={`nav-item${activeSection === "overview" ? " active" : ""}`} aria-current={activeSection === "overview" ? "location" : undefined} href="#overview"><span>▦</span> Overview</a>
           <a className={`nav-item${activeSection === "strategies" ? " active" : ""}`} aria-current={activeSection === "strategies" ? "location" : undefined} href="#strategies"><span>⌁</span> Strategies</a>
+          <a className={`nav-item${activeSection === "market-data" ? " active" : ""}`} aria-current={activeSection === "market-data" ? "location" : undefined} href="#market-data"><span>⌁</span> Market Data</a>
         </nav>
         <div className="sidebar-bottom"><div className="connection"><i className={health === "online" ? "dot good" : health === "offline" ? "dot bad" : "dot"} />API {health}</div><div className="version">RESEARCH ENVIRONMENT</div></div>
       </aside>
 
       <section className="main-pane" id="overview">
-        <header className="topbar"><div className="mobile-brand">TRADE<span>/LAB</span></div><nav className="mobile-nav" aria-label="Mobile navigation"><a className={activeSection === "overview" ? "active" : ""} aria-current={activeSection === "overview" ? "location" : undefined} href="#overview">Overview</a><a className={activeSection === "strategies" ? "active" : ""} aria-current={activeSection === "strategies" ? "location" : undefined} href="#strategies">Strategies</a></nav><div className="breadcrumb">Workspace <b>/</b> Overview</div><div className="top-status"><i className={health === "online" ? "dot good" : health === "offline" ? "dot bad" : "dot"} />{health === "online" ? "Connected" : health === "offline" ? "API unavailable" : "Connecting"}</div></header>
+        <header className="topbar"><div className="mobile-brand">TRADE<span>/LAB</span></div><nav className="mobile-nav" aria-label="Mobile navigation"><a className={activeSection === "overview" ? "active" : ""} aria-current={activeSection === "overview" ? "location" : undefined} href="#overview">Overview</a><a className={activeSection === "strategies" ? "active" : ""} aria-current={activeSection === "strategies" ? "location" : undefined} href="#strategies">Strategies</a><a className={activeSection === "market-data" ? "active" : ""} aria-current={activeSection === "market-data" ? "location" : undefined} href="#market-data">Market</a></nav><div className="breadcrumb">Workspace <b>/</b> Overview</div><div className="top-status"><i className={health === "online" ? "dot good" : health === "offline" ? "dot bad" : "dot"} />{health === "online" ? "Connected" : health === "offline" ? "API unavailable" : "Connecting"}</div></header>
         <div className="content">
           <div className="heading-row"><div><div className="eyebrow">RESEARCH WORKSPACE</div><h1>Overview</h1><p className="subtitle">Portfolio performance and research activity.</p></div><div className="date-chip">LOCAL <span>·</span> RESEARCH</div></div>
 
@@ -98,21 +162,27 @@ export default function Home() {
           <div className="workspace-grid">
             <section className="list-panel" aria-label="Strategies list">
               <div className="panel-head"><span>YOUR STRATEGIES</span><span>NAME</span></div>
-              {loading ? <div className="state">Loading strategies…</div> : strategies.length === 0 ? <div className="state empty"><div className="empty-icon">⌁</div><strong>No strategies yet</strong><span>Create a strategy to start organizing your research.</span></div> : <ul className="strategy-list">{strategies.map((strategy) => <li key={strategy.id}><div className="strategy-icon">⌁</div><div className="strategy-copy"><strong>{strategy.name}</strong><span>{strategy.description || "No description"}</span></div><span className="strategy-id">{strategy.id}</span></li>)}</ul>}
+              {loading ? <div className="state">Loading strategies…</div> : strategies.length === 0 ? <div className="state empty"><div className="empty-icon">⌁</div><strong>No strategies yet</strong><span>Create a strategy to start organizing your research.</span></div> : <ul className="strategy-list">{strategies.map((strategy) => <li key={strategy.id}><div className="strategy-icon">⌁</div><div className="strategy-copy"><strong>{strategy.name}</strong><span>{strategy.description || "No description"}</span></div><span className="strategy-id">{strategy.id}</span><div className="strategy-actions"><button type="button" onClick={() => editStrategy(strategy)}>Edit</button><button type="button" disabled={actionBusy} onClick={() => void duplicateStrategy(strategy)}>Duplicate</button><button type="button" disabled={actionBusy} onClick={() => void archiveStrategy(strategy)}>Archive</button></div></li>)}</ul>}
             </section>
 
             <section className="form-panel">
-              <div className="form-heading"><span className="plus">+</span><div><h2>New strategy</h2><p>Add a research strategy to your workspace.</p></div></div>
-              <form onSubmit={createStrategy}>
+              <div className="form-heading"><span className="plus">{editingId === null ? "+" : "✎"}</span><div><h2>{editingId === null ? "New strategy" : "Edit strategy"}</h2><p>Save research metadata and versioned configuration.</p></div></div>
+              <form onSubmit={saveStrategy}>
                 <label htmlFor="strategy-name">NAME <span>REQUIRED</span></label>
                 <input id="strategy-name" value={name} onChange={(event) => setName(event.target.value)} maxLength={200} placeholder="e.g. Momentum rotation" required />
                 <label htmlFor="strategy-description">DESCRIPTION <span>OPTIONAL</span></label>
                 <textarea id="strategy-description" value={description} onChange={(event) => setDescription(event.target.value)} maxLength={2000} rows={3} placeholder="What are you researching?" />
-                <button className="submit" type="submit" disabled={saving || !name.trim()}>{saving ? "Creating…" : "Create strategy"}<span>↗</span></button>
+                <label htmlFor="strategy-config">CONFIGURATION JSON <span>OBJECT</span></label>
+                <textarea id="strategy-config" className="config-editor" value={configText} onChange={(event) => setConfigText(event.target.value)} rows={7} spellCheck={false} aria-describedby="strategy-config-help" />
+                <p className="config-help" id="strategy-config-help">Saved as versioned configuration only. Strategy parameters are not connected to backtests yet.</p>
+                {formError && <div className="form-error" role="alert">{formError}</div>}
+                <button className="submit" type="submit" disabled={saving || !name.trim()}>{saving ? "Saving…" : editingId === null ? "Create strategy" : "Save changes"}<span>↗</span></button>
+                {editingId !== null && <button className="cancel-edit" type="button" onClick={resetStrategyForm}>Cancel editing</button>}
               </form>
               <div className="form-foot">Strategies are saved to your research API.</div>
             </section>
           </div>
+          <MarketDataPanel />
           <footer>TRADING RESEARCH <span>·</span> DATA FROM CONFIGURED API</footer>
         </div>
       </section>

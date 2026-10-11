@@ -18,8 +18,10 @@ Implement the following 92 tasks, splitting individual tasks further when approp
   - Allocation: Source, dependency, notebook, and Git work is done locally. Colab runs installs, meaningful setup checks, and Linux verification; macOS ARM64 checks cover platform compatibility.
 - [ ] **T005:** Install Python, Node.js, and browser-testing dependencies in Colab.
   - Allocation: Source, dependency, notebook, and Git work is done locally. Colab runs installs, meaningful setup checks, and Linux verification; macOS ARM64 checks cover platform compatibility.
+  - Progress: The notebook pins Python, Node.js, uv, pnpm, and Playwright and installs Chromium system dependencies; fresh Colab execution remains pending.
 - [ ] **T006:** Implement persistent Git synchronization.
   - Allocation: Source, dependency, notebook, and Git work is done locally. Colab runs installs, meaningful setup checks, and Linux verification; macOS ARM64 checks cover platform compatibility.
+  - Progress: Colab fetches a selected GitHub ref with a read-only Secret and copies selected outputs to Drive without overwriting; behavior was checked locally, fresh-runtime verification remains pending.
 - [x] **T007:** Configure backend and frontend test commands.
   - Allocation: Source, dependency, notebook, and Git work is done locally. Colab runs installs, meaningful setup checks, and Linux verification; macOS ARM64 checks cover platform compatibility.
 - [ ] **T008:** Create reproducible synthetic datasets and test fixtures.
@@ -143,12 +145,15 @@ Implement the following 92 tasks, splitting individual tasks further when approp
   - Progress: Portfolio metrics and activity panels show honest empty states; the strategy count still comes from persisted API records. Data-backed backtests, training, active-strategy, paper-trading, trade, and alert views await their persistence/API tasks. Colab build and browser verification remain pending.
 - [ ] **T043:** Build the Market Data page.
   - Allocation: Implement UI and API code locally. Run full builds, browser workflows, and frontend/backend integration in Colab; verify Mac startup and browser acceptance on ARM64.
+  - Progress: The page reads persisted bars and makes Tiingo ingestion explicit, shows OHLCV, provider/license, coverage, corporate actions, and distinguishes labeled synthetic/test data. Quality, missing-session, and dataset-version endpoints are not implemented; Colab build/browser and Mac browser verification remain pending.
 - [x] **T044:** Implement persistent strategy CRUD APIs.
   - Allocation: Implement UI and API code locally. Run full builds, browser workflows, and frontend/backend integration in Colab; verify Mac startup and browser acceptance on ARM64.
 - [ ] **T045:** Build the Strategies page.
   - Allocation: Implement UI and API code locally. Run full builds, browser workflows, and frontend/backend integration in Colab; verify Mac startup and browser acceptance on ARM64.
+  - Progress: Existing Strategies section supports persisted create/edit/duplicate/archive and JSON config versioning. Parameters are explicitly labeled as not wired to backtests; Colab browser and Mac acceptance remain pending.
 - [ ] **T046:** Implement local background backtesting jobs.
   - Allocation: Implement UI and API code locally. Run full builds, browser workflows, and frontend/backend integration in Colab; verify Mac startup and browser acceptance on ARM64.
+  - Progress: API discovery confirmed that SQLite migrations and app startup are in place, but no durable job queue/worker exists. D-020 pins per-session historical eligibility to a versioned strategy snapshot and requires fail-closed bar coverage; execution endpoints remain pending.
 - [ ] **T047:** Build the Backtesting page with interactive charts and trade history.
   - Allocation: Implement UI and API code locally. Run full builds, browser workflows, and frontend/backend integration in Colab; verify Mac startup and browser acceptance on ARM64.
 - [ ] **T048:** Implement job progress, error handling, and result export.
@@ -165,10 +170,13 @@ Implement the following 92 tasks, splitting individual tasks further when approp
   - Allocation: Implement features, labels, training code, and transfer contracts locally. Run training, tuning, large evaluations, and Linux parity tests in Colab; verify portable inference on macOS ARM64.
 - [ ] **T051:** Implement leakage-safe preprocessing.
   - Allocation: Implement features, labels, training code, and transfer contracts locally. Run training, tuning, large evaluations, and Linux parity tests in Colab; verify portable inference on macOS ARM64.
+  - Progress: Shared-core standardization fits population statistics on the supplied training partition, requires the exact feature-only schema, rejects non-finite inputs, and handles constant columns. Focused local tests pass; Colab parity remains pending.
 - [ ] **T052:** Implement chronological train/validation/test splitting.
   - Allocation: Implement features, labels, training code, and transfer contracts locally. Run training, tuning, large evaluations, and Linux parity tests in Colab; verify portable inference on macOS ARM64.
+  - Progress: Shared-core splitting now partitions whole XNYS dates chronologically and purges overlapping five-session labels by exchange-calendar distance. Focused local tests and Ruff pass; Colab verification remains pending.
 - [ ] **T053:** Implement Ridge regression.
   - Allocation: Implement features, labels, training code, and transfer contracts locally. Run training, tuning, large evaluations, and Linux parity tests in Colab; verify portable inference on macOS ARM64.
+  - Progress: Shared-core Ridge uses train-only scaling, fits finite absolute-return targets (including negative realized returns), and predicts without refitting. Focused local tests and Ruff pass; Colab parity and macOS ARM64 inference remain pending.
 - [ ] **T054:** Implement LightGBM regression.
   - Allocation: Implement features, labels, training code, and transfer contracts locally. Run training, tuning, large evaluations, and Linux parity tests in Colab; verify portable inference on macOS ARM64.
 - [ ] **T055:** Implement bounded hyperparameter search.
