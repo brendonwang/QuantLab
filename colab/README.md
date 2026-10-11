@@ -1,9 +1,9 @@
 # Colab execution
 
-Mac-local source editing and Git remain the source-of-truth workflow. Use Colab for substantial compute: model training/tuning, large backtests, dataset preprocessing, expensive tests, Linux integration/browser tests, and compatible frontend builds. Do not rely on a runtime surviving reset.
+Mac-local source editing and Git remain the source of truth. Use Colab for Linux verification, browser checks, large backtests, preprocessing, training, and compatible frontend builds. A runtime is temporary; the notebook clones the private repository again after each reset.
 
-Open `00_setup.ipynb` in Colab after syncing the private repository. Add a Colab Secret named `QUANTLAB_GITHUB_TOKEN` with repository read access, or provide a short-lived token through the notebook's hidden prompt. The notebook never writes the token into the Git remote URL or notebook source. Do not commit credentials or market data.
+Before running `00_setup.ipynb`, add a Colab Secret named `QUANTLAB_GITHUB_TOKEN` containing a fine-grained, read-only token for the private repository. The setup cell reads that Secret and passes it to Git through a temporary askpass helper; it does not put the token in the remote URL, notebook, or command arguments. Do not print or save the token, and do not commit credentials or licensed market data.
 
-Persist experiment outputs outside the runtime (Google Drive or a versioned release artifact). Keep source changes and Git commits on the local Mac. The same `quantlab_core` package is installed by the local app and Colab.
+The notebook pins Python 3.12.10, Node.js 22.14.0 (installed in an isolated nodeenv 1.9.1 environment), uv 0.11.14, pnpm 11.1.2, and Playwright 1.51.1. Python and frontend packages are installed from `uv.lock` and `pnpm-lock.yaml`. Run the environment setup cell first; it places the isolated Node environment on the notebook kernel PATH for later shell cells. Run the Chromium and Linux system-dependency cell next, then use the separate test, typecheck, or build cells as needed.
 
-The notebook is an entrypoint, not the application. Run heavy jobs only after their deterministic tests and specifications are implemented; current backlog status is in `TASKS.md`.
+Mount Drive only to persist experiment outputs. Keep source changes and Git commits on the local Mac. The same `quantlab_core` package is installed by the local app and Colab. The notebook has not been verified in a fresh Colab runtime; complete that run before marking T010 complete. Current backlog status is in `TASKS.md`.

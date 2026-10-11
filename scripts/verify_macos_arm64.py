@@ -9,11 +9,12 @@ import subprocess
 import sys
 import tempfile
 import time
+from datetime import date
 from pathlib import Path
 from urllib.error import URLError
 from urllib.request import Request, urlopen
 
-from quantlab_core import five_session_forward_return
+from quantlab_core import DailyOHLCV, ParquetMarketDataStore, five_session_forward_return
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -36,6 +37,13 @@ def main() -> None:
         with sqlite3.connect(db_path) as db:
             assert db.execute("select value from check_value").fetchone() == (42,)
             assert db.execute("pragma integrity_check").fetchone() == ("ok",)
+
+        market_db = Path(data_dir) / "market.duckdb"
+        bar = DailyOHLCV("SPY", date(2024, 1, 2), 100, 102, 99, 101, 50, "fixture", "test")
+        with ParquetMarketDataStore(market_db) as store:
+            store.put([bar])
+            assert store.get_daily("SPY", bar.session, bar.session) == (bar,)
+        assert market_db.with_suffix(".parquet").is_file()
 
         with socket.socket() as sock:
             sock.bind(("127.0.0.1", 0))
@@ -100,7 +108,9 @@ def main() -> None:
                 process.kill()
                 process.wait(timeout=5)
 
-    print("PASS: shared core, SQLite, API startup, strategy persistence, and shutdown")
+    print(
+        "PASS: shared core, SQLite, DuckDB/Parquet, API startup, strategy persistence, and shutdown"
+    )
 
 
 if __name__ == "__main__":

@@ -1,0 +1,134 @@
+"""Local Parquet persistence and DuckDB queries for daily bars."""
+
+import os
+import tempfile
+from datetime import date, datetime
+from pathlib import Path
+from typing import Iterable
+
+import duckdb
+
+from .market_data import DailyOHLCV, _symbol
+
+
+class ParquetMarketDataStore:
+    """Store daily bars in a local DuckDB catalog backed by Parquet."""
+
+    def __init__(self, database: str | Path) -> None:
+        path = Path(database)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        self._parquet_path = path.with_suffix(".parquet")
+        self._connection = duckdb.connect(str(path))
+        self._connection.execute("BEGIN TRANSACTION")
+        recovered_snapshot = False
+        try:
+            had_table = self._connection.execute(
+                "SELECT count(*) FROM information_schema.tables WHERE table_name = 'daily_bars'"
+            ).fetchone()[0]
+            self._connection.execute(
+                """CREATE TABLE IF NOT EXISTS daily_bars (
+                    symbol VARCHAR NOT NULL, session DATE NOT NULL,
+                    open DOUBLE NOT NULL, high DOUBLE NOT NULL, low DOUBLE NOT NULL,
+                    close DOUBLE NOT NULL, volume DOUBLE NOT NULL,
+                    provider VARCHAR NOT NULL, license VARCHAR NOT NULL,
+                    PRIMARY KEY (symbol, session)
+                )"""
+            )
+            if not had_table and self._parquet_path.exists():
+                recovered_snapshot = True
+                parquet = str(self._parquet_path).replace("'", "''")
+                self._connection.execute(
+                    f"INSERT INTO daily_bars SELECT * FROM read_parquet('{parquet}')"
+                )
+            self._connection.execute("COMMIT")
+        except Exception:
+            self._connection.execute("ROLLBACK")
+            self._connection.close()
+            raise
+        try:
+            self._write_snapshot(preserve_on_error=recovered_snapshot)
+        except Exception:
+            self._connection.close()
+            raise
+
+    def close(self) -> None:
+        self._connection.close()
+
+    def __enter__(self) -> "ParquetMarketDataStore":
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        self.close()
+
+    def put(self, bars: Iterable[DailyOHLCV]) -> None:
+        records = tuple(bars)
+        keys = [(bar.symbol, bar.session) for bar in records]
+        if len(keys) != len(set(keys)):
+            raise ValueError("bars must have unique symbol/session pairs")
+        rows = [
+            (b.symbol, b.session, b.open, b.high, b.low, b.close, b.volume, b.provider, b.license)
+            for b in records
+        ]
+        if not rows:
+            return
+        self._connection.execute("CREATE TEMP TABLE incoming AS SELECT * FROM daily_bars LIMIT 0")
+        try:
+            self._connection.executemany(
+                "INSERT INTO incoming VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", rows
+            )
+            conflict = self._connection.execute(
+                """SELECT 1 FROM incoming i JOIN daily_bars d USING (symbol, session)
+                   WHERE i.open != d.open OR i.high != d.high OR i.low != d.low
+                      OR i.close != d.close OR i.volume != d.volume
+                      OR i.provider != d.provider OR i.license != d.license LIMIT 1"""
+            ).fetchone()
+            if conflict:
+                raise ValueError("stored bar conflicts with incoming symbol/session pair")
+            self._connection.execute(
+                "INSERT INTO daily_bars SELECT * FROM incoming ON CONFLICT DO NOTHING"
+            )
+        finally:
+            self._connection.execute("DROP TABLE incoming")
+        self._write_snapshot()
+
+    def _write_snapshot(self, preserve_on_error: bool = False) -> None:
+        try:
+            with tempfile.TemporaryDirectory(dir=self._parquet_path.parent) as directory:
+                snapshot = Path(directory) / self._parquet_path.name
+                parquet = str(snapshot).replace("'", "''")
+                self._connection.execute(f"COPY daily_bars TO '{parquet}' (FORMAT PARQUET)")
+                # shortcut: DB and snapshot lack atomic commit, upgrade for crash-safe recovery.
+                os.replace(snapshot, self._parquet_path)
+        except Exception as error:
+            if preserve_on_error:
+                raise RuntimeError(
+                    "Parquet recovery succeeded but snapshot refresh failed; "
+                    "the original snapshot was preserved"
+                ) from error
+            try:
+                self._parquet_path.unlink(missing_ok=True)
+            except OSError as cleanup_error:
+                raise RuntimeError(
+                    "DuckDB was updated, Parquet export failed, and the stale "
+                    "snapshot could not be removed"
+                ) from cleanup_error
+            raise RuntimeError(
+                "DuckDB was updated but Parquet export failed; the stale snapshot was removed"
+            ) from error
+
+    def get_daily(self, symbol: str, start: date, end: date) -> tuple[DailyOHLCV, ...]:
+        ticker = _symbol(symbol)
+        if (
+            not isinstance(start, date)
+            or isinstance(start, datetime)
+            or not isinstance(end, date)
+            or isinstance(end, datetime)
+            or start > end
+        ):
+            raise ValueError("start and end must be dates with start <= end")
+        rows = self._connection.execute(
+            """SELECT symbol, session, open, high, low, close, volume, provider, license
+               FROM daily_bars WHERE symbol = ? AND session BETWEEN ? AND ? ORDER BY session""",
+            [ticker, start, end],
+        ).fetchall()
+        return tuple(DailyOHLCV(*row) for row in rows)
