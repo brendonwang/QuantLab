@@ -3,7 +3,7 @@
 ## Current state
 
 - The local Mac checkout contains the seeded 92-task implementation backlog and decisions for the corrected local-development / Colab-compute / Mac-production model.
-- The private GitHub repository `brendonwang/QuantLab` is configured as `origin`; implementation through `18744fc` is pushed to `main` over SSH. The GitHub CLI credential is invalid, but it is not needed for the Git sync.
+- The private GitHub repository `brendonwang/QuantLab` is configured as `origin`; implementation through `96f08b3` is pushed to `main` over SSH. The GitHub CLI credential is invalid, but it is not needed for the Git sync.
 - The FastAPI slice has SQLite-backed strategy create/read/update/archive operations, Alembic migrations, typed settings, persistent macOS data paths, and static frontend serving. API startup/status/shutdown and migrations passed a targeted local Mac acceptance check.
 - `quantlab_core` contains the five-session executable-horizon label, validated instrument/universe/OHLCV contracts, a deterministic fixture provider, point-in-time features, the D-010 momentum forecast baseline, D-011 capped equal-weight target allocation, D-012 weekly rebalance events, D-013 simulated opening fills, D-014/D-015 immutable portfolio and corporate-action ledgers, and D-016 transaction-cost estimates.
 - The Next.js shell calls the health and strategy APIs through a typed client.
