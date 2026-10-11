@@ -1,0 +1,91 @@
+import unittest
+from datetime import date
+
+from quantlab_core import PortfolioLedger, SimulatedOrderFill
+
+
+def fill(order_id="buy-1", symbol="spy", side="buy", quantity=2, price=10):
+    return SimulatedOrderFill(
+        order_id, symbol, date(2024, 4, 1), side, quantity, quantity, 0, price
+    )
+
+
+class PortfolioLedgerTests(unittest.TestCase):
+    def test_applies_fills_and_marks_equity_without_rounding(self):
+        ledger = PortfolioLedger(100).apply_fill(fill(), fee=0.25)
+        self.assertEqual(ledger.cash, 79.75)
+        self.assertEqual(dict(ledger.positions), {"SPY": 2.0})
+        self.assertEqual(ledger.entries[0].cash_change, -20.25)
+        self.assertEqual(ledger.equity({"spy": 10.125}), 100.0)
+        sold = ledger.apply_fill(fill("sell-1", side="sell", quantity=0.5, price=11), fee=0.1)
+        self.assertEqual(sold.cash, 85.15)
+        self.assertEqual(sold.positions["SPY"], 1.5)
+
+    def test_exact_replay_is_same_ledger_and_conflicting_reuse_fails(self):
+        ledger = PortfolioLedger(100).apply_fill(fill())
+        self.assertIs(ledger.apply_fill(fill()), ledger)
+        with self.assertRaisesRegex(ValueError, "already been applied"):
+            ledger.apply_fill(fill(price=11))
+        with self.assertRaisesRegex(ValueError, "already been applied"):
+            ledger.apply_fill(fill(), fee=0.01)
+
+    def test_accepts_t033_floating_residual_and_hides_journal_constructor(self):
+        requested = 939149.1627785106
+        filled = 358007.6406725051
+        unfilled = requested - filled
+        partial = SimulatedOrderFill(
+            "partial", "SPY", date(2024, 4, 1), "buy", requested, filled, unfilled, 1
+        )
+        result = PortfolioLedger(1e9).apply_fill(partial)
+        self.assertEqual(result.positions["SPY"], filled)
+        with self.assertRaises(TypeError):
+            PortfolioLedger(100, {}, result.entries)
+
+    def test_equity_rejects_overflow_and_duplicate_normalized_marks(self):
+        ledger = PortfolioLedger(100).apply_fill(fill(quantity=2))
+        with self.assertRaisesRegex(ValueError, "equity must be finite"):
+            ledger.equity({"SPY": 1e308})
+        with self.assertRaisesRegex(ValueError, "duplicate normalized"):
+            ledger.equity({"SPY": 10, "spy": 10})
+
+    def test_fill_requires_xnys_session_and_string_side(self):
+        bad_date = SimulatedOrderFill(
+            "bad-date", "SPY", date(2024, 3, 30), "buy", 1, 1, 0, 10
+        )
+        bad_side = SimulatedOrderFill(
+            "bad-side", "SPY", date(2024, 4, 1), None, 1, 1, 0, 10
+        )
+        for invalid in (bad_date, bad_side):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                PortfolioLedger(100).apply_fill(invalid)
+
+    def test_rejects_invalid_cash_short_positions_fills_and_fees(self):
+        with self.assertRaisesRegex(ValueError, "cash negative"):
+            PortfolioLedger(19).apply_fill(fill())
+        with self.assertRaisesRegex(ValueError, "short position"):
+            PortfolioLedger(0).apply_fill(fill("sell", side="sell"))
+        for fee in (-1, float("inf"), True):
+            with self.subTest(fee=fee), self.assertRaises(ValueError):
+                PortfolioLedger(100).apply_fill(fill(), fee)
+        with self.assertRaisesRegex(ValueError, "cash must be finite"):
+            PortfolioLedger(10**1000)
+        invalid = SimulatedOrderFill("bad", "SPY", date(2024, 4, 1), "buy", 1, -1, 2, 10)
+        with self.assertRaises(ValueError):
+            PortfolioLedger(100).apply_fill(invalid)
+
+    def test_zero_fill_fee_and_missing_or_invalid_marks_are_rejected(self):
+        empty_fill = SimulatedOrderFill("zero", "SPY", date(2024, 4, 1), "buy", 1, 0, 1, None)
+        ledger = PortfolioLedger(100).apply_fill(empty_fill)
+        with self.assertRaisesRegex(ValueError, "zero-quantity"):
+            PortfolioLedger(100).apply_fill(empty_fill, fee=0.01)
+        held = PortfolioLedger(100).apply_fill(fill())
+        with self.assertRaisesRegex(ValueError, "missing raw mark"):
+            held.equity({})
+        for price in (0, -1, float("nan"), float("inf")):
+            with self.subTest(price=price), self.assertRaises(ValueError):
+                held.equity({"SPY": price})
+        self.assertEqual(ledger.cash, 100)
+
+
+if __name__ == "__main__":
+    unittest.main()
