@@ -44,6 +44,7 @@ from quantlab_core import (
     PreTradeRiskContext,
     RidgeRegressor,
     export_model_bundle,
+    input_bars_sha256,
     make_training_job_bundle,
     next_xnys_session,
     previous_xnys_session,
@@ -1182,6 +1183,69 @@ class ApiTest(unittest.TestCase):
             )
         self.assertEqual(missing.status_code, 503)
         self.assertNotIn(token, missing.text)
+
+    def test_market_data_quality_reports_missing_sessions_and_snapshot_fingerprint(self):
+        bars = (
+            DailyOHLCV("SPY", date(2024, 1, 2), 10, 12, 9, 11, 100, "Fixture", "local"),
+            DailyOHLCV("SPY", date(2024, 1, 4), 11, 13, 10, 12, 110, "Fixture", "local"),
+        )
+        database = Path(self.temp_dir.name) / "market-data" / "market.duckdb"
+        with ParquetMarketDataStore(database) as store:
+            store.put(bars)
+
+        url = "/api/market-data/spy/quality?start=2024-01-02&end=2024-01-04"
+        response = self.client.get(url)
+        self.assertEqual(response.status_code, 200, response.text)
+        report = response.json()
+        self.assertEqual(report["symbol"], "SPY")
+        self.assertEqual(report["expected_sessions"], 3)
+        self.assertEqual(report["observed_sessions"], 2)
+        self.assertFalse(report["valid"])
+        self.assertEqual(report["missing_sessions"], ["2024-01-03"])
+        self.assertEqual(report["duplicate_sessions"], [])
+        self.assertEqual(report["unexpected_sessions"], [])
+        self.assertEqual(report["snapshot_sha256"], input_bars_sha256(bars))
+
+        empty = self.client.get(
+            "/api/market-data/QQQ/quality?start=2024-01-02&end=2024-01-04"
+        ).json()
+        self.assertFalse(empty["valid"])
+        self.assertEqual(empty["expected_sessions"], 3)
+        self.assertEqual(empty["observed_sessions"], 0)
+        self.assertEqual(empty["missing_sessions"], ["2024-01-02", "2024-01-03", "2024-01-04"])
+        self.assertIsNone(empty["snapshot_sha256"])
+
+        added = DailyOHLCV("SPY", date(2024, 1, 3), 10.5, 12.5, 9.5, 11.5, 105, "Fixture", "local")
+        with ParquetMarketDataStore(database) as store:
+            store.put((added,))
+        complete = self.client.get(url).json()
+        self.assertTrue(complete["valid"])
+        self.assertEqual(complete["observed_sessions"], 3)
+        self.assertEqual(complete["missing_sessions"], [])
+        self.assertNotEqual(complete["snapshot_sha256"], report["snapshot_sha256"])
+
+        self.assertEqual(
+            self.client.get(
+                "/api/market-data/SPY/quality?start=2024-01-04&end=2024-01-02"
+            ).status_code,
+            422,
+        )
+
+    def test_market_data_quality_reports_non_session_bars(self):
+        bars = (
+            DailyOHLCV("SPY", date(2024, 1, 2), 10, 12, 9, 11, 100, "Fixture", "local"),
+            DailyOHLCV("SPY", date(2024, 1, 6), 11, 13, 10, 12, 110, "Fixture", "local"),
+        )
+        database = Path(self.temp_dir.name) / "market-data" / "market.duckdb"
+        with ParquetMarketDataStore(database) as store:
+            store.put(bars)
+
+        response = self.client.get("/api/market-data/SPY/quality?start=2024-01-02&end=2024-01-06")
+        self.assertEqual(response.status_code, 200, response.text)
+        report = response.json()
+        self.assertFalse(report["valid"])
+        self.assertEqual(report["unexpected_sessions"], ["2024-01-06"])
+        self.assertEqual(report["missing_sessions"], ["2024-01-03", "2024-01-04", "2024-01-05"])
 
     def test_strategy_read_update_version_and_soft_delete(self):
         created = self.client.post(

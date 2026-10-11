@@ -39,10 +39,12 @@ from quantlab_core import (
     analyze_backtest,
     build_point_in_time_features,
     build_rebalance_events,
+    check_daily_data_quality,
     estimate_5d_covariance,
     evaluate_pretrade_risk,
     infer_five_session_returns,
     ingest_daily,
+    input_bars_sha256,
     is_xnys_session,
     momentum_baseline_predictions,
     next_xnys_session,
@@ -1408,6 +1410,33 @@ def get_market_data(symbol: str, start: date, end: date):
     try:
         with ParquetMarketDataStore(settings.market_data_dir / "market.duckdb") as store:
             return [_bar_payload(bar) for bar in store.get_daily(symbol, start, end)]
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from None
+
+
+@app.get("/api/market-data/{symbol}/quality")
+def get_market_data_quality(symbol: str, start: date, end: date):
+    if start > end:
+        raise HTTPException(status_code=422, detail="start must be on or before end")
+    try:
+        ticker = _symbol(symbol)
+        expected = xnys_sessions(start, end)
+        settings = Settings.from_env()
+        with ParquetMarketDataStore(settings.market_data_dir / "market.duckdb") as store:
+            bars = store.get_daily(ticker, start, end)
+        report = check_daily_data_quality(bars, expected)
+        return {
+            "symbol": ticker,
+            "start": start,
+            "end": end,
+            "expected_sessions": len(expected),
+            "observed_sessions": len(bars),
+            "valid": report.is_valid,
+            "missing_sessions": report.missing_sessions,
+            "duplicate_sessions": report.duplicate_sessions,
+            "unexpected_sessions": report.unexpected_sessions,
+            "snapshot_sha256": input_bars_sha256(bars) if bars else None,
+        }
     except ValueError as error:
         raise HTTPException(status_code=422, detail=str(error)) from None
 

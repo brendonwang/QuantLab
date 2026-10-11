@@ -241,3 +241,10 @@
 **Decision:** Persist an emergency-stop latch per broker mode and account. Serialize stop, submission, reconciliation, and clearing through D-002's process-local order lock. A stop commits before best-effort cancellation of every accepted or partially filled remote order; cancellation failures are returned as stable sanitized codes and never clear the latch. Reconciliation validates broker account identity and remote snapshots against persisted intents, updates matching canonical snapshots, and activates the stop on duplicate remote IDs, risk-rejected orders appearing remotely, mismatches, untracked active remote orders, or unresolved/active local orders absent remotely. Never infer that an absent unknown order is safe. Clearing is explicit and allowed only after a complete audit shows no active remote or local orders, discrepancies, or unresolved intents. No automatic reset or public order route is added here.
 
 **Reason:** Durable account-scoped stops and fail-closed reconciliation preserve order safety across restarts while keeping execution behind the existing broker boundary.
+
+## D-037 — Market-data quality and snapshot fingerprint
+
+**Status:** Accepted
+**Decision:** The market-data quality report compares the currently stored rows in the requested inclusive date range with XNYS sessions for that range and reports missing, duplicate, and unexpected sessions. Its `snapshot_sha256` is the shared-core canonical SHA-256 of those stored bar records, including their provider/license and corporate-action fields; it is `null` when no rows are stored. This fingerprint identifies content only. It does not identify a provider revision, prove data freshness, or authenticate the data source.
+
+**Reason:** A content fingerprint makes local snapshots comparable without implying a durable dataset registry or historical provider-vintage support.

@@ -11,6 +11,11 @@ export type PaperTradingAccount = { id: string; mode: "local_simulated"; currenc
 export type PaperTradingOrder = { mode: "local_simulated"; client_order_id: string; broker_order_id?: string | null; symbol: string; side: "buy" | "sell"; quantity: number; signal_session: string; eligible_session?: string; status: "intent" | "unknown" | "accepted" | "partially_filled" | "filled" | "canceled" | "rejected"; rejection_reason?: string | null; filled_quantity: number; average_fill_price_usd: number | null; commission_bps?: number; slippage_bps?: number; participation_cap?: number };
 export type PaperTradingAccountDetail = { account: PaperTradingAccount; orders: PaperTradingOrder[]; emergency_stop: boolean; data_session: string | null; data_status: "available" | "missing"; equity_curve: { session: string; equity_usd: number; cash_usd: number }[]; execution_assumptions: { commission_bps: 0; slippage_bps: 0; participation_rate: number } };
 export type Diagnostics = { status: string; data_dir: string; storage: { total_bytes: number; free_bytes: number }; storage_paths: Record<string, { path: string; exists: boolean }>; log: { name: string; size_bytes: number; lines: string[] } };
+export type MarketDataQuality = {
+  symbol: string; start: string; end: string; expected_sessions: number; observed_sessions: number;
+  valid: boolean; missing_sessions: string[]; duplicate_sessions: string[];
+  unexpected_sessions: string[]; snapshot_sha256: string | null;
+};
 
 const API_BASE = (process.env.NEXT_PUBLIC_API_URL ?? "").replace(/\/$/, "");
 
@@ -43,6 +48,8 @@ export const api = {
     request<Strategy>("/api/strategies", { method: "POST", body: JSON.stringify(strategy) }),
   getMarketData: (symbol: string, start: string, end: string) =>
     request<DailyBar[]>(`/api/market-data/${encodeURIComponent(symbol)}?start=${start}&end=${end}`),
+  getMarketDataQuality: (symbol: string, start: string, end: string) =>
+    request<MarketDataQuality>(`/api/market-data/${encodeURIComponent(symbol)}/quality?start=${start}&end=${end}`),
   ingestMarketData: (symbol: string, start: string, end: string) =>
     request<DailyBar[]>(`/api/market-data/${encodeURIComponent(symbol)}/ingest?start=${start}&end=${end}`, { method: "POST" }),
   listBacktests: () => request<BacktestJob[]>("/api/backtests"),

@@ -1,7 +1,7 @@
 "use client";
 
 import { FormEvent, useState } from "react";
-import { api, DailyBar } from "./api-client";
+import { api, DailyBar, MarketDataQuality } from "./api-client";
 
 function localDate(date: Date) {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
@@ -62,7 +62,9 @@ export default function MarketDataPanel() {
   const [start, setStart] = useState(localDate(yearAgo));
   const [end, setEnd] = useState(localDate(today));
   const [bars, setBars] = useState<DailyBar[] | null>(null);
+  const [quality, setQuality] = useState<MarketDataQuality | null>(null);
   const [error, setError] = useState("");
+  const [qualityError, setQualityError] = useState("");
   const [busy, setBusy] = useState<"read" | "ingest" | "">("");
 
   async function load(ingest: boolean) {
@@ -72,11 +74,19 @@ export default function MarketDataPanel() {
     }
     setBusy(ingest ? "ingest" : "read");
     setError("");
+    setQualityError("");
     setBars(null);
+    setQuality(null);
     try {
-      setBars(ingest
+      const retrieved = ingest
         ? await api.ingestMarketData(symbol.trim(), start, end)
-        : await api.getMarketData(symbol.trim(), start, end));
+        : await api.getMarketData(symbol.trim(), start, end);
+      setBars(retrieved);
+      try {
+        setQuality(await api.getMarketDataQuality(symbol.trim(), start, end));
+      } catch (err) {
+        setQualityError(err instanceof Error ? err.message : "Could not load the data quality report.");
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Market data request failed.");
     } finally {
@@ -113,10 +123,13 @@ export default function MarketDataPanel() {
       {bars && bars.length > 0 && <div className="chart-wrap"><div className="market-subhead">DAILY OHLC · VOLUME</div>{priceChart(bars)}</div>}
       {bars?.length === 0 && <div className="market-empty">No persisted bars were returned for this symbol and date range.</div>}
       <div className="market-reports">
-        <div><span>DATA QUALITY</span><strong>Unavailable — no quality-report endpoint</strong></div>
-        <div><span>MISSING-BAR DETECTION</span><strong>Unavailable — expected-session endpoint not connected</strong></div>
-        <div><span>DATASET VERSION</span><strong>Unavailable — dataset-version endpoint not connected</strong></div>
+        <div><span>DATA QUALITY</span><strong>{quality ? `${quality.valid ? "Valid" : "Issues found"} · ${quality.duplicate_sessions.length} duplicate · ${quality.unexpected_sessions.length} unexpected` : qualityError ? "Report unavailable" : bars ? "Loading report…" : "Not loaded"}</strong></div>
+        <div><span>MISSING SESSIONS</span><strong>{quality ? `${quality.missing_sessions.length} missing · ${quality.observed_sessions} observed / ${quality.expected_sessions} expected` : qualityError ? "Report unavailable" : bars ? "Loading report…" : "Not loaded"}</strong>
+          {quality && quality.missing_sessions.length > 0 && <details><summary>Show missing sessions</summary><ul>{quality.missing_sessions.map((session) => <li key={session}>{session}</li>)}</ul></details>}
+        </div>
+        <div><span>STORED RANGE FINGERPRINT</span><strong>{quality?.snapshot_sha256 ? `SHA-256 fingerprint of bars currently stored in the requested range: ${quality.snapshot_sha256}` : qualityError ? "Report unavailable" : bars ? "Fingerprint unavailable" : "Not loaded"}</strong></div>
       </div>
+      {qualityError && <div className="market-help" role="status">Quality report unavailable: {qualityError} Retrieved bars are still shown above.</div>}
       <div className="market-actions"><div className="market-subhead">CORPORATE ACTIONS</div>{!bars ? <p>Retrieve history to inspect returned dividend and split fields.</p> : actions.length === 0 ? <p>No dividend or split values were reported in these records.</p> : <div className="table-scroll"><table><thead><tr><th>SESSION</th><th>DIVIDEND CASH</th><th>SPLIT FACTOR</th></tr></thead><tbody>{actions.map((bar) => <tr key={bar.session}><td>{bar.session}</td><td>{bar.dividend_cash}</td><td>{bar.split_factor}</td></tr>)}</tbody></table></div>}</div>
     </section>
   </section>;
