@@ -84,7 +84,7 @@ export default function PaperTradingPanel() {
   const orders = detail?.orders ?? [];
   const fills = useMemo(() => orders.filter(order => order.filled_quantity > 0), [orders]);
   const latestOrder = orders[orders.length - 1];
-  const riskStatus = !latestOrder ? "No order checked" : latestOrder.status === "rejected" ? `Rejected · ${latestOrder.rejection_reason ?? "check failed"}` : "Passed for latest order";
+  const riskStatus = !latestOrder ? "No order checked" : latestOrder.status === "rejected" ? `Rejected · ${latestOrder.rejection_reason ?? "check failed"}` : latestOrder.status === "unknown" ? "Review required · broker outcome unknown" : latestOrder.status === "intent" ? "Pending · awaiting broker outcome" : "Passed for latest order";
   const sessionStatus = orders.some(order => order.status === "accepted" || order.status === "partially_filled") ? "Pending · manual processing" : "Idle · manual processing";
 
   return <section className="paper-section" id="paper-trading" aria-labelledby="paper-title">
