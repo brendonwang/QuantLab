@@ -58,6 +58,11 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 export const api = {
   health: () => request<{ status: "ok" }>("/api/health"),
   diagnostics: () => request<Diagnostics>("/api/settings/diagnostics"),
+  updateRiskLimits: (local_paper_max_symbol_weight: number) =>
+    request<{ local_paper_max_symbol_weight: number }>("/api/settings/risk-limits", {
+      method: "PUT",
+      body: JSON.stringify({ local_paper_max_symbol_weight }),
+    }),
   storageUsage: () => request<StorageUsage>("/api/settings/storage-usage"),
   listStrategies: () => request<Strategy[]>("/api/strategies"),
   createStrategy: (strategy: { name: string; description?: string | null; config?: Record<string, unknown> }) =>

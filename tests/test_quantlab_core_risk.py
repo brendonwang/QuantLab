@@ -46,6 +46,10 @@ def test_buy_uses_raw_close_cash_and_concentration_limits():
 
 def test_sell_checks_long_position_and_pending_sells_but_allows_risk_reduction():
     assert check(context(positions={"AAPL": 30}), side="sell", quantity=5) is None
+    assert (
+        check(context(positions={"AAPL": 30}, symbol_max_weight=0), side="sell", quantity=5)
+        is None
+    )
     pending = (PendingOrder("AAPL", "sell", 4),)
     assert check(context(pending_orders=pending), side="sell", quantity=7) == (
         "sell_exceeds_position"

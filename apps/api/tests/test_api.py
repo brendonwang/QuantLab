@@ -23,6 +23,7 @@ from app.main import (
     BacktestJob,
     BrokerEmergencyStop,
     BrokerOrderIntent,
+    LocalPaperRiskSettings,
     MarketDataIngestionJob,
     ModelActivation,
     ModelRegistration,
@@ -494,6 +495,95 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(diagnostics["log"]["lines"][0], "line 25")
         self.assertEqual(diagnostics["log"]["lines"][-1], "line 124")
 
+    def test_local_paper_risk_limit_is_persisted_and_bounded(self):
+        self.assertEqual(
+            self.client.get("/api/settings/diagnostics").json()["risk_limits"][
+                "local_paper_max_symbol_weight"
+            ],
+            0.20,
+        )
+        for invalid in (0.201, -0.001, True, "0.1", float("nan")):
+            response = self.client.put(
+                "/api/settings/risk-limits",
+                json={"local_paper_max_symbol_weight": invalid},
+            )
+            self.assertEqual(response.status_code, 422, response.text)
+        self.assertEqual(
+            self.client.get("/api/settings/diagnostics").json()["risk_limits"][
+                "local_paper_max_symbol_weight"
+            ],
+            0.20,
+        )
+
+        updated = self.client.put(
+            "/api/settings/risk-limits",
+            json={"local_paper_max_symbol_weight": 0.075},
+        )
+        self.assertEqual(updated.status_code, 200, updated.text)
+        self.assertEqual(updated.json(), {"local_paper_max_symbol_weight": 0.075})
+        self.assertEqual(
+            self.client.get("/api/settings/diagnostics").json()["risk_limits"][
+                "local_paper_max_symbol_weight"
+            ],
+            0.075,
+        )
+        zero = self.client.put(
+            "/api/settings/risk-limits",
+            json={"local_paper_max_symbol_weight": 0},
+        )
+        self.assertEqual(zero.status_code, 200, zero.text)
+        self.assertEqual(zero.json(), {"local_paper_max_symbol_weight": 0.0})
+
+    def test_local_paper_orders_enforce_the_persisted_symbol_limit(self):
+        changed = self.client.put(
+            "/api/settings/risk-limits",
+            json={"local_paper_max_symbol_weight": 0.05},
+        )
+        self.assertEqual(changed.status_code, 200, changed.text)
+        account = self.client.post(
+            "/api/paper-trading/accounts", json={"initial_cash_usd": 10000}
+        ).json()
+        signal = DailyOHLCV("AAA", date(2025, 1, 2), 100, 100, 100, 100, 10000)
+        with patch("app.main._paper_market_bars", return_value=(signal,)):
+            response = self.client.post(
+                f"/api/paper-trading/accounts/{account['id']}/orders",
+                json={
+                    "client_order_id": "configured-cap",
+                    "symbol": "AAA",
+                    "side": "buy",
+                    "quantity": 6.0,
+                    "signal_session": "2025-01-02",
+                },
+            )
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(response.json()["detail"], "symbol_exposure_limit")
+
+    def test_missing_local_paper_risk_limit_fails_closed(self):
+        account = self.client.post(
+            "/api/paper-trading/accounts", json={"initial_cash_usd": 10000}
+        ).json()
+        engine = _engines[str((Path(self.temp_dir.name) / "quantlab.db").resolve())]
+        with Session(engine) as session:
+            session.delete(session.get(LocalPaperRiskSettings, 1))
+            session.commit()
+        self.assertEqual(
+            self.client.get("/api/settings/diagnostics").status_code, 503
+        )
+        signal = DailyOHLCV("AAA", date(2025, 1, 2), 100, 100, 100, 100, 10000)
+        with patch("app.main._paper_market_bars", return_value=(signal,)):
+            response = self.client.post(
+                f"/api/paper-trading/accounts/{account['id']}/orders",
+                json={
+                    "client_order_id": "missing-risk-config",
+                    "symbol": "AAA",
+                    "side": "buy",
+                    "quantity": 1.0,
+                    "signal_session": "2025-01-02",
+                },
+            )
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(response.json()["detail"], "local_risk_settings_unavailable")
+
     def test_settings_storage_usage_counts_regular_files_and_skips_symlinks(self):
         settings = Settings(Path(self.temp_dir.name) / "storage-usage-fixture")
         settings.ensure_directories()
@@ -675,7 +765,7 @@ class ApiTest(unittest.TestCase):
             revision = connection.execute(
                 text("SELECT version_num FROM alembic_version")
             ).scalar_one()
-        self.assertEqual(revision, "0009_training_dataset_manifests")
+        self.assertEqual(revision, "0010_local_paper_risk_settings")
         archived = self.client.post(f"/api/strategies/{strategy['id']}/archive")
         self.assertTrue(archived.json()["archived"])
         self.assertEqual(self.client.post("/api/strategies/999/archive").status_code, 404)

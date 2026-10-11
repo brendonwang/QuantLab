@@ -290,3 +290,10 @@
 **Decision:** Write and maintain source code, dependencies, and Git history in the local Mac workspace, then sync through the private QuantLab repository. Use free Google Colab for substantial training, tuning, large backtests, preprocessing, expensive tests, Linux integration, and compatible frontend builds; persist source and artifacts outside temporary runtimes. Colab must execute the same `quantlab_core` package used by the local app. Use short macOS ARM64 CI and targeted local acceptance checks for platform compatibility, and stop before any billable runner usage. Production runs entirely on the Mac with the static frontend, FastAPI, SQLite, DuckDB/Parquet, ingestion, inference, ordinary backtests, optimization, paper trading, jobs, and monitoring. Heavy retraining may use the existing Colab export/train/import workflow; production never depends on an active Colab session. This allocation does not change any existing quantitative, security, deployment, or product requirements.
 
 **Reason:** Local development keeps the implementation and production environment aligned, while free Colab supplies substantial development compute without making production depend on remote runtime availability.
+
+## D-044 — Editable local-paper exposure limit
+
+**Status:** Accepted
+**Decision:** Settings may lower the local simulated-paper per-symbol exposure limit from 20% to 0%, persisted in SQLite and applied by the existing shared pre-trade risk check. The setting cannot exceed D-004's 20% hard ceiling; seed new databases at 20%, and fail closed if the stored value is absent or invalid. A change does not liquidate holdings or cancel already accepted orders; new buys use the updated limit and sells remain governed by the existing sell checks. This setting does not configure Alpaca paper or live trading.
+
+**Reason:** The user can tighten local paper risk without changing the shared quantitative ceiling or introducing a separate execution policy.

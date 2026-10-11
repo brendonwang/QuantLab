@@ -67,6 +67,7 @@ from quantlab_core.risk import MAX_SYMBOL_WEIGHT
 from sqlalchemy import (
     JSON,
     Boolean,
+    CheckConstraint,
     Date,
     DateTime,
     Float,
@@ -182,6 +183,20 @@ class TrainingDatasetManifest(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
+class LocalPaperRiskSettings(Base):
+    __tablename__ = "local_paper_risk_settings"
+    __table_args__ = (
+        CheckConstraint("id = 1", name="ck_local_paper_risk_settings_singleton"),
+        CheckConstraint(
+            "max_symbol_weight >= 0 AND max_symbol_weight <= 0.2",
+            name="ck_local_paper_risk_settings_max_symbol_weight",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    max_symbol_weight: Mapped[float] = mapped_column(Float, nullable=False)
+
+
 class ImportedTrainingResult(Base):
     __tablename__ = "imported_training_results"
 
@@ -251,6 +266,14 @@ class SimulatedAccountCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     initial_cash_usd: float = Field(gt=0, allow_inf_nan=False, strict=True)
+
+
+class LocalPaperRiskLimitsUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    local_paper_max_symbol_weight: float = Field(
+        ge=0, le=MAX_SYMBOL_WEIGHT, allow_inf_nan=False, strict=True
+    )
 
 
 class SimulatedAccountOut(BaseModel):
@@ -1168,6 +1191,21 @@ def get_session():
         yield session
 
 
+def _local_paper_max_symbol_weight(session: Session) -> float | None:
+    setting = session.get(LocalPaperRiskSettings, 1)
+    if setting is None:
+        return None
+    weight = setting.max_symbol_weight
+    if (
+        isinstance(weight, bool)
+        or not isinstance(weight, (int, float))
+        or not isfinite(weight)
+        or not 0 <= weight <= MAX_SYMBOL_WEIGHT
+    ):
+        return None
+    return float(weight)
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     global _worker, _worker_stop
@@ -1935,7 +1973,10 @@ def health():
 
 
 @app.get("/api/settings/diagnostics")
-def settings_diagnostics():
+def settings_diagnostics(session: Session = Depends(get_session)):
+    max_symbol_weight = _local_paper_max_symbol_weight(session)
+    if max_symbol_weight is None:
+        raise HTTPException(503, "local_risk_settings_unavailable")
     settings = Settings.from_env()
     usage = shutil.disk_usage(settings.data_dir)
     storage_paths = {
@@ -1973,12 +2014,25 @@ def settings_diagnostics():
                 os.environ.get("TIINGO_PERSISTENT_STORAGE_AUTHORIZED") == "1"
             ),
         },
-        "risk_limits": {"local_paper_max_symbol_weight": MAX_SYMBOL_WEIGHT},
+        "risk_limits": {"local_paper_max_symbol_weight": max_symbol_weight},
         "data_dir": str(settings.data_dir),
         "storage": {"total_bytes": usage.total, "free_bytes": usage.free},
         "storage_paths": storage_paths,
         "log": {"name": log_path.name, "size_bytes": log_size, "lines": log_lines},
     }
+
+
+@app.put("/api/settings/risk-limits")
+def update_local_paper_risk_limits(
+    payload: LocalPaperRiskLimitsUpdate, session: Session = Depends(get_session)
+):
+    with _order_submission_lock:
+        setting = session.get(LocalPaperRiskSettings, 1)
+        if setting is None:
+            raise HTTPException(503, "local_risk_settings_unavailable")
+        setting.max_symbol_weight = payload.local_paper_max_symbol_weight
+        session.commit()
+        return {"local_paper_max_symbol_weight": setting.max_symbol_weight}
 
 
 def _managed_storage_bytes(path: Path) -> int:
@@ -2312,6 +2366,9 @@ def paper_submit(
                 if row.snapshot
             ):
                 raise ValueError("backdated_order")
+            max_symbol_weight = _local_paper_max_symbol_weight(session)
+            if max_symbol_weight is None:
+                raise ValueError("local_risk_settings_unavailable")
             signal_bars = _paper_market_bars(
                 request.symbol, request.signal_session, request.signal_session
             )
@@ -2358,12 +2415,18 @@ def paper_submit(
                 positions=positions,
                 pending_orders=pending,
                 reference_bars=list(reference_bars.values()),
+                symbol_max_weight=max_symbol_weight,
             )
         except (OSError, ValueError, TypeError, KeyError) as error:
             risk_rejection = (
                 str(error)
                 if str(error)
-                in {"future_signal_session", "missing_exact_signal_bar", "backdated_order"}
+                in {
+                    "future_signal_session",
+                    "missing_exact_signal_bar",
+                    "backdated_order",
+                    "local_risk_settings_unavailable",
+                }
                 else "signal_data_unavailable"
             )
 

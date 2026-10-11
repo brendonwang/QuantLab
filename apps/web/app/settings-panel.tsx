@@ -26,6 +26,10 @@ export default function SettingsPanel() {
   const [storageUsage, setStorageUsage] = useState<StorageUsage | null>(null);
   const [storageBusy, setStorageBusy] = useState(false);
   const [storageError, setStorageError] = useState("");
+  const [riskWeight, setRiskWeight] = useState<string | null>(null);
+  const [riskBusy, setRiskBusy] = useState(false);
+  const [riskError, setRiskError] = useState("");
+  const [riskSaved, setRiskSaved] = useState(false);
 
   useEffect(() => {
     api.diagnostics().then(setDiagnostics).catch((err: unknown) => {
@@ -54,7 +58,7 @@ export default function SettingsPanel() {
   }, []);
 
   return <section id="settings" className="settings-section">
-    <SectionHeading index="07" title="Settings & diagnostics" aside={<span className="count">READ ONLY</span>} />
+    <SectionHeading index="07" title="Settings & diagnostics" />
     {error && <div className="error-banner" role="alert">{error}</div>}
     {!diagnostics && !error ? <div className="settings-state">Loading local diagnostics…</div> : diagnostics && <>
       <dl className="settings-facts">
@@ -78,6 +82,40 @@ export default function SettingsPanel() {
           <div><dt>LOCAL PAPER MAX SYMBOL WEIGHT</dt><dd>{(diagnostics.risk_limits.local_paper_max_symbol_weight * 100).toFixed(0)}% of equity</dd></div>
         </dl>
         <p className="settings-state">The limit includes held shares and pending or proposed buys.</p>
+        <form onSubmit={async event => {
+          event.preventDefault();
+          const percent = riskWeight === null
+            ? diagnostics.risk_limits.local_paper_max_symbol_weight * 100
+            : Number(riskWeight);
+          const weight = percent / 100;
+          if (!Number.isFinite(weight) || weight < 0 || weight > 0.2) {
+            setRiskError("Enter a value from 0% to 20%.");
+            setRiskSaved(false);
+            return;
+          }
+          setRiskBusy(true);
+          setRiskError("");
+          setRiskSaved(false);
+          try {
+            const result = await api.updateRiskLimits(weight);
+            setDiagnostics(current => current ? { ...current, risk_limits: result } : current);
+            setRiskWeight(null);
+            setRiskSaved(true);
+          } catch (err) {
+            setRiskError(err instanceof Error ? err.message : "Could not save the risk limit.");
+          } finally {
+            setRiskBusy(false);
+          }
+        }}>
+          <label htmlFor="local-paper-symbol-weight">Maximum symbol weight (%)</label>
+          <input id="local-paper-symbol-weight" type="number" min="0" max="20" step="0.1" required
+            value={riskWeight ?? (diagnostics.risk_limits.local_paper_max_symbol_weight * 100).toFixed(1)}
+            onChange={event => { setRiskWeight(event.target.value); setRiskSaved(false); }} />
+          <p className="settings-state">The service enforces a hard 20% ceiling. A 0% limit blocks new buys. Lowering this limit does not liquidate holdings or cancel accepted orders.</p>
+          <button type="submit" className="market-button secondary" disabled={riskBusy}>{riskBusy ? "Saving…" : "Save risk limit"}</button>
+          {riskError && <p className="error-banner" role="alert">{riskError}</p>}
+          {riskSaved && <p className="settings-state" role="status">Risk limit saved.</p>}
+        </form>
       </section>
       <section className="settings-box" aria-label="Model management status">
         <h3>Models</h3>
