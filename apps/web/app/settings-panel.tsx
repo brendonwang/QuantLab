@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { api, Diagnostics } from "./api-client";
+import { ActiveModel, api, Diagnostics, RegisteredModel } from "./api-client";
 
 function bytes(value: number) {
   if (value < 1024) return `${value} B`;
@@ -18,11 +18,23 @@ function bytes(value: number) {
 export default function SettingsPanel() {
   const [diagnostics, setDiagnostics] = useState<Diagnostics | null>(null);
   const [error, setError] = useState("");
+  const [models, setModels] = useState<RegisteredModel[] | null | "unavailable">(null);
+  const [activeModels, setActiveModels] = useState<ActiveModel[] | null | "unavailable">(null);
+  const [executionAssumptions, setExecutionAssumptions] = useState<{ commission_bps: number; slippage_bps: number; participation_rate: number } | null | "unavailable">(null);
+  const [brokerStatus, setBrokerStatus] = useState("Loading…");
 
   useEffect(() => {
     api.diagnostics().then(setDiagnostics).catch((err: unknown) => {
       setError(err instanceof Error ? err.message : "Could not load local diagnostics.");
     });
+  }, []);
+
+  useEffect(() => {
+    api.listModels().then(setModels).catch(() => setModels("unavailable"));
+    api.listActiveModels().then(setActiveModels).catch(() => setActiveModels("unavailable"));
+    api.listPaperTradingAccounts().then(accounts => accounts[0] ? api.getPaperTradingAccount(accounts[0].id) : null)
+      .then(detail => setExecutionAssumptions(detail?.execution_assumptions ?? null)).catch(() => setExecutionAssumptions("unavailable"));
+    api.getAlpacaPaperSnapshot().then(result => setBrokerStatus(result.status.replaceAll("_", " "))).catch(() => setBrokerStatus("unavailable"));
   }, []);
 
   return <section id="settings" className="settings-section">
@@ -50,6 +62,22 @@ export default function SettingsPanel() {
           <div><dt>LOCAL PAPER MAX SYMBOL WEIGHT</dt><dd>{(diagnostics.risk_limits.local_paper_max_symbol_weight * 100).toFixed(0)}% of equity</dd></div>
         </dl>
         <p className="settings-state">The limit includes held shares and pending or proposed buys.</p>
+      </section>
+      <section className="settings-box" aria-label="Model management status">
+        <h3>Models</h3>
+        <dl className="settings-facts">
+          <div><dt>REGISTERED</dt><dd>{models === null ? "Loading…" : models === "unavailable" ? "Unavailable" : models.length}</dd></div>
+          <div><dt>ACTIVE</dt><dd>{activeModels === null ? "Loading…" : activeModels === "unavailable" ? "Unavailable" : activeModels.length}</dd></div>
+        </dl>
+        <p className="settings-state"><a href="#research-models">Open model registry and activation controls</a></p>
+      </section>
+      <section className="settings-box" aria-label="Trading assumptions and broker connection">
+        <h3>Trading assumptions and broker</h3>
+        <dl className="settings-facts">
+          <div><dt>LOCAL PAPER EXECUTION</dt><dd>{executionAssumptions === "unavailable" ? "Unavailable" : executionAssumptions ? `${executionAssumptions.commission_bps} bps commission · ${executionAssumptions.slippage_bps} bps slippage · ${(executionAssumptions.participation_rate * 100).toFixed(0)}% volume cap` : "No local paper account"}</dd></div>
+          <div><dt>ALPACA PAPER</dt><dd>{brokerStatus}</dd></div>
+        </dl>
+        <p className="settings-state"><a href="#paper-trading">Open paper trading and read-only broker snapshot</a></p>
       </section>
       <section className="settings-box" aria-label="Storage locations">
         <h3>Storage locations</h3>

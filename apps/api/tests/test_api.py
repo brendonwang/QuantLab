@@ -1,3 +1,4 @@
+import hashlib
 import json
 import os
 import tempfile
@@ -54,6 +55,7 @@ from quantlab_core import (
     export_model_bundle,
     input_bars_sha256,
     make_training_job_bundle,
+    load_model_bundle,
     next_xnys_session,
     previous_xnys_session,
     xnys_sessions,
@@ -62,7 +64,7 @@ from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 
-def _valid_model_bundle() -> bytes:
+def _valid_model_bundle(dataset_manifest_sha256: str = "a" * 64) -> bytes:
     features = pl.DataFrame(
         [[float(row + column) for column in range(len(FEATURE_COLUMNS))] for row in range(12)],
         schema=FEATURE_COLUMNS,
@@ -84,7 +86,7 @@ def _valid_model_bundle() -> bytes:
             },
             "dataset": {
                 "provider": "tiingo",
-                "manifest_sha256": "a" * 64,
+                "manifest_sha256": dataset_manifest_sha256,
                 "retrieval": (
                     "Tiingo adjusted daily OHLCV from immutable Parquet inputs; "
                     "no live retrieval or provider credential."
@@ -300,6 +302,131 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(rejected.status_code, 403)
         self.assertEqual(rejected.json(), {"detail": "origin not allowed"})
         self.assertEqual(self.client.get("/api/strategies").json(), [])
+
+    @staticmethod
+    def _dataset_manifest():
+        return {
+            "format": "quantlab-training-dataset-v1",
+            "provider": "tiingo",
+            "eligibility_source": "fixed universe",
+            "files": {"bars.parquet": "a" * 64, "eligibility.parquet": "b" * 64},
+            "license_review": {
+                "provider_plan": "retention-permitted plan",
+                "terms_url": "https://example.com/terms",
+                "reviewed_on": "2024-01-02",
+                "source_retention_allowed": True,
+                "derived_artifacts_allowed": True,
+            },
+        }
+
+    def test_training_dataset_manifest_registry_is_content_addressed_and_immutable(self):
+        manifest = self._dataset_manifest()
+        manifest["eligibility_source"] = "éligibilité 🇫🇷"
+        first = self.client.post("/api/training-dataset-manifests", json=manifest)
+        self.assertEqual(first.status_code, 201, first.text)
+        digest = hashlib.sha256(
+            (json.dumps(manifest, sort_keys=True, separators=(",", ":")) + "\n").encode()
+        ).hexdigest()
+        self.assertEqual(first.json()["sha256"], digest)
+        self.assertEqual(first.json()["verification_status"], "unverified")
+        duplicate = self.client.post(
+            "/api/training-dataset-manifests", json=dict(reversed(list(manifest.items())))
+        )
+        self.assertEqual(duplicate.status_code, 201)
+        self.assertEqual(duplicate.json(), first.json())
+        changed = self._dataset_manifest()
+        changed["files"]["bars.parquet"] = "c" * 64
+        changed_response = self.client.post("/api/training-dataset-manifests", json=changed)
+        self.assertEqual(changed_response.status_code, 201)
+        self.assertNotEqual(changed_response.json()["sha256"], digest)
+
+    def test_training_dataset_manifest_registry_rejects_missing_or_changed_fields(self):
+        missing = self._dataset_manifest()
+        del missing["files"]
+        self.assertEqual(
+            self.client.post("/api/training-dataset-manifests", json=missing).status_code, 422
+        )
+        invalid_hash = self._dataset_manifest()
+        invalid_hash["files"]["bars.parquet"] = "not-a-digest"
+        self.assertEqual(
+            self.client.post("/api/training-dataset-manifests", json=invalid_hash).status_code,
+            422,
+        )
+
+    def _training_result_fixture(self):
+        manifest = self._dataset_manifest()
+        registered = self.client.post("/api/training-dataset-manifests", json=manifest).json()
+        bundle = _valid_model_bundle(registered["sha256"])
+        _, metadata = load_model_bundle(bundle)
+        job = metadata["training_job"]
+        result = {
+            "job_id": job["job_id"],
+            "model_type": job["model"]["type"],
+            "settings": job["model"],
+            "train_rows": 10,
+            "validation_rows": 3,
+            "validation_mse": metadata["validation_mse"],
+            "model_bundle_sha256": hashlib.sha256(bundle).hexdigest(),
+            "dataset_manifest_sha256": registered["sha256"],
+            "input_files_sha256": manifest["files"],
+        }
+        return manifest, bundle, result
+
+    def test_training_result_import_requires_registered_manifest_and_imported_bundle(self):
+        manifest, bundle, result = self._training_result_fixture()
+        missing_bundle = self.client.post("/api/training-results/import", json=result)
+        self.assertEqual(missing_bundle.status_code, 409)
+        self.client.post(
+            "/api/models/import", content=bundle, headers={"Content-Type": "application/octet-stream"}
+        )
+        engine = _engines[str((Path(self.temp_dir.name) / "quantlab.db").resolve())]
+        with engine.begin() as connection:
+            connection.execute(
+                text("DELETE FROM training_dataset_manifests WHERE sha256 = :sha"),
+                {"sha": result["dataset_manifest_sha256"]},
+            )
+        missing_manifest = self.client.post("/api/training-results/import", json=result)
+        self.assertEqual(missing_manifest.status_code, 409)
+
+    def test_training_result_import_validates_linkage_and_is_idempotent(self):
+        _, bundle, result = self._training_result_fixture()
+        imported_bundle = self.client.post(
+            "/api/models/import", content=bundle, headers={"Content-Type": "application/octet-stream"}
+        )
+        self.assertEqual(imported_bundle.status_code, 201)
+        first = self.client.post("/api/training-results/import", json=result)
+        self.assertEqual(first.status_code, 201, first.text)
+        self.assertEqual(first.json()["verification_status"], "unverified")
+        self.assertEqual(first.json()["artifact_id"], imported_bundle.json()["artifact_id"])
+        duplicate = self.client.post("/api/training-results/import", json=result)
+        self.assertEqual(duplicate.status_code, 200)
+        self.assertEqual(duplicate.json(), first.json())
+        conflicting = self.client.post(
+            "/api/training-results/import", json=dict(result, train_rows=11)
+        )
+        self.assertEqual(conflicting.status_code, 409)
+        self.assertEqual(self.client.get("/api/training-results").json(), [first.json()])
+
+    def test_training_result_import_rejects_hash_and_bundle_metadata_mismatches(self):
+        manifest, bundle, result = self._training_result_fixture()
+        self.client.post(
+            "/api/models/import", content=bundle, headers={"Content-Type": "application/octet-stream"}
+        )
+        wrong_file_hashes = dict(result, input_files_sha256={**manifest["files"], "bars.parquet": "c" * 64})
+        wrong_bundle_hash = dict(result, model_bundle_sha256="d" * 64)
+        wrong_job = dict(result, job_id="another-job")
+        wrong_settings = dict(result, settings={"alpha": 9.0})
+        wrong_metric = dict(result, validation_mse=result["validation_mse"] + 1.0)
+        for payload, status in (
+            (wrong_file_hashes, 422),
+            (wrong_bundle_hash, 409),
+            (wrong_job, 422),
+            (wrong_settings, 422),
+            (wrong_metric, 422),
+        ):
+            with self.subTest(payload=payload):
+                response = self.client.post("/api/training-results/import", json=payload)
+                self.assertEqual(response.status_code, status)
 
     def test_model_comparison_import_is_content_addressed_and_listed(self):
         payload = _model_comparison_payload()
@@ -525,7 +652,7 @@ class ApiTest(unittest.TestCase):
             revision = connection.execute(
                 text("SELECT version_num FROM alembic_version")
             ).scalar_one()
-        self.assertEqual(revision, "0008_market_data_ingestion_jobs")
+        self.assertEqual(revision, "0009_training_dataset_manifests")
         archived = self.client.post(f"/api/strategies/{strategy['id']}/archive")
         self.assertTrue(archived.json()["archived"])
         self.assertEqual(self.client.post("/api/strategies/999/archive").status_code, 404)

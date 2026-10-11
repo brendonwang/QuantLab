@@ -28,6 +28,8 @@ export type MarketDataIngestion = {
 };
 export type MarketDataIngestionRequest = Pick<MarketDataIngestion, "id" | "symbol" | "start" | "end"> & { status: "queued" };
 export type Experiment = { verification_status: "unverified"; id: number; status: string; model: string; target: string; train_start: string; train_end: string; validation_start: string; validation_end: string; seed: number; model_settings: Record<string, unknown>; trials: { settings: Record<string, unknown>; validation_mse: number }[]; selected_validation_mse: number | null; code_revision: string; shared_core_version: string; artifact_id: string | null; failure_code: string | null; created_at: string };
+export type RegisteredTrainingDatasetManifest = { verification_status: "unverified"; sha256: string; created_at: string };
+export type ImportedTrainingResult = { verification_status: "unverified"; artifact_id: string; job_id: string; target: string; model_type: string; model_settings: Record<string, unknown>; seed: number; train_start: string; train_end: string; validation_start: string; validation_end: string; train_rows: number; validation_rows: number; validation_mse: number; shared_core_version: string; dataset_manifest_sha256: string; input_files_sha256: Record<string, string>; result_sha256: string; imported_at: string };
 export type ImportedModel = { artifact_id: string; model_type: string; model_version: string; target: string; feature_columns: string[]; validation_mse: number; training_job_id: string; integrity_validated: true; provenance_verified: false };
 export type RegisteredModel = { artifact_id: string; target: string; model_type: string; bundle_version: string; feature_columns: string[]; validation_mse: number; registry_version: number; provenance_verified: false; created_at: string };
 export type ActiveModel = { target: string; artifact_id: string; registry_version: number; model_type: string; bundle_version: string; provenance_verified: false; activated_at: string };
@@ -74,6 +76,9 @@ export const api = {
   getMarketDataQuality: (symbol: string, start: string, end: string) =>
     request<MarketDataQuality>(`/api/market-data/${encodeURIComponent(symbol)}/quality?start=${start}&end=${end}`),
   listExperiments: () => request<Experiment[]>("/api/experiments"),
+  registerTrainingDatasetManifest: (manifest: unknown) => request<RegisteredTrainingDatasetManifest>("/api/training-dataset-manifests", { method: "POST", body: JSON.stringify(manifest) }),
+  importTrainingResult: (result: ArrayBuffer) => request<ImportedTrainingResult>("/api/training-results/import", { method: "POST", body: result }),
+  listTrainingResults: () => request<ImportedTrainingResult[]>("/api/training-results"),
   importModel: (bundle: ArrayBuffer) => request<ImportedModel>("/api/models/import", { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: bundle }),
   registerModel: (artifactId: string) => request<RegisteredModel>(`/api/models/${encodeURIComponent(artifactId)}/register`, { method: "POST" }),
   listModels: () => request<RegisteredModel[]>("/api/models"),

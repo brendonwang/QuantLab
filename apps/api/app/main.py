@@ -60,6 +60,7 @@ from quantlab_core import (
     weekly_rebalance_sessions,
     xnys_sessions,
 )
+from quantlab_core.training_run import _load_dataset_manifest
 from quantlab_core.market_data import _symbol
 from quantlab_core.risk import MAX_SYMBOL_WEIGHT
 from sqlalchemy import (
@@ -72,6 +73,7 @@ from sqlalchemy import (
     Index,
     Integer,
     String,
+    Text,
     UniqueConstraint,
     create_engine,
     delete,
@@ -169,6 +171,25 @@ class ExperimentRun(Base):
     artifact_id: Mapped[str | None] = mapped_column(String(64))
     failure_code: Mapped[str | None] = mapped_column(String(32))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class TrainingDatasetManifest(Base):
+    __tablename__ = "training_dataset_manifests"
+
+    sha256: Mapped[str] = mapped_column(String(64), primary_key=True)
+    manifest_json: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class ImportedTrainingResult(Base):
+    __tablename__ = "imported_training_results"
+
+    artifact_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    dataset_manifest_sha256: Mapped[str] = mapped_column(
+        ForeignKey("training_dataset_manifests.sha256"), nullable=False
+    )
+    record_json: Mapped[str] = mapped_column(Text, nullable=False)
+    imported_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
 class ModelRegistration(Base):
@@ -502,6 +523,29 @@ class ImportedModelComparison(BaseModel):
         return self
 
 
+class TrainingResultImport(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    job_id: str = Field(min_length=1, max_length=128, pattern=r"^[A-Za-z0-9._-]+$")
+    model_type: Literal["ridge", "lightgbm"]
+    settings: dict[str, Any]
+    train_rows: int = Field(ge=1, le=2**31 - 1)
+    validation_rows: int = Field(ge=1, le=2**31 - 1)
+    validation_mse: float = Field(ge=0, allow_inf_nan=False)
+    model_bundle_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    dataset_manifest_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    input_files_sha256: dict[str, str]
+
+    @model_validator(mode="after")
+    def validate_file_hashes(self):
+        if set(self.input_files_sha256) != {"bars.parquet", "eligibility.parquet"} or any(
+            not re.fullmatch(r"[0-9a-f]{64}", digest)
+            for digest in self.input_files_sha256.values()
+        ):
+            raise ValueError("input file hashes are invalid")
+        return self
+
+
 def _validate_model_settings(model: str, settings: dict[str, Any]) -> None:
     allowed = {
         "momentum_baseline": set(),
@@ -653,6 +697,7 @@ _engines: dict[str, Any] = {}
 _migrated_databases: set[str] = set()
 _database_lock = Lock()
 _synthetic_demo_lock = Lock()
+_training_result_lock = Lock()
 # shortcut: registry writes assume one process; add database locking before supporting workers.
 _model_registry_lock = Lock()
 _order_submission_lock = RLock()
@@ -2635,6 +2680,186 @@ def create_experiment(payload: ExperimentCreate, session: Session = Depends(get_
     session.commit()
     session.refresh(experiment)
     return experiment
+
+
+@app.post("/api/training-dataset-manifests", status_code=201)
+async def register_training_dataset_manifest(
+    request: Request, session: Session = Depends(get_session)
+):
+    if request.headers.get("content-type", "").split(";", 1)[0].strip().lower() != "application/json":
+        raise HTTPException(status_code=415, detail="dataset manifest must use application/json")
+    body = bytearray()
+    async for chunk in request.stream():
+        if len(body) + len(chunk) > 64 * 1024:
+            raise HTTPException(status_code=413, detail="dataset manifest exceeds size limit")
+
+    def reject_duplicate_keys(pairs):
+        value = {}
+        for key, item in pairs:
+            if key in value:
+                raise ValueError("duplicate JSON key")
+            value[key] = item
+        return value
+
+    try:
+        manifest = json.loads(body, object_pairs_hook=reject_duplicate_keys)
+        if (
+            not isinstance(manifest, dict)
+            or not isinstance(manifest.get("provider"), str)
+            or manifest["provider"].casefold() != "tiingo"
+        ):
+            raise ValueError("manifest fields are invalid")
+        canonical = json.dumps(manifest, sort_keys=True, separators=(",", ":"), allow_nan=False) + "\n"
+        canonical_bytes = canonical.encode("utf-8")
+        digest = hashlib.sha256(canonical_bytes).hexdigest()
+        _load_dataset_manifest(
+            canonical_bytes,
+            {"dataset": {"manifest_sha256": digest, "provider": "tiingo"}},
+        )
+    except (UnicodeDecodeError, json.JSONDecodeError, RecursionError, TypeError, ValueError):
+        raise HTTPException(status_code=422, detail="invalid training dataset manifest") from None
+
+    row = session.get(TrainingDatasetManifest, digest)
+    if row is None:
+        row = TrainingDatasetManifest(
+            sha256=digest, manifest_json=canonical, created_at=datetime.now(timezone.utc)
+        )
+        session.add(row)
+        session.commit()
+    elif row.manifest_json != canonical:
+        raise HTTPException(status_code=409, detail="manifest hash collision")
+    return {"sha256": row.sha256, "created_at": row.created_at, "verification_status": "unverified"}
+
+
+@app.post("/api/training-results/import", status_code=201)
+async def import_training_result(
+    request: Request, response: Response, session: Session = Depends(get_session)
+):
+    if request.headers.get("content-type", "").split(";", 1)[0].strip().lower() != "application/json":
+        raise HTTPException(status_code=415, detail="training result must use application/json")
+    body = bytearray()
+    async for chunk in request.stream():
+        if len(body) + len(chunk) > 64 * 1024:
+            raise HTTPException(status_code=413, detail="training result exceeds size limit")
+
+    def reject_duplicate_keys(pairs):
+        value = {}
+        for key, item in pairs:
+            if key in value:
+                raise ValueError("duplicate JSON key")
+            value[key] = item
+        return value
+
+    try:
+        payload = json.loads(body, object_pairs_hook=reject_duplicate_keys)
+        result = TrainingResultImport.model_validate(payload)
+    except (UnicodeDecodeError, json.JSONDecodeError, RecursionError, TypeError, ValueError):
+        raise HTTPException(status_code=422, detail="invalid training result") from None
+
+    artifact_id = result.model_bundle_sha256
+    model_path = Settings.from_env().models_dir / f"{artifact_id}.qmodel"
+    if model_path.is_symlink() or not model_path.is_file():
+        raise HTTPException(status_code=409, detail="import the matching model bundle first")
+    try:
+        _, bundle = ModelBundleStore(Settings.from_env().models_dir).load(artifact_id)
+    except (OSError, TypeError, ValueError):
+        raise HTTPException(status_code=422, detail="stored model bundle is invalid") from None
+
+    job = bundle["training_job"]
+    if (
+        result.job_id != job["job_id"]
+        or result.model_type != job["model"]["type"]
+        or result.settings != job["model"]
+        or result.validation_mse != bundle["validation_mse"]
+        or result.dataset_manifest_sha256 != job["dataset"]["manifest_sha256"]
+    ):
+        raise HTTPException(status_code=422, detail="training result does not match model bundle")
+    manifest_row = session.get(TrainingDatasetManifest, result.dataset_manifest_sha256)
+    if manifest_row is None:
+        raise HTTPException(status_code=409, detail="register the matching dataset manifest first")
+    try:
+        manifest = _load_dataset_manifest(
+            manifest_row.manifest_json.encode("utf-8"),
+            {
+                "dataset": {
+                    "manifest_sha256": result.dataset_manifest_sha256,
+                    "provider": job["dataset"]["provider"],
+                }
+            },
+        )
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=500, detail="stored dataset manifest is invalid") from None
+    if result.input_files_sha256 != manifest.get("files"):
+        raise HTTPException(status_code=422, detail="training result file hashes do not match manifest")
+
+    record = {
+        "verification_status": "unverified",
+        "artifact_id": artifact_id,
+        "job_id": job["job_id"],
+        "target": job["target"]["name"],
+        "model_type": result.model_type,
+        "model_settings": job["model"],
+        "seed": job["seed"],
+        "train_start": job["split"]["train_start"],
+        "train_end": job["split"]["train_end"],
+        "validation_start": job["split"]["validation_start"],
+        "validation_end": job["split"]["validation_end"],
+        "train_rows": result.train_rows,
+        "validation_rows": result.validation_rows,
+        "validation_mse": result.validation_mse,
+        "shared_core_version": bundle["software"]["quantlab-core"],
+        "dataset_manifest_sha256": result.dataset_manifest_sha256,
+        "input_files_sha256": result.input_files_sha256,
+        "result_sha256": hashlib.sha256(
+            json.dumps(
+                result.model_dump(mode="json"), sort_keys=True, separators=(",", ":")
+            ).encode("utf-8")
+        ).hexdigest(),
+    }
+    serialized = json.dumps(record, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    with _training_result_lock:
+        existing = session.get(ImportedTrainingResult, artifact_id)
+        if existing is not None:
+            if existing.record_json != serialized:
+                raise HTTPException(status_code=409, detail="artifact already has a different result")
+            response.status_code = 200
+            imported_at = existing.imported_at
+            if imported_at.tzinfo is None:
+                imported_at = imported_at.replace(tzinfo=timezone.utc)
+            return {**record, "imported_at": imported_at}
+        imported_at = datetime.now(timezone.utc)
+        session.add(
+            ImportedTrainingResult(
+                artifact_id=artifact_id,
+                dataset_manifest_sha256=result.dataset_manifest_sha256,
+                record_json=serialized,
+                imported_at=imported_at,
+            )
+        )
+        session.commit()
+    return {**record, "imported_at": imported_at}
+
+
+@app.get("/api/training-results")
+def list_training_results(
+    limit: int = Query(default=50, ge=1, le=100), session: Session = Depends(get_session)
+):
+    rows = session.scalars(
+        select(ImportedTrainingResult)
+        .order_by(ImportedTrainingResult.imported_at.desc())
+        .limit(limit)
+    ).all()
+    return [
+        {
+            **json.loads(row.record_json),
+            "imported_at": (
+                row.imported_at
+                if row.imported_at.tzinfo is not None
+                else row.imported_at.replace(tzinfo=timezone.utc)
+            ),
+        }
+        for row in rows
+    ]
 
 
 @app.get("/api/experiments", response_model=list[ExperimentOut])

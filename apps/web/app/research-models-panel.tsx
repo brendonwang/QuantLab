@@ -1,7 +1,7 @@
 "use client";
 
 import { ChangeEvent, useCallback, useEffect, useState } from "react";
-import { ActiveModel, api, Experiment, ImportedModel, ImportedModelComparison, RegisteredModel } from "./api-client";
+import { ActiveModel, api, Experiment, ImportedModel, ImportedModelComparison, ImportedTrainingResult, RegisteredModel } from "./api-client";
 
 function show(value: unknown) { return JSON.stringify(value, null, 2); }
 
@@ -13,6 +13,9 @@ function canonicalJson(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
   if (value && typeof value === "object") return `{${Object.entries(value).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([key, item]) => `${JSON.stringify(key)}:${canonicalJson(item)}`).join(",")}}`;
   return JSON.stringify(value) ?? "null";
+}
+function canonicalManifestJson(value: unknown): string {
+  return `${canonicalJson(value).replace(/[\u0080-\uffff]/g, character => `\\u${character.charCodeAt(0).toString(16).padStart(4, "0")}`)}\n`;
 }
 function sessionDate(value: string): boolean {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
@@ -48,7 +51,7 @@ async function makeTrainingJob(manifestFile: File, fields: { jobId: string; deve
     format: "quantlab-training-job-v1", job_id: fields.jobId,
     strategy: { name: "momentum_baseline", market_symbol: "SPY" }, features: trainingFeatures,
     target: { name: "absolute_five_session_open_to_open_return", horizon_sessions: 5, entry: "next_open", exit: "open_after_five_sessions" },
-    dataset: { provider: "tiingo", manifest_sha256: await sha256(bytes), retrieval: trainingRetrieval, development_start: fields.developmentStart, development_end: fields.developmentEnd, holdout_start: fields.holdoutStart, holdout_end: fields.holdoutEnd },
+    dataset: { provider: "tiingo", manifest_sha256: await sha256(await new Blob([canonicalManifestJson(manifest)]).arrayBuffer()), retrieval: trainingRetrieval, development_start: fields.developmentStart, development_end: fields.developmentEnd, holdout_start: fields.holdoutStart, holdout_end: fields.holdoutEnd },
     split: { train_start: fields.trainStart, train_end: fields.trainEnd, validation_start: fields.validationStart, validation_end: fields.validationEnd, purge_sessions: 6 },
     seed, model, output_schema: outputSchema,
   };
@@ -60,6 +63,7 @@ export default function ResearchModelsPanel() {
   const [models, setModels] = useState<RegisteredModel[]>([]);
   const [active, setActive] = useState<ActiveModel[]>([]);
   const [comparisonReports, setComparisonReports] = useState<ImportedModelComparison[]>([]);
+  const [trainingResults, setTrainingResults] = useState<ImportedTrainingResult[]>([]);
   const [imported, setImported] = useState<ImportedModel | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
@@ -72,6 +76,9 @@ export default function ResearchModelsPanel() {
     try {
       if (!datasetManifest) throw new Error("Select a dataset manifest JSON file.");
       const json = await makeTrainingJob(datasetManifest, jobFields);
+      const manifest = JSON.parse(await datasetManifest.text()) as DatasetManifest;
+      const registered = await api.registerTrainingDatasetManifest(manifest);
+      if (registered.sha256 !== JSON.parse(json).dataset.manifest_sha256) throw new Error("Registered manifest hash does not match the training job.");
       const url = URL.createObjectURL(new Blob([json], { type: "application/json" }));
       const anchor = document.createElement("a"); anchor.href = url; anchor.download = `${jobFields.jobId}.training-job.json`; anchor.click(); setTimeout(() => URL.revokeObjectURL(url), 0);
     } catch (err) { setError(err instanceof Error ? err.message : "Could not create training job."); }
@@ -84,8 +91,8 @@ export default function ResearchModelsPanel() {
   const refresh = useCallback(async () => {
     setError("");
     try {
-      const [runs, registered, activated, comparisons] = await Promise.all([api.listExperiments(), api.listModels(), api.listActiveModels(), api.listModelComparisons()]);
-      setExperiments(runs); setModels(registered); setActive(activated); setComparisonReports(comparisons.reports);
+      const [runs, registered, activated, comparisons, importedResults] = await Promise.all([api.listExperiments(), api.listModels(), api.listActiveModels(), api.listModelComparisons(), api.listTrainingResults()]);
+      setExperiments(runs); setModels(registered); setActive(activated); setComparisonReports(comparisons.reports); setTrainingResults(importedResults);
     } catch (err) { setError(err instanceof Error ? err.message : "Could not load research models."); }
     finally { setLoading(false); }
   }, []);
@@ -100,6 +107,18 @@ export default function ResearchModelsPanel() {
     setBusy(true);
     try { setImported(await api.importModel(await file.arrayBuffer())); }
     catch (err) { setError(err instanceof Error ? err.message : "Could not import model bundle."); }
+    finally { setBusy(false); }
+  }
+
+  async function importTrainingResult(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    setError("");
+    if (file.size === 0 || file.size > 64 * 1024) { setError("Training results must be nonempty and no larger than 64 KiB."); return; }
+    setBusy(true);
+    try { await api.importTrainingResult(await file.arrayBuffer()); await refresh(); }
+    catch (err) { setError(err instanceof Error ? err.message : "Could not import training result."); }
     finally { setBusy(false); }
   }
 
@@ -129,6 +148,9 @@ export default function ResearchModelsPanel() {
     <section className="bt-results bt-form" aria-label="Model bundle import"><h3>Import model bundle</h3><label htmlFor="model-bundle">MODEL BUNDLE (.zip or .qmodel)</label><input id="model-bundle" type="file" accept=".zip,.qmodel,application/zip,application/octet-stream" onChange={importBundle} disabled={busy} />
       {imported && <div className="bt-status" role="status"><strong>Content integrity validated · provenance unverified</strong><span>Artifact ID: <code>{imported.artifact_id}</code></span><span>Type / version: {imported.model_type} / {imported.model_version}</span><span>Target: {imported.target}</span><span>Training job: {imported.training_job_id}</span><span>Validation MSE: {imported.validation_mse}</span><details><summary>Feature schema</summary><pre>{show(imported.feature_columns)}</pre></details><button type="button" className="market-button" disabled={busy || models.some(model => model.artifact_id === imported.artifact_id)} onClick={() => void act(() => api.registerModel(imported.artifact_id))}>Register this artifact</button></div>}
     </section>
+    <section className="bt-results bt-form" aria-label="Training result import"><h3>Import Colab training result</h3><p className="market-help">Import the matching <code>.qmodel</code> first. Result hashes and settings are checked against that bundle and a registered manifest; this does not prove Colab execution or metric truth.</p><label htmlFor="training-result">TRAINING RESULT JSON</label><input id="training-result" type="file" accept=".json,application/json" onChange={importTrainingResult} disabled={busy} />
+      {trainingResults.length ? trainingResults.map(result => <article className="bt-status" key={result.artifact_id}><strong>Experiment · unverified</strong><span>{result.model_type} · {result.target} · job {result.job_id}</span><span>Artifact: <code>{result.artifact_id}</code></span><span>Train {result.train_start}–{result.train_end} · validation {result.validation_start}–{result.validation_end} · {result.train_rows}/{result.validation_rows} rows</span><span>Validation MSE: {result.validation_mse} · seed {result.seed} · quantlab-core {result.shared_core_version}</span><span>Dataset manifest: <code>{result.dataset_manifest_sha256}</code></span><span>Imported {new Date(result.imported_at).toLocaleString()} · provenance unverified</span></article>) : <p className="state empty">No imported training results.</p>}
+    </section>
     <section className="bt-results bt-form" aria-label="Model comparison reports">
       <h3>Import comparison report</h3>
       <p className="market-help"><strong>Unverified imported report.</strong> Diagnostics only: imported metrics are not independently verified and do not establish profitability, statistical significance, or model suitability. Reports cannot register or activate a model.</p>
@@ -152,7 +174,13 @@ export default function ResearchModelsPanel() {
       <p className="market-help">This downloads a canonical job configuration only. Place the matching immutable <code>bars.parquet</code> and <code>eligibility.parquet</code> snapshots in the Colab dataset directory separately. No remote job starts automatically. The manifest and file digests must match those snapshots.</p>
       <p className="market-help">Date entry checks chronological weekday dates; the shared core applies authoritative XNYS holiday and purge-gap validation when Colab runs the job.</p>
       <label htmlFor="training-dataset-manifest">DATASET MANIFEST (.json)</label><input id="training-dataset-manifest" type="file" accept=".json,application/json" onChange={event => setDatasetManifest(event.target.files?.[0] ?? null)} />
-      {datasetManifest && <button type="button" className="market-button" onClick={() => { const url = URL.createObjectURL(datasetManifest); const anchor = document.createElement("a"); anchor.href = url; anchor.download = datasetManifest.name; anchor.click(); setTimeout(() => URL.revokeObjectURL(url), 0); }}>Download selected manifest for Colab</button>}
+      {datasetManifest && <button type="button" className="market-button" onClick={async () => {
+        try {
+          const canonical = canonicalManifestJson(JSON.parse(await datasetManifest.text()));
+          const url = URL.createObjectURL(new Blob([canonical], { type: "application/json" }));
+          const anchor = document.createElement("a"); anchor.href = url; anchor.download = "dataset-manifest.json"; anchor.click(); setTimeout(() => URL.revokeObjectURL(url), 0);
+        } catch { setError("Selected dataset manifest is not valid JSON."); }
+      }}>Download selected manifest for Colab</button>}
       {field("Job ID", "jobId")}
       <fieldset><legend>Dataset boundaries (YYYY-MM-DD XNYS sessions)</legend>{field("Development start", "developmentStart", "date")}{field("Development end", "developmentEnd", "date")}{field("Final holdout start", "holdoutStart", "date")}{field("Final holdout end", "holdoutEnd", "date")}</fieldset>
       <fieldset><legend>Development split (six-session purge)</legend>{field("Train start", "trainStart", "date")}{field("Train end", "trainEnd", "date")}{field("Validation start", "validationStart", "date")}{field("Validation end", "validationEnd", "date")}</fieldset>
