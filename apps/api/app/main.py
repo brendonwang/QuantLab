@@ -1,9 +1,11 @@
+import hashlib
+import json
 import os
 import re
 import subprocess
 from contextlib import asynccontextmanager
 from datetime import date, datetime, timedelta, timezone
-from math import isfinite
+from math import fsum, isfinite
 from pathlib import Path
 from threading import Event, Lock, Thread
 from typing import Any, Literal
@@ -18,18 +20,25 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from quantlab_core import (
     BacktestArtifactStore,
+    ExpectedReturns,
     ParquetMarketDataStore,
+    PortfolioConstraints,
+    RebalanceEvent,
+    SymbolSignal,
     TiingoMarketDataProvider,
     TransactionCostModel,
     analyze_backtest,
     build_point_in_time_features,
     build_rebalance_events,
+    estimate_5d_covariance,
     ingest_daily,
     is_xnys_session,
     momentum_baseline_predictions,
     next_xnys_session,
+    optimize_portfolio,
     previous_xnys_session,
     run_historical_backtest,
+    weekly_rebalance_sessions,
     xnys_sessions,
 )
 from quantlab_core.market_data import _symbol
@@ -357,11 +366,21 @@ def _code_revision() -> str:
 
 
 def _validated_strategy_config(config: object) -> dict[str, Any]:
+    optimizer_fields = {
+        "risk_aversion",
+        "turnover_penalty",
+        "min_cash_weight",
+        "symbol_max_weights",
+        "sector_exposures_by_session",
+        "max_sector_exposure",
+    }
     if not isinstance(config, dict) or set(config) - {
         "eligibility_source",
         "eligible_symbols_by_session",
         "threshold",
         "max_weight",
+        "allocation_method",
+        *optimizer_fields,
     }:
         raise ValueError("invalid baseline strategy configuration")
     source = config.get("eligibility_source")
@@ -387,9 +406,10 @@ def _validated_strategy_config(config: object) -> dict[str, Any]:
             normalized = [_symbol(value) for value in values]
             if len(normalized) != len(set(normalized)):
                 raise ValueError
-            membership[key] = normalized
+            membership[key] = sorted(normalized)
         threshold = config.get("threshold", 0.0)
         max_weight = config.get("max_weight", 0.20)
+        allocation_method = config.get("allocation_method", "equal_weight")
         if (
             isinstance(threshold, bool)
             or not isinstance(threshold, (int, float))
@@ -398,21 +418,153 @@ def _validated_strategy_config(config: object) -> dict[str, Any]:
             or not isinstance(max_weight, (int, float))
             or not isfinite(max_weight)
             or not 0 < max_weight <= 1
+            or allocation_method not in {"equal_weight", "mean_variance"}
         ):
             raise ValueError
     except (AttributeError, TypeError, ValueError, OverflowError):
         raise ValueError("invalid baseline strategy configuration") from None
-    return {
+    normalized = {
         "eligibility_source": source,
         "eligible_symbols_by_session": membership,
         "threshold": float(threshold),
         "max_weight": float(max_weight),
+        "allocation_method": allocation_method,
     }
+    if allocation_method == "equal_weight":
+        if set(config) & optimizer_fields:
+            raise ValueError("invalid baseline strategy configuration")
+        return normalized
+
+    try:
+        risk_aversion = config["risk_aversion"]
+        turnover_penalty = config["turnover_penalty"]
+        min_cash_weight = config.get("min_cash_weight", 0.0)
+        if (
+            isinstance(risk_aversion, bool)
+            or not isinstance(risk_aversion, (int, float))
+            or not isfinite(risk_aversion)
+            or risk_aversion <= 0
+            or isinstance(turnover_penalty, bool)
+            or not isinstance(turnover_penalty, (int, float))
+            or not isfinite(turnover_penalty)
+            or turnover_penalty < 0
+            or isinstance(min_cash_weight, bool)
+            or not isinstance(min_cash_weight, (int, float))
+            or not isfinite(min_cash_weight)
+            or not 0 <= min_cash_weight <= 1
+        ):
+            raise ValueError
+        normalized.update(
+            risk_aversion=float(risk_aversion),
+            turnover_penalty=float(turnover_penalty),
+            min_cash_weight=float(min_cash_weight),
+        )
+
+        raw_caps = config.get("symbol_max_weights")
+        if raw_caps is not None:
+            if not isinstance(raw_caps, dict):
+                raise ValueError
+            caps = {}
+            for raw_symbol, value in raw_caps.items():
+                if not isinstance(raw_symbol, str):
+                    raise ValueError
+                symbol = _symbol(raw_symbol)
+                if (
+                    symbol in caps
+                    or isinstance(value, bool)
+                    or not isinstance(value, (int, float))
+                    or not isfinite(value)
+                    or not 0 <= value <= 1
+                ):
+                    raise ValueError
+                caps[symbol] = float(value)
+            normalized["symbol_max_weights"] = dict(sorted(caps.items()))
+
+        raw_sector_rows = config.get("sector_exposures_by_session")
+        max_sector_exposure = config.get("max_sector_exposure")
+        if (raw_sector_rows is None) != (max_sector_exposure is None):
+            raise ValueError
+        if raw_sector_rows is not None:
+            if (
+                not isinstance(raw_sector_rows, dict)
+                or not raw_sector_rows
+                or isinstance(max_sector_exposure, bool)
+                or not isinstance(max_sector_exposure, (int, float))
+                or not isfinite(max_sector_exposure)
+                or not 0 <= max_sector_exposure <= 1
+            ):
+                raise ValueError
+            sector_rows = {}
+            for raw_session, raw_symbols in raw_sector_rows.items():
+                session = date.fromisoformat(raw_session)
+                if (
+                    not isinstance(raw_session, str)
+                    or session.isoformat() != raw_session
+                    or not is_xnys_session(session)
+                    or not isinstance(raw_symbols, dict)
+                    or not raw_symbols
+                ):
+                    raise ValueError
+                symbols = {}
+                for raw_symbol, raw_sectors in raw_symbols.items():
+                    if not isinstance(raw_symbol, str) or not isinstance(raw_sectors, dict):
+                        raise ValueError
+                    symbol = _symbol(raw_symbol)
+                    if symbol in symbols or not raw_sectors:
+                        raise ValueError
+                    sectors = {}
+                    for sector, fraction in raw_sectors.items():
+                        if (
+                            not isinstance(sector, str)
+                            or not sector
+                            or sector != sector.strip()
+                            or isinstance(fraction, bool)
+                            or not isinstance(fraction, (int, float))
+                            or not isfinite(fraction)
+                            or not 0 <= fraction <= 1
+                        ):
+                            raise ValueError
+                        sectors[sector] = float(fraction)
+                    if abs(fsum(sectors.values()) - 1) > 1e-9:
+                        raise ValueError
+                    symbols[symbol] = dict(sorted(sectors.items()))
+                sector_rows[raw_session] = dict(sorted(symbols.items()))
+            normalized["sector_exposures_by_session"] = dict(sorted(sector_rows.items()))
+            normalized["max_sector_exposure"] = float(max_sector_exposure)
+    except (AttributeError, KeyError, TypeError, ValueError, OverflowError):
+        raise ValueError("invalid baseline strategy configuration") from None
+    return normalized
+
+
+def _average_daily_dollar_volume(bars, symbols, signal_session: date) -> dict[str, float]:
+    sessions = xnys_sessions(signal_session - timedelta(days=40), signal_session)[-20:]
+    if len(sessions) != 20:
+        raise ValueError("insufficient sessions for liquidity estimates")
+    by_key = {(bar.symbol, bar.session): bar for bar in bars}
+    missing = {
+        (symbol, session)
+        for symbol in symbols
+        for session in sessions
+        if (symbol, session) not in by_key
+    }
+    if missing:
+        raise ValueError("missing bars for signal-date liquidity estimates")
+    result = {
+        symbol: fsum(
+            by_key[(symbol, session)].close * by_key[(symbol, session)].volume
+            for session in sessions
+        )
+        / len(sessions)
+        for symbol in symbols
+    }
+    if any(not isfinite(value) or value < 0 for value in result.values()):
+        raise ValueError("liquidity estimates must be finite")
+    return result
 
 
 def _execute_backtest(snapshot: dict[str, Any], settings: Settings) -> str:
     params = snapshot["parameters"]
-    config = snapshot["strategy_config"]
+    config = _validated_strategy_config(snapshot["strategy_config"])
     if not isinstance(config.get("eligibility_source"), str) or not config.get(
         "eligibility_source"
     ):
@@ -439,10 +591,14 @@ def _execute_backtest(snapshot: dict[str, Any], settings: Settings) -> str:
             raise ValueError("missing eligibility session")
         membership[session] = tuple(_symbol(value) for value in values)
     symbols = {symbol for values in membership.values() for symbol in values} | {"SPY"}
+    needs_optimizer_history = config["allocation_method"] == "mean_variance" and bool(
+        weekly_rebalance_sessions(start, end)
+    )
+    history_start = date(start.year - 7, 1, 1) if needs_optimizer_history else min(feature_sessions)
     bars = []
     with ParquetMarketDataStore(settings.market_data_dir / "market.duckdb") as store:
         for symbol in sorted(symbols):
-            bars.extend(store.get_daily(symbol, min(feature_sessions), data_end))
+            bars.extend(store.get_daily(symbol, history_start, data_end))
     by_symbol_session = {(bar.symbol, bar.session) for bar in bars}
     if any(
         (symbol, session) not in by_symbol_session
@@ -452,7 +608,7 @@ def _execute_backtest(snapshot: dict[str, Any], settings: Settings) -> str:
         raise ValueError("eligible symbol bars missing")
     if any(("SPY", session) not in by_symbol_session for session in feature_sessions):
         raise ValueError("SPY bars missing")
-    feature_bars = tuple(bar for bar in bars if bar.session <= end)
+    feature_bars = tuple(bar for bar in bars if min(feature_sessions) <= bar.session <= end)
     features = build_point_in_time_features(feature_bars, membership)
     predictions = momentum_baseline_predictions(features).filter(
         pl.col("session").is_between(start, end, closed="both")
@@ -460,32 +616,150 @@ def _execute_backtest(snapshot: dict[str, Any], settings: Settings) -> str:
     events = build_rebalance_events(
         predictions, start, end, config.get("threshold", 0.0), config.get("max_weight", 0.20)
     )
+    forecasts = {}
+    for row in predictions.iter_rows(named=True):
+        session = row["session"]
+        signal = SymbolSignal(
+            row["symbol"],
+            row["expected_absolute_return_5d"],
+            row["expected_benchmark_return_5d"],
+            row["expected_excess_return_5d"],
+        )
+        forecasts.setdefault(session, {})[signal.symbol] = signal
+    optimizer_symbols = {
+        symbol for event in events for symbol in forecasts.get(event.signal_session, {})
+    }
+    optimizer_bars = tuple(
+        bar for bar in bars if bar.symbol in optimizer_symbols and bar.session <= end
+    )
+    target_allocator = None
+    if config["allocation_method"] == "mean_variance":
+        cost_model = TransactionCostModel(params["commission_bps"], params["slippage_bps"])
+
+        def target_allocator(event, current_weights, signal_bars, equity):
+            session_forecasts = forecasts.get(event.signal_session, {})
+            missing_forecasts = set(current_weights) - set(session_forecasts)
+            if missing_forecasts:
+                raise ValueError("held positions lack point-in-time forecasts")
+            selected = {
+                symbol: signal
+                for symbol, signal in session_forecasts.items()
+                if signal.expected_absolute_return_5d > config["threshold"]
+                or symbol in current_weights
+            }
+            if not selected:
+                return RebalanceEvent(event.signal_session, event.execution_session, (), {}, 1.0)
+            expected = ExpectedReturns(
+                event.signal_session,
+                {symbol: signal.expected_absolute_return_5d for symbol, signal in selected.items()},
+            )
+            if set(expected.values) - set(signal_bars):
+                raise ValueError("optimizer universe lacks signal-session bars")
+            covariance = estimate_5d_covariance(optimizer_bars, expected)
+            sector_exposures = config.get("sector_exposures_by_session", {}).get(
+                event.signal_session.isoformat()
+            )
+            if config.get("max_sector_exposure") is not None:
+                if not isinstance(sector_exposures, dict) or not set(expected.values) <= set(
+                    sector_exposures
+                ):
+                    raise ValueError("point-in-time sector exposures are incomplete")
+                sector_exposures = {symbol: sector_exposures[symbol] for symbol in expected.values}
+            raw_caps = config.get("symbol_max_weights")
+            symbol_max_weights = (
+                None
+                if raw_caps is None
+                else {symbol: raw_caps[symbol] for symbol in expected.values if symbol in raw_caps}
+            )
+            if config["max_weight"] > 0.20 and set(symbol_max_weights or {}) != set(
+                expected.values
+            ):
+                raise ValueError("per-symbol caps are required for the complete optimizer universe")
+            constraints = PortfolioConstraints(
+                signal_session=event.signal_session,
+                current_weights={
+                    symbol: current_weights.get(symbol, 0.0) for symbol in expected.values
+                },
+                turnover_penalty=config["turnover_penalty"],
+                transaction_cost_model=cost_model,
+                min_cash_weight=config["min_cash_weight"],
+                symbol_max_weights=symbol_max_weights,
+                average_daily_dollar_volume=_average_daily_dollar_volume(
+                    feature_bars, tuple(expected.values), event.signal_session
+                ),
+                portfolio_equity=equity,
+                participation_rate=params["participation_rate"],
+                sector_exposures=sector_exposures,
+                max_sector_exposure=config.get("max_sector_exposure"),
+            )
+            targets = optimize_portfolio(
+                expected,
+                covariance,
+                risk_aversion=config["risk_aversion"],
+                max_weight=config["max_weight"],
+                constraints=constraints,
+            )
+            return RebalanceEvent(
+                event.signal_session,
+                event.execution_session,
+                tuple(selected[symbol] for symbol in sorted(selected)),
+                dict(targets.weights),
+                targets.cash_weight,
+            )
+
     if events:
         execution_end = max(event.execution_session for event in events)
     else:
         execution_end = max(sessions)
-    selected_bars = tuple(bar for bar in bars if bar.session <= execution_end)
+    selected_bars = tuple(
+        bar for bar in bars if min(feature_sessions) <= bar.session <= execution_end
+    )
     result = run_historical_backtest(
         selected_bars,
         events,
         params["initial_cash"],
         TransactionCostModel(params["commission_bps"], params["slippage_bps"]),
         params["participation_rate"],
+        target_allocator,
     )
     result = type(result)(
-        tuple(s for s in result.daily if start <= s.session <= execution_end), result.final_ledger
+        tuple(s for s in result.daily if start <= s.session <= execution_end),
+        result.final_ledger,
+        result.events,
     )
     performance = analyze_backtest(result, (b for b in selected_bars if b.symbol == "SPY"))
+    artifact_parameters = {
+        key: params[key]
+        for key in ("initial_cash", "participation_rate", "commission_bps", "slippage_bps")
+    }
+    artifact_parameters.update(
+        allocation_method=config["allocation_method"],
+        threshold=config["threshold"],
+        max_weight=config["max_weight"],
+        strategy_config_sha256=hashlib.sha256(
+            json.dumps(config, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
+        ).hexdigest(),
+    )
+    if config["allocation_method"] == "mean_variance":
+        artifact_parameters.update(
+            risk_aversion=config["risk_aversion"],
+            turnover_penalty=config["turnover_penalty"],
+            min_cash_weight=config["min_cash_weight"],
+        )
+        if "symbol_max_weights" in config:
+            artifact_parameters["symbol_max_weights"] = config["symbol_max_weights"]
+        if "max_sector_exposure" in config:
+            artifact_parameters["max_sector_exposure"] = config["max_sector_exposure"]
+    artifact_bars = tuple(
+        {(bar.symbol, bar.session): bar for bar in (*selected_bars, *optimizer_bars)}.values()
+    )
     return BacktestArtifactStore(settings.backtests_dir).write(
         result,
         performance,
         code_revision=_code_revision(),
-        parameters={
-            key: params[key]
-            for key in ("initial_cash", "participation_rate", "commission_bps", "slippage_bps")
-        },
-        events=events,
-        bars=selected_bars,
+        parameters=artifact_parameters,
+        events=result.events,
+        bars=artifact_bars,
     )
 
 

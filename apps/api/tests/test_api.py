@@ -2,13 +2,29 @@ import os
 import tempfile
 import time
 import unittest
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import patch
 
-from app.main import BacktestJob, StrategyVersion, _engines, _migrated_databases, app
+from app.config import Settings
+from app.main import (
+    BacktestJob,
+    StrategyVersion,
+    _engines,
+    _execute_backtest,
+    _migrated_databases,
+    app,
+)
 from fastapi.testclient import TestClient
-from quantlab_core import DailyOHLCV, ParquetMarketDataStore
+from quantlab_core import (
+    BacktestArtifactStore,
+    CovarianceEstimate,
+    DailyOHLCV,
+    ParquetMarketDataStore,
+    next_xnys_session,
+    previous_xnys_session,
+    xnys_sessions,
+)
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
@@ -203,6 +219,9 @@ class ApiTest(unittest.TestCase):
                 "config": {
                     "eligibility_source": "monkey/point-in-time",
                     "eligible_symbols_by_session": {},
+                    "allocation_method": "mean_variance",
+                    "risk_aversion": 2,
+                    "turnover_penalty": 0.01,
                 }
             },
         )
@@ -231,6 +250,10 @@ class ApiTest(unittest.TestCase):
                     "eligible_symbols_by_session": {},
                     "threshold": 0.0,
                     "max_weight": 0.2,
+                    "allocation_method": "mean_variance",
+                    "risk_aversion": 2.0,
+                    "turnover_penalty": 0.01,
+                    "min_cash_weight": 0.0,
                 },
             )
         for _ in range(100):
@@ -254,6 +277,21 @@ class ApiTest(unittest.TestCase):
             {
                 "eligibility_source": "fixture",
                 "eligible_symbols_by_session": {"2024-01-02": ["spy", "SPY"]},
+            },
+            {
+                "eligibility_source": "fixture",
+                "eligible_symbols_by_session": {},
+                "allocation_method": "mean_variance",
+                "risk_aversion": 1.0,
+            },
+            {
+                "eligibility_source": "fixture",
+                "eligible_symbols_by_session": {},
+                "allocation_method": "mean_variance",
+                "risk_aversion": 1.0,
+                "turnover_penalty": 0.0,
+                "max_sector_exposure": 0.8,
+                "sector_exposures_by_session": {},
             },
         )
         for config in configs:
@@ -297,6 +335,96 @@ class ApiTest(unittest.TestCase):
             },
         )
         self.assertEqual(response.status_code, 422)
+
+    def test_mean_variance_backtest_uses_point_in_time_history_and_persists_targets(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            settings = Settings(Path(temporary))
+            start, end = date(2024, 4, 1), date(2024, 4, 5)
+            feature_sessions = (
+                *xnys_sessions(
+                    previous_xnys_session(start) - timedelta(days=365),
+                    start - timedelta(days=1),
+                )[-200:],
+                *xnys_sessions(start, end),
+            )
+            eligible = {session.isoformat(): ["AAA"] for session in feature_sessions}
+            all_sessions = xnys_sessions(min(feature_sessions), next_xnys_session(end))
+            bars = []
+            for symbol, multiplier in (("AAA", 0.02), ("SPY", 0.01)):
+                for index, session in enumerate(all_sessions):
+                    close = 100 + index * multiplier
+                    bars.append(
+                        DailyOHLCV(
+                            symbol,
+                            session,
+                            close,
+                            close * 1.01,
+                            close * 0.99,
+                            close,
+                            100_000,
+                            "Fixture",
+                            "local only",
+                            close,
+                            close * 1.01,
+                            close * 0.99,
+                            close,
+                        )
+                    )
+            with ParquetMarketDataStore(settings.market_data_dir / "market.duckdb") as store:
+                store.put(bars)
+            snapshot = {
+                "parameters": {
+                    "start": start.isoformat(),
+                    "end": end.isoformat(),
+                    "initial_cash": 10_000,
+                    "participation_rate": 0.01,
+                    "commission_bps": 0,
+                    "slippage_bps": 0,
+                },
+                "strategy_config": {
+                    "eligibility_source": "fixture",
+                    "eligible_symbols_by_session": eligible,
+                    "threshold": -1,
+                    "max_weight": 0.2,
+                    "allocation_method": "mean_variance",
+                    "risk_aversion": 1,
+                    "turnover_penalty": 0,
+                    "max_sector_exposure": 0.8,
+                    "sector_exposures_by_session": {
+                        "2024-04-05": {
+                            "AAA": {"Technology": 1.0},
+                            "ZZZ": {"Finance": 1.0},
+                        }
+                    },
+                    "symbol_max_weights": {"AAA": 0.2, "ZZZ": 0.1},
+                },
+            }
+
+            get_daily = ParquetMarketDataStore.get_daily
+            requested_ranges = []
+
+            def track_history(store, symbol, query_start, query_end):
+                requested_ranges.append((symbol, query_start))
+                return get_daily(store, symbol, query_start, query_end)
+
+            def covariance(_bars, expected):
+                size = len(expected.values)
+                matrix = [[0.00001 if i == j else 0 for j in range(size)] for i in range(size)]
+                return CovarianceEstimate(expected.signal_session, tuple(expected.values), matrix)
+
+            with (
+                patch("app.main.ParquetMarketDataStore.get_daily", track_history),
+                patch("app.main.estimate_5d_covariance", covariance),
+            ):
+                artifact_id = _execute_backtest(snapshot, settings)
+            self.assertIn(("AAA", date(2017, 1, 1)), requested_ranges)
+            artifact = BacktestArtifactStore(settings.backtests_dir).read(artifact_id)
+            self.assertEqual(
+                artifact["manifest"]["parameters"]["allocation_method"], "mean_variance"
+            )
+            self.assertAlmostEqual(artifact["manifest"]["events"][0]["weights"]["AAA"], 0.2)
+            self.assertAlmostEqual(artifact["manifest"]["events"][0]["cash_weight"], 0.8)
+            self.assertEqual(len(artifact["manifest"]["input_bars_sha256"]), 64)
 
     def test_recovery_marks_persisted_running_job_interrupted(self):
         self.client.get("/api/health")

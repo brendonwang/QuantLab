@@ -16,7 +16,7 @@ from typing import Iterable, Mapping
 from .backtest import HistoricalBacktestResult
 from .calendar import is_xnys_session, next_xnys_session
 from .events import RebalanceEvent
-from .market_data import DailyOHLCV
+from .market_data import DailyOHLCV, _symbol
 from .performance import BacktestPerformance, _metrics
 
 
@@ -26,16 +26,28 @@ def _canonical(value: object) -> bytes:
     ).encode("utf-8")
 
 
-def _run_parameters(parameters: Mapping[str, object]) -> dict[str, float]:
-    if set(parameters) != {
+def _run_parameters(parameters: Mapping[str, object]) -> dict[str, object]:
+    required = {
         "initial_cash",
         "participation_rate",
         "commission_bps",
         "slippage_bps",
-    }:
+    }
+    optional = {
+        "allocation_method",
+        "threshold",
+        "max_weight",
+        "risk_aversion",
+        "turnover_penalty",
+        "min_cash_weight",
+        "max_sector_exposure",
+        "symbol_max_weights",
+        "strategy_config_sha256",
+    }
+    if not required <= set(parameters) or set(parameters) - required - optional:
         raise ValueError("parameters must contain exactly the T037 backtest fields")
-    output = {}
-    for key in ("initial_cash", "participation_rate", "commission_bps", "slippage_bps"):
+    output: dict[str, object] = {}
+    for key in required:
         value = parameters[key]
         if isinstance(value, bool) or not isinstance(value, (int, float)):
             raise ValueError(f"{key} must be a finite number")
@@ -50,13 +62,64 @@ def _run_parameters(parameters: Mapping[str, object]) -> dict[str, float]:
         if key == "participation_rate" and value > 1:
             raise ValueError("participation_rate must be at most one")
         output[key] = value
+    for key in sorted(set(parameters) & optional):
+        value = parameters[key]
+        if key == "allocation_method":
+            if not isinstance(value, str) or value not in {"equal_weight", "mean_variance"}:
+                raise ValueError("allocation_method is invalid")
+            output[key] = value
+        elif key == "strategy_config_sha256":
+            if not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{64}", value):
+                raise ValueError("strategy_config_sha256 must be a SHA-256 hex digest")
+            output[key] = value
+        elif key == "symbol_max_weights":
+            if not isinstance(value, Mapping):
+                raise ValueError("symbol_max_weights must be a mapping")
+            caps = {}
+            for raw_symbol, cap in value.items():
+                if not isinstance(raw_symbol, str):
+                    raise ValueError("symbol_max_weights must use ticker keys")
+                symbol = _symbol(raw_symbol)
+                raw_cap = cap
+                try:
+                    cap = float(cap)
+                except (OverflowError, TypeError, ValueError) as exc:
+                    raise ValueError("symbol_max_weights must be finite weights in [0, 1]") from exc
+                if (
+                    symbol in caps
+                    or isinstance(raw_cap, bool)
+                    or not math.isfinite(cap)
+                    or not 0 <= cap <= 1
+                ):
+                    raise ValueError("symbol_max_weights must be finite weights in [0, 1]")
+                caps[symbol] = cap
+            output[key] = dict(sorted(caps.items()))
+        else:
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                raise ValueError(f"{key} must be a finite number")
+            try:
+                value = float(value)
+            except OverflowError as exc:
+                raise ValueError(f"{key} must be a finite number") from exc
+            if not math.isfinite(value):
+                raise ValueError(f"{key} must be a finite number")
+            if (
+                key in {"max_weight", "min_cash_weight", "max_sector_exposure"}
+                and not 0 <= value <= 1
+            ):
+                raise ValueError(f"{key} must be in [0, 1]")
+            if key == "max_weight" and value == 0:
+                raise ValueError("max_weight must be positive")
+            if key == "risk_aversion" and value <= 0:
+                raise ValueError("risk_aversion must be positive")
+            if key == "turnover_penalty" and value < 0:
+                raise ValueError("turnover_penalty must be nonnegative")
+            output[key] = value
     return output
 
 
 def _safe_label(value: object, name: str) -> str:
-    if not isinstance(value, str) or not re.fullmatch(
-        r"[A-Za-z0-9][A-Za-z0-9 ./_—-]{0,63}", value
-    ):
+    if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 ./_—-]{0,63}", value):
         raise ValueError(f"{name} must be a short safe label")
     if re.search(
         r"(?i)(?:^|[^a-z0-9])(?:token|secret|password|credential|key)(?:$|[^a-z0-9])",
@@ -72,11 +135,24 @@ def _bar_data(bar: DailyOHLCV) -> dict[str, object]:
         value = getattr(bar, item.name)
         if item.name == "session":
             value = value.isoformat()
-        elif item.name in {
-            "open", "high", "low", "close", "volume", "adjusted_open",
-            "adjusted_high", "adjusted_low", "adjusted_close", "adjusted_volume",
-            "dividend_cash", "split_factor",
-        } and value is not None:
+        elif (
+            item.name
+            in {
+                "open",
+                "high",
+                "low",
+                "close",
+                "volume",
+                "adjusted_open",
+                "adjusted_high",
+                "adjusted_low",
+                "adjusted_close",
+                "adjusted_volume",
+                "dividend_cash",
+                "split_factor",
+            }
+            and value is not None
+        ):
             value = float(value)
         result[item.name] = value
     return result
@@ -217,8 +293,7 @@ class BacktestArtifactStore:
         expected_sessions = tuple(snapshot.session for snapshot in result.daily)
         if (
             not expected_sessions
-            or tuple(point.session for point in performance.benchmark_equity)
-            != expected_sessions
+            or tuple(point.session for point in performance.benchmark_equity) != expected_sessions
         ):
             raise ValueError("benchmark equity sessions must exactly match daily snapshots")
         if performance.strategy != _metrics(tuple(snapshot.equity for snapshot in result.daily)):
@@ -302,9 +377,7 @@ class BacktestArtifactStore:
                     temporary.unlink()
         return run_id
 
-    def read(
-        self, run_id: str, *, bars: Iterable[DailyOHLCV] | None = None
-    ) -> dict[str, object]:
+    def read(self, run_id: str, *, bars: Iterable[DailyOHLCV] | None = None) -> dict[str, object]:
         if not isinstance(run_id, str) or not re.fullmatch(r"[0-9a-f]{64}", run_id):
             raise ValueError("run_id must be a lowercase SHA-256 hex digest")
         payload = json.loads((self.root / f"{run_id}.json").read_text("utf-8"))

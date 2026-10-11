@@ -127,6 +127,37 @@ class HistoricalBacktestTests(unittest.TestCase):
         self.assertGreaterEqual(result.final_ledger.cash, 0)
         self.assertAlmostEqual(result.final_ledger.cash, 0, places=10)
 
+    def test_target_allocator_receives_causal_holdings_and_records_effective_events(self):
+        first, first_execution, second, second_execution = (
+            date(2024, 4, 1),
+            date(2024, 4, 2),
+            date(2024, 4, 3),
+            date(2024, 4, 4),
+        )
+        events = (
+            RebalanceEvent(first, first_execution, (), {}, 1),
+            RebalanceEvent(second, second_execution, (), {}, 1),
+        )
+        received = []
+
+        def allocate(event, current_weights, signal_bars, equity):
+            received.append((event.signal_session, dict(current_weights), equity))
+            target = {"SPY": 1} if event.signal_session == first else {"QQQ": 1}
+            return RebalanceEvent(event.signal_session, event.execution_session, (), target, 0)
+
+        bars = [
+            bar(symbol, session)
+            for session in (first, first_execution, second, second_execution)
+            for symbol in ("SPY", "QQQ")
+        ]
+        result = run_historical_backtest(
+            bars, events, 1000, TransactionCostModel(0, 0), target_allocator=allocate
+        )
+
+        self.assertEqual(received, [(first, {}, 1000), (second, {"SPY": 1}, 1000)])
+        self.assertEqual([event.weights for event in result.events], [{"SPY": 1}, {"QQQ": 1}])
+        self.assertEqual(result.final_ledger.positions, {"QQQ": 10})
+
     def test_rejects_off_session_bars_and_signal_dates(self):
         with self.assertRaisesRegex(ValueError, "bar sessions must be XNYS"):
             run_historical_backtest(

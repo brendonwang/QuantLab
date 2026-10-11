@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from math import isfinite, nextafter
 from types import MappingProxyType
-from typing import Iterable, Mapping
+from typing import Callable, Iterable, Mapping
 
 from .calendar import is_xnys_session, next_xnys_session, xnys_sessions
 from .events import RebalanceEvent
@@ -29,6 +29,61 @@ class DailyBacktestSnapshot:
 class HistoricalBacktestResult:
     daily: tuple[DailyBacktestSnapshot, ...]
     final_ledger: PortfolioLedger
+    events: tuple[RebalanceEvent, ...] = ()
+
+
+TargetAllocator = Callable[
+    [RebalanceEvent, Mapping[str, float], Mapping[str, DailyOHLCV], float], RebalanceEvent
+]
+
+
+def _validated_event(event: RebalanceEvent) -> RebalanceEvent:
+    if not isinstance(event, RebalanceEvent):
+        raise TypeError("events must contain RebalanceEvent records")
+    if (
+        not isinstance(event.signal_session, date)
+        or isinstance(event.signal_session, datetime)
+        or not is_xnys_session(event.signal_session)
+        or not isinstance(event.execution_session, date)
+        or isinstance(event.execution_session, datetime)
+        or event.execution_session != next_xnys_session(event.signal_session)
+    ):
+        raise ValueError("event must execute on the next XNYS session")
+    if not isinstance(event.weights, Mapping):
+        raise ValueError("event weights must be a symbol-to-weight mapping")
+    weights = {}
+    for raw_symbol, raw_weight in event.weights.items():
+        if not isinstance(raw_symbol, str):
+            raise ValueError("event weights must have unique symbols and finite numbers")
+        symbol = _symbol(raw_symbol)
+        try:
+            weight = float(raw_weight)
+        except (OverflowError, TypeError, ValueError):
+            weight = float("nan")
+        if (
+            symbol in weights
+            or isinstance(raw_weight, bool)
+            or not isfinite(weight)
+            or not 0 <= weight <= 1
+        ):
+            raise ValueError("event weights must have unique symbols and finite numbers")
+        weights[symbol] = weight
+    if sum(weights.values()) > 1 + 1e-12:
+        raise ValueError("event target weights must sum to at most one")
+    try:
+        cash_weight = float(event.cash_weight)
+    except (OverflowError, TypeError, ValueError):
+        cash_weight = float("nan")
+    if (
+        isinstance(event.cash_weight, bool)
+        or not isfinite(cash_weight)
+        or not 0 <= cash_weight <= 1
+        or abs(sum(weights.values()) + cash_weight - 1) > 1e-12
+    ):
+        raise ValueError("event cash and target weights must sum to one")
+    return RebalanceEvent(
+        event.signal_session, event.execution_session, event.signals, weights, cash_weight
+    )
 
 
 def run_historical_backtest(
@@ -37,6 +92,7 @@ def run_historical_backtest(
     initial_cash: float,
     cost_model: TransactionCostModel,
     participation_rate: float = 0.01,
+    target_allocator: TargetAllocator | None = None,
 ) -> HistoricalBacktestResult:
     """Execute close-sized target weights at next-session raw opens."""
     if not isinstance(cost_model, TransactionCostModel):
@@ -62,69 +118,23 @@ def run_historical_backtest(
     if not by_session:
         raise ValueError("bars must not be empty")
 
+    if target_allocator is not None and not callable(target_allocator):
+        raise TypeError("target_allocator must be callable")
     by_signal: dict[date, RebalanceEvent] = {}
     by_execution: dict[date, RebalanceEvent] = {}
     for event in events:
-        if not isinstance(event, RebalanceEvent):
-            raise TypeError("events must contain RebalanceEvent records")
-        if (
-            not isinstance(event.signal_session, date)
-            or isinstance(event.signal_session, datetime)
-            or not is_xnys_session(event.signal_session)
-            or not isinstance(event.execution_session, date)
-            or isinstance(event.execution_session, datetime)
-            or event.execution_session != next_xnys_session(event.signal_session)
-        ):
-            raise ValueError("event must execute on the next XNYS session")
+        event = _validated_event(event)
         if event.signal_session in by_signal or event.execution_session in by_execution:
             raise ValueError("events must have unique signal and execution sessions")
-        if not isinstance(event.weights, Mapping):
-            raise ValueError("event weights must be a symbol-to-weight mapping")
-        weights = {}
-        for raw_symbol, weight in event.weights.items():
-            if not isinstance(raw_symbol, str):
-                raise ValueError("event weights must have unique symbols and finite numbers")
-            symbol = _symbol(raw_symbol)
-            raw_weight = weight
-            try:
-                weight = float(weight)
-            except (OverflowError, TypeError, ValueError):
-                weight = float("nan")
-            if (
-                symbol in weights
-                or isinstance(raw_weight, bool)
-                or not isfinite(weight)
-                or not 0 <= weight <= 1
-            ):
-                raise ValueError("event weights must have unique symbols and finite numbers")
-            weights[symbol] = weight
-        if sum(weights.values()) > 1 + 1e-12:
-            raise ValueError("event target weights must sum to at most one")
-        try:
-            cash_weight = float(event.cash_weight)
-        except (OverflowError, TypeError, ValueError):
-            cash_weight = float("nan")
-        if (
-            isinstance(event.cash_weight, bool)
-            or not isfinite(cash_weight)
-            or not 0 <= cash_weight <= 1
-            or abs(sum(weights.values()) + cash_weight - 1) > 1e-12
-        ):
-            raise ValueError("event cash and target weights must sum to one")
-        by_signal[event.signal_session] = RebalanceEvent(
-            event.signal_session,
-            event.execution_session,
-            event.signals,
-            weights,
-            cash_weight,
-        )
-        by_execution[event.execution_session] = by_signal[event.signal_session]
+        by_signal[event.signal_session] = event
+        by_execution[event.execution_session] = event
 
     ledger = PortfolioLedger(initial_cash)
     if ledger.cash <= 0:
         raise ValueError("initial_cash must be positive")
     pending: dict[str, tuple[date, float]] = {}
     daily = []
+    effective_events: dict[date, RebalanceEvent] = {}
     sessions = xnys_sessions(min(by_session), max(by_session))
     for session in sessions:
         session_bars = by_session.get(session, {})
@@ -171,8 +181,7 @@ def run_historical_backtest(
 
             buy_fills = [fill for _, _, fill in buys]
             required = sum(
-                fill.filled_quantity * fill.fill_price
-                + cost_model.estimate(fill).total
+                fill.filled_quantity * fill.fill_price + cost_model.estimate(fill).total
                 for fill in buy_fills
                 if fill.filled_quantity
             )
@@ -193,9 +202,7 @@ def run_historical_backtest(
                     fill.requested_quantity - quantity,
                     fill.fill_price if quantity else None,
                 )
-                ledger = ledger.apply_fill(
-                    scaled_fill, cost_model.estimate(scaled_fill).total
-                )
+                ledger = ledger.apply_fill(scaled_fill, cost_model.estimate(scaled_fill).total)
 
         marks = {}
         for symbol in ledger.positions:
@@ -217,6 +224,29 @@ def run_historical_backtest(
                 )
             signal_marks = {symbol: signal_bars[symbol].close for symbol in required_symbols}
             signal_equity = ledger.equity(signal_marks)
+            if target_allocator is not None:
+                current_weights = {
+                    symbol: ledger.positions[symbol] * signal_marks[symbol] / signal_equity
+                    for symbol in sorted(ledger.positions)
+                }
+                allocated = target_allocator(event, current_weights, signal_bars, signal_equity)
+                allocated = _validated_event(allocated)
+                if (
+                    allocated.signal_session != event.signal_session
+                    or allocated.execution_session != event.execution_session
+                ):
+                    raise ValueError("target allocator must preserve event sessions")
+                missing_targets = set(allocated.weights) - set(signal_bars)
+                if missing_targets:
+                    raise ValueError(
+                        "missing signal-session bars for "
+                        f"{', '.join(sorted(missing_targets))} on {session}"
+                    )
+                signal_marks.update(
+                    {symbol: signal_bars[symbol].close for symbol in allocated.weights}
+                )
+                event = allocated
+            effective_events[session] = event
             targets = {
                 symbol: signal_equity * weight / signal_marks[symbol]
                 for symbol, weight in event.weights.items()
@@ -238,4 +268,8 @@ def run_historical_backtest(
     for session in by_signal:
         if session not in by_session:
             raise ValueError(f"missing signal session {session}")
-    return HistoricalBacktestResult(tuple(daily), ledger)
+    return HistoricalBacktestResult(
+        tuple(daily),
+        ledger,
+        tuple(effective_events[session] for session in sorted(effective_events)),
+    )
