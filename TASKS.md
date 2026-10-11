@@ -221,6 +221,7 @@ Implement the following 92 tasks, splitting individual tasks further when approp
   - Progress: Extended the shared-core optimizer with signal-session-aligned current weights, explicit turnover and transaction-cost penalties, per-symbol caps, a minimum cash reserve, 20-session mean raw dollar-volume participation limits, and point-in-time sector look-through constraints. Eleven focused tests, Ruff, and macOS ARM64 workflow run #34 pass; Colab optimization scenarios remain pending.
 - [ ] **T066:** Implement safe optimization failure handling.
   - Allocation: Implement optimizer and constraints locally. Run large optimization/backtest scenarios in Colab; verify bounded portfolio behavior and ARM64 dependencies on Mac.
+  - Progress: Non-optimal statuses, infeasible constraints, unsafe outputs, and solver failures return no targets; raw CVXPY solver diagnostics are kept out of the public error message. Thirteen focused tests and Ruff pass locally; Colab scenarios and ARM64 smoke remain pending.
 - [ ] **T067:** Integrate portfolio optimization into backtests.
   - Allocation: Implement optimizer and constraints locally. Run large optimization/backtest scenarios in Colab; verify bounded portfolio behavior and ARM64 dependencies on Mac.
 - [ ] **T068:** Build the Portfolio page and verify its values.

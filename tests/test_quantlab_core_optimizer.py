@@ -1,5 +1,6 @@
 from datetime import date
 
+import cvxpy as cp
 import pytest
 from quantlab_core import (
     CovarianceEstimate,
@@ -65,6 +66,31 @@ def test_optimizer_requires_positive_explicit_risk_aversion():
 
     with pytest.raises(ValueError, match="risk_aversion"):
         optimize_portfolio(expected, covariance, 10**1000)
+
+
+def test_optimizer_fails_closed_when_solver_status_is_not_optimal(monkeypatch):
+    expected, covariance = one_asset_inputs()
+
+    def infeasible(problem, *, solver):
+        problem._status = cp.INFEASIBLE
+
+    monkeypatch.setattr(cp.Problem, "solve", infeasible)
+    with pytest.raises(RuntimeError, match="did not reach optimal status: infeasible"):
+        optimize_portfolio(expected, covariance, 1)
+
+
+def test_optimizer_sanitizes_solver_errors_without_fallback_targets(monkeypatch):
+    expected, covariance = one_asset_inputs()
+
+    def solver_error(problem, *, solver):
+        raise cp.error.SolverError("backend details")
+
+    monkeypatch.setattr(cp.Problem, "solve", solver_error)
+    with pytest.raises(RuntimeError, match="portfolio optimization solver failed") as error:
+        optimize_portfolio(expected, covariance, 1)
+
+    assert isinstance(error.value.__cause__, cp.error.SolverError)
+    assert "backend details" not in str(error.value)
 
 
 def test_optimizer_projects_permitted_covariance_roundoff_to_psd():

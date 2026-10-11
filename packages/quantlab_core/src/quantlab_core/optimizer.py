@@ -299,7 +299,10 @@ def optimize_portfolio(
             terms.append(exposure @ weights <= constraints.max_sector_exposure)
 
     problem = cp.Problem(cp.Maximize(objective), terms)
-    problem.solve(solver=cp.CLARABEL)
+    try:
+        problem.solve(solver=cp.CLARABEL)
+    except cp.error.SolverError as error:
+        raise RuntimeError("portfolio optimization solver failed") from error
     if problem.status != cp.OPTIMAL or weights.value is None:
         raise RuntimeError(f"portfolio optimization did not reach optimal status: {problem.status}")
 
