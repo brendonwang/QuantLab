@@ -1,0 +1,131 @@
+import unittest
+from datetime import date
+from math import sqrt
+from statistics import stdev
+
+import polars as pl
+from quantlab_core import DailyOHLCV, build_point_in_time_features, xnys_sessions
+
+
+class PointInTimeFeaturesTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.sessions = xnys_sessions(date(2024, 1, 2), date(2025, 2, 1))[:220]
+
+    def bars(self, change_future=False):
+        result = []
+        for symbol, growth in (("SPY", 0.001), ("AAA", 0.002), ("BBB", -0.001)):
+            for index, session in enumerate(self.sessions):
+                close = 100 * (1 + growth) ** index
+                if change_future and index >= 215:
+                    close *= 20
+                result.append(DailyOHLCV(symbol, session, close, close + 1, close - 1, close, 1000))
+        return result
+
+    def test_future_bars_do_not_change_prior_features_and_ranks_use_eligibility(self):
+        membership = {session: ("AAA", "BBB") for session in self.sessions}
+        first = build_point_in_time_features(self.bars(), membership)
+        changed = build_point_in_time_features(self.bars(True), membership)
+        self.assertIsInstance(first, pl.DataFrame)
+        self.assertEqual(first.columns[:2], ["session", "symbol"])
+        self.assertEqual(
+            first.filter(pl.col("session") == self.sessions[-6])["momentum_20"].to_list(),
+            changed.filter(pl.col("session") == self.sessions[-6])["momentum_20"].to_list(),
+        )
+        self.assertEqual(set(first["symbol"].unique().to_list()), {"AAA", "BBB"})
+        self.assertNotIn("SPY", first["symbol"].to_list())
+        last_session = self.sessions[-1]
+        rows = first.filter(pl.col("session") == last_session).sort("symbol")
+        self.assertAlmostEqual(
+            rows.filter(pl.col("symbol") == "AAA")["momentum_5_percentile_rank"][0], 1.0
+        )
+        self.assertAlmostEqual(
+            rows.filter(pl.col("symbol") == "BBB")["momentum_5_percentile_rank"][0], 0.5
+        )
+
+    def test_rejects_missing_membership_session(self):
+        membership = {session: ("AAA", "BBB") for session in self.sessions[1:]}
+        with self.assertRaisesRegex(ValueError, "missing eligibility"):
+            build_point_in_time_features(self.bars(), membership)
+
+    def test_incomplete_eligible_symbol_does_not_change_ready_symbol_rank(self):
+        baseline_membership = {session: ("AAA", "BBB") for session in self.sessions}
+        baseline = build_point_in_time_features(self.bars(), baseline_membership)
+        extra_bars = self.bars()
+        extra_bars.extend(
+            DailyOHLCV("NEW", session, 50, 51, 49, 50, 1000) for session in self.sessions[-50:]
+        )
+        membership = {
+            session: ("AAA", "BBB", "NEW") if session in self.sessions[-50:] else ("AAA", "BBB")
+            for session in self.sessions
+        }
+        with_incomplete = build_point_in_time_features(extra_bars, membership)
+        day = self.sessions[-1]
+        baseline_rank = baseline.filter((pl.col("session") == day) & (pl.col("symbol") == "AAA"))[
+            "momentum_20_percentile_rank"
+        ][0]
+        incomplete_rank = with_incomplete.filter(
+            (pl.col("session") == day) & (pl.col("symbol") == "AAA")
+        )["momentum_20_percentile_rank"][0]
+        self.assertAlmostEqual(baseline_rank, incomplete_rank)
+        self.assertNotIn("NEW", with_incomplete["symbol"].to_list())
+
+    def test_adjusted_returns_prior_only_volume_dollar_volume_and_spy_features(self):
+        bars = []
+        for symbol, base in (("SPY", 200), ("AAA", 100)):
+            for i, session in enumerate(self.sessions):
+                adjusted_close = base + i
+                adjusted_volume = 4000 if i == len(self.sessions) - 1 else 2000
+                bars.append(
+                    DailyOHLCV(
+                        symbol,
+                        session,
+                        50 + i,
+                        51 + i,
+                        49 + i,
+                        50 + i,
+                        1000,
+                        adjusted_open=adjusted_close,
+                        adjusted_high=adjusted_close + 1,
+                        adjusted_low=adjusted_close - 1,
+                        adjusted_close=adjusted_close,
+                        adjusted_volume=adjusted_volume,
+                    )
+                )
+        membership = {session: ("AAA",) for session in self.sessions}
+        result = build_point_in_time_features(bars, membership)
+        row = result.filter((pl.col("session") == self.sessions[-1]) & (pl.col("symbol") == "AAA"))
+        self.assertAlmostEqual(row["momentum_20"][0], 319 / 299 - 1)
+        self.assertAlmostEqual(row["relative_volume_20"][0], 2.0)
+        self.assertAlmostEqual(row["dollar_volume"][0], (50 + len(self.sessions) - 1) * 1000)
+        expected_returns = [
+            (100 + i) / (99 + i) - 1 for i in range(len(self.sessions) - 20, len(self.sessions))
+        ]
+        self.assertAlmostEqual(row["short_term_reversal"][0], -expected_returns[-1])
+        self.assertAlmostEqual(row["volatility_20"][0], stdev(expected_returns) * sqrt(252))
+        self.assertAlmostEqual(row["atr_14"][0], 2 / 319)
+        self.assertAlmostEqual(row["moving_average_distance_20"][0], 319 / 309.5 - 1)
+        spy_momentum = 419 / 399 - 1
+        self.assertAlmostEqual(
+            row["market_relative_strength_20"][0], (319 / 299 - 1) - spy_momentum
+        )
+        spy_ma = sum(200 + i for i in range(len(self.sessions) - 200, len(self.sessions))) / 200
+        self.assertAlmostEqual(row["spy_ma_200_distance"][0], 419 / spy_ma - 1)
+
+    def test_empty_result_has_stable_columns(self):
+        short_sessions = self.sessions[:100]
+        bars = [
+            DailyOHLCV(symbol, session, 100, 101, 99, 100, 1000)
+            for symbol in ("SPY", "AAA")
+            for session in short_sessions
+        ]
+        result = build_point_in_time_features(
+            bars, {session: ("AAA",) for session in short_sessions}
+        )
+        self.assertTrue(result.is_empty())
+        self.assertEqual(result.columns[:2], ["session", "symbol"])
+        self.assertIn("spy_ma_200_distance", result.columns)
+
+
+if __name__ == "__main__":
+    unittest.main()

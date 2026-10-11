@@ -2,6 +2,7 @@
 
 from .calendar import is_xnys_session, next_xnys_session, previous_xnys_session, xnys_sessions
 from .data_quality import DailyDataQualityReport, check_daily_data_quality
+from .features import build_point_in_time_features
 from .ingestion import ingest_daily
 from .labels import five_session_forward_return
 from .market_data import (
@@ -12,6 +13,7 @@ from .market_data import (
     Universe,
 )
 from .storage import ParquetMarketDataStore
+from .strategies import momentum_baseline_predictions
 from .synthetic import synthetic_daily_bars
 
 __all__ = [
@@ -30,4 +32,6 @@ __all__ = [
     "Universe",
     "five_session_forward_return",
     "check_daily_data_quality",
+    "build_point_in_time_features",
+    "momentum_baseline_predictions",
 ]

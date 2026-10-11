@@ -45,3 +45,17 @@
 **Decision:** Use Tiingo's EOD daily API as the initial free historical-data adapter. Store its raw OHLCV values and attach provider and license provenance. The free Starter tier has limited symbol and request quotas, and its data is for personal/internal use only; keep it local, do not redistribute it, and recheck current plan terms before operational use.
 
 **Reason:** It provides a token-authenticated historical daily endpoint suitable for a single-user local research application without adding a paid infrastructure requirement.
+
+## D-009 — Point-in-time daily features
+
+**Status:** Accepted
+**Decision:** Emit features at the signal-session close using only data through that session. Define n-session momentum as adjusted close[t] / adjusted close[t-n] - 1 for n = 5, 20, and 60; short-term reversal as the negative one-session return; 20-session volatility as annualized sample standard deviation of daily returns; ATR as the 14-session simple average of true range divided by adjusted close, where true range uses adjusted high/low and prior adjusted close, with high minus low for a series' first observation; moving-average distance as adjusted close / 20-session simple moving average - 1; relative volume as current adjusted volume divided by the mean of the prior 20 sessions; dollar volume as raw close times raw volume; market-relative strength as the asset's 20-session momentum minus SPY's; and SPY regime features as its 20-session momentum, 60-session momentum, and distance from its 200-session simple moving average. Add session-local average percentile ranks for 5-, 20-, and 60-session momentum over eligible, feature-ready instruments. Require per-session historical eligibility input for cross-sectional ranks; never infer historical membership from today's surviving universe. Feature generation does not fit preprocessing statistics.
+
+**Limit:** Tiingo adjusted fields are stored as current provider snapshots, not historical revision vintages. The feature code can enforce causal calculations over supplied rows, but it cannot reconstruct when a provider correction became available.
+
+## D-010 — Momentum baseline forecast
+
+**Status:** Accepted
+**Decision:** The T030 baseline predicts the next five-session absolute return by extending the last 20-session adjusted-close geometric return at a constant daily rate: `(1 + momentum_20)^(5/20) - 1`. Also emit the matching SPY baseline forecast and the asset forecast minus that SPY forecast as a separately named expected excess return. Use the D-004 five-session open-to-open horizon; keep T030 to prediction output and leave selection, target weights, rebalance timing, and execution to later tasks.
+
+**Reason:** This gives the simplest deterministic absolute-return baseline while keeping benchmark-relative predictions distinct for cash-aware portfolio construction. It is a transparent heuristic, not a calibrated or profitability claim.

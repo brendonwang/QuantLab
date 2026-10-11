@@ -93,8 +93,10 @@ Implement the following 92 tasks, splitting individual tasks further when approp
   - Progress: Shared-core XNYS helpers use `exchange_calendars` for inclusive sessions, membership, and strict neighbors; focused tests pass on macOS ARM64. Colab/Linux verification remains pending.
 - [ ] **T029:** Implement point-in-time feature generation.
   - Allocation: Implement financial logic locally. Run large historical backtests and expensive quantitative suites in Colab; use small deterministic checks and ARM64 compatibility verification on Mac.
+  - Progress: Shared-core causal features, complete-row eligibility ranks, and exact rolling-formula coverage pass focused tests and Ruff on macOS ARM64. Colab/Linux verification remains pending.
 - [ ] **T030:** Implement the momentum baseline strategy.
   - Allocation: Implement financial logic locally. Run large historical backtests and expensive quantitative suites in Colab; use small deterministic checks and ARM64 compatibility verification on Mac.
+  - Progress: Shared-core five-session asset, SPY, and excess-return forecasts from 20-session momentum pass focused tests and Ruff on macOS ARM64. Colab/Linux verification remains pending.
 - [ ] **T031:** Implement equal-weight portfolio allocation.
   - Allocation: Implement financial logic locally. Run large historical backtests and expensive quantitative suites in Colab; use small deterministic checks and ARM64 compatibility verification on Mac.
 - [ ] **T032:** Implement signals and trading events.
