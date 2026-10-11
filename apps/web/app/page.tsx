@@ -11,6 +11,14 @@ export default function Home() {
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [saving, setSaving] = useState(false);
+  const [activeSection, setActiveSection] = useState<"overview" | "strategies">("overview");
+
+  useEffect(() => {
+    const syncSection = () => setActiveSection(location.hash === "#strategies" ? "strategies" : "overview");
+    syncSection();
+    window.addEventListener("hashchange", syncSection);
+    return () => window.removeEventListener("hashchange", syncSection);
+  }, []);
 
   const loadStrategies = useCallback(async () => {
     setLoading(true);
@@ -55,14 +63,14 @@ export default function Home() {
         <a className="brand" href="#overview"><span className="brand-mark">T</span><span>TRADE<span className="muted">/LAB</span></span></a>
         <div className="nav-label">WORKSPACE</div>
         <nav aria-label="Main navigation">
-          <a className="nav-item active" href="#overview"><span>▦</span> Overview</a>
-          <a className="nav-item" href="#strategies"><span>⌁</span> Strategies</a>
+          <a className={`nav-item${activeSection === "overview" ? " active" : ""}`} aria-current={activeSection === "overview" ? "location" : undefined} href="#overview"><span>▦</span> Overview</a>
+          <a className={`nav-item${activeSection === "strategies" ? " active" : ""}`} aria-current={activeSection === "strategies" ? "location" : undefined} href="#strategies"><span>⌁</span> Strategies</a>
         </nav>
         <div className="sidebar-bottom"><div className="connection"><i className={health === "online" ? "dot good" : health === "offline" ? "dot bad" : "dot"} />API {health}</div><div className="version">RESEARCH ENVIRONMENT</div></div>
       </aside>
 
       <section className="main-pane" id="overview">
-        <header className="topbar"><div className="mobile-brand">TRADE<span>/LAB</span></div><div className="breadcrumb">Workspace <b>/</b> Overview</div><div className="top-status"><i className={health === "online" ? "dot good" : health === "offline" ? "dot bad" : "dot"} />{health === "online" ? "Connected" : health === "offline" ? "API unavailable" : "Connecting"}</div></header>
+        <header className="topbar"><div className="mobile-brand">TRADE<span>/LAB</span></div><nav className="mobile-nav" aria-label="Mobile navigation"><a className={activeSection === "overview" ? "active" : ""} aria-current={activeSection === "overview" ? "location" : undefined} href="#overview">Overview</a><a className={activeSection === "strategies" ? "active" : ""} aria-current={activeSection === "strategies" ? "location" : undefined} href="#strategies">Strategies</a></nav><div className="breadcrumb">Workspace <b>/</b> Overview</div><div className="top-status"><i className={health === "online" ? "dot good" : health === "offline" ? "dot bad" : "dot"} />{health === "online" ? "Connected" : health === "offline" ? "API unavailable" : "Connecting"}</div></header>
         <div className="content">
           <div className="heading-row"><div><div className="eyebrow">RESEARCH WORKSPACE</div><h1>Overview</h1><p className="subtitle">Manage and inspect your research strategies.</p></div><div className="date-chip">LIVE DATA <span>·</span> API</div></div>
 

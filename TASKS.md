@@ -137,6 +137,7 @@ Implement the following 92 tasks, splitting individual tasks further when approp
 
 - [ ] **T041:** Build the responsive application shell and navigation.
   - Allocation: Implement UI and API code locally. Run full builds, browser workflows, and frontend/backend integration in Colab; verify Mac startup and browser acceptance on ARM64.
+  - Progress: Mobile Overview/Strategies links now navigate by section hash and share the active state with desktop navigation, including `aria-current` and visible keyboard focus. Colab build/browser verification and Mac browser acceptance remain pending.
 - [ ] **T042:** Build the Dashboard.
   - Allocation: Implement UI and API code locally. Run full builds, browser workflows, and frontend/backend integration in Colab; verify Mac startup and browser acceptance on ARM64.
 - [ ] **T043:** Build the Market Data page.

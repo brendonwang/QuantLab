@@ -3,12 +3,12 @@
 ## Current state
 
 - The local Mac checkout contains the seeded 92-task implementation backlog and decisions for the corrected local-development / Colab-compute / Mac-production model.
-- The private GitHub repository `brendonwang/QuantLab` is configured as `origin`; implementation through `0aeb4a8` is pushed to `main` over SSH. The GitHub CLI credential is invalid, but it is not needed for the Git sync.
+- The private GitHub repository `brendonwang/QuantLab` is configured as `origin`; implementation through `18744fc` is pushed to `main` over SSH. The GitHub CLI credential is invalid, but it is not needed for the Git sync.
 - The FastAPI slice has SQLite-backed strategy create/read/update/archive operations, Alembic migrations, typed settings, persistent macOS data paths, and static frontend serving. API startup/status/shutdown and migrations passed a targeted local Mac acceptance check.
 - `quantlab_core` contains the five-session executable-horizon label, validated instrument/universe/OHLCV contracts, a deterministic fixture provider, point-in-time features, the D-010 momentum forecast baseline, D-011 capped equal-weight target allocation, D-012 weekly rebalance events, D-013 simulated opening fills, D-014/D-015 immutable portfolio and corporate-action ledgers, and D-016 transaction-cost estimates.
 - The Next.js shell calls the health and strategy APIs through a typed client.
 - The `scripts/quantlab` command starts, checks, and stops the local service. Focused T028–T031 tests pass on this native Apple Silicon Mac (19 passed); T032 event/allocation/calendar checks pass (16 passed); T033 simulated-order tests pass (5 passed). Ruff and the lockfile check pass. `scripts/verify_macos_arm64.py` passed again after T039/T040, covering shared-core behavior, SQLite, DuckDB/Parquet, API startup, strategy persistence, and shutdown. The full suite was not rerun in this turn. Colab/Linux verification remains pending.
-- macOS ARM64 workflow run #28 on `95936c7` passed in 34 seconds. Colab remains pending because its notebook Secrets panel has no `QUANTLAB_GITHUB_TOKEN`.
+- macOS ARM64 workflow run #29 on `18744fc` passed in 33 seconds; run #28 on `95936c7` also passed. Colab remains pending because its notebook Secrets panel has no `QUANTLAB_GITHUB_TOKEN`.
 - T008 has a deterministic shared-core synthetic OHLCV generator and unit coverage; Colab fixture parity is pending.
 - T022 has a local DuckDB/Parquet implementation and small unit coverage. Keep it unchecked until the allocated Colab Linux/integration verification passes.
 - T021 has a local Tiingo EOD adapter and mock-only coverage. Its free-tier request limits and personal/internal-use license are documented; keep it unchecked until Linux/Colab execution is verified.
@@ -30,6 +30,7 @@
 - T038 aligns adjusted-close-only SPY equity to exact strategy snapshots and reports D-018 return, annualization, sample volatility, zero-risk Sharpe, and drawdown metrics. Focused tests and Ruff pass on macOS ARM64; Colab/Linux verification remains pending.
 - T039 provides atomic canonical JSON persistence with a manifest-derived run ID, result and metrics, provenance labels derived from validated input bars, validated T037 fill IDs, and input-bar fingerprint verification; licensed raw bars are not stored. Focused tests and Ruff pass on macOS ARM64; Colab/Linux verification remains pending.
 - T040 adds a deterministic end-to-end financial invariant for the 50% SPY target, 10 bps commission, 20 bps slippage, 2-for-1 split, $0.50 dividend, raw-close equity identity, nonnegative cash/positions, and reversed bar/event input order. The focused local test passes; Colab/Linux verification remains pending.
+- T041 adds mobile Overview/Strategies navigation with shared hash-synced active state, `aria-current`, and keyboard focus styling. Colab build/browser verification remains pending; local browser launch was blocked because frontend dependencies are not cached and npm registry access is unavailable in this environment.
 - T036 estimates separate commission and slippage from actual filled raw notional; callers pass the total to the ledger fee. Four focused cost tests and Ruff pass on macOS ARM64; Colab/Linux verification remains pending.
 - T025 locally preserves raw and adjusted OHLCV plus dividend/split action fields, migrates the older DuckDB/Parquet schema, and refreshes adjusted history after a new tail action. Colab verification remains pending.
 - T027 locally exposes read-only historical retrieval and an explicit Tiingo ingestion route backed by `quantlab_core`; endpoint tests use a mocked provider and never make network calls.
@@ -42,13 +43,13 @@ Edit source and do Git work locally. Run substantial model training/tuning, larg
 
 1. Add a fine-grained, repository-read-only GitHub token to Colab Secrets as `QUANTLAB_GITHUB_TOKEN`.
 2. Run the setup notebook in a fresh Colab runtime and record Linux results separately.
-3. Verify T008 and T021–T040 in Colab, then continue the remaining backlog from T041.
+3. Verify T008 and T021–T041 in Colab, then continue the remaining backlog from T042.
 4. Keep Colab, macOS ARM64 CI, and local Mac results distinct; check included usage before each manual Actions dispatch.
 5. Verify the static frontend/API workflow in Colab and run the frontend typecheck there.
 
 ## Current blockers
 
-- The Colab notebook setup cell is blank, and its Secrets panel needs a `QUANTLAB_GITHUB_TOKEN` entry for private-repository sync.
+- The Colab bootstrap cell is repaired and saved. Its Secrets panel still needs a `QUANTLAB_GITHUB_TOKEN` entry before private-repository sync and Linux verification can run.
 - The Colab notebook has not been run; no Linux integration, training, large backtest, or compatible build has been verified.
-- The macOS ARM64 workflow sets its isolated data directory through `$GITHUB_ENV`, avoiding the unsupported job-level `runner.temp` expression. Run #28 passed; check included Actions usage before each future manual dispatch.
+- The macOS ARM64 workflow sets its isolated data directory through `$GITHUB_ENV`, avoiding the unsupported job-level `runner.temp` expression. Runs #28 and #29 passed; check included Actions usage before each future manual dispatch.
 - The product remains an early scaffold; all remaining unchecked items in `TASKS.md` are still required.
