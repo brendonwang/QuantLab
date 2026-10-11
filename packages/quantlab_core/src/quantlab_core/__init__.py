@@ -24,6 +24,7 @@ from .features import FEATURE_COLUMNS, build_point_in_time_features
 from .ingestion import ingest_daily
 from .labels import five_session_forward_return
 from .ledger import CorporateActionEntry, LedgerEntry, PortfolioLedger
+from .lightgbm_regression import LightGBMRegressor
 from .market_data import (
     DailyOHLCV,
     FixtureMarketDataProvider,
@@ -78,6 +79,7 @@ __all__ = [
     "FEATURE_COLUMNS",
     "FeatureStandardizer",
     "RidgeRegressor",
+    "LightGBMRegressor",
     "momentum_baseline_predictions",
     "EqualWeightTargets",
     "equal_weight_targets",

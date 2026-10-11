@@ -1,11 +1,12 @@
 import os
 import tempfile
+import time
 import unittest
-from datetime import date
+from datetime import date, datetime, timezone
 from pathlib import Path
 from unittest.mock import patch
 
-from app.main import StrategyVersion, _engines, _migrated_databases, app
+from app.main import BacktestJob, StrategyVersion, _engines, _migrated_databases, app
 from fastapi.testclient import TestClient
 from quantlab_core import DailyOHLCV, ParquetMarketDataStore
 from sqlalchemy import select, text
@@ -18,9 +19,10 @@ class ApiTest(unittest.TestCase):
         self.old_data_dir = os.environ.get("QUANTLAB_DATA_DIR")
         os.environ["QUANTLAB_DATA_DIR"] = self.temp_dir.name
         self.client = TestClient(app)
+        self.client.__enter__()
 
     def tearDown(self):
-        self.client.close()
+        self.client.__exit__(None, None, None)
         os.environ.pop("QUANTLAB_DATA_DIR", None)
         if self.old_data_dir is not None:
             os.environ["QUANTLAB_DATA_DIR"] = self.old_data_dir
@@ -51,7 +53,7 @@ class ApiTest(unittest.TestCase):
             revision = connection.execute(
                 text("SELECT version_num FROM alembic_version")
             ).scalar_one()
-        self.assertEqual(revision, "0001_initial")
+        self.assertEqual(revision, "0002_backtest_jobs")
 
         archived = self.client.post(f"/api/strategies/{strategy['id']}/archive")
         self.assertTrue(archived.json()["archived"])
@@ -182,6 +184,134 @@ class ApiTest(unittest.TestCase):
             self.client.patch(f"/api/strategies/{strategy_id}", json={"name": " "}).status_code,
             404,
         )
+
+    def test_backtest_submission_snapshots_latest_version_and_hides_errors(self):
+        created = self.client.post(
+            "/api/strategies",
+            json={
+                "name": "Trend",
+                "config": {
+                    "eligibility_source": "fixture",
+                    "eligible_symbols_by_session": {},
+                    "threshold": 0.4,
+                },
+            },
+        ).json()
+        self.client.patch(
+            f"/api/strategies/{created['id']}",
+            json={
+                "config": {
+                    "eligibility_source": "monkey/point-in-time",
+                    "eligible_symbols_by_session": {},
+                }
+            },
+        )
+        response = self.client.post(
+            "/api/backtests",
+            json={
+                "strategy_id": created["id"],
+                "start": "2024-01-02",
+                "end": "2024-01-05",
+                "initial_cash": 10000,
+                "participation_rate": 0.01,
+                "commission_bps": 1,
+                "slippage_bps": 2,
+            },
+        )
+        self.assertEqual(response.status_code, 202)
+        job_id = response.json()["id"]
+        engine = _engines[str((Path(self.temp_dir.name) / "quantlab.db").resolve())]
+        with Session(engine) as session:
+            job = session.get(BacktestJob, job_id)
+            self.assertEqual(job.snapshot["parameters"]["strategy_version"], 2)
+            self.assertEqual(
+                job.snapshot["strategy_config"],
+                {
+                    "eligibility_source": "monkey/point-in-time",
+                    "eligible_symbols_by_session": {},
+                    "threshold": 0.0,
+                    "max_weight": 0.2,
+                },
+            )
+        for _ in range(100):
+            status = self.client.get(f"/api/backtests/{job_id}").json()
+            if status["status"] in {"failed", "completed"}:
+                break
+            time.sleep(0.02)
+        self.assertEqual(status["status"], "failed")
+        self.assertEqual(status["error"], "backtest failed; check data and strategy configuration")
+        self.assertNotIn("missing eligibility session", str(status))
+        self.assertEqual(status["artifact_id"], None)
+
+    def test_backtest_rejects_unknown_and_malformed_strategy_config(self):
+        configs = (
+            {
+                "eligibility_source": "fixture",
+                "eligible_symbols_by_session": {},
+                "api_token": "must not be copied",
+            },
+            {"eligibility_source": "fixture", "eligible_symbols_by_session": {"2024-1-02": []}},
+            {
+                "eligibility_source": "fixture",
+                "eligible_symbols_by_session": {"2024-01-02": ["spy", "SPY"]},
+            },
+        )
+        for config in configs:
+            with self.subTest(config=config):
+                strategy = self.client.post(
+                    "/api/strategies", json={"name": "Invalid input", "config": config}
+                ).json()
+                response = self.client.post(
+                    "/api/backtests",
+                    json={
+                        "strategy_id": strategy["id"],
+                        "start": "2024-01-02",
+                        "end": "2024-01-05",
+                        "initial_cash": 10000,
+                        "participation_rate": 0.01,
+                        "commission_bps": 1,
+                        "slippage_bps": 2,
+                    },
+                )
+                self.assertEqual(response.status_code, 422)
+                self.assertNotIn("must not be copied", response.text)
+
+    def test_backtest_rejects_boolean_financial_inputs(self):
+        strategy = self.client.post(
+            "/api/strategies",
+            json={
+                "name": "Trend",
+                "config": {"eligibility_source": "fixture", "eligible_symbols_by_session": {}},
+            },
+        ).json()
+        response = self.client.post(
+            "/api/backtests",
+            json={
+                "strategy_id": strategy["id"],
+                "start": "2024-01-02",
+                "end": "2024-01-05",
+                "initial_cash": True,
+                "participation_rate": 0.01,
+                "commission_bps": 1,
+                "slippage_bps": 2,
+            },
+        )
+        self.assertEqual(response.status_code, 422)
+
+    def test_recovery_marks_persisted_running_job_interrupted(self):
+        self.client.get("/api/health")
+        engine = _engines[str((Path(self.temp_dir.name) / "quantlab.db").resolve())]
+        with Session(engine) as session:
+            job = BacktestJob(status="running", snapshot={}, created_at=datetime.now(timezone.utc))
+            session.add(job)
+            session.commit()
+            job_id = job.id
+        self.client.__exit__(None, None, None)
+        with TestClient(app) as restarted:
+            status = restarted.get(f"/api/backtests/{job_id}").json()
+            self.assertEqual(status["status"], "failed")
+            self.assertEqual(status["error"], "interrupted by restart")
+            self.client = restarted
 
 
 if __name__ == "__main__":

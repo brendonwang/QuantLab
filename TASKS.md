@@ -153,7 +153,7 @@ Implement the following 92 tasks, splitting individual tasks further when approp
   - Progress: Existing Strategies section supports persisted create/edit/duplicate/archive and JSON config versioning. Parameters are explicitly labeled as not wired to backtests; Colab browser and Mac acceptance remain pending.
 - [ ] **T046:** Implement local background backtesting jobs.
   - Allocation: Implement UI and API code locally. Run full builds, browser workflows, and frontend/backend integration in Colab; verify Mac startup and browser acceptance on ARM64.
-  - Progress: API discovery confirmed that SQLite migrations and app startup are in place, but no durable job queue/worker exists. D-020 pins per-session historical eligibility to a versioned strategy snapshot and requires fail-closed bar coverage; execution endpoints remain pending.
+  - Progress: SQLite-backed queued jobs now snapshot a validated strategy version, run through the shared quantitative core, persist artifact IDs, expose status, and fail closed on missing point-in-time membership or bars. Focused API tests and the macOS ARM64 server/persistence/shutdown smoke check pass; Colab/Linux integration and browser acceptance remain pending.
 - [ ] **T047:** Build the Backtesting page with interactive charts and trade history.
   - Allocation: Implement UI and API code locally. Run full builds, browser workflows, and frontend/backend integration in Colab; verify Mac startup and browser acceptance on ARM64.
 - [ ] **T048:** Implement job progress, error handling, and result export.
@@ -179,6 +179,7 @@ Implement the following 92 tasks, splitting individual tasks further when approp
   - Progress: Shared-core Ridge uses train-only scaling, fits finite absolute-return targets (including negative realized returns), and predicts without refitting. Focused local tests and Ruff pass; Colab parity and macOS ARM64 inference remain pending.
 - [ ] **T054:** Implement LightGBM regression.
   - Allocation: Implement features, labels, training code, and transfer contracts locally. Run training, tuning, large evaluations, and Linux parity tests in Colab; verify portable inference on macOS ARM64.
+  - Progress: Shared-core LightGBM uses deterministic single-threaded CPU training, validates feature schema and targets, predicts without refitting, and saves/loads portable text models with schema checks. Focused tests, Ruff, and the macOS ARM64 model-load smoke check pass; Colab parity remains pending.
 - [ ] **T055:** Implement bounded hyperparameter search.
   - Allocation: Implement features, labels, training code, and transfer contracts locally. Run training, tuning, large evaluations, and Linux parity tests in Colab; verify portable inference on macOS ARM64.
 - [ ] **T056:** Implement walk-forward validation.

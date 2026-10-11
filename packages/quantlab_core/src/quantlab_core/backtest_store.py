@@ -55,10 +55,13 @@ def _run_parameters(parameters: Mapping[str, object]) -> dict[str, float]:
 
 def _safe_label(value: object, name: str) -> str:
     if not isinstance(value, str) or not re.fullmatch(
-        r"[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}", value
+        r"[A-Za-z0-9][A-Za-z0-9 ./_—-]{0,63}", value
     ):
         raise ValueError(f"{name} must be a short safe label")
-    if any(term in value.lower() for term in ("token", "secret", "password", "credential", "key")):
+    if re.search(
+        r"(?i)(?:^|[^a-z0-9])(?:token|secret|password|credential|key)(?:$|[^a-z0-9])",
+        value,
+    ):
         raise ValueError(f"{name} must not contain credential-like text")
     return value
 

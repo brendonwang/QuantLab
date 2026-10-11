@@ -14,7 +14,15 @@ from pathlib import Path
 from urllib.error import URLError
 from urllib.request import Request, urlopen
 
-from quantlab_core import DailyOHLCV, ParquetMarketDataStore, five_session_forward_return
+import numpy as np
+import polars as pl
+from quantlab_core import (
+    FEATURE_COLUMNS,
+    DailyOHLCV,
+    LightGBMRegressor,
+    ParquetMarketDataStore,
+    five_session_forward_return,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -27,6 +35,19 @@ def main() -> None:
     assert len(prices) == 1 and round(float(prices[0]), 8) == round(106 / 101 - 1, 8)
 
     with tempfile.TemporaryDirectory(prefix="quantlab-arm64-") as data_dir:
+        features = pl.DataFrame(
+            [[float(row + column) for column in range(len(FEATURE_COLUMNS))] for row in range(30)],
+            schema=FEATURE_COLUMNS,
+            orient="row",
+        )
+        model = LightGBMRegressor().fit(features, np.linspace(-0.08, 0.01, features.height))
+        model_path = Path(data_dir) / "portable-model.txt"
+        model.save(model_path)
+        loaded = LightGBMRegressor.load(model_path)
+        np.testing.assert_allclose(
+            loaded.predict(features), model.predict(features), rtol=0, atol=1e-12
+        )
+
         static_dir = Path(data_dir) / "static"
         static_dir.mkdir()
         (static_dir / "index.html").write_text("<html><title>QuantLab</title></html>")
@@ -109,7 +130,8 @@ def main() -> None:
                 process.wait(timeout=5)
 
     print(
-        "PASS: shared core, SQLite, DuckDB/Parquet, API startup, strategy persistence, and shutdown"
+        "PASS: model load/inference, shared core, SQLite, DuckDB/Parquet, "
+        "API startup, persistence, and shutdown"
     )
 
 

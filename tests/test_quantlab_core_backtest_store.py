@@ -62,6 +62,41 @@ REVISION = "a" * 40
 
 
 class BacktestArtifactStoreTests(unittest.TestCase):
+    def test_provider_label_with_key_substring_is_accepted(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            run_id = BacktestArtifactStore(temporary).write(
+                result(),
+                performance(),
+                code_revision=REVISION,
+                parameters=PARAMETERS,
+                events=(),
+                bars=[bar(provider="MonkeyData")],
+            )
+            manifest = json.loads((Path(temporary) / f"{run_id}.json").read_text())["manifest"]
+            self.assertEqual(manifest["provider_labels"], ["MonkeyData"])
+
+    def test_tiingo_license_provenance_is_accepted(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            store = BacktestArtifactStore(temporary)
+            tiingo_bar = bar(
+                provider="Tiingo",
+                license="Tiingo EOD API — personal/internal use only",
+            )
+            run_id = store.write(
+                result(),
+                performance(),
+                code_revision=REVISION,
+                parameters=PARAMETERS,
+                events=(),
+                bars=[tiingo_bar],
+            )
+            manifest = json.loads((Path(temporary) / f"{run_id}.json").read_text())["manifest"]
+            self.assertEqual(manifest["provider_labels"], ["Tiingo"])
+            self.assertEqual(
+                manifest["license_labels"],
+                ["Tiingo EOD API — personal/internal use only"],
+            )
+
     def test_write_is_canonical_idempotent_and_never_persists_bars(self):
         with tempfile.TemporaryDirectory() as temporary:
             store = BacktestArtifactStore(temporary)

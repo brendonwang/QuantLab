@@ -1,18 +1,47 @@
 import os
+import re
+import subprocess
 from contextlib import asynccontextmanager
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
+from math import isfinite
 from pathlib import Path
-from threading import Lock
+from threading import Event, Lock, Thread
 from typing import Any
 
+import polars as pl
 from alembic import command
 from alembic.config import Config
 from fastapi import Depends, FastAPI, HTTPException
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
-from quantlab_core import ParquetMarketDataStore, TiingoMarketDataProvider, ingest_daily
+from quantlab_core import (
+    BacktestArtifactStore,
+    ParquetMarketDataStore,
+    TiingoMarketDataProvider,
+    TransactionCostModel,
+    analyze_backtest,
+    build_point_in_time_features,
+    build_rebalance_events,
+    ingest_daily,
+    momentum_baseline_predictions,
+    next_xnys_session,
+    previous_xnys_session,
+    run_historical_backtest,
+    xnys_sessions,
+)
 from quantlab_core.market_data import _symbol
-from sqlalchemy import JSON, Boolean, ForeignKey, Integer, String, create_engine, func, select
+from sqlalchemy import (
+    JSON,
+    Boolean,
+    DateTime,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    create_engine,
+    func,
+    select,
+)
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, relationship
 
 from app.config import Settings
@@ -43,6 +72,32 @@ class StrategyVersion(Base):
     strategy: Mapped[Strategy] = relationship(back_populates="versions")
 
 
+class BacktestJob(Base):
+    __tablename__ = "backtest_jobs"
+    __table_args__ = (Index("ix_backtest_jobs_status_id", "status", "id"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    status: Mapped[str] = mapped_column(String(20), nullable=False)
+    snapshot: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    error: Mapped[str | None] = mapped_column(String(200))
+    artifact_id: Mapped[str | None] = mapped_column(String(64))
+
+
+class BacktestCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    strategy_id: int = Field(gt=0, strict=True)
+    start: date
+    end: date
+    initial_cash: float = Field(gt=0, allow_inf_nan=False, strict=True)
+    participation_rate: float = Field(ge=0, le=1, allow_inf_nan=False, strict=True)
+    commission_bps: float = Field(ge=0, allow_inf_nan=False, strict=True)
+    slippage_bps: float = Field(ge=0, allow_inf_nan=False, strict=True)
+
+
 class StrategyCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -70,6 +125,8 @@ class StrategyOut(BaseModel):
 _engines: dict[str, Any] = {}
 _migrated_databases: set[str] = set()
 _database_lock = Lock()
+_worker: Thread | None = None
+_worker_stop: Event | None = None
 
 
 def _ensure_database(settings: Settings):
@@ -95,11 +152,216 @@ def get_session():
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
+    global _worker, _worker_stop
     _ensure_database(Settings.from_env())
+    with Session(_engines[str(Settings.from_env().database_path)]) as session:
+        now = datetime.now(timezone.utc)
+        for job in session.scalars(select(BacktestJob).where(BacktestJob.status == "running")):
+            job.status, job.finished_at, job.error = "failed", now, "interrupted by restart"
+        session.commit()
+    _worker_stop = Event()
+    _worker = Thread(target=_backtest_worker, args=(_worker_stop,), name="backtest-worker")
+    _worker.start()
     yield
+    _worker_stop.set()
+    _worker.join()
+    _worker = _worker_stop = None
 
 
 app = FastAPI(title="QuantLab API", lifespan=lifespan)
+
+
+def _code_revision() -> str:
+    revision = os.environ.get("QUANTLAB_CODE_REVISION")
+    if revision is None:
+        try:
+            revision = subprocess.run(
+                ["git", "rev-parse", "HEAD"],
+                cwd=Path(__file__).resolve().parents[3],
+                check=True,
+                capture_output=True,
+                text=True,
+                timeout=3,
+            ).stdout.strip()
+        except Exception:
+            revision = ""
+    if not re.fullmatch(r"(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})", revision):
+        raise ValueError("code revision unavailable")
+    return revision.lower()
+
+
+def _validated_strategy_config(config: object) -> dict[str, Any]:
+    if not isinstance(config, dict) or set(config) - {
+        "eligibility_source",
+        "eligible_symbols_by_session",
+        "threshold",
+        "max_weight",
+    }:
+        raise ValueError("invalid baseline strategy configuration")
+    source = config.get("eligibility_source")
+    if (
+        not isinstance(source, str)
+        or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 ./_—-]{0,63}", source)
+        or re.search(
+            r"(?i)(?:^|[^a-z0-9])(?:token|secret|password|credential|key)(?:$|[^a-z0-9])",
+            source,
+        )
+    ):
+        raise ValueError("invalid baseline strategy configuration")
+    raw_membership = config.get("eligible_symbols_by_session")
+    if not isinstance(raw_membership, dict):
+        raise ValueError("invalid baseline strategy configuration")
+    membership = {}
+    try:
+        for key, values in raw_membership.items():
+            if not isinstance(key, str) or date.fromisoformat(key).isoformat() != key:
+                raise ValueError
+            if not isinstance(values, list) or any(not isinstance(value, str) for value in values):
+                raise ValueError
+            normalized = [_symbol(value) for value in values]
+            if len(normalized) != len(set(normalized)):
+                raise ValueError
+            membership[key] = normalized
+        threshold = config.get("threshold", 0.0)
+        max_weight = config.get("max_weight", 0.20)
+        if (
+            isinstance(threshold, bool)
+            or not isinstance(threshold, (int, float))
+            or not isfinite(threshold)
+            or isinstance(max_weight, bool)
+            or not isinstance(max_weight, (int, float))
+            or not isfinite(max_weight)
+            or not 0 < max_weight <= 1
+        ):
+            raise ValueError
+    except (AttributeError, TypeError, ValueError, OverflowError):
+        raise ValueError("invalid baseline strategy configuration") from None
+    return {
+        "eligibility_source": source,
+        "eligible_symbols_by_session": membership,
+        "threshold": float(threshold),
+        "max_weight": float(max_weight),
+    }
+
+
+def _execute_backtest(snapshot: dict[str, Any], settings: Settings) -> str:
+    params = snapshot["parameters"]
+    config = snapshot["strategy_config"]
+    if not isinstance(config.get("eligibility_source"), str) or not config.get(
+        "eligibility_source"
+    ):
+        raise ValueError("eligibility source required")
+    raw_membership = config.get("eligible_symbols_by_session")
+    if not isinstance(raw_membership, dict):
+        raise ValueError("eligibility map required")
+    start, end = date.fromisoformat(params["start"]), date.fromisoformat(params["end"])
+    if start > end:
+        raise ValueError("start must be on or before end")
+    sessions = xnys_sessions(start, end)
+    if not sessions:
+        raise ValueError("requested range has no XNYS sessions")
+    previous_session = previous_xnys_session(start)
+    warmup_sessions = xnys_sessions(
+        previous_session - timedelta(days=365), start - timedelta(days=1)
+    )[-200:]
+    feature_sessions = (*warmup_sessions, *sessions)
+    data_end = next_xnys_session(end)
+    membership = {}
+    for session in feature_sessions:
+        values = raw_membership.get(session.isoformat())
+        if not isinstance(values, list):
+            raise ValueError("missing eligibility session")
+        membership[session] = tuple(_symbol(value) for value in values)
+    symbols = {symbol for values in membership.values() for symbol in values} | {"SPY"}
+    bars = []
+    with ParquetMarketDataStore(settings.market_data_dir / "market.duckdb") as store:
+        for symbol in sorted(symbols):
+            bars.extend(store.get_daily(symbol, min(feature_sessions), data_end))
+    by_symbol_session = {(bar.symbol, bar.session) for bar in bars}
+    if any(
+        (symbol, session) not in by_symbol_session
+        for session in feature_sessions
+        for symbol in membership[session]
+    ):
+        raise ValueError("eligible symbol bars missing")
+    if any(("SPY", session) not in by_symbol_session for session in feature_sessions):
+        raise ValueError("SPY bars missing")
+    feature_bars = tuple(bar for bar in bars if bar.session <= end)
+    features = build_point_in_time_features(feature_bars, membership)
+    predictions = momentum_baseline_predictions(features).filter(
+        pl.col("session").is_between(start, end, closed="both")
+    )
+    events = build_rebalance_events(
+        predictions, start, end, config.get("threshold", 0.0), config.get("max_weight", 0.20)
+    )
+    if events:
+        execution_end = max(event.execution_session for event in events)
+    else:
+        execution_end = max(sessions)
+    selected_bars = tuple(bar for bar in bars if bar.session <= execution_end)
+    result = run_historical_backtest(
+        selected_bars,
+        events,
+        params["initial_cash"],
+        TransactionCostModel(params["commission_bps"], params["slippage_bps"]),
+        params["participation_rate"],
+    )
+    result = type(result)(
+        tuple(s for s in result.daily if start <= s.session <= execution_end), result.final_ledger
+    )
+    performance = analyze_backtest(result, (b for b in selected_bars if b.symbol == "SPY"))
+    return BacktestArtifactStore(settings.backtests_dir).write(
+        result,
+        performance,
+        code_revision=_code_revision(),
+        parameters={
+            key: params[key]
+            for key in ("initial_cash", "participation_rate", "commission_bps", "slippage_bps")
+        },
+        events=events,
+        bars=selected_bars,
+    )
+
+
+def _backtest_worker(stop: Event) -> None:
+    settings = Settings.from_env()
+    engine = _ensure_database(settings)
+    while not stop.is_set():
+        with Session(engine) as session:
+            job = session.scalar(
+                select(BacktestJob)
+                .where(BacktestJob.status == "queued")
+                .order_by(BacktestJob.id)
+                .limit(1)
+            )
+            if job is not None:
+                job.status, job.started_at = "running", datetime.now(timezone.utc)
+                session.commit()
+                job_id, snapshot = job.id, job.snapshot
+            else:
+                job_id = None
+        if job_id is None:
+            stop.wait(0.2)
+            continue
+        try:
+            artifact_id = _execute_backtest(snapshot, settings)
+            status, error = "completed", None
+        except Exception:
+            artifact_id, status, error = (
+                None,
+                "failed",
+                "backtest failed; check data and strategy configuration",
+            )
+        with Session(engine) as session:
+            job = session.get(BacktestJob, job_id)
+            if job is not None:
+                job.status, job.finished_at, job.artifact_id, job.error = (
+                    status,
+                    datetime.now(timezone.utc),
+                    artifact_id,
+                    error,
+                )
+                session.commit()
 
 
 def _bar_payload(bar):
@@ -240,6 +502,62 @@ def archive_strategy(strategy_id: int, session: Session = Depends(get_session)):
 @app.delete("/api/strategies/{strategy_id}", response_model=StrategyOut)
 def delete_strategy(strategy_id: int, session: Session = Depends(get_session)):
     return _archive_strategy(strategy_id, session)
+
+
+@app.post("/api/backtests", status_code=202)
+def submit_backtest(payload: BacktestCreate, session: Session = Depends(get_session)):
+    if payload.start > payload.end:
+        raise HTTPException(status_code=422, detail="start must be on or before end")
+    strategy = session.get(Strategy, payload.strategy_id)
+    if strategy is None or strategy.archived:
+        raise HTTPException(status_code=404, detail="strategy not found")
+    version = session.scalar(
+        select(StrategyVersion)
+        .where(StrategyVersion.strategy_id == strategy.id)
+        .order_by(StrategyVersion.version.desc())
+        .limit(1)
+    )
+    if version is None:
+        raise HTTPException(status_code=404, detail="strategy version not found")
+    try:
+        strategy_config = _validated_strategy_config(version.config)
+    except ValueError:
+        raise HTTPException(status_code=422, detail="strategy configuration is invalid") from None
+    params = {
+        "strategy_id": strategy.id,
+        "strategy_version": version.version,
+        "start": payload.start.isoformat(),
+        "end": payload.end.isoformat(),
+        "initial_cash": payload.initial_cash,
+        "participation_rate": payload.participation_rate,
+        "commission_bps": payload.commission_bps,
+        "slippage_bps": payload.slippage_bps,
+    }
+    job = BacktestJob(
+        status="queued",
+        snapshot={"parameters": params, "strategy_config": strategy_config},
+        created_at=datetime.now(timezone.utc),
+    )
+    session.add(job)
+    session.commit()
+    session.refresh(job)
+    return {"id": job.id, "status": job.status}
+
+
+@app.get("/api/backtests/{job_id}")
+def get_backtest(job_id: int, session: Session = Depends(get_session)):
+    job = session.get(BacktestJob, job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="backtest job not found")
+    return {
+        "id": job.id,
+        "status": job.status,
+        "created_at": job.created_at,
+        "started_at": job.started_at,
+        "finished_at": job.finished_at,
+        "error": job.error,
+        "artifact_id": job.artifact_id,
+    }
 
 
 STATIC_DIR = (
