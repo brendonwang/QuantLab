@@ -3,16 +3,19 @@
 ## Current state
 
 - The local Mac checkout contains the seeded 92-task implementation backlog and decisions for the corrected local-development / Colab-compute / Mac-production model.
-- The private GitHub repository `brendonwang/QuantLab` is configured as `origin`; the latest local implementation commit `01cc674` is pushed to `main` over SSH. The GitHub CLI credential is invalid, but it is not needed for the Git sync.
+- The private GitHub repository `brendonwang/QuantLab` is configured as `origin`; implementation commit `0f733db` is pushed to `main` over SSH. The GitHub CLI credential is invalid, but it is not needed for the Git sync.
 - The FastAPI slice has SQLite-backed strategy create/read/update/archive operations, Alembic migrations, typed settings, persistent macOS data paths, and static frontend serving. API startup/status/shutdown and migrations passed a targeted local Mac acceptance check.
-- `quantlab_core` contains the five-session executable-horizon label, validated instrument/universe/OHLCV contracts, and a deterministic fixture provider.
+- `quantlab_core` contains the five-session executable-horizon label, validated instrument/universe/OHLCV contracts, a deterministic fixture provider, point-in-time features, and the D-010 momentum forecast baseline.
 - The Next.js shell calls the health and strategy APIs through a typed client.
-- The `scripts/quantlab` command starts, checks, and stops the local service. The current suite has 42 passing tests; Ruff, formatting, and lockfile checks pass locally. `scripts/verify_macos_arm64.py` passed on this Mac, covering shared-core behavior, SQLite, DuckDB/Parquet, API startup, strategy persistence, and shutdown. Colab/Linux and GitHub ARM64 CI have not run.
+- The `scripts/quantlab` command starts, checks, and stops the local service. Focused T028–T030 tests pass on this native Apple Silicon Mac (14 passed); Ruff and the lockfile check pass. `scripts/verify_macos_arm64.py` passed on this Mac, covering shared-core behavior, SQLite, DuckDB/Parquet, API startup, strategy persistence, and shutdown. The full suite was not rerun in this turn. Colab/Linux and GitHub ARM64 CI have not run.
 - T008 has a deterministic shared-core synthetic OHLCV generator and unit coverage; Colab fixture parity is pending.
 - T022 has a local DuckDB/Parquet implementation and small unit coverage. Keep it unchecked until the allocated Colab Linux/integration verification passes.
 - T021 has a local Tiingo EOD adapter and mock-only coverage. Its free-tier request limits and personal/internal-use license are documented; keep it unchecked until Linux/Colab execution is verified.
 - T023 has a local idempotent suffix ingestor with provider-row validation and unit coverage; keep it unchecked until Colab/Linux integration verification passes.
-- T024 has explicit expected-session checks for missing, duplicate, and unexpected bars; the exchange calendar remains a separate T028 dependency.
+- T024 has explicit expected-session checks for missing, duplicate, and unexpected bars.
+- T028 has shared-core XNYS session, membership, and strict neighboring-session helpers; the focused calendar tests pass on macOS ARM64. Colab/Linux verification remains pending.
+- T029 has shared-core causal features for momentum, reversal, volatility, ATR, moving-average distance, relative and dollar volume, market-relative strength, SPY regime, and historically eligible average percentile ranks. Focused tests cover future invariance, incomplete-history rank exclusion, formula values, and stable empty output. Colab/Linux verification remains pending.
+- T030 has the deterministic five-session asset, SPY, and separately named excess-return momentum baseline from the last 20-session geometric run rate. The forecast does not construct holdings or claim calibration. Colab/Linux verification remains pending.
 - T025 locally preserves raw and adjusted OHLCV plus dividend/split action fields, migrates the older DuckDB/Parquet schema, and refreshes adjusted history after a new tail action. Colab verification and portfolio-ledger accounting remain pending.
 - T027 locally exposes read-only historical retrieval and an explicit Tiingo ingestion route backed by `quantlab_core`; endpoint tests use a mocked provider and never make network calls.
 
@@ -24,8 +27,8 @@ Edit source and do Git work locally. Run substantial model training/tuning, larg
 
 1. Add a fine-grained, repository-read-only GitHub token to Colab Secrets as `QUANTLAB_GITHUB_TOKEN`.
 2. Run the setup notebook in a fresh Colab runtime and record Linux results separately.
-3. Verify T008 and T021–T027 in Colab; implement portfolio-ledger action accounting next.
-4. Build deterministic backtesting, ledger, cost, benchmark, and financial-invariant logic in `quantlab_core` before adding model or broker behavior.
+3. Verify T008 and T021–T030 in Colab; implement equal-weight allocation next, then portfolio-ledger action accounting.
+4. Build deterministic backtesting, ledger, cost, benchmark, and financial-invariant logic in `quantlab_core` before adding additional model or broker behavior.
 5. Verify the static frontend/API workflow in Colab and run the frontend typecheck there. Keep Colab, macOS ARM64 CI, and local Mac results distinct; do not dispatch Actions until included usage is known.
 
 ## Current blockers
