@@ -10,9 +10,18 @@ Prepare data and review rights on the Mac. Use `make_training_dataset_manifest` 
 
 In Colab, upload exactly `training-job.json` and `dataset-manifest.json` in the training cell. Use the Files pane to upload the two data files into `/content/QuantLab-data/`; they remain in the temporary runtime. The training cell writes `model.qmodel`, `training-result.json`, the dataset manifest, and `source-revision.txt` into `/content/QuantLab-training-output/<job_id>/`. The latter records the full source commit SHA printed as `QUANTLAB_SOURCE_REVISION`; it does not change the model or result schemas. Persist that output directory with `persist_artifact(path)` if the rights review allows it. Never persist the raw Parquet inputs unless their exact license separately permits it.
 
-Mac-local source editing and GitHub remain the source of truth. Use Colab for Linux verification, browser checks, large backtests, preprocessing, training, and compatible frontend builds. Each temporary runtime fetches the selected repository ref again. Current shared-core Ridge and LightGBM training is deterministic CPU execution; use GPU only for workloads and implementations that benefit from it.
+Mac-local source editing and GitHub remain the source of truth. Use Colab for Linux verification, browser checks, large backtests, preprocessing, training, and compatible frontend builds. Each temporary runtime gets a fresh GitHub fetch or a Git bundle for the exact committed revision. Current shared-core Ridge and LightGBM training is deterministic CPU execution; use GPU only for workloads and implementations that benefit from it.
 
-Before running `00_setup.ipynb`, add a Colab Secret named `QUANTLAB_GITHUB_TOKEN` containing a fine-grained, read-only token for the private repository. The setup cell reads that Secret and passes it to Git through a temporary askpass helper; it does not put the token in the remote URL, notebook, or command arguments. Set `QUANTLAB_REF` to the branch, tag, or commit to run (default `main`). The sync cell fetches that ref into a detached checkout; it refuses to reuse a dirty or unrelated checkout. Do not print or save the token, and do not commit credentials or licensed market data.
+Before running `00_setup.ipynb`, add a Colab Secret named `QUANTLAB_GITHUB_TOKEN` containing a fine-grained, read-only token for the private repository. The setup cell reads that Secret and passes it to Git through a temporary askpass helper; it does not put the token in the remote URL, notebook, or command arguments. Set `QUANTLAB_REF` to the branch, tag, or commit to run (default `main`). The sync cell fetches that ref into a detached checkout; it refuses to reuse a dirty or unrelated checkout.
+
+If the Secret is unavailable, create a bundle on the Mac from the committed source revision and upload that single file when the setup cell prompts:
+
+```sh
+git rev-parse HEAD
+git bundle create /tmp/QuantLab.bundle HEAD
+```
+
+Enter the full SHA printed by `git rev-parse HEAD`. A bundle contains committed Git objects only; uncommitted edits are not transferred. The setup cell verifies the bundle, checks out the entered SHA detached, and compares `HEAD` to that exact SHA before setting `QUANTLAB_SOURCE_REVISION`. Do not print or save the token, and do not commit credentials or licensed market data.
 
 The notebook pins Python 3.12.10, Node.js 22.14.0 (installed in an isolated nodeenv 1.9.1 environment), uv 0.11.14, pnpm 11.1.2, and Playwright 1.51.1. Python and frontend packages are installed from `uv.lock` and `pnpm-lock.yaml`. Run the environment setup cell first; it places the isolated Node environment on the notebook kernel PATH for later shell cells. Run the Chromium and Linux system-dependency cell next, then use the separate test, typecheck, build, and training cells as needed.
 
