@@ -4,4 +4,9 @@ set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 PYTHONPATH="$ROOT/apps/api:$ROOT/packages/quantlab_core/src${PYTHONPATH:+:$PYTHONPATH}"
 export PYTHONPATH
-exec uv run --no-dev --no-sync --project "$ROOT" python -m app.service "$@"
+PYTHON="$ROOT/.venv/bin/python"
+if [ ! -x "$PYTHON" ]; then
+  echo "Missing app Python environment; install the app first or run uv sync --all-packages." >&2
+  exit 1
+fi
+exec "$PYTHON" -m app.service "$@"
