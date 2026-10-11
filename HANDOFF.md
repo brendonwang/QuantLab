@@ -3,7 +3,7 @@
 ## Current state
 
 - The local Mac checkout contains the seeded 92-task implementation backlog and decisions for the corrected local-development / Colab-compute / Mac-production model.
-- The private GitHub repository `brendonwang/QuantLab` is configured as `origin`; both foundation commits are pushed on `main` over SSH. The GitHub CLI credential is invalid, but it is not needed for the Git sync.
+- The private GitHub repository `brendonwang/QuantLab` is configured as `origin`; the latest local implementation commit `01cc674` is pushed to `main` over SSH. The GitHub CLI credential is invalid, but it is not needed for the Git sync.
 - The FastAPI slice has SQLite-backed strategy create/read/update/archive operations, Alembic migrations, typed settings, persistent macOS data paths, and static frontend serving. API startup/status/shutdown and migrations passed a targeted local Mac acceptance check.
 - `quantlab_core` contains the five-session executable-horizon label, validated instrument/universe/OHLCV contracts, and a deterministic fixture provider.
 - The Next.js shell calls the health and strategy APIs through a typed client.
@@ -22,8 +22,8 @@ Edit source and do Git work locally. Run substantial model training/tuning, larg
 
 ## Next work
 
-1. Commit and push the local source over SSH, then run the setup notebook in a fresh Colab runtime.
-2. Add a fine-grained, repository-read-only GitHub token to Colab Secrets as `QUANTLAB_GITHUB_TOKEN`; record Linux results separately.
+1. Add a fine-grained, repository-read-only GitHub token to Colab Secrets as `QUANTLAB_GITHUB_TOKEN`.
+2. Run the setup notebook in a fresh Colab runtime and record Linux results separately.
 3. Verify T008 and T021–T027 in Colab; implement portfolio-ledger action accounting next.
 4. Build deterministic backtesting, ledger, cost, benchmark, and financial-invariant logic in `quantlab_core` before adding model or broker behavior.
 5. Verify the static frontend/API workflow in Colab and run the frontend typecheck there. Keep Colab, macOS ARM64 CI, and local Mac results distinct; do not dispatch Actions until included usage is known.
