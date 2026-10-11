@@ -39,6 +39,7 @@ from .model_search import (
     SearchTrial,
     bounded_hyperparameter_search,
 )
+from .optimizer import PortfolioTargets, optimize_portfolio
 from .orders import SimulatedMarketOrder, SimulatedOrderFill, simulate_market_order_fill
 from .performance import BacktestPerformance, EquityPoint, PerformanceMetrics, analyze_backtest
 from .portfolio_inputs import (
@@ -83,6 +84,8 @@ __all__ = [
     "OPTIMIZATION_HORIZON_SESSIONS",
     "ExpectedReturns",
     "CovarianceEstimate",
+    "PortfolioTargets",
+    "optimize_portfolio",
     "is_xnys_session",
     "next_xnys_session",
     "previous_xnys_session",

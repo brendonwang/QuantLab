@@ -215,6 +215,7 @@ Implement the following 92 tasks, splitting individual tasks further when approp
   - Progress: Added shared-core adjusted-open covariance estimation over 252 trailing non-overlapping five-session returns, with neutral-action raw-price fallback and OAS shrinkage. It ignores post-signal and out-of-universe bars, fails closed on missing or mixed-basis inputs, and returns an unannualized contract. Focused tests/Ruff pass locally; Colab parity remains pending.
 - [ ] **T064:** Implement the CVXPY optimizer.
   - Allocation: Implement optimizer and constraints locally. Run large optimization/backtest scenarios in Colab; verify bounded portfolio behavior and ARM64 dependencies on Mac.
+  - Progress: Added the shared-core CVXPY mean-variance optimizer with explicit positive risk aversion, D-004's 20% per-ETF default cap, residual cash, and fail-closed non-optimal solver handling. Focused tests and ARM64 optimizer execution are being verified; Colab scenarios remain pending.
 - [ ] **T065:** Implement position, cash, liquidity, and concentration constraints.
   - Allocation: Implement optimizer and constraints locally. Run large optimization/backtest scenarios in Colab; verify bounded portfolio behavior and ARM64 dependencies on Mac.
 - [ ] **T066:** Implement safe optimization failure handling.

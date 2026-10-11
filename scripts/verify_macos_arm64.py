@@ -18,10 +18,13 @@ import numpy as np
 import polars as pl
 from quantlab_core import (
     FEATURE_COLUMNS,
+    CovarianceEstimate,
     DailyOHLCV,
+    ExpectedReturns,
     LightGBMRegressor,
     ParquetMarketDataStore,
     five_session_forward_return,
+    optimize_portfolio,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -33,6 +36,13 @@ def main() -> None:
 
     prices = five_session_forward_return([100, 101, 102, 103, 104, 105, 106])
     assert len(prices) == 1 and round(float(prices[0]), 8) == round(106 / 101 - 1, 8)
+    signal_session = date(2024, 1, 3)
+    targets = optimize_portfolio(
+        ExpectedReturns(signal_session, {"SPY": 0.1}),
+        CovarianceEstimate(signal_session, ("SPY",), ((0.01,),)),
+        risk_aversion=1,
+    )
+    assert abs(targets.weights["SPY"] - 0.2) < 1e-6 and abs(targets.cash_weight - 0.8) < 1e-6
 
     with tempfile.TemporaryDirectory(prefix="quantlab-arm64-") as data_dir:
         features = pl.DataFrame(
@@ -130,7 +140,7 @@ def main() -> None:
                 process.wait(timeout=5)
 
     print(
-        "PASS: model load/inference, shared core, SQLite, DuckDB/Parquet, "
+        "PASS: optimizer, model load/inference, shared core, SQLite, DuckDB/Parquet, "
         "API startup, persistence, and shutdown"
     )
 
