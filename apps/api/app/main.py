@@ -60,12 +60,13 @@ from sqlalchemy import (
     String,
     UniqueConstraint,
     create_engine,
+    delete,
     func,
     select,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, relationship
 
-from app.broker import Broker, MarketOrderRequest, OrderSnapshot
+from app.broker import Broker, ExecutionMode, MarketOrderRequest, OrderSnapshot
 from app.config import Settings
 
 
@@ -174,6 +175,14 @@ class BrokerOrderIntent(Base):
     request: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False)
     status: Mapped[str] = mapped_column(String(16), nullable=False)
     snapshot: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+
+
+class BrokerEmergencyStop(Base):
+    __tablename__ = "broker_emergency_stops"
+
+    broker_mode: Mapped[str] = mapped_column(String(32), primary_key=True)
+    broker_account_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
 class SimulatedAccountCreate(BaseModel):
@@ -453,6 +462,17 @@ def submit_idempotent_order(
         elif intent.status in ("submitted", "rejected"):
             return OrderSnapshot.model_validate(intent.snapshot)
 
+        if session.get(BrokerEmergencyStop, (broker.mode.value, broker_account_id)) is not None:
+            if not fresh:
+                raise OrderOutcomeUnknown(
+                    "order outcome remains unknown while emergency stop is active"
+                )
+            snapshot = _rejected_order(request, broker.mode, "emergency_stop")
+            intent.status = "rejected"
+            intent.snapshot = snapshot.model_dump(mode="json")
+            session.commit()
+            return snapshot
+
         if not fresh:
             snapshot = _lookup_order_intent(broker, request)
             if snapshot is not None:
@@ -478,19 +498,7 @@ def submit_idempotent_order(
             )
         )
         if rejection is not None:
-            snapshot = OrderSnapshot(
-                mode=broker.mode,
-                client_order_id=request.client_order_id,
-                symbol=request.symbol,
-                side=request.side,
-                quantity=request.quantity,
-                signal_session=request.signal_session,
-                eligible_session=request.eligible_session,
-                status="rejected",
-                rejection_reason=rejection,
-                filled_quantity=0,
-                average_fill_price_usd=None,
-            )
+            snapshot = _rejected_order(request, broker.mode, rejection)
             intent.status = "rejected"
             intent.snapshot = snapshot.model_dump(mode="json")
             session.commit()
@@ -515,6 +523,280 @@ def submit_idempotent_order(
         intent.status = "unknown"
         session.commit()
         raise OrderOutcomeUnknown("order outcome is unknown; broker lookup did not confirm it")
+
+
+def _rejected_order(request: MarketOrderRequest, mode: ExecutionMode, reason: str) -> OrderSnapshot:
+    return OrderSnapshot(
+        mode=mode,
+        client_order_id=request.client_order_id,
+        symbol=request.symbol,
+        side=request.side,
+        quantity=request.quantity,
+        signal_session=request.signal_session,
+        eligible_session=request.eligible_session,
+        status="rejected",
+        rejection_reason=reason,
+        filled_quantity=0,
+        average_fill_price_usd=None,
+    )
+
+
+def _validate_broker_account_id(account_id: str) -> None:
+    if (
+        not isinstance(account_id, str)
+        or not account_id
+        or account_id != account_id.strip()
+        or len(account_id) > 128
+    ):
+        raise ValueError("broker_account_id must be nonblank, unpadded, and at most 128 characters")
+
+
+def _validate_broker_account(broker: Broker, account_id: str) -> None:
+    _validate_broker_account_id(account_id)
+    account = broker.get_account()
+    if account.mode is not broker.mode or account.account_id != account_id:
+        raise ValueError("broker account does not match requested execution scope")
+
+
+def _active_orders(orders: list[OrderSnapshot]) -> list[OrderSnapshot]:
+    return [order for order in orders if order.status in ("accepted", "partially_filled")]
+
+
+def _cancel_active_orders(broker: Broker, orders: list[OrderSnapshot]) -> dict[str, list]:
+    canceled: list[str] = []
+    failures: list[dict[str, str]] = []
+    for original in _active_orders(orders):
+        key = original.broker_order_id or original.client_order_id
+        try:
+            canceled_order = broker.cancel_order(original.client_order_id)
+        except Exception:
+            failures.append({"order_id": key, "code": "cancel_failed"})
+            continue
+        if not _snapshot_matches_order(canceled_order, original):
+            failures.append({"order_id": key, "code": "cancel_response_mismatch"})
+        elif canceled_order.status == "canceled":
+            canceled.append(key)
+        elif canceled_order.status in ("accepted", "partially_filled"):
+            failures.append({"order_id": key, "code": "cancel_not_confirmed"})
+        else:
+            failures.append({"order_id": key, "code": "cancel_not_confirmed"})
+    return {"canceled_order_ids": canceled, "failures": failures}
+
+
+def _snapshot_matches_order(snapshot: OrderSnapshot, original: OrderSnapshot) -> bool:
+    return (
+        snapshot.mode is original.mode
+        and snapshot.client_order_id == original.client_order_id
+        and snapshot.broker_order_id == original.broker_order_id
+        and snapshot.symbol == original.symbol
+        and snapshot.side == original.side
+        and snapshot.quantity == original.quantity
+        and snapshot.signal_session == original.signal_session
+        and snapshot.eligible_session == original.eligible_session
+    )
+
+
+def _activate_emergency_stop(session: Session, broker: Broker, account_id: str) -> None:
+    key = (broker.mode.value, account_id)
+    if session.get(BrokerEmergencyStop, key) is None:
+        session.add(
+            BrokerEmergencyStop(
+                broker_mode=key[0], broker_account_id=key[1], created_at=datetime.now(timezone.utc)
+            )
+        )
+        session.commit()
+
+
+def emergency_stop(session: Session, broker: Broker, account_id: str) -> dict[str, list]:
+    """Latch execution off, then best-effort cancel active remote orders."""
+    _validate_broker_account_id(account_id)
+    with _order_submission_lock:
+        _activate_emergency_stop(session, broker, account_id)
+        try:
+            _validate_broker_account(broker, account_id)
+        except Exception:
+            return {
+                "canceled_order_ids": [],
+                "failures": [{"order_id": "*", "code": "account_validation_failed"}],
+            }
+        try:
+            orders = broker.list_orders()
+        except Exception:
+            return {
+                "canceled_order_ids": [],
+                "failures": [{"order_id": "*", "code": "order_list_failed"}],
+            }
+        return _cancel_active_orders(broker, orders)
+
+
+def reconcile_broker_orders(session: Session, broker: Broker, account_id: str) -> dict[str, Any]:
+    """Refresh local intents from remote broker state and fail closed on discrepancies."""
+    _validate_broker_account_id(account_id)
+    with _order_submission_lock:
+        _validate_broker_account(broker, account_id)
+        try:
+            remote = broker.list_orders()
+        except Exception:
+            _activate_emergency_stop(session, broker, account_id)
+            return {
+                "updated_order_ids": [],
+                "discrepancies": ["order_list_failed"],
+                "canceled_order_ids": [],
+                "failures": [{"order_id": "*", "code": "order_list_failed"}],
+            }
+        intents = list(
+            session.scalars(
+                select(BrokerOrderIntent).where(
+                    BrokerOrderIntent.broker_mode == broker.mode.value,
+                    BrokerOrderIntent.broker_account_id == account_id,
+                )
+            )
+        )
+        by_client: dict[str, list[OrderSnapshot]] = {}
+        by_remote: dict[str, list[OrderSnapshot]] = {}
+        for order in remote:
+            by_client.setdefault(order.client_order_id, []).append(order)
+            if order.broker_order_id:
+                by_remote.setdefault(order.broker_order_id, []).append(order)
+        discrepancies: set[str] = set()
+        if any(len(items) > 1 for items in by_client.values()) or any(
+            len(items) > 1 for items in by_remote.values()
+        ):
+            discrepancies.add("duplicate_remote_orders")
+        intents_by_client = {intent.client_order_id: intent for intent in intents}
+        updated: list[str] = []
+        for intent in intents:
+            matches = by_client.get(intent.client_order_id, [])
+            try:
+                local_snapshot = (
+                    OrderSnapshot.model_validate(intent.snapshot) if intent.snapshot else None
+                )
+                request = MarketOrderRequest.model_validate(intent.request)
+            except Exception:
+                discrepancies.add("local_intent_invalid")
+                continue
+            if intent.status not in ("intent", "unknown", "submitted", "rejected") or (
+                intent.status == "rejected"
+                and (local_snapshot is None or local_snapshot.status != "rejected")
+            ):
+                discrepancies.add("local_intent_invalid")
+                continue
+            if len(matches) > 1:
+                continue
+            if not matches:
+                if (
+                    intent.status in ("intent", "unknown")
+                    or (
+                        intent.status == "submitted"
+                        and local_snapshot is not None
+                        and local_snapshot.status in ("accepted", "partially_filled")
+                    )
+                    or (intent.status == "submitted" and local_snapshot is None)
+                ):
+                    discrepancies.add("local_order_missing_remotely")
+                continue
+            remote_order = matches[0]
+            if (
+                intent.status == "rejected"
+                or not _snapshot_matches_request(remote_order, request, broker.mode)
+                or (
+                    local_snapshot is not None
+                    and not _snapshot_matches_order(remote_order, local_snapshot)
+                )
+            ):
+                discrepancies.add("remote_order_mismatch")
+                continue
+            intent.status = "submitted"
+            intent.snapshot = remote_order.model_dump(mode="json")
+            updated.append(intent.client_order_id)
+        for order in remote:
+            if order.client_order_id not in intents_by_client and order.status in (
+                "accepted",
+                "partially_filled",
+            ):
+                discrepancies.add("untracked_active_order")
+        if discrepancies:
+            session.commit()
+            _activate_emergency_stop(session, broker, account_id)
+            cancel = _cancel_active_orders(broker, remote)
+        else:
+            session.commit()
+            cancel = {"canceled_order_ids": [], "failures": []}
+        return {"updated_order_ids": updated, "discrepancies": sorted(discrepancies), **cancel}
+
+
+def clear_emergency_stop(session: Session, broker: Broker, account_id: str) -> None:
+    """Clear the stop only after an entirely safe local and remote order audit."""
+    _validate_broker_account_id(account_id)
+    with _order_submission_lock:
+        _validate_broker_account(broker, account_id)
+        remote = broker.list_orders()
+        if _active_orders(remote):
+            raise ValueError("active remote orders prevent clearing emergency stop")
+        if len({order.client_order_id for order in remote}) != len(remote):
+            raise ValueError("duplicate remote orders prevent clearing emergency stop")
+        broker_order_ids = [order.broker_order_id for order in remote if order.broker_order_id]
+        if len(set(broker_order_ids)) != len(broker_order_ids):
+            raise ValueError("duplicate remote order IDs prevent clearing emergency stop")
+        intents = list(
+            session.scalars(
+                select(BrokerOrderIntent).where(
+                    BrokerOrderIntent.broker_mode == broker.mode.value,
+                    BrokerOrderIntent.broker_account_id == account_id,
+                )
+            )
+        )
+        for intent in intents:
+            if intent.status in ("intent", "unknown"):
+                raise ValueError("unresolved local intents prevent clearing emergency stop")
+            try:
+                snapshot = (
+                    OrderSnapshot.model_validate(intent.snapshot) if intent.snapshot else None
+                )
+            except Exception as exc:
+                raise ValueError("malformed local orders prevent clearing emergency stop") from exc
+            if intent.status == "submitted" and (
+                snapshot is None or snapshot.status in ("accepted", "partially_filled")
+            ):
+                raise ValueError(
+                    "active or unresolved local orders prevent clearing emergency stop"
+                )
+            if intent.status == "rejected" and (snapshot is None or snapshot.status != "rejected"):
+                raise ValueError("unresolved local intents prevent clearing emergency stop")
+            if intent.status not in ("submitted", "rejected"):
+                raise ValueError("unresolved local intents prevent clearing emergency stop")
+        by_client: dict[str, list[OrderSnapshot]] = {}
+        for order in remote:
+            by_client.setdefault(order.client_order_id, []).append(order)
+        for order in remote:
+            matches = [
+                intent for intent in intents if intent.client_order_id == order.client_order_id
+            ]
+            if len(by_client[order.client_order_id]) > 1 or not matches:
+                if order.status in ("accepted", "partially_filled"):
+                    raise ValueError("order discrepancies prevent clearing emergency stop")
+                continue
+            intent = matches[0]
+            if (
+                intent.status == "rejected"
+                or not _snapshot_matches_request(
+                    order, MarketOrderRequest.model_validate(intent.request), broker.mode
+                )
+                or (
+                    intent.snapshot is not None
+                    and not _snapshot_matches_order(
+                        order, OrderSnapshot.model_validate(intent.snapshot)
+                    )
+                )
+            ):
+                raise ValueError("order discrepancies prevent clearing emergency stop")
+        session.execute(
+            delete(BrokerEmergencyStop).where(
+                BrokerEmergencyStop.broker_mode == broker.mode.value,
+                BrokerEmergencyStop.broker_account_id == account_id,
+            )
+        )
+        session.commit()
 
 
 def _lookup_order_intent(broker: Broker, request: MarketOrderRequest) -> OrderSnapshot | None:

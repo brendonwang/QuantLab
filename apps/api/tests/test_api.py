@@ -9,10 +9,11 @@ from unittest.mock import patch
 
 import numpy as np
 import polars as pl
-from app.broker import ExecutionMode, MarketOrderRequest, OrderSnapshot
+from app.broker import AccountSnapshot, ExecutionMode, MarketOrderRequest, OrderSnapshot
 from app.config import Settings
 from app.main import (
     BacktestJob,
+    BrokerEmergencyStop,
     BrokerOrderIntent,
     ModelActivation,
     ModelRegistration,
@@ -24,6 +25,9 @@ from app.main import (
     _execute_backtest,
     _migrated_databases,
     app,
+    clear_emergency_stop,
+    emergency_stop,
+    reconcile_broker_orders,
     submit_idempotent_order,
 )
 from fastapi.testclient import TestClient
@@ -159,6 +163,9 @@ class FakeBroker:
         self.lookups = 0
         self.snapshot = None
         self.raise_submit = False
+        self.orders = []
+        self.cancel_error = False
+        self.cancel_calls = []
 
     def submit_order(self, request):
         self.submits += 1
@@ -172,16 +179,26 @@ class FakeBroker:
         return self.snapshot
 
     def get_account(self):
-        raise NotImplementedError
+        return AccountSnapshot(
+            mode=self.mode, account_id="account-1", cash_usd=1000, equity_usd=1000
+        )
 
     def list_positions(self):
         raise NotImplementedError
 
     def list_orders(self):
-        raise NotImplementedError
+        return list(self.orders)
 
     def cancel_order(self, client_order_id):
-        raise NotImplementedError
+        self.cancel_calls.append(client_order_id)
+        if self.cancel_error:
+            raise RuntimeError("provider details must not escape")
+        order = next(item for item in self.orders if item.client_order_id == client_order_id)
+        canceled = order.model_copy(update={"status": "canceled"})
+        self.orders = [
+            canceled if item.client_order_id == client_order_id else item for item in self.orders
+        ]
+        return canceled
 
 
 class ApiTest(unittest.TestCase):
@@ -224,7 +241,7 @@ class ApiTest(unittest.TestCase):
             revision = connection.execute(
                 text("SELECT version_num FROM alembic_version")
             ).scalar_one()
-        self.assertEqual(revision, "0006_broker_order_intents")
+        self.assertEqual(revision, "0007_broker_emergency_stops")
 
         archived = self.client.post(f"/api/strategies/{strategy['id']}/archive")
         self.assertTrue(archived.json()["archived"])
@@ -425,6 +442,231 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(recovered, broker.snapshot)
         self.assertEqual(broker.submits, 1)
         self.assertEqual(broker.lookups, 2)
+
+    def test_unknown_intent_is_not_looked_up_while_emergency_stop_is_active(self):
+        self.client.get("/api/health")
+        engine = _engines[str((Path(self.temp_dir.name) / "quantlab.db").resolve())]
+        request = MarketOrderRequest(
+            client_order_id="intent-unknown-stopped",
+            symbol="AAPL",
+            side="buy",
+            quantity=2,
+            signal_session=date(2024, 4, 1),
+        )
+        broker = FakeBroker()
+        broker.raise_submit = True
+        with Session(engine) as session:
+            with self.assertRaises(OrderOutcomeUnknown):
+                submit_idempotent_order(
+                    session, broker, "account-1", request, _risk_context(request)
+                )
+            emergency_stop(session, broker, "account-1")
+            lookups = broker.lookups
+            with self.assertRaisesRegex(OrderOutcomeUnknown, "emergency stop"):
+                submit_idempotent_order(
+                    session, broker, "account-1", request, _risk_context(request)
+                )
+        self.assertEqual(broker.lookups, lookups)
+        self.assertEqual(broker.submits, 1)
+
+    def test_emergency_stop_persists_blocks_fresh_orders_and_replays_results(self):
+        self.client.get("/api/health")
+        engine = _engines[str((Path(self.temp_dir.name) / "quantlab.db").resolve())]
+        broker = FakeBroker()
+        first = MarketOrderRequest(
+            client_order_id="stop-fresh",
+            symbol="AAPL",
+            side="buy",
+            quantity=2,
+            signal_session=date(2024, 4, 1),
+        )
+        active = _order_snapshot(first)
+        broker.orders = [active]
+        with Session(engine) as session:
+            result = emergency_stop(session, broker, "account-1")
+            rejected = submit_idempotent_order(
+                session, broker, "account-1", first, _risk_context(first)
+            )
+        self.assertEqual(result["canceled_order_ids"], ["remote-1"])
+        self.assertEqual(result["failures"], [])
+        self.assertEqual(broker.cancel_calls, ["stop-fresh"])
+        self.assertEqual(
+            (rejected.status, rejected.rejection_reason), ("rejected", "emergency_stop")
+        )
+        self.assertEqual(broker.submits, 0)
+        self.client.__exit__(None, None, None)
+        self.client = TestClient(app)
+        self.client.__enter__()
+        with Session(engine) as session:
+            replay = submit_idempotent_order(session, broker, "account-1", first, None)
+            self.assertIsNotNone(session.get(BrokerEmergencyStop, ("alpaca_paper", "account-1")))
+        self.assertEqual(replay, rejected)
+        self.assertEqual(broker.submits, 0)
+
+    def test_emergency_stop_reports_sanitized_cancel_failures(self):
+        self.client.get("/api/health")
+        engine = _engines[str((Path(self.temp_dir.name) / "quantlab.db").resolve())]
+        request = MarketOrderRequest(
+            client_order_id="stop-failure",
+            symbol="AAPL",
+            side="buy",
+            quantity=2,
+            signal_session=date(2024, 4, 1),
+        )
+        broker = FakeBroker()
+        broker.orders = [_order_snapshot(request)]
+        broker.cancel_error = True
+        with Session(engine) as session:
+            result = emergency_stop(session, broker, "account-1")
+            self.assertIsNotNone(session.get(BrokerEmergencyStop, ("alpaca_paper", "account-1")))
+        self.assertEqual(result["failures"], [{"order_id": "remote-1", "code": "cancel_failed"}])
+        self.assertNotIn("provider", json.dumps(result))
+
+    def test_emergency_stop_latches_before_account_validation(self):
+        self.client.get("/api/health")
+        engine = _engines[str((Path(self.temp_dir.name) / "quantlab.db").resolve())]
+        broker = FakeBroker()
+        with patch.object(broker, "get_account", side_effect=RuntimeError("provider detail")):
+            with Session(engine) as session:
+                result = emergency_stop(session, broker, "account-1")
+                self.assertIsNotNone(
+                    session.get(BrokerEmergencyStop, ("alpaca_paper", "account-1"))
+                )
+        self.assertEqual(
+            result["failures"], [{"order_id": "*", "code": "account_validation_failed"}]
+        )
+        self.assertNotIn("provider detail", json.dumps(result))
+
+    def test_reconciliation_updates_matched_order_and_clear_requires_safe_state(self):
+        self.client.get("/api/health")
+        engine = _engines[str((Path(self.temp_dir.name) / "quantlab.db").resolve())]
+        request = MarketOrderRequest(
+            client_order_id="reconcile-match",
+            symbol="AAPL",
+            side="buy",
+            quantity=2,
+            signal_session=date(2024, 4, 1),
+        )
+        broker = FakeBroker()
+        with Session(engine) as session:
+            submit_idempotent_order(session, broker, "account-1", request, _risk_context(request))
+        filled = _order_snapshot(request).model_copy(
+            update={
+                "status": "filled",
+                "filled_quantity": 2,
+                "average_fill_price_usd": 100,
+            }
+        )
+        broker.orders = [filled]
+        with Session(engine) as session:
+            result = reconcile_broker_orders(session, broker, "account-1")
+            intent = session.scalar(select(BrokerOrderIntent))
+            self.assertEqual(OrderSnapshot.model_validate(intent.snapshot), filled)
+            emergency_stop(session, broker, "account-1")
+            clear_emergency_stop(session, broker, "account-1")
+            self.assertIsNone(session.get(BrokerEmergencyStop, ("alpaca_paper", "account-1")))
+        self.assertEqual(result["updated_order_ids"], [request.client_order_id])
+        self.assertEqual(result["discrepancies"], [])
+
+    def test_reconciliation_stops_on_untracked_mismatched_duplicate_and_missing_orders(self):
+        self.client.get("/api/health")
+        engine = _engines[str((Path(self.temp_dir.name) / "quantlab.db").resolve())]
+        broker = FakeBroker()
+        request = MarketOrderRequest(
+            client_order_id="reconcile-risk",
+            symbol="AAPL",
+            side="buy",
+            quantity=300,
+            signal_session=date(2024, 4, 1),
+        )
+        with Session(engine) as session:
+            submit_idempotent_order(session, broker, "account-1", request, _risk_context(request))
+        remote = _order_snapshot(request)
+        broker.orders = [remote]
+        with Session(engine) as session:
+            result = reconcile_broker_orders(session, broker, "account-1")
+            self.assertIn("remote_order_mismatch", result["discrepancies"])
+            self.assertIsNotNone(session.get(BrokerEmergencyStop, ("alpaca_paper", "account-1")))
+        broker.orders = [remote, remote]
+        with Session(engine) as session:
+            result = reconcile_broker_orders(session, broker, "account-1")
+        self.assertIn("duplicate_remote_orders", result["discrepancies"])
+
+        broker.orders = [remote.model_copy(update={"client_order_id": "untracked"})]
+        with Session(engine) as session:
+            result = reconcile_broker_orders(session, broker, "account-1")
+        self.assertIn("untracked_active_order", result["discrepancies"])
+
+    def test_reconciliation_missing_remote_local_active_order_stops_and_clear_refuses(self):
+        self.client.get("/api/health")
+        engine = _engines[str((Path(self.temp_dir.name) / "quantlab.db").resolve())]
+        request = MarketOrderRequest(
+            client_order_id="reconcile-missing",
+            symbol="AAPL",
+            side="buy",
+            quantity=2,
+            signal_session=date(2024, 4, 1),
+        )
+        broker = FakeBroker()
+        with Session(engine) as session:
+            submit_idempotent_order(session, broker, "account-1", request, _risk_context(request))
+            result = reconcile_broker_orders(session, broker, "account-1")
+            self.assertIn("local_order_missing_remotely", result["discrepancies"])
+            with self.assertRaisesRegex(ValueError, "active or unresolved local orders"):
+                clear_emergency_stop(session, broker, "account-1")
+
+    def test_clear_emergency_stop_refuses_duplicate_remote_broker_ids(self):
+        self.client.get("/api/health")
+        engine = _engines[str((Path(self.temp_dir.name) / "quantlab.db").resolve())]
+        broker = FakeBroker()
+        with Session(engine) as session:
+            emergency_stop(session, broker, "account-1")
+        first = MarketOrderRequest(
+            client_order_id="terminal-duplicate-1",
+            symbol="AAPL",
+            side="buy",
+            quantity=2,
+            signal_session=date(2024, 4, 1),
+        )
+        second = first.model_copy(update={"client_order_id": "terminal-duplicate-2"})
+        broker.orders = [
+            _order_snapshot(first).model_copy(update={"status": "canceled"}),
+            _order_snapshot(second).model_copy(update={"status": "canceled"}),
+        ]
+        with (
+            Session(engine) as session,
+            self.assertRaisesRegex(ValueError, "duplicate remote order IDs"),
+        ):
+            clear_emergency_stop(session, broker, "account-1")
+
+    def test_malformed_rejected_intent_keeps_emergency_stop_latched(self):
+        self.client.get("/api/health")
+        engine = _engines[str((Path(self.temp_dir.name) / "quantlab.db").resolve())]
+        request = MarketOrderRequest(
+            client_order_id="malformed-rejected-intent",
+            symbol="AAPL",
+            side="buy",
+            quantity=2,
+            signal_session=date(2024, 4, 1),
+        )
+        broker = FakeBroker()
+        with Session(engine) as session:
+            session.add(
+                BrokerOrderIntent(
+                    broker_mode="alpaca_paper",
+                    broker_account_id="account-1",
+                    client_order_id=request.client_order_id,
+                    request=request.model_dump(mode="json"),
+                    status="rejected",
+                    snapshot=None,
+                )
+            )
+            session.commit()
+            result = reconcile_broker_orders(session, broker, "account-1")
+            self.assertIn("local_intent_invalid", result["discrepancies"])
+            with self.assertRaisesRegex(ValueError, "unresolved local intents"):
+                clear_emergency_stop(session, broker, "account-1")
+            self.assertIsNotNone(session.get(BrokerEmergencyStop, ("alpaca_paper", "account-1")))
 
     def test_rejects_unknown_fields_and_blank_name(self):
         self.assertEqual(
