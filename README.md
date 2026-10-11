@@ -12,17 +12,14 @@ QuantLab is a local-first quantitative research and paper-trading application. S
 - Implementation backlog: `TASKS.md`
 - Accepted constraints: `DECISIONS.md`
 
-## Local lightweight checks
+## Local source checks
 
 ```sh
-uv sync --all-packages
-uv run pytest
+git diff --check
 uv run ruff check .
-pnpm install
-pnpm web:typecheck
 ```
 
-Large backtests, model training/tuning, preprocessing, full browser integration, and production frontend builds belong in Colab. Run the manually dispatched macOS ARM64 workflow only within included Actions usage.
+Run the Python test suite, frontend typecheck/build, browser regression, Linux integration, large backtests, model training/tuning, and preprocessing in Colab. Use the manually dispatched macOS ARM64 workflow for platform checks only within included Actions usage; keep local Mac acceptance targeted to production startup, persistence, browser launch, and shutdown.
 
 ## Production target
 

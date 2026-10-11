@@ -315,7 +315,7 @@ Implement the following 92 tasks, splitting individual tasks further when approp
   - Allocation: Implement packaging and operations locally. Build compatible static assets and run release integration in Colab; check ARM64 packaging in short CI and targeted Mac acceptance. Production runs on the Mac.
 - [ ] **T092:** Deliver the complete documented release with installation, training, inference, and operating instructions.
   - Allocation: Implement packaging and operations locally. Build compatible static assets and run release integration in Colab; check ARM64 packaging in short CI and targeted Mac acceptance. Production runs on the Mac.
-  - Progress: README covers macOS packaging/install, service control, backup/restore, data rights, model import, and forecast-only local inference; `colab/README.md` documents training. Final instructions still need validation against a Colab-built frontend and complete packaged acceptance.
+  - Progress: README covers macOS packaging/install, service control, backup/restore, data rights, model import, and forecast-only local inference; it assigns test/build/browser workflows to Colab and limits local source checks to lint and diff validation. `colab/README.md` documents training. Final instructions still need validation against a Colab-built frontend and complete packaged acceptance.
 
 **Gate I:** A finished release can be installed and operated locally on the user's Mac without running development tooling or relying on an external production server.
   - Verification allocation: Implement packaging and operations locally. Build compatible static assets and run release integration in Colab; check ARM64 packaging in short CI and targeted Mac acceptance. Production runs on the Mac.
