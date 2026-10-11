@@ -17,7 +17,7 @@ from .events import (
 from .features import build_point_in_time_features
 from .ingestion import ingest_daily
 from .labels import five_session_forward_return
-from .ledger import LedgerEntry, PortfolioLedger
+from .ledger import CorporateActionEntry, LedgerEntry, PortfolioLedger
 from .market_data import (
     DailyOHLCV,
     FixtureMarketDataProvider,
@@ -32,6 +32,7 @@ from .synthetic import synthetic_daily_bars
 
 __all__ = [
     "DailyOHLCV",
+    "CorporateActionEntry",
     "LedgerEntry",
     "PortfolioLedger",
     "SimulatedMarketOrder",

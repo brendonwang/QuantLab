@@ -111,6 +111,7 @@ Implement the following 92 tasks, splitting individual tasks further when approp
   - Progress: Shared-core immutable long-only ledger applies validated simulated fills with fees, replay protection, cash journal, and raw-mark equity. Focused tests and Ruff pass on macOS ARM64; Colab/Linux verification remains pending.
 - [ ] **T035:** Implement split and dividend accounting.
   - Allocation: Implement financial logic locally. Run large historical backtests and expensive quantitative suites in Colab; use small deterministic checks and ARM64 compatibility verification on Mac.
+  - Progress: Shared-core ledger applies raw ex-date splits before dividends with replay protection, including zero-position actions. Focused tests and Ruff pass on macOS ARM64; Colab/Linux verification remains pending.
 - [ ] **T036:** Implement transaction-cost modeling.
   - Allocation: Implement financial logic locally. Run large historical backtests and expensive quantitative suites in Colab; use small deterministic checks and ARM64 compatibility verification on Mac.
 - [ ] **T037:** Implement the historical backtesting loop.

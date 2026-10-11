@@ -1,12 +1,32 @@
 import unittest
 from datetime import date
 
-from quantlab_core import PortfolioLedger, SimulatedOrderFill
+from quantlab_core import DailyOHLCV, PortfolioLedger, SimulatedOrderFill
 
 
-def fill(order_id="buy-1", symbol="spy", side="buy", quantity=2, price=10):
+def fill(
+    order_id="buy-1", symbol="spy", side="buy", quantity=2, price=10, session=date(2024, 4, 1)
+):
     return SimulatedOrderFill(
-        order_id, symbol, date(2024, 4, 1), side, quantity, quantity, 0, price
+        order_id, symbol, session, side, quantity, quantity, 0, price
+    )
+
+
+def action(split_factor=1, dividend_cash=0.5, symbol="SPY", session=date(2024, 4, 1)):
+    return DailyOHLCV(
+        symbol,
+        session,
+        49,
+        50,
+        48,
+        49,
+        1000,
+        adjusted_open=98,
+        adjusted_high=100,
+        adjusted_low=96,
+        adjusted_close=98,
+        dividend_cash=dividend_cash,
+        split_factor=split_factor,
     )
 
 
@@ -58,6 +78,53 @@ class PortfolioLedgerTests(unittest.TestCase):
         for invalid in (bad_date, bad_side):
             with self.subTest(invalid=invalid), self.assertRaises(ValueError):
                 PortfolioLedger(100).apply_fill(invalid)
+
+    def test_split_precedes_dividend_and_raw_equity_is_preserved(self):
+        before = PortfolioLedger(0, {"SPY": 3})
+        after = before.apply_corporate_action(action(split_factor=2, dividend_cash=1))
+        self.assertEqual(after.positions["SPY"], 6)
+        self.assertEqual(after.cash, 6)
+        self.assertEqual(after.corporate_actions[0].cash_change, 6)
+        self.assertEqual(after.equity({"SPY": 49}), before.equity({"SPY": 100}))
+
+    def test_dividend_only_replay_conflict_and_zero_position_recording(self):
+        empty = PortfolioLedger(100)
+        row = action(dividend_cash=1)
+        applied_empty = empty.apply_corporate_action(row)
+        bought = applied_empty.apply_fill(fill(quantity=2, price=49))
+        self.assertIs(bought.apply_corporate_action(row), bought)
+        self.assertEqual(bought.cash, 2)
+        held = PortfolioLedger(0, {"SPY": 2})
+        credited = held.apply_corporate_action(row)
+        self.assertIs(credited.apply_corporate_action(row), credited)
+        self.assertEqual(credited.cash, 2)
+        self.assertEqual(credited.positions["SPY"], 2)
+        with self.assertRaisesRegex(ValueError, "reused with different data"):
+            credited.apply_corporate_action(action(dividend_cash=2))
+        with self.assertRaisesRegex(ValueError, "reused with different data"):
+            credited.apply_corporate_action(action(dividend_cash=0))
+        self.assertEqual(credited.equity({"SPY": 49}), 100)
+
+    def test_same_day_fill_cannot_receive_new_corporate_action(self):
+        bought = PortfolioLedger(100).apply_fill(fill(quantity=2, price=49))
+        with self.assertRaisesRegex(ValueError, "chronological order"):
+            bought.apply_corporate_action(action(split_factor=2, dividend_cash=1))
+
+    def test_events_must_follow_one_global_chronological_order(self):
+        day_one, day_two = date(2024, 4, 1), date(2024, 4, 2)
+        later_action = PortfolioLedger(100).apply_corporate_action(
+            action(session=day_two)
+        )
+        with self.assertRaisesRegex(ValueError, "chronological order"):
+            later_action.apply_fill(fill(session=day_one))
+
+        later_fill = PortfolioLedger(100).apply_fill(fill(session=day_two))
+        with self.assertRaisesRegex(ValueError, "chronological order"):
+            later_fill.apply_corporate_action(action(session=day_one))
+
+        same_day_fill = PortfolioLedger(100).apply_fill(fill())
+        with self.assertRaisesRegex(ValueError, "chronological order"):
+            same_day_fill.apply_corporate_action(action(symbol="QQQ"))
 
     def test_rejects_invalid_cash_short_positions_fills_and_fees(self):
         with self.assertRaisesRegex(ValueError, "cash negative"):

@@ -7,7 +7,7 @@ from types import MappingProxyType
 from typing import Mapping
 
 from .calendar import is_xnys_session
-from .market_data import _symbol
+from .market_data import DailyOHLCV, _symbol
 from .orders import SimulatedOrderFill
 
 
@@ -31,10 +31,22 @@ class LedgerEntry:
 
 
 @dataclass(frozen=True)
+class CorporateActionEntry:
+    symbol: str
+    session: date
+    split_factor: float
+    dividend_cash: float
+    shares_before: float
+    shares_after: float
+    cash_change: float
+
+
+@dataclass(frozen=True)
 class PortfolioLedger:
     cash: float
     positions: Mapping[str, float] = field(default_factory=dict)
     entries: tuple[LedgerEntry, ...] = field(default=(), init=False)
+    corporate_actions: tuple[CorporateActionEntry, ...] = field(default=(), init=False)
 
     def __post_init__(self) -> None:
         cash = _number(self.cash, "cash")
@@ -84,6 +96,10 @@ class PortfolioLedger:
                 raise ValueError(
                     "order_id has already been applied with different fill data or fee"
                 )
+        if any(entry.fill.session > fill.session for entry in self.entries) or any(
+            action.session > fill.session for action in self.corporate_actions
+        ):
+            raise ValueError("fills must follow ledger events in chronological order")
 
         notional = quantity * fill.fill_price if quantity else 0.0
         cash_change = -(notional + fee) if fill.side == "buy" else notional - fee
@@ -98,9 +114,71 @@ class PortfolioLedger:
             positions[symbol] = position
         else:
             positions.pop(symbol, None)
+        return self._successor(
+            cash,
+            positions,
+            entries=(*self.entries, LedgerEntry(fill, fee, cash_change)),
+        )
+
+    def apply_corporate_action(self, bar: DailyOHLCV) -> "PortfolioLedger":
+        """Apply the bar's split then ex-date dividend from raw action fields."""
+        if not isinstance(bar, DailyOHLCV):
+            raise TypeError("bar must be a DailyOHLCV")
+        symbol = _symbol(bar.symbol)
+        if not is_xnys_session(bar.session):
+            raise ValueError("corporate action session must be an XNYS session")
+        split = _number(bar.split_factor, "split_factor", minimum=0)
+        dividend = _number(bar.dividend_cash, "dividend_cash", minimum=0)
+        if split == 0:
+            raise ValueError("split_factor must be positive")
+        for action in self.corporate_actions:
+            if action.symbol == symbol and action.session == bar.session:
+                if action.split_factor == split and action.dividend_cash == dividend:
+                    return self
+                raise ValueError("corporate action symbol/session was reused with different data")
+        if split == 1 and dividend == 0:
+            return self
+        if any(entry.fill.session >= bar.session for entry in self.entries) or any(
+            action.session > bar.session for action in self.corporate_actions
+        ):
+            raise ValueError("corporate actions must follow ledger events in chronological order")
+
+        before = self.positions.get(symbol, 0.0)
+        after = before * split
+        cash_change = after * dividend
+        cash = self.cash + cash_change
+        # Revalidate computed values so overflow cannot enter immutable state.
+        after = _number(after, "post-split position")
+        cash = _number(cash, "cash")
+        cash_change = _number(cash_change, "corporate action cash change")
+        positions = dict(self.positions)
+        if after:
+            positions[symbol] = after
+        else:
+            positions.pop(symbol, None)
+        action = CorporateActionEntry(
+            symbol, bar.session, split, dividend, before, after, cash_change
+        )
+        return self._successor(
+            cash,
+            positions,
+            corporate_actions=(*self.corporate_actions, action),
+        )
+
+    def _successor(
+        self,
+        cash: float,
+        positions: Mapping[str, float],
+        *,
+        entries: tuple[LedgerEntry, ...] | None = None,
+        corporate_actions: tuple[CorporateActionEntry, ...] | None = None,
+    ) -> "PortfolioLedger":
         successor = PortfolioLedger(cash, positions)
+        object.__setattr__(successor, "entries", self.entries if entries is None else entries)
         object.__setattr__(
-            successor, "entries", (*self.entries, LedgerEntry(fill, fee, cash_change))
+            successor,
+            "corporate_actions",
+            self.corporate_actions if corporate_actions is None else corporate_actions,
         )
         return successor
 
