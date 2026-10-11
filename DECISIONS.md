@@ -178,3 +178,24 @@
 **Decision:** Keep equal-weight allocation as the backward-compatible default. In mean-variance mode, invoke the allocator after that signal session's corporate actions and prior fills, derive held weights from the ledger and raw signal-close marks, and schedule the resulting targets for the next XNYS open. Optimize the current eligible universe above the configured absolute-return threshold plus any currently held symbols, using their same-session five-session forecasts; fail closed when a held symbol has no current forecast instead of inventing a return or silently dropping its turnover. Load at least seven calendar years of bars to support the 252-observation covariance estimator, while passing only bars dated on or before each signal session. Use the last 20 signal-date sessions for raw `close × volume` ADV. Apply transaction costs, participation, cash, per-symbol caps, and optional sector caps only with complete same-session input; sector exposures must be explicitly supplied as point-in-time data. Persist effective target events, optimizer settings, a strategy-config digest, and fingerprints covering both execution and covariance bars.
 
 **Reason:** This keeps the target decision causal, aligns current holdings and risk inputs to one date and universe, and makes missing forecasts or historical data visible failures rather than implicit assumptions.
+
+## D-028 — Imported model artifact validation
+
+**Status:** Accepted
+**Decision:** Accept model bundles as bounded binary uploads and validate them through the shared-core loader before persistence. Store validated bytes atomically under their SHA-256 content ID; verify the content ID and rerun bundle validation when loading. Expose model type, version, feature schema, target, and validation score only as metadata from the validated bundle. Mark artifact integrity as validated while keeping training and artifact provenance unverified; internal checksums and reference prediction parity do not authenticate the publisher. Keep versioned activation and selection in T073.
+
+**Reason:** Content addressing prevents silent replacement and supports portable local inference, while explicit provenance status avoids treating self-reported training metadata as authenticated evidence.
+
+## D-029 — Point-in-time local model inference
+
+**Status:** Accepted
+**Decision:** Local inference requires an explicit XNYS signal date and the caller's explicit eligible-symbol universe and source label. Read no bars after that date, use the latest 200 XNYS sessions for the feature warmup, and fail the whole request when any requested symbol lacks an exact-session bar or complete feature history. Apply the bundle's validated feature schema and market benchmark. Return only forecasts for the bundle's absolute next-open to open-after-five-session target; do not create orders or portfolio weights. Never substitute an older data session. Data freshness and the caller-supplied eligibility source remain unverified until a local authority records them.
+
+**Reason:** Explicit date and universe inputs preserve point-in-time feature ranks and make missing data visible. Separating forecasts from orders keeps model outputs from bypassing the later paper-trading risk controls.
+
+## D-030 — Versioned model registry and activation
+
+**Status:** Accepted
+**Decision:** Register only locally stored bundles that pass content-address and bundle validation. Assign an immutable, monotonically increasing registry version per prediction target; derive model type, bundle version, feature schema, and validation MSE from the validated bundle while keeping publisher provenance unverified. Activation is an explicit user action recorded in append-only history, with the current selection resolved per target. Never promote a model by validation score or silently change the explicit-artifact inference route. Registry writes use a process-local lock under D-002's single-process local application boundary; add database-level serialization before supporting multiple API workers.
+
+**Reason:** Content-addressed artifacts and explicit activation make model selection reviewable and reversible without treating validation metadata as evidence of a financially superior model.

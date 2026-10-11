@@ -21,7 +21,7 @@ from .preprocessing import FeatureStandardizer
 from .ridge import RidgeRegressor
 from .training_job import load_training_job_bundle
 
-_MAX_BUNDLE = 20 * 1024 * 1024
+MAX_MODEL_BUNDLE_BYTES = 20 * 1024 * 1024
 _MAX_MEMBER = 16 * 1024 * 1024
 _MAX_REFERENCES = 32
 _TARGET = "absolute_five_session_open_to_open_return"
@@ -97,7 +97,7 @@ def export_model_bundle(
         for name, data in members.items():
             archive.writestr(name, data)
     result = output.getvalue()
-    if len(result) > _MAX_BUNDLE:
+    if len(result) > MAX_MODEL_BUNDLE_BYTES:
         raise ValueError("model bundle exceeds size limit")
     return result
 
@@ -106,11 +106,13 @@ def load_model_bundle(bundle: bytes) -> tuple[RidgeRegressor | LightGBMRegressor
     """Validate and load a portable model bundle without extracting its members."""
     if not isinstance(bundle, bytes):
         raise TypeError("bundle must be bytes")
-    if not bundle or len(bundle) > _MAX_BUNDLE:
+    if not bundle or len(bundle) > MAX_MODEL_BUNDLE_BYTES:
         raise ValueError("bundle is empty or exceeds size limit")
     try:
         with zipfile.ZipFile(io.BytesIO(bundle)) as archive:
             infos = archive.infolist()
+            if len(infos) != 4:
+                raise ValueError("bundle must contain exactly four members")
             names = [info.filename for info in infos]
             if len(names) != len(set(names)) or any(
                 name.startswith(("/", "\\")) or ".." in name.split("/") for name in names

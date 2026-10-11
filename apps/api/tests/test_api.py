@@ -6,9 +6,13 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import patch
 
+import numpy as np
+import polars as pl
 from app.config import Settings
 from app.main import (
     BacktestJob,
+    ModelActivation,
+    ModelRegistration,
     StrategyVersion,
     _engines,
     _execute_backtest,
@@ -17,16 +21,78 @@ from app.main import (
 )
 from fastapi.testclient import TestClient
 from quantlab_core import (
+    FEATURE_COLUMNS,
     BacktestArtifactStore,
     CovarianceEstimate,
     DailyOHLCV,
     ParquetMarketDataStore,
+    RidgeRegressor,
+    export_model_bundle,
+    make_training_job_bundle,
     next_xnys_session,
     previous_xnys_session,
     xnys_sessions,
 )
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
+
+
+def _valid_model_bundle() -> bytes:
+    features = pl.DataFrame(
+        [[float(row + column) for column in range(len(FEATURE_COLUMNS))] for row in range(12)],
+        schema=FEATURE_COLUMNS,
+        orient="row",
+    )
+    model = RidgeRegressor(alpha=0.5).fit(features, np.full(features.height, 0.05))
+    purge = xnys_sessions(date(2024, 6, 28), date(2024, 7, 10))
+    job = make_training_job_bundle(
+        {
+            "format": "quantlab-training-job-v1",
+            "job_id": "api-inference-test",
+            "strategy": {"name": "momentum_baseline", "market_symbol": "SPY"},
+            "features": list(FEATURE_COLUMNS),
+            "target": {
+                "name": "absolute_five_session_open_to_open_return",
+                "horizon_sessions": 5,
+                "entry": "next_open",
+                "exit": "open_after_five_sessions",
+            },
+            "dataset": {
+                "provider": "tiingo",
+                "manifest_sha256": "a" * 64,
+                "retrieval": (
+                    "Tiingo adjusted daily OHLCV; retrieve by date range and universe "
+                    "using a Colab Secret."
+                ),
+                "development_start": "2024-01-02",
+                "development_end": "2024-12-31",
+                "holdout_start": "2025-01-10",
+                "holdout_end": "2025-06-30",
+            },
+            "split": {
+                "train_start": "2024-01-02",
+                "train_end": purge[0].isoformat(),
+                "validation_start": purge[6].isoformat(),
+                "validation_end": "2024-12-20",
+                "purge_sessions": 6,
+            },
+            "seed": 42,
+            "model": {"type": "ridge", "alpha": 0.5},
+            "output_schema": {
+                "format": "quantlab-training-result-v1",
+                "required": [
+                    "job_id",
+                    "model_type",
+                    "settings",
+                    "train_rows",
+                    "validation_rows",
+                    "validation_mse",
+                    "model_bundle_sha256",
+                ],
+            },
+        }
+    )
+    return export_model_bundle(model, features.tail(3), training_job=job, validation_mse=0.0025)
 
 
 class ApiTest(unittest.TestCase):
@@ -69,7 +135,7 @@ class ApiTest(unittest.TestCase):
             revision = connection.execute(
                 text("SELECT version_num FROM alembic_version")
             ).scalar_one()
-        self.assertEqual(revision, "0003_experiment_runs")
+        self.assertEqual(revision, "0004_model_registry")
 
         archived = self.client.post(f"/api/strategies/{strategy['id']}/archive")
         self.assertTrue(archived.json()["archived"])
@@ -569,11 +635,186 @@ class ApiTest(unittest.TestCase):
         )
         response = self.client.post("/api/experiments", json=payload)
         self.assertEqual(response.status_code, 422)
-
         payload["failure_code"] = "training_error"
         payload["selected_validation_mse"] = 0.01
         response = self.client.post("/api/experiments", json=payload)
         self.assertEqual(response.status_code, 422)
+
+    def test_model_import_returns_metadata_and_persists_content_addressed_artifact(self):
+        bundle = _valid_model_bundle()
+        imported = self.client.post(
+            "/api/models/import",
+            content=bundle,
+            headers={"Content-Type": "application/octet-stream"},
+        )
+        self.assertEqual(imported.status_code, 201, imported.text)
+        result = imported.json()
+        self.assertEqual(result["model_type"], "ridge")
+        self.assertEqual(result["feature_columns"], list(FEATURE_COLUMNS))
+        self.assertTrue(result["integrity_validated"])
+        self.assertFalse(result["provenance_verified"])
+        artifact = Path(self.temp_dir.name) / "models" / f"{result['artifact_id']}.qmodel"
+        self.assertEqual(artifact.read_bytes(), bundle)
+
+    def test_model_registry_versions_are_immutable_and_activation_is_audited(self):
+        artifact_ids = []
+        registered = []
+        for _ in range(2):
+            imported = self.client.post(
+                "/api/models/import",
+                content=_valid_model_bundle(),
+                headers={"Content-Type": "application/octet-stream"},
+            )
+            self.assertEqual(imported.status_code, 201, imported.text)
+            artifact_ids.append(imported.json()["artifact_id"])
+            response = self.client.post(f"/api/models/{artifact_ids[-1]}/register")
+            self.assertEqual(response.status_code, 201, response.text)
+            registered.append(response.json())
+
+        self.assertNotEqual(artifact_ids[0], artifact_ids[1])
+        self.assertEqual([item["registry_version"] for item in registered], [1, 2])
+        self.assertEqual(registered[0]["target"], registered[1]["target"])
+        self.assertFalse(registered[0]["provenance_verified"])
+        duplicate = self.client.post(f"/api/models/{artifact_ids[0]}/register")
+        self.assertEqual(duplicate.status_code, 200)
+        self.assertEqual(duplicate.json(), registered[0])
+        listed = self.client.get("/api/models").json()
+        self.assertEqual([item["registry_version"] for item in listed], [1, 2])
+        self.assertEqual([item["artifact_id"] for item in listed], artifact_ids)
+
+        first_activation = self.client.post(f"/api/models/{artifact_ids[0]}/activate")
+        self.assertEqual(first_activation.status_code, 200, first_activation.text)
+        repeated = self.client.post(f"/api/models/{artifact_ids[0]}/activate")
+        self.assertEqual(repeated.json(), first_activation.json())
+        active = self.client.get("/api/models/active").json()
+        self.assertEqual(active[0]["artifact_id"], artifact_ids[0])
+        self.assertEqual(active[0]["registry_version"], 1)
+
+        self.assertEqual(
+            self.client.post(f"/api/models/{artifact_ids[1]}/activate").status_code, 200
+        )
+        self.assertEqual(
+            self.client.post(f"/api/models/{artifact_ids[0]}/activate").status_code, 200
+        )
+        with Session(
+            _engines[str((Path(self.temp_dir.name) / "quantlab.db").resolve())]
+        ) as session:
+            history = session.scalars(select(ModelActivation).order_by(ModelActivation.id)).all()
+            models = session.scalars(
+                select(ModelRegistration).order_by(ModelRegistration.registry_version)
+            ).all()
+        self.assertEqual(
+            [row.artifact_id for row in history],
+            [artifact_ids[0], artifact_ids[1], artifact_ids[0]],
+        )
+        self.assertEqual([row.registry_version for row in models], [1, 2])
+        self.assertEqual(
+            self.client.get("/api/models/active").json()[0]["artifact_id"], artifact_ids[0]
+        )
+
+    def test_model_registry_rejects_unregistered_missing_and_corrupt_artifacts(self):
+        missing_id = "f" * 64
+        self.assertEqual(self.client.post(f"/api/models/{missing_id}/register").status_code, 404)
+        self.assertEqual(self.client.post(f"/api/models/{missing_id}/activate").status_code, 404)
+        self.assertEqual(self.client.post("/api/models/not-a-sha/register").status_code, 422)
+
+        bundle = _valid_model_bundle()
+        imported = self.client.post(
+            "/api/models/import",
+            content=bundle,
+            headers={"Content-Type": "application/octet-stream"},
+        )
+        artifact_id = imported.json()["artifact_id"]
+        self.assertEqual(self.client.post(f"/api/models/{artifact_id}/activate").status_code, 404)
+        artifact = Path(self.temp_dir.name) / "models" / f"{artifact_id}.qmodel"
+        artifact.write_bytes(b"corrupt")
+        self.assertEqual(self.client.post(f"/api/models/{artifact_id}/register").status_code, 409)
+        self.assertEqual(self.client.get("/api/models").json(), [])
+
+        artifact.write_bytes(bundle)
+        registered = self.client.post(f"/api/models/{artifact_id}/register")
+        self.assertEqual(registered.status_code, 201, registered.text)
+        artifact.write_bytes(b"corrupt")
+        self.assertEqual(self.client.post(f"/api/models/{artifact_id}/activate").status_code, 409)
+        self.assertEqual(self.client.get("/api/models/active").json(), [])
+
+    def test_local_inference_uses_exact_signal_bars_and_returns_forecasts_only(self):
+        imported = self.client.post(
+            "/api/models/import",
+            content=_valid_model_bundle(),
+            headers={"Content-Type": "application/octet-stream"},
+        )
+        self.assertEqual(imported.status_code, 201, imported.text)
+
+        sessions = xnys_sessions(date(2024, 1, 2), date(2025, 2, 1))[-220:]
+        bars = []
+        for symbol, growth in (("SPY", 0.001), ("AAA", 0.002), ("BBB", -0.001)):
+            for index, session in enumerate(sessions):
+                close = 100 * (1 + growth) ** index
+                bars.append(DailyOHLCV(symbol, session, close, close + 1, close - 1, close, 1000))
+        database = Path(self.temp_dir.name) / "market-data" / "market.duckdb"
+        with ParquetMarketDataStore(database) as store:
+            store.put(bars)
+
+        response = self.client.post(
+            f"/api/models/{imported.json()['artifact_id']}/predict",
+            json={
+                "as_of": sessions[-1].isoformat(),
+                "eligible_symbols": ["BBB", "AAA"],
+                "eligibility_source": "PIT fixture",
+            },
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        result = response.json()
+        self.assertEqual(result["signal_session"], sessions[-1].isoformat())
+        self.assertEqual(result["target"], "absolute_five_session_open_to_open_return")
+        self.assertEqual([row["symbol"] for row in result["predictions"]], ["AAA", "BBB"])
+        np.testing.assert_allclose(
+            [row["expected_absolute_return_5d"] for row in result["predictions"]], [0.05, 0.05]
+        )
+        self.assertTrue(result["forecast_only"])
+        self.assertFalse(result["orders_created"])
+        self.assertFalse(result["data_freshness_verified"])
+        self.assertFalse(result["eligibility_source_verified"])
+        self.assertNotIn("weights", result)
+
+    def test_local_inference_rejects_invalid_dates_duplicates_and_missing_model(self):
+        payload = {
+            "as_of": "2025-02-01",
+            "eligible_symbols": ["AAA"],
+            "eligibility_source": "PIT fixture",
+        }
+        self.assertEqual(
+            self.client.post(f"/api/models/{'a' * 64}/predict", json=payload).status_code, 422
+        )
+        payload["as_of"] = "2025-01-31"
+        payload["eligible_symbols"] = ["AAA", "aaa"]
+        self.assertEqual(
+            self.client.post(f"/api/models/{'a' * 64}/predict", json=payload).status_code, 422
+        )
+        payload["eligible_symbols"] = ["AAA"]
+        self.assertEqual(
+            self.client.post(f"/api/models/{'a' * 64}/predict", json=payload).status_code, 404
+        )
+
+    def test_model_import_rejects_wrong_content_type_invalid_bundle_and_oversize_body(self):
+        wrong_type = self.client.post("/api/models/import", json={"bundle": "no"})
+        self.assertEqual(wrong_type.status_code, 415)
+        self.assertEqual(
+            self.client.post(
+                "/api/models/import",
+                content=b"not a model",
+                headers={"Content-Type": "application/octet-stream"},
+            ).status_code,
+            422,
+        )
+        with patch("app.main.MAX_MODEL_BUNDLE_BYTES", 4):
+            too_large = self.client.post(
+                "/api/models/import",
+                content=iter((b"12", b"345")),
+                headers={"Content-Type": "application/octet-stream"},
+            )
+        self.assertEqual(too_large.status_code, 413)
 
 
 if __name__ == "__main__":

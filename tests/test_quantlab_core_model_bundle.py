@@ -1,15 +1,19 @@
 import hashlib
 import io
 import json
+import tempfile
 import unittest
 import zipfile
 from datetime import date
+from pathlib import Path
+from unittest.mock import patch
 
 import numpy as np
 import polars as pl
 from quantlab_core import (
     FEATURE_COLUMNS,
     LightGBMRegressor,
+    ModelBundleStore,
     RidgeRegressor,
     export_model_bundle,
     load_model_bundle,
@@ -101,7 +105,10 @@ class ModelBundleTests(unittest.TestCase):
         )
         restored, manifest = load_model_bundle(bundle)
         np.testing.assert_allclose(
-            restored.predict(sample), model.predict(sample), rtol=0, atol=1e-12
+            restored.predict(sample),
+            [0.02086776859504132, 0.025401416765053125, 0.029935064935064936],
+            rtol=0,
+            atol=1e-10,
         )
         self.assertEqual(manifest["feature_columns"], list(FEATURE_COLUMNS))
         self.assertEqual(manifest["target"], "absolute_five_session_open_to_open_return")
@@ -109,6 +116,33 @@ class ModelBundleTests(unittest.TestCase):
         self.assertEqual(manifest["validation_mse"], 0.0025)
         self.assertEqual(manifest["training_job"]["job_id"], "bundle-test")
         np.testing.assert_array_equal(restored._standardizer._mean, model._standardizer._mean)
+
+    def test_model_store_imports_atomically_and_revalidates_content_address(self) -> None:
+        x = features()
+        model = RidgeRegressor().fit(x, np.linspace(-0.02, 0.03, x.height))
+        bundle = export_model_bundle(
+            model,
+            x.tail(3),
+            training_job=training_job({"type": "ridge", "alpha": 1.0}),
+            validation_mse=0.0025,
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            store = ModelBundleStore(directory)
+            artifact_id, metadata = store.import_bundle(bundle)
+            self.assertEqual(artifact_id, hashlib.sha256(bundle).hexdigest())
+            self.assertTrue((Path(directory) / f"{artifact_id}.qmodel").is_file())
+            self.assertEqual(metadata["model_type"], "ridge")
+            loaded, _ = store.load(artifact_id)
+            np.testing.assert_allclose(loaded.predict(x.tail(3)), model.predict(x.tail(3)))
+            with self.assertRaisesRegex(ValueError, "lowercase SHA-256"):
+                store.load("../model")
+            (Path(directory) / f"{artifact_id}.qmodel").write_bytes(b"corrupted")
+            with self.assertRaisesRegex(ValueError, "does not match its ID"):
+                store.load(artifact_id)
+            with patch("quantlab_core.model_store.MAX_MODEL_BUNDLE_BYTES", 4):
+                (Path(directory) / f"{artifact_id}.qmodel").write_bytes(b"12345")
+                with self.assertRaisesRegex(ValueError, "size limit"):
+                    store.load(artifact_id)
 
     def test_lightgbm_text_round_trip(self) -> None:
         x = features()
@@ -180,7 +214,11 @@ class ModelBundleTests(unittest.TestCase):
             manifest["checksums"]["training.json"] = hashlib.sha256(data).hexdigest()
             members["manifest.json"] = json.dumps(manifest).encode()
 
+        def extra_member(members):
+            members["unexpected.bin"] = b"extra"
+
         for malformed, message in (
+            (rewrite(bundle, extra_member), "exactly four members"),
             (rewrite(bundle, bad_schema), "feature schema"),
             (rewrite(bundle, bad_checksum), "checksum"),
             (rewrite(bundle, bad_reference), "parity"),

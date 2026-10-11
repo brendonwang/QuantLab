@@ -1,0 +1,57 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { api, BacktestArtifact, BacktestJob } from "./api-client";
+
+function money(value: number | undefined) {
+  return value == null || !Number.isFinite(value) ? "Unavailable" : `$${value.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
+
+export default function PortfolioPanel() {
+  const [artifact, setArtifact] = useState<BacktestArtifact | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    let cancelled = false;
+    api.listBacktests().then(async (jobs: BacktestJob[]) => {
+      const latest = jobs.find(job => job.status === "completed");
+      if (!latest) return;
+      const result = await api.getBacktestResult(latest.id);
+      if (!cancelled) setArtifact(result);
+    }).catch(() => {
+      if (!cancelled) setError("Could not load the latest saved backtest result.");
+    }).finally(() => { if (!cancelled) setLoading(false); });
+    return () => { cancelled = true; };
+  }, []);
+
+  const manifest = artifact?.manifest as { events?: { signal_session?: string; execution_session?: string; weights?: Record<string, number>; cash_weight?: number }[]; parameters?: { allocation_method?: string } } | undefined;
+  const event = manifest?.events?.at(-1);
+  const final = artifact?.result.daily.at(-1);
+  const cashPercent = final && final.equity !== 0 ? final.cash / final.equity * 100 : undefined;
+
+  return <section className="portfolio-section" id="portfolio" aria-labelledby="portfolio-title">
+    <div className="section-title"><div><span className="section-index">05</span><h2 id="portfolio-title">Portfolio</h2></div><span className="count">HISTORICAL SIMULATION</span></div>
+    <p className="portfolio-disclaimer">Historical simulation data from the latest completed backtest. These are not live holdings or current portfolio weights.</p>
+    {loading ? <div className="state">Loading persisted backtest…</div> : error ? <div className="state empty" role="alert">{error}</div> : !artifact ? <div className="state empty">No completed backtest results yet.</div> : <>
+      <div className="portfolio-facts">
+        <div><span>FINAL SNAPSHOT DATE</span><strong>{final?.session ?? "Unavailable"}</strong></div>
+        <div><span>FINAL SIMULATED TOTAL EQUITY</span><strong>{money(final?.equity)}</strong></div>
+        <div><span>FINAL SIMULATED CASH</span><strong>{money(final?.cash)}{cashPercent == null ? " · Unavailable" : ` · ${cashPercent.toFixed(2)}% of equity`}</strong></div>
+        <div><span>ALLOCATION METHOD</span><strong>{manifest?.parameters?.allocation_method ?? "Unavailable in artifact"}</strong></div>
+      </div>
+      <div className="portfolio-columns">
+        <section className="portfolio-detail" aria-label="Latest historical rebalance targets">
+          <h3>Latest effective rebalance <span>Historical simulation</span></h3>
+          {event ? <><dl><div><dt>Signal date</dt><dd>{event.signal_session ?? "Unavailable"}</dd></div><div><dt>Execution date</dt><dd>{event.execution_session ?? "Unavailable"}</dd></div><div><dt>Cash target</dt><dd>{event.cash_weight == null ? "Unavailable" : `${(event.cash_weight * 100).toFixed(2)}%`}</dd></div></dl>
+            <div className="table-scroll"><table><caption>Target weights at latest effective rebalance; not current weights</caption><thead><tr><th scope="col">Ticker</th><th scope="col">Target weight</th></tr></thead><tbody>{Object.entries(event.weights ?? {}).sort(([a], [b]) => a.localeCompare(b)).map(([symbol, weight]) => <tr key={symbol}><td>{symbol}</td><td>{(weight * 100).toFixed(2)}%</td></tr>)}</tbody></table></div>
+          </> : <p className="portfolio-muted">No rebalance events were recorded in this artifact.</p>}
+        </section>
+        <section className="portfolio-detail" aria-label="Ending simulated share quantities">
+          <h3>Ending share quantities <span>Final snapshot · historical simulation</span></h3>
+          {final && Object.keys(final.positions).length ? <div className="table-scroll"><table><caption>Recorded ending quantities; per-symbol market values and current weights are unavailable</caption><thead><tr><th scope="col">Ticker</th><th scope="col">Shares</th></tr></thead><tbody>{Object.entries(final.positions).sort(([a], [b]) => a.localeCompare(b)).map(([symbol, quantity]) => <tr key={symbol}><td>{symbol}</td><td>{quantity.toLocaleString(undefined, { maximumFractionDigits: 6 })}</td></tr>)}</tbody></table></div> : <p className="portfolio-muted">No ending share quantities were recorded.</p>}
+        </section>
+      </div>
+    </>}
+  </section>;
+}

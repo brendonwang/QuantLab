@@ -13,14 +13,16 @@ from typing import Any, Literal
 import polars as pl
 from alembic import command
 from alembic.config import Config
-from fastapi import Depends, FastAPI, HTTPException, Query, Request
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from quantlab_core import (
+    MAX_MODEL_BUNDLE_BYTES,
     BacktestArtifactStore,
     ExpectedReturns,
+    ModelBundleStore,
     ParquetMarketDataStore,
     PortfolioConstraints,
     RebalanceEvent,
@@ -31,6 +33,7 @@ from quantlab_core import (
     build_point_in_time_features,
     build_rebalance_events,
     estimate_5d_covariance,
+    infer_five_session_returns,
     ingest_daily,
     is_xnys_session,
     momentum_baseline_predictions,
@@ -52,6 +55,7 @@ from sqlalchemy import (
     Index,
     Integer,
     String,
+    UniqueConstraint,
     create_engine,
     func,
     select,
@@ -122,6 +126,32 @@ class ExperimentRun(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
+class ModelRegistration(Base):
+    __tablename__ = "model_registrations"
+    __table_args__ = (UniqueConstraint("target", "registry_version"),)
+
+    artifact_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    target: Mapped[str] = mapped_column(String(64), nullable=False)
+    model_type: Mapped[str] = mapped_column(String(24), nullable=False)
+    bundle_version: Mapped[str] = mapped_column(String(128), nullable=False)
+    feature_columns: Mapped[list[str]] = mapped_column(JSON, nullable=False)
+    validation_mse: Mapped[float] = mapped_column(Float, nullable=False)
+    registry_version: Mapped[int] = mapped_column(Integer, nullable=False)
+    provenance_verified: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class ModelActivation(Base):
+    __tablename__ = "model_activations"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    target: Mapped[str] = mapped_column(String(64), nullable=False)
+    artifact_id: Mapped[str] = mapped_column(
+        ForeignKey("model_registrations.artifact_id"), nullable=False
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
 class BacktestCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -132,6 +162,36 @@ class BacktestCreate(BaseModel):
     participation_rate: float = Field(ge=0, le=1, allow_inf_nan=False, strict=True)
     commission_bps: float = Field(ge=0, allow_inf_nan=False, strict=True)
     slippage_bps: float = Field(ge=0, allow_inf_nan=False, strict=True)
+
+
+class InferenceRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    as_of: date
+    eligible_symbols: list[str] = Field(min_length=1, max_length=500)
+    eligibility_source: str = Field(
+        min_length=1,
+        max_length=64,
+        pattern=r"^[A-Za-z0-9][A-Za-z0-9 ./_—-]{0,63}$",
+    )
+
+    @model_validator(mode="after")
+    def validate_inference_request(self):
+        if not is_xnys_session(self.as_of):
+            raise ValueError("as_of must be an XNYS session")
+        try:
+            symbols = [_symbol(symbol) for symbol in self.eligible_symbols]
+            if len(set(symbols)) != len(symbols):
+                raise ValueError
+        except (TypeError, ValueError):
+            raise ValueError("eligible_symbols must be unique valid tickers") from None
+        if re.search(
+            r"(?i)(?:^|[^a-z0-9])(?:token|secret|password|credential|key)(?:$|[^a-z0-9])",
+            self.eligibility_source,
+        ):
+            raise ValueError("eligibility_source must not contain credentials")
+        self.eligible_symbols = sorted(symbols)
+        return self
 
 
 class ExperimentTrial(BaseModel):
@@ -291,6 +351,8 @@ class StrategyOut(BaseModel):
 _engines: dict[str, Any] = {}
 _migrated_databases: set[str] = set()
 _database_lock = Lock()
+# shortcut: registry writes assume one process; add database locking before supporting workers.
+_model_registry_lock = Lock()
 _worker: Thread | None = None
 _worker_stop: Event | None = None
 
@@ -1074,6 +1136,240 @@ def export_backtest(job_id: int, session: Session = Depends(get_session)):
         content=_completed_backtest_artifact(job),
         headers={"Content-Disposition": f'attachment; filename="quantlab-backtest-{job.id}.json"'},
     )
+
+
+def _model_registration_payload(registration: ModelRegistration) -> dict[str, Any]:
+    return {
+        "artifact_id": registration.artifact_id,
+        "target": registration.target,
+        "model_type": registration.model_type,
+        "bundle_version": registration.bundle_version,
+        "feature_columns": registration.feature_columns,
+        "validation_mse": registration.validation_mse,
+        "registry_version": registration.registry_version,
+        "provenance_verified": registration.provenance_verified,
+        "created_at": registration.created_at,
+    }
+
+
+def _load_registered_bundle(artifact_id: str) -> tuple[Any, dict[str, Any]]:
+    if not re.fullmatch(r"[0-9a-f]{64}", artifact_id):
+        raise HTTPException(status_code=422, detail="artifact ID must be a SHA-256 digest")
+    try:
+        return ModelBundleStore(Settings.from_env().models_dir).load(artifact_id)
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail="model artifact not found") from None
+    except (OSError, ValueError, TypeError, KeyError):
+        raise HTTPException(status_code=409, detail="model artifact is invalid") from None
+
+
+@app.post("/api/models/import", status_code=201)
+async def import_model_bundle(request: Request):
+    content_type = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+    if content_type != "application/octet-stream":
+        raise HTTPException(
+            status_code=415, detail="model bundle must use application/octet-stream"
+        )
+    content_length = request.headers.get("content-length")
+    if content_length is not None:
+        try:
+            declared_size = int(content_length)
+        except ValueError:
+            raise HTTPException(status_code=400, detail="invalid content length") from None
+        if declared_size < 0:
+            raise HTTPException(status_code=400, detail="invalid content length")
+        if declared_size > MAX_MODEL_BUNDLE_BYTES:
+            raise HTTPException(status_code=413, detail="model bundle exceeds size limit")
+
+    bundle = bytearray()
+    async for chunk in request.stream():
+        if len(bundle) + len(chunk) > MAX_MODEL_BUNDLE_BYTES:
+            raise HTTPException(status_code=413, detail="model bundle exceeds size limit")
+        bundle.extend(chunk)
+    try:
+        artifact_id, manifest = ModelBundleStore(Settings.from_env().models_dir).import_bundle(
+            bytes(bundle)
+        )
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=422, detail="invalid model bundle") from None
+    return {
+        "artifact_id": artifact_id,
+        "model_type": manifest["model_type"],
+        "model_version": manifest["model_version"],
+        "target": manifest["target"],
+        "feature_columns": manifest["feature_columns"],
+        "validation_mse": manifest["validation_mse"],
+        "training_job_id": manifest["training_job"]["job_id"],
+        "integrity_validated": True,
+        "provenance_verified": False,
+    }
+
+
+@app.post("/api/models/{artifact_id}/register")
+def register_model(artifact_id: str, response: Response, session: Session = Depends(get_session)):
+    _, manifest = _load_registered_bundle(artifact_id)
+    target = manifest["target"]
+    with _model_registry_lock:
+        existing = session.get(ModelRegistration, artifact_id)
+        if existing is not None:
+            response.status_code = 200
+            return _model_registration_payload(existing)
+        version = (
+            session.scalar(
+                select(func.max(ModelRegistration.registry_version)).where(
+                    ModelRegistration.target == target
+                )
+            )
+            or 0
+        ) + 1
+        registration = ModelRegistration(
+            artifact_id=artifact_id,
+            target=target,
+            model_type=manifest["model_type"],
+            bundle_version=manifest["model_version"],
+            feature_columns=manifest["feature_columns"],
+            validation_mse=manifest["validation_mse"],
+            registry_version=version,
+            provenance_verified=False,
+            created_at=datetime.now(timezone.utc),
+        )
+        session.add(registration)
+        session.commit()
+        session.refresh(registration)
+    response.status_code = 201
+    return _model_registration_payload(registration)
+
+
+@app.get("/api/models")
+def list_registered_models(
+    limit: int = Query(default=100, ge=1, le=500), session: Session = Depends(get_session)
+):
+    registrations = session.scalars(
+        select(ModelRegistration)
+        .order_by(ModelRegistration.target, ModelRegistration.registry_version)
+        .limit(limit)
+    )
+    return [_model_registration_payload(item) for item in registrations]
+
+
+@app.post("/api/models/{artifact_id}/activate")
+def activate_model(artifact_id: str, session: Session = Depends(get_session)):
+    _, manifest = _load_registered_bundle(artifact_id)
+    with _model_registry_lock:
+        registration = session.get(ModelRegistration, artifact_id)
+        if registration is None:
+            raise HTTPException(status_code=404, detail="model is not registered")
+        if registration.target != manifest["target"]:
+            raise HTTPException(status_code=409, detail="registered model metadata does not match")
+        current = session.scalar(
+            select(ModelActivation)
+            .where(ModelActivation.target == registration.target)
+            .order_by(ModelActivation.id.desc())
+            .limit(1)
+        )
+        if current is None or current.artifact_id != artifact_id:
+            session.add(
+                ModelActivation(
+                    target=registration.target,
+                    artifact_id=artifact_id,
+                    created_at=datetime.now(timezone.utc),
+                )
+            )
+            session.commit()
+            current = session.scalar(
+                select(ModelActivation)
+                .where(ModelActivation.target == registration.target)
+                .order_by(ModelActivation.id.desc())
+                .limit(1)
+            )
+    return {
+        "target": current.target,
+        "artifact_id": current.artifact_id,
+        "registry_version": registration.registry_version,
+        "provenance_verified": False,
+        "activated_at": current.created_at,
+    }
+
+
+@app.get("/api/models/active")
+def list_active_models(session: Session = Depends(get_session)):
+    latest_activation = select(func.max(ModelActivation.id)).group_by(ModelActivation.target)
+    rows = session.execute(
+        select(ModelActivation, ModelRegistration)
+        .join(ModelRegistration, ModelActivation.artifact_id == ModelRegistration.artifact_id)
+        .where(ModelActivation.id.in_(latest_activation))
+        .order_by(ModelActivation.target)
+    )
+    return [
+        {
+            "target": activation.target,
+            "artifact_id": registration.artifact_id,
+            "registry_version": registration.registry_version,
+            "model_type": registration.model_type,
+            "bundle_version": registration.bundle_version,
+            "provenance_verified": False,
+            "activated_at": activation.created_at,
+        }
+        for activation, registration in rows
+    ]
+
+
+@app.post("/api/models/{artifact_id}/predict")
+def predict_with_model(artifact_id: str, payload: InferenceRequest):
+    if not re.fullmatch(r"[0-9a-f]{64}", artifact_id):
+        raise HTTPException(status_code=422, detail="artifact ID must be a SHA-256 digest")
+    try:
+        model, manifest = ModelBundleStore(Settings.from_env().models_dir).load(artifact_id)
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail="model artifact not found") from None
+    except (OSError, ValueError, TypeError, KeyError):
+        raise HTTPException(status_code=409, detail="model artifact is invalid") from None
+
+    try:
+        market_symbol = _symbol(manifest["training_job"]["strategy"]["market_symbol"])
+        sessions = xnys_sessions(payload.as_of - timedelta(days=365), payload.as_of)
+        if len(sessions) < 200:
+            raise ValueError("insufficient calendar history")
+        history_start = sessions[-200]
+        bars = []
+        symbols = sorted(set(payload.eligible_symbols) | {market_symbol})
+        with ParquetMarketDataStore(Settings.from_env().market_data_dir / "market.duckdb") as store:
+            for symbol in symbols:
+                bars.extend(store.get_daily(symbol, history_start, payload.as_of))
+        predictions = infer_five_session_returns(
+            model,
+            bars,
+            payload.as_of,
+            payload.eligible_symbols,
+            market_symbol,
+        )
+    except (OSError, ValueError, TypeError, KeyError):
+        raise HTTPException(
+            status_code=422,
+            detail="complete point-in-time data is unavailable for the requested universe",
+        ) from None
+
+    return {
+        "artifact_id": artifact_id,
+        "model_type": manifest["model_type"],
+        "model_version": manifest["model_version"],
+        "target": manifest["target"],
+        "signal_session": payload.as_of,
+        "market_symbol": market_symbol,
+        "eligibility_source": payload.eligibility_source,
+        "eligibility_source_verified": False,
+        "data_freshness_verified": False,
+        "provenance_verified": False,
+        "forecast_only": True,
+        "orders_created": False,
+        "predictions": [
+            {
+                "symbol": row["symbol"],
+                "expected_absolute_return_5d": row["expected_absolute_return_5d"],
+            }
+            for row in predictions.iter_rows(named=True)
+        ],
+    }
 
 
 STATIC_DIR = (

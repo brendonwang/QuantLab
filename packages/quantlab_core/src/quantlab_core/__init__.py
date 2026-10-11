@@ -22,6 +22,7 @@ from .events import (
     weekly_rebalance_sessions,
 )
 from .features import FEATURE_COLUMNS, build_point_in_time_features
+from .inference import infer_five_session_returns
 from .ingestion import ingest_daily
 from .labels import five_session_forward_return
 from .ledger import CorporateActionEntry, LedgerEntry, PortfolioLedger
@@ -33,12 +34,13 @@ from .market_data import (
     TiingoMarketDataProvider,
     Universe,
 )
-from .model_bundle import export_model_bundle, load_model_bundle
+from .model_bundle import MAX_MODEL_BUNDLE_BYTES, export_model_bundle, load_model_bundle
 from .model_search import (
     HyperparameterSearchResult,
     SearchTrial,
     bounded_hyperparameter_search,
 )
+from .model_store import ModelBundleStore
 from .optimizer import PortfolioConstraints, PortfolioTargets, optimize_portfolio
 from .orders import SimulatedMarketOrder, SimulatedOrderFill, simulate_market_order_fill
 from .performance import BacktestPerformance, EquityPoint, PerformanceMetrics, analyze_backtest
@@ -103,6 +105,7 @@ __all__ = [
     "five_session_forward_return",
     "check_daily_data_quality",
     "build_point_in_time_features",
+    "infer_five_session_returns",
     "FEATURE_COLUMNS",
     "FeatureStandardizer",
     "RidgeRegressor",
@@ -112,6 +115,8 @@ __all__ = [
     "bounded_hyperparameter_search",
     "export_model_bundle",
     "load_model_bundle",
+    "MAX_MODEL_BUNDLE_BYTES",
+    "ModelBundleStore",
     "momentum_baseline_predictions",
     "EqualWeightTargets",
     "equal_weight_targets",

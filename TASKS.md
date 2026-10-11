@@ -226,7 +226,8 @@ Implement the following 92 tasks, splitting individual tasks further when approp
   - Allocation: Implement optimizer and constraints locally. Run large optimization/backtest scenarios in Colab; verify bounded portfolio behavior and ARM64 dependencies on Mac.
   - Progress: Added mean-variance strategy configuration and a signal-close allocator in shared core. It uses current ledger weights, threshold-qualified forecasts plus currently held names, seven-year covariance history, 20-session raw ADV, explicit costs/turnover/cash, optional per-symbol caps and point-in-time sector exposures; missing held forecasts or risk inputs fail closed. Effective targets and optimizer settings are included in artifact provenance. Thirty-five focused core/API tests and Ruff pass, as does the local macOS ARM64 smoke; GitHub ARM64 workflow run #36 passed. Colab/Linux integration remains pending because the notebook has no `QUANTLAB_GITHUB_TOKEN` secret.
 - [ ] **T068:** Build the Portfolio page and verify its values.
-  - Allocation: Implement optimizer and constraints locally. Run large optimization/backtest scenarios in Colab; verify bounded portfolio behavior and ARM64 dependencies on Mac.
+  - Allocation: Implement the page locally. Use Colab for frontend builds, browser integration, and large portfolio scenarios; verify the real app and ARM64 dependencies on Mac.
+  - Progress: Added a Portfolio section showing the latest completed backtest's historical target weights and dates, allocation method, final equity/cash, and ending share quantities. It labels these as simulated history and does not imply live holdings or fabricate per-symbol values. API and artifact value display remain unverified in a browser because frontend packages could not be downloaded from the unavailable npm registry; Colab/Linux verification is also pending because `QUANTLAB_GITHUB_TOKEN` is not saved in notebook Secrets.
 
 **Gate G:** Model-driven portfolios respect all configured constraints and can be backtested through the UI.
   - Verification allocation: Implement optimizer and constraints locally. Run large optimization/backtest scenarios in Colab; verify bounded portfolio behavior and ARM64 dependencies on Mac.
@@ -235,14 +236,19 @@ Implement the following 92 tasks, splitting individual tasks further when approp
 
 - [ ] **T069:** Implement model import and artifact validation.
   - Allocation: Implement local inference and paper-trading behavior locally. Use Colab for expensive and cross-platform tests; keep paper execution local and Alpaca paper-only; verify Mac ARM64 compatibility.
+  - Progress: Added a bounded `application/octet-stream` import route and shared-core content-addressed store. Bundles are validated before atomic persistence and revalidated on load; API results distinguish artifact integrity from unverified origin. A real-bundle API import test and all five model-bundle tests pass on Mac ARM64; Colab/Linux and a dedicated ARM64 CI run remain pending.
 - [ ] **T070:** Implement portable local inference.
   - Allocation: Implement local inference and paper-trading behavior locally. Use Colab for expensive and cross-platform tests; keep paper execution local and Alpaca paper-only; verify Mac ARM64 compatibility.
+  - Progress: Added shared-core inference from exact XNYS signal-session bars, with explicit point-in-time eligible symbols, the bundle's market benchmark, the existing feature schema, and the absolute next-open to open-after-five-session target. The API loads by content ID, requires a complete 200-session feature warmup and exact requested-session data, returns forecast-only values, and marks data freshness and user-supplied eligibility provenance unverified. Three core tests, four focused API tests, and the local macOS ARM64 smoke pass; Colab/Linux and ARM64 CI verification remain pending.
 - [ ] **T071:** Implement feature-schema compatibility checks.
   - Allocation: Implement local inference and paper-trading behavior locally. Use Colab for expensive and cross-platform tests; keep paper execution local and Alpaca paper-only; verify Mac ARM64 compatibility.
+  - Progress: Bundle loading checks the exact supported feature schema, and the inference path selects that ordered schema before prediction. Focused schema tests pass on the Mac; Linux prediction parity remains pending with Colab.
 - [ ] **T072:** Implement cross-platform prediction parity tests.
   - Allocation: Implement local inference and paper-trading behavior locally. Use Colab for expensive and cross-platform tests; keep paper execution local and Alpaca paper-only; verify Mac ARM64 compatibility.
+  - Progress: The portable Ridge bundle test now compares synthetic-feature predictions with a fixed reference vector at absolute tolerance 1e-10. The focused test passes locally; Colab/Linux and macOS ARM64 workflow execution remain pending.
 - [ ] **T073:** Implement versioned model registration.
   - Allocation: Implement local inference and paper-trading behavior locally. Use Colab for expensive and cross-platform tests; keep paper execution local and Alpaca paper-only; verify Mac ARM64 compatibility.
+  - Progress: Added a SQLite registry keyed by artifact SHA with per-target registry versions and explicit append-only activation history. Registration and activation revalidate the local bundle; metadata comes from its manifest, publisher provenance stays unverified, and inference still requires an explicit artifact ID. Six focused API tests, Ruff, and diff checks pass locally; Colab/Linux and ARM64 CI remain pending.
 - [ ] **T074:** Implement the broker abstraction.
   - Allocation: Implement local inference and paper-trading behavior locally. Use Colab for expensive and cross-platform tests; keep paper execution local and Alpaca paper-only; verify Mac ARM64 compatibility.
 - [ ] **T075:** Implement persistent simulated paper-trading accounts.
