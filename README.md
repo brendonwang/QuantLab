@@ -57,4 +57,15 @@ The adapter also preserves Tiingo's split- and dividend-adjusted OHLCV, `divCash
 
 Colab training consumes an immutable `bars.parquet` snapshot and a point-in-time `eligibility.parquet` file through `quantlab_core.run_training_job`; it does not fetch market data or need provider credentials. A separate checksummed manifest records the provider, active plan, eligibility source, and a dated review confirming both source-data retention and derived-model storage rights. That review is an operator attestation, not a provider-plan check. The runner rejects holdout observations and incomplete labels, validates Parquet types, and emits a portable model bundle plus result metadata containing the manifest and input-file hashes. Keep the small manifest beside the model and result for provenance checks. Keep T021 incomplete until a source and plan with compatible persistence rights are explicitly chosen.
 
+For the training workflow and dataset preparation, see [`colab/README.md`](colab/README.md). In Research / Models, import the exported `model.qmodel` bundle, then register and activate it explicitly. Bundle checksums validate file integrity, not who trained the model or whether its data rights are valid. For local inference, call `POST /api/models/{artifact_id}/predict` with an XNYS `as_of` date, the point-in-time `eligible_symbols`, and an `eligibility_source` label. Replace the URL placeholder below with the 64-character `artifact_id` returned by import.
+
+```sh
+curl --fail --silent --show-error \
+  -H 'Content-Type: application/json' \
+  --data '{"as_of":"2025-01-03","eligible_symbols":["AAPL","MSFT"],"eligibility_source":"example-universe-v1"}' \
+  'http://127.0.0.1:8765/api/models/<64-character-artifact-id>/predict'
+```
+
+Inference requires complete local point-in-time bars for the requested symbols and the model's market symbol. The response contains five-session forecasts only; it does not create orders. Data freshness, eligibility provenance, and model provenance are explicitly reported as unverified.
+
 `GET /api/market-data/{symbol}?start=YYYY-MM-DD&end=YYYY-MM-DD` reads the local store. `POST /api/market-data/{symbol}/ingest?start=...&end=...` queues a durable ingestion job and returns HTTP 202; poll `GET /api/market-data/ingestions/{id}` for its status. Execution requires both `TIINGO_API_TOKEN` and `TIINGO_PERSISTENT_STORAGE_AUTHORIZED=1`; the API does not persist the token. The free historical-source choice remains open until a provider with terms compatible with local persistent storage is verified.

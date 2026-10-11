@@ -73,7 +73,7 @@ Edit source and do Git work locally. Run substantial model training/tuning, larg
 
 1. Enable Chrome file upload access for the ChatGPT browser extension, or add a fine-grained, repository-read-only GitHub token to Colab Secrets as `QUANTLAB_GITHUB_TOKEN`; then rerun the setup cell and verify `QUANTLAB_SOURCE_REVISION` before continuing.
 2. Run the setup notebook in a fresh Colab runtime and record Linux results separately.
-3. Run the frontend typecheck/build and verify T047/T048 in the Colab browser; keep T049 unchecked until the full strategy-to-backtest workflow passes.
+3. Run the frontend typecheck/build and verify T047/T048 plus the T069 `.qmodel` import/registration flow in the Colab browser; smoke-check the T070 forecast-only endpoint and keep T049 unchecked until the full strategy-to-backtest workflow passes.
 4. Run the remaining T074–T080 broker and paper-trading integration in Colab after source sync is available; typecheck and browser-check the new read-only Alpaca snapshot alongside the existing local simulated order lifecycle, then continue the release and documentation tasks in `TASKS.md`.
 5. Keep Colab, macOS ARM64 CI, and local Mac results distinct; check included usage before each manual Actions dispatch.
 
