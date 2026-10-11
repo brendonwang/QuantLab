@@ -495,6 +495,33 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(diagnostics["log"]["lines"][0], "line 25")
         self.assertEqual(diagnostics["log"]["lines"][-1], "line 124")
 
+    def test_settings_diagnostics_does_not_follow_log_symlinks(self):
+        settings = Settings(Path(self.temp_dir.name))
+        private_log = Path(self.temp_dir.name) / "private.log"
+        private_log.write_text("must not be exposed\n")
+        log_path = settings.logs_dir / "service.log"
+        log_path.symlink_to(private_log)
+
+        response = self.client.get("/api/settings/diagnostics")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["log"]["lines"], [])
+        self.assertEqual(response.json()["log"]["size_bytes"], 0)
+
+        log_path.unlink()
+        moved_logs = settings.logs_dir.with_name("logs-real")
+        settings.logs_dir.rename(moved_logs)
+        private_directory = Path(self.temp_dir.name) / "private-logs"
+        private_directory.mkdir()
+        (private_directory / "service.log").write_text("must not be exposed\n")
+        settings.logs_dir.symlink_to(private_directory, target_is_directory=True)
+
+        response = self.client.get("/api/settings/diagnostics")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["log"]["lines"], [])
+        self.assertEqual(response.json()["log"]["size_bytes"], 0)
+
     def test_local_paper_risk_limit_is_persisted_and_bounded(self):
         self.assertEqual(
             self.client.get("/api/settings/diagnostics").json()["risk_limits"][

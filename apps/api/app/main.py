@@ -1,3 +1,4 @@
+import errno
 import hashlib
 import json
 import os
@@ -1996,12 +1997,30 @@ def settings_diagnostics(session: Session = Depends(get_session)):
     }
     log_path = settings.logs_dir / "service.log"
     try:
-        with log_path.open("rb") as log:
-            log.seek(0, os.SEEK_END)
-            log.seek(max(0, log.tell() - 32768))
-            log_lines = log.read().decode("utf-8", errors="replace").splitlines()[-100:]
-        log_size = log_path.stat().st_size
+        log_directory_fd = os.open(
+            settings.logs_dir, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+        )
+        try:
+            log_fd = os.open(
+                "service.log",
+                os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW,
+                dir_fd=log_directory_fd,
+            )
+        finally:
+            os.close(log_directory_fd)
+        with os.fdopen(log_fd, "rb") as log:
+            info = os.fstat(log.fileno())
+            if stat.S_ISREG(info.st_mode):
+                log.seek(max(0, info.st_size - 32768))
+                log_lines = log.read(32768).decode("utf-8", errors="replace").splitlines()[-100:]
+                log_size = info.st_size
+            else:
+                log_lines, log_size = [], 0
     except FileNotFoundError:
+        log_lines, log_size = [], 0
+    except OSError as error:
+        if error.errno not in {errno.ELOOP, errno.ENOTDIR}:
+            raise
         log_lines, log_size = [], 0
     provider_token = os.environ.get("TIINGO_API_TOKEN")
     return {
