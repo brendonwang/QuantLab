@@ -51,7 +51,7 @@ Implement the following 92 tasks, splitting individual tasks further when approp
   - Progress: Added a shared section-heading component and replaced repeated heading markup across the dashboard, strategy, market-data, backtesting, portfolio, paper-trading, settings, and research/model panels. Existing heading IDs, anchor target, accessible section names, labels, and aside controls are preserved; Colab typecheck/build remains pending.
 - [ ] **T016:** Implement the typed frontend/API client.
   - Allocation: Implement locally. Run API, static-serving, and Linux integration checks in Colab; use macOS ARM64 CI and targeted Mac acceptance for platform behavior.
-  - Progress: Aligned the health response and partial strategy-update input types with FastAPI contracts; reviewed exposed wrapper types against routes and frontend callers without finding other concrete gaps. Frontend typecheck and Colab/Linux integration verification remain pending.
+  - Progress: Aligned health, partial strategy-update, and backtest lifecycle response types with FastAPI contracts; backtest and ingestion jobs now share the queued/running/completed/failed union, and submission is typed as queued. Frontend typecheck and Colab/Linux integration verification remain pending.
 - [x] **T017:** Configure static frontend export and FastAPI serving.
   - Allocation: Implement locally. Run API, static-serving, and Linux integration checks in Colab; use macOS ARM64 CI and targeted Mac acceptance for platform behavior.
 - [x] **T018:** Implement local service startup, health checks, and graceful shutdown.

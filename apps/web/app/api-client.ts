@@ -5,7 +5,8 @@ export type DailyBar = {
   adjusted_high: number | null; adjusted_low: number | null; adjusted_close: number | null;
   adjusted_volume: number | null; dividend_cash: number; split_factor: number;
 };
-export type BacktestJob = { id: number; status: string; created_at: string; started_at: string | null; finished_at: string | null; error: string | null; artifact_id: string | null; strategy_id: number | null; strategy_version: number | null };
+export type BackgroundJobStatus = "queued" | "running" | "completed" | "failed";
+export type BacktestJob = { id: number; status: BackgroundJobStatus; created_at: string; started_at: string | null; finished_at: string | null; error: string | null; artifact_id: string | null; strategy_id: number | null; strategy_version: number | null };
 export type BacktestArtifact = { run_id: string; manifest: Record<string, unknown>; result: { daily: { session: string; equity: number; cash: number; positions: Record<string, number> }[]; final_ledger: { fills: { fill: { symbol: string; session: string; side: string; requested_quantity: number; filled_quantity: number; unfilled_quantity: number; fill_price: number | null }; fee: number; cash_change: number }[] } }; performance: { strategy: Record<string, number | null>; benchmark: Record<string, number | null>; benchmark_equity: { session: string; equity: number }[] } };
 export type PaperTradingAccount = { id: string; mode: "local_simulated"; currency: "USD"; cash_usd: number; equity_usd: number; positions: { symbol: string; quantity: number; market_value_usd: number }[] };
 export type PaperTradingOrder = { mode: "local_simulated"; client_order_id: string; broker_order_id?: string | null; symbol: string; side: "buy" | "sell"; quantity: number; signal_session: string; eligible_session?: string; status: "intent" | "unknown" | "accepted" | "partially_filled" | "filled" | "canceled" | "rejected"; rejection_reason?: string | null; filled_quantity: number; average_fill_price_usd: number | null; commission_bps?: number; slippage_bps?: number; participation_cap?: number };
@@ -23,7 +24,7 @@ export type MarketDataQuality = {
 };
 export type SyntheticDemo = { strategy: Strategy; symbol: string; start: string; end: string; row_count: number; provider: "synthetic"; license: "generated" };
 export type MarketDataIngestion = {
-  id: number; status: "queued" | "running" | "completed" | "failed"; symbol: string;
+  id: number; status: BackgroundJobStatus; symbol: string;
   start: string; end: string; created_at: string; started_at: string | null;
   finished_at: string | null; error: string | null; row_count: number | null;
 };
@@ -97,7 +98,7 @@ export const api = {
     request<MarketDataIngestionRequest>(`/api/market-data/${encodeURIComponent(symbol)}/ingest?start=${start}&end=${end}`, { method: "POST" }),
   getMarketDataIngestion: (id: number) => request<MarketDataIngestion>(`/api/market-data/ingestions/${id}`),
   listBacktests: () => request<BacktestJob[]>("/api/backtests"),
-  submitBacktest: (payload: { strategy_id: number; start: string; end: string; initial_cash: number; participation_rate: number; commission_bps: number; slippage_bps: number }) => request<{ id: number; status: string }>("/api/backtests", { method: "POST", body: JSON.stringify(payload) }),
+  submitBacktest: (payload: { strategy_id: number; start: string; end: string; initial_cash: number; participation_rate: number; commission_bps: number; slippage_bps: number }) => request<{ id: number; status: "queued" }>("/api/backtests", { method: "POST", body: JSON.stringify(payload) }),
   getBacktestResult: (id: number) => request<BacktestArtifact>(`/api/backtests/${id}/result`),
   listPaperTradingAccounts: () => request<PaperTradingAccount[]>("/api/paper-trading/accounts"),
   createPaperTradingAccount: (initial_cash_usd: number) => request<PaperTradingAccount>("/api/paper-trading/accounts", { method: "POST", body: JSON.stringify({ initial_cash_usd }) }),
