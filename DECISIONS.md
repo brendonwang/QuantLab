@@ -32,7 +32,7 @@
 ## D-006 — Data and dependency boundaries
 
 **Status:** Accepted
-**Decision:** Use SQLite, Parquet, DuckDB, and local files for the initial single-user product. Preserve source provenance and license metadata; keep licensed market data local and do not publish or commit private datasets or credentials. Avoid paid cloud services and unnecessary infrastructure.
+**Decision:** Use SQLite, Parquet, DuckDB, and local files for the initial single-user product. Preserve source provenance and license metadata; keep licensed market data local and do not publish or commit private datasets or credentials. Install Homebrew `libomp` for LightGBM on macOS ARM64. Avoid paid cloud services and unnecessary infrastructure.
 
 ## D-007 — Verification policy
 

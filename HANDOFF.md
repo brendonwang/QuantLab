@@ -59,5 +59,6 @@ Edit source and do Git work locally. Run substantial model training/tuning, larg
 
 - The Colab bootstrap cell is repaired and saved. I checked the open notebook in Chrome; its Secrets panel says no secrets are saved, so a `QUANTLAB_GITHUB_TOKEN` entry is still required before private-repository sync and Linux verification can run.
 - The Colab notebook has not been run; no Linux integration, training, large backtest, or compatible build has been verified.
-- The macOS ARM64 workflow sets its isolated data directory through `$GITHUB_ENV`, avoiding the unsupported job-level `runner.temp` expression. Runs #28 and #29 passed; check included Actions usage before each future manual dispatch.
+- The macOS ARM64 workflow sets its isolated data directory through `$GITHUB_ENV`, installs Homebrew `libomp` for LightGBM, and builds local wheels. Runs #28 and #29 passed; run #30 failed because `libomp` was missing. The workflow fix is pending another included-usage check and manual dispatch.
+- GitHub Actions run #30 failed at the ARM64 smoke step because the runner lacked LightGBM's `libomp.dylib` runtime dependency. The workflow now installs `libomp`; the fix has not yet been dispatched.
 - The product remains an early scaffold; all remaining unchecked items in `TASKS.md` are still required.
