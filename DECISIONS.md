@@ -143,3 +143,17 @@
 **Decision:** Store each completed or failed model experiment as a bounded SQLite metadata record. Fix the target to the five-session absolute return and require chronological XNYS training and validation boundaries with at least six sessions between the final training label boundary and validation start. Record model settings, at most 16 validation trials, selected validation MSE, seed, code revision, shared-core version, and an optional artifact checksum. Do not store holdout metrics, raw market bars, credentials, filesystem paths, or tracebacks in experiment records. Failed runs use a short failure-code enum and cannot claim a selected validation score. Treat run status, validation scores, artifact checksums, and submitted dates as caller-reported metadata. API responses must expose them as unverified until T057 resolves the dataset-manifest hash to an immutable local manifest declaring development and holdout boundaries and verifies a result artifact.
 
 **Reason:** Experiment history must support reproducibility and record negative runs without exposing secrets or letting model selection consume the untouched final holdout.
+
+## D-023 — Portfolio optimization input horizon
+
+**Status:** Accepted
+**Decision:** Portfolio optimization accepts finite five-session simple-return forecasts and an unannualized covariance matrix for five-session simple returns. Both inputs must refer to the same XNYS signal session and the same normalized, sorted symbol universe. Forecasts may be negative but cannot be below -100%; covariance must be finite, symmetric, and positive semidefinite within scale-aware numerical tolerance. Use absolute-return forecasts for portfolio growth; excess returns remain a separate benchmark statistic. Estimate inputs using data available by the signal close only.
+
+**Reason:** Matching forecast and risk horizons avoids mixing a five-session expected return with daily or annualized risk. Explicit dates and symbols prevent look-ahead and accidental alignment errors.
+
+## D-024 — Regularized five-session covariance
+
+**Status:** Accepted
+**Decision:** Estimate risk from the latest 252 non-overlapping five-session open-to-open total returns available through the signal session. Use adjusted open prices and never add separate corporate-action cashflows to those returns. When adjusted opens are absent, permit raw opens only when every bar in the estimation window has neutral corporate-action fields; fail on mixed price bases or missing required bars. Center the aligned return observations and apply Oracle Approximating Shrinkage (OAS) toward a scaled-identity covariance target. Do not annualize the resulting five-session covariance.
+
+**Reason:** Non-overlapping observations match the executable horizon while avoiding the duplicate information in overlapping five-session windows. OAS stabilizes covariance estimates without adding another runtime dependency. Adjusted prices capture total-return risk without double-counting action cashflows; raw-price fallback is safe only when no action needs adjustment.

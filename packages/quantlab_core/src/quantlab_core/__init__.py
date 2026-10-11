@@ -13,6 +13,7 @@ from .calendar import (
     previous_xnys_session,
     xnys_sessions,
 )
+from .covariance import estimate_5d_covariance
 from .data_quality import DailyDataQualityReport, check_daily_data_quality
 from .events import (
     RebalanceEvent,
@@ -40,6 +41,11 @@ from .model_search import (
 )
 from .orders import SimulatedMarketOrder, SimulatedOrderFill, simulate_market_order_fill
 from .performance import BacktestPerformance, EquityPoint, PerformanceMetrics, analyze_backtest
+from .portfolio_inputs import (
+    OPTIMIZATION_HORIZON_SESSIONS,
+    CovarianceEstimate,
+    ExpectedReturns,
+)
 from .preprocessing import FeatureStandardizer
 from .ridge import RidgeRegressor
 from .storage import ParquetMarketDataStore
@@ -74,10 +80,14 @@ __all__ = [
     "SimulatedMarketOrder",
     "SimulatedOrderFill",
     "simulate_market_order_fill",
+    "OPTIMIZATION_HORIZON_SESSIONS",
+    "ExpectedReturns",
+    "CovarianceEstimate",
     "is_xnys_session",
     "next_xnys_session",
     "previous_xnys_session",
     "xnys_sessions",
+    "estimate_5d_covariance",
     "DailyDataQualityReport",
     "FixtureMarketDataProvider",
     "Instrument",

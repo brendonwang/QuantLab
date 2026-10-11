@@ -209,8 +209,10 @@ Implement the following 92 tasks, splitting individual tasks further when approp
 
 - [ ] **T062:** Define expected-return and covariance contracts.
   - Allocation: Implement optimizer and constraints locally. Run large optimization/backtest scenarios in Colab; verify bounded portfolio behavior and ARM64 dependencies on Mac.
+  - Progress: Added immutable shared-core contracts for five-session absolute-return forecasts and unannualized five-session covariance. They enforce XNYS signal dates, sorted normalized symbols, finite values, symmetric positive semidefinite risk, and matching session/universe; Colab integration remains pending.
 - [ ] **T063:** Implement regularized covariance estimation.
   - Allocation: Implement optimizer and constraints locally. Run large optimization/backtest scenarios in Colab; verify bounded portfolio behavior and ARM64 dependencies on Mac.
+  - Progress: Added shared-core adjusted-open covariance estimation over 252 trailing non-overlapping five-session returns, with neutral-action raw-price fallback and OAS shrinkage. It ignores post-signal and out-of-universe bars, fails closed on missing or mixed-basis inputs, and returns an unannualized contract. Focused tests/Ruff pass locally; Colab parity remains pending.
 - [ ] **T064:** Implement the CVXPY optimizer.
   - Allocation: Implement optimizer and constraints locally. Run large optimization/backtest scenarios in Colab; verify bounded portfolio behavior and ARM64 dependencies on Mac.
 - [ ] **T065:** Implement position, cash, liquidity, and concentration constraints.
