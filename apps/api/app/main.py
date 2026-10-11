@@ -1719,9 +1719,17 @@ def settings_diagnostics():
         log_size = log_path.stat().st_size
     except FileNotFoundError:
         log_lines, log_size = [], 0
+    provider_token = os.environ.get("TIINGO_API_TOKEN")
     return {
         "status": "ok",
         "app_version": version("quantlab-api"),
+        "market_data_provider": {
+            "provider": "Tiingo",
+            "token_configured": bool(provider_token and provider_token.strip()),
+            "persistent_storage_authorized": (
+                os.environ.get("TIINGO_PERSISTENT_STORAGE_AUTHORIZED") == "1"
+            ),
+        },
         "data_dir": str(settings.data_dir),
         "storage": {"total_bytes": usage.total, "free_bytes": usage.free},
         "storage_paths": storage_paths,

@@ -271,6 +271,40 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(diagnostics["log"]["lines"][0], "line 25")
         self.assertEqual(diagnostics["log"]["lines"][-1], "line 124")
 
+    def test_settings_diagnostics_report_tiingo_provider_without_exposing_token(self):
+        with patch.dict(os.environ, {"QUANTLAB_DATA_DIR": self.temp_dir.name}, clear=True):
+            unconfigured = self.client.get("/api/settings/diagnostics")
+        self.assertEqual(
+            unconfigured.json()["market_data_provider"],
+            {
+                "provider": "Tiingo",
+                "token_configured": False,
+                "persistent_storage_authorized": False,
+            },
+        )
+        self.assertNotIn("TIINGO_API_TOKEN", unconfigured.text)
+
+        token = "test-tiingo-secret-token"
+        with patch.dict(
+            os.environ,
+            {
+                "QUANTLAB_DATA_DIR": self.temp_dir.name,
+                "TIINGO_API_TOKEN": f"  {token}  ",
+                "TIINGO_PERSISTENT_STORAGE_AUTHORIZED": "1",
+            },
+            clear=True,
+        ):
+            configured = self.client.get("/api/settings/diagnostics")
+        self.assertEqual(
+            configured.json()["market_data_provider"],
+            {
+                "provider": "Tiingo",
+                "token_configured": True,
+                "persistent_storage_authorized": True,
+            },
+        )
+        self.assertNotIn(token, configured.text)
+
     def test_alpaca_snapshot_reports_unconfigured_and_partial_credentials(self):
         with patch.dict(os.environ, {"QUANTLAB_DATA_DIR": self.temp_dir.name}, clear=True):
             response = self.client.get("/api/paper-trading/alpaca/snapshot")

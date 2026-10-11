@@ -35,6 +35,15 @@ export default function SettingsPanel() {
         <div><dt>DATA DIRECTORY</dt><dd>{diagnostics.data_dir}</dd></div>
         <div><dt>DISK AVAILABLE</dt><dd>{bytes(diagnostics.storage.free_bytes)} / {bytes(diagnostics.storage.total_bytes)}</dd></div>
       </dl>
+      <section className="settings-box" aria-label="Market data provider configuration">
+        <h3>Market data provider</h3>
+        <dl className="settings-facts">
+          <div><dt>HISTORICAL PROVIDER</dt><dd>{diagnostics.market_data_provider.provider}</dd></div>
+          <div><dt>API TOKEN</dt><dd>{diagnostics.market_data_provider.token_configured ? "Configured" : "Not configured"}</dd></div>
+          <div><dt>PERSISTENT RETENTION</dt><dd>{diagnostics.market_data_provider.persistent_storage_authorized ? "Authorized" : "Not authorized"}</dd></div>
+        </dl>
+        <p className="settings-state">Provider credentials are read from the local service environment and are never displayed here.</p>
+      </section>
       <section className="settings-box" aria-label="Storage locations">
         <h3>Storage locations</h3>
         <div className="table-scroll"><table><thead><tr><th>AREA</th><th>PATH</th><th>STATUS</th></tr></thead><tbody>
