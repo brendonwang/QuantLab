@@ -57,7 +57,10 @@ export default function PaperTradingPanel() {
     if (!accountId || busy) return;
     setBusy(true); setError(""); setNotice("");
     try { await action(); await refresh(accountId); setNotice(message); }
-    catch (e) { setError(e instanceof Error ? e.message : "Paper trading request failed."); }
+    catch (e) {
+      await refresh(accountId).catch(() => undefined);
+      setError(e instanceof Error ? e.message : "Paper trading request failed.");
+    }
     finally { setBusy(false); }
   }
 
