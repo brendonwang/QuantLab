@@ -26,6 +26,7 @@ from quantlab_core import (
     ModelBundleStore,
     ParquetMarketDataStore,
     PortfolioConstraints,
+    PreTradeRiskContext,
     RebalanceEvent,
     SymbolSignal,
     TiingoMarketDataProvider,
@@ -34,6 +35,7 @@ from quantlab_core import (
     build_point_in_time_features,
     build_rebalance_events,
     estimate_5d_covariance,
+    evaluate_pretrade_risk,
     infer_five_session_returns,
     ingest_daily,
     is_xnys_session,
@@ -412,7 +414,11 @@ class OrderOutcomeUnknown(RuntimeError):
 
 
 def submit_idempotent_order(
-    session: Session, broker: Broker, broker_account_id: str, request: MarketOrderRequest
+    session: Session,
+    broker: Broker,
+    broker_account_id: str,
+    request: MarketOrderRequest,
+    risk_context: PreTradeRiskContext | None = None,
 ) -> OrderSnapshot:
     """Durably submit once per broker mode, account, and client order ID."""
     if (
@@ -444,7 +450,7 @@ def submit_idempotent_order(
             session.commit()
         elif intent.request != serialized:
             raise OrderIntentConflict("client order ID already has a different request")
-        elif intent.status == "submitted":
+        elif intent.status in ("submitted", "rejected"):
             return OrderSnapshot.model_validate(intent.snapshot)
 
         if not fresh:
@@ -457,6 +463,38 @@ def submit_idempotent_order(
             intent.status = "unknown"
             session.commit()
             raise OrderOutcomeUnknown("order outcome is unknown; broker lookup did not confirm it")
+
+        rejection = (
+            "missing_risk_context"
+            if risk_context is None
+            else evaluate_pretrade_risk(
+                context=risk_context,
+                mode=broker.mode.value,
+                account_id=broker_account_id,
+                signal_session=request.signal_session,
+                symbol=request.symbol,
+                side=request.side,
+                quantity=request.quantity,
+            )
+        )
+        if rejection is not None:
+            snapshot = OrderSnapshot(
+                mode=broker.mode,
+                client_order_id=request.client_order_id,
+                symbol=request.symbol,
+                side=request.side,
+                quantity=request.quantity,
+                signal_session=request.signal_session,
+                eligible_session=request.eligible_session,
+                status="rejected",
+                rejection_reason=rejection,
+                filled_quantity=0,
+                average_fill_price_usd=None,
+            )
+            intent.status = "rejected"
+            intent.snapshot = snapshot.model_dump(mode="json")
+            session.commit()
+            return snapshot
 
         try:
             snapshot = broker.submit_order(request)

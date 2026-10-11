@@ -84,6 +84,7 @@ class OrderSnapshot(_Snapshot):
     signal_session: date
     eligible_session: date
     status: Literal["accepted", "partially_filled", "filled", "canceled", "rejected"]
+    rejection_reason: str | None = Field(default=None, min_length=1, max_length=64)
     filled_quantity: float = Field(ge=0, allow_inf_nan=False, strict=True)
     average_fill_price_usd: float | None = Field(
         default=None, gt=0, allow_inf_nan=False, strict=True
@@ -110,6 +111,8 @@ class OrderSnapshot(_Snapshot):
             raise ValueError("eligible_session must be the next XNYS session")
         if self.filled_quantity > self.quantity:
             raise ValueError("filled quantity cannot exceed requested quantity")
+        if self.status != "rejected" and self.rejection_reason is not None:
+            raise ValueError("only rejected orders can have a rejection reason")
         if self.status == "accepted" and self.filled_quantity != 0:
             raise ValueError("accepted orders cannot have fills")
         if self.status == "partially_filled" and not 0 < self.filled_quantity < self.quantity:

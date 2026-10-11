@@ -34,6 +34,7 @@ from quantlab_core import (
     CovarianceEstimate,
     DailyOHLCV,
     ParquetMarketDataStore,
+    PreTradeRiskContext,
     RidgeRegressor,
     export_model_bundle,
     make_training_job_bundle,
@@ -118,6 +119,36 @@ def _order_snapshot(
         status="accepted",
         filled_quantity=0,
         average_fill_price_usd=None,
+    )
+
+
+def _risk_context(
+    request: MarketOrderRequest,
+    *,
+    mode: ExecutionMode = ExecutionMode.ALPACA_PAPER,
+    account_id: str = "account-1",
+    cash_usd: float = 100_000,
+    equity_usd: float = 100_000,
+):
+    return PreTradeRiskContext(
+        mode=mode.value,
+        account_id=account_id,
+        signal_session=request.signal_session,
+        cash_usd=cash_usd,
+        equity_usd=equity_usd,
+        positions={},
+        pending_orders=(),
+        reference_bars=(
+            DailyOHLCV(
+                request.symbol,
+                request.signal_session,
+                100,
+                101,
+                99,
+                100,
+                100_000,
+            ),
+        ),
     )
 
 
@@ -244,12 +275,14 @@ class ApiTest(unittest.TestCase):
         )
         broker = FakeBroker()
         with Session(engine) as session:
-            first = submit_idempotent_order(session, broker, "account-1", request)
+            first = submit_idempotent_order(
+                session, broker, "account-1", request, _risk_context(request)
+            )
         self.client.__exit__(None, None, None)
         self.client = TestClient(app)
         self.client.__enter__()
         with Session(engine) as session:
-            second = submit_idempotent_order(session, broker, "account-1", request)
+            second = submit_idempotent_order(session, broker, "account-1", request, None)
         self.assertEqual(first, second)
         self.assertEqual(broker.submits, 1)
         self.assertEqual(broker.lookups, 0)
@@ -257,7 +290,9 @@ class ApiTest(unittest.TestCase):
         changed = request.model_copy(update={"quantity": 3})
         with Session(engine) as session:
             with self.assertRaises(OrderIntentConflict):
-                submit_idempotent_order(session, broker, "account-1", changed)
+                submit_idempotent_order(
+                    session, broker, "account-1", changed, _risk_context(changed)
+                )
         with Session(engine) as session:
             intent = session.scalar(select(BrokerOrderIntent))
             self.assertEqual(intent.status, "submitted")
@@ -267,7 +302,11 @@ class ApiTest(unittest.TestCase):
         other_mode_broker = FakeBroker(ExecutionMode.LOCAL_SIMULATED)
         with Session(engine) as session:
             local_snapshot = submit_idempotent_order(
-                session, other_mode_broker, "account-1", request
+                session,
+                other_mode_broker,
+                "account-1",
+                request,
+                _risk_context(request, mode=ExecutionMode.LOCAL_SIMULATED),
             )
         self.assertEqual(other_mode_broker.submits, 1)
         self.assertEqual(local_snapshot.mode, ExecutionMode.LOCAL_SIMULATED)
@@ -286,7 +325,74 @@ class ApiTest(unittest.TestCase):
         for account_id in ("", " padded", "padded ", "a" * 129):
             with Session(engine) as session, self.subTest(account_id=account_id):
                 with self.assertRaises(ValueError):
-                    submit_idempotent_order(session, broker, account_id, request)
+                    submit_idempotent_order(
+                        session, broker, account_id, request, _risk_context(request)
+                    )
+        self.assertEqual(broker.submits, 0)
+
+    def test_risk_rejection_is_persisted_and_never_submitted(self):
+        self.client.get("/api/health")
+        engine = _engines[str((Path(self.temp_dir.name) / "quantlab.db").resolve())]
+        request = MarketOrderRequest(
+            client_order_id="intent-risk-rejected",
+            symbol="AAPL",
+            side="buy",
+            quantity=300,
+            signal_session=date(2024, 4, 1),
+        )
+        broker = FakeBroker()
+        risk = _risk_context(request)
+        with Session(engine) as session:
+            rejected = submit_idempotent_order(session, broker, "account-1", request, risk)
+        self.assertEqual(rejected.status, "rejected")
+        self.assertEqual(rejected.rejection_reason, "symbol_exposure_limit")
+        self.assertIsNone(rejected.broker_order_id)
+        self.assertEqual(broker.submits, 0)
+
+        with Session(engine) as session:
+            duplicate = submit_idempotent_order(session, broker, "account-1", request, None)
+        self.assertEqual(duplicate, rejected)
+        self.assertEqual(broker.submits, 0)
+
+        changed = request.model_copy(update={"quantity": 2})
+        with Session(engine) as session, self.assertRaises(OrderIntentConflict):
+            submit_idempotent_order(session, broker, "account-1", changed, _risk_context(changed))
+
+    def test_missing_and_mismatched_risk_contexts_are_durable_rejections(self):
+        self.client.get("/api/health")
+        engine = _engines[str((Path(self.temp_dir.name) / "quantlab.db").resolve())]
+        broker = FakeBroker()
+        for request_id, risk, expected_reason in (
+            ("missing-context", None, "missing_risk_context"),
+            (
+                "mismatched-context",
+                _risk_context(
+                    MarketOrderRequest(
+                        client_order_id="mismatched-context",
+                        symbol="AAPL",
+                        side="buy",
+                        quantity=2,
+                        signal_session=date(2024, 4, 1),
+                    ),
+                    account_id="another-account",
+                ),
+                "risk_context_mismatch",
+            ),
+        ):
+            request = MarketOrderRequest(
+                client_order_id=request_id,
+                symbol="AAPL",
+                side="buy",
+                quantity=2,
+                signal_session=date(2024, 4, 1),
+            )
+            with Session(engine) as session:
+                rejected = (
+                    submit_idempotent_order(session, broker, "account-1", request)
+                    if risk is None
+                    else submit_idempotent_order(session, broker, "account-1", request, risk)
+                )
+            self.assertEqual(rejected.rejection_reason, expected_reason)
         self.assertEqual(broker.submits, 0)
 
     def test_unknown_submission_never_resubmits_and_lookup_recovers(self):
@@ -303,7 +409,9 @@ class ApiTest(unittest.TestCase):
         broker.raise_submit = True
         with Session(engine) as session:
             with self.assertRaises(OrderOutcomeUnknown):
-                submit_idempotent_order(session, broker, "account-1", request)
+                submit_idempotent_order(
+                    session, broker, "account-1", request, _risk_context(request)
+                )
         self.assertEqual(broker.submits, 1)
         with Session(engine) as session:
             intent = session.scalar(select(BrokerOrderIntent))
@@ -311,7 +419,9 @@ class ApiTest(unittest.TestCase):
 
         broker.snapshot = _order_snapshot(request)
         with Session(engine) as session:
-            recovered = submit_idempotent_order(session, broker, "account-1", request)
+            recovered = submit_idempotent_order(
+                session, broker, "account-1", request, _risk_context(request)
+            )
         self.assertEqual(recovered, broker.snapshot)
         self.assertEqual(broker.submits, 1)
         self.assertEqual(broker.lookups, 2)

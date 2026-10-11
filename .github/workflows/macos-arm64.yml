@@ -35,6 +35,8 @@ jobs:
         run: uv run pytest apps/api/tests/test_api.py -k 'local_simulated_accounts or strategy_lifecycle_and_initial_version' -q
       - name: Check durable idempotent order submission
         run: uv run pytest apps/api/tests/test_api.py -k 'idempotent_order_intent or unknown_submission' -q
+      - name: Check pre-trade risk controls
+        run: uv run pytest tests/test_quantlab_core_risk.py -q
       - name: Check Alpaca paper adapter contracts
         run: uv run pytest apps/api/tests/test_alpaca.py -q
       - name: Build local Python wheels

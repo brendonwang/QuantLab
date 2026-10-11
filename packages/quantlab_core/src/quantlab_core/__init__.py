@@ -51,6 +51,7 @@ from .portfolio_inputs import (
 )
 from .preprocessing import FeatureStandardizer
 from .ridge import RidgeRegressor
+from .risk import PendingOrder, PreTradeRiskContext, evaluate_pretrade_risk
 from .storage import ParquetMarketDataStore
 from .strategies import momentum_baseline_predictions
 from .synthetic import synthetic_daily_bars
@@ -109,6 +110,9 @@ __all__ = [
     "FEATURE_COLUMNS",
     "FeatureStandardizer",
     "RidgeRegressor",
+    "PendingOrder",
+    "PreTradeRiskContext",
+    "evaluate_pretrade_risk",
     "LightGBMRegressor",
     "HyperparameterSearchResult",
     "SearchTrial",

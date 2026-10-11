@@ -136,6 +136,21 @@ class BrokerContractTests(unittest.TestCase):
             )
         )
         self.assertEqual(rejected_before_ack.status, "rejected")
+        rejected_with_reason = OrderSnapshot(
+            **(
+                base
+                | {
+                    "broker_order_id": None,
+                    "status": "rejected",
+                    "filled_quantity": 0.0,
+                    "average_fill_price_usd": None,
+                    "rejection_reason": "symbol_exposure_limit",
+                }
+            )
+        )
+        self.assertEqual(rejected_with_reason.rejection_reason, "symbol_exposure_limit")
+        with self.assertRaises(ValidationError):
+            OrderSnapshot(**(base | {"rejection_reason": "symbol_exposure_limit"}))
 
 
 if __name__ == "__main__":
