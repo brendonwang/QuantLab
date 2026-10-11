@@ -59,8 +59,8 @@ def training_job(model_config: dict) -> bytes:
                 "provider": "tiingo",
                 "manifest_sha256": "a" * 64,
                 "retrieval": (
-                    "Tiingo adjusted daily OHLCV; retrieve by date range and universe "
-                    "using a Colab Secret."
+                    "Tiingo adjusted daily OHLCV from immutable Parquet inputs; "
+                    "no live retrieval or provider credential."
                 ),
                 "development_start": "2024-01-02",
                 "development_end": "2024-12-31",
@@ -86,6 +86,8 @@ def training_job(model_config: dict) -> bytes:
                     "validation_rows",
                     "validation_mse",
                     "model_bundle_sha256",
+                    "dataset_manifest_sha256",
+                    "input_files_sha256",
                 ],
             },
         }
@@ -156,6 +158,7 @@ class ModelBundleTests(unittest.TestCase):
             learning_rate=config["learning_rate"],
             num_leaves=config["num_leaves"],
             num_boost_round=config["num_boost_round"],
+            seed=42,
         ).fit(x, np.linspace(-0.02, 0.03, x.height))
         bundle = export_model_bundle(
             model,

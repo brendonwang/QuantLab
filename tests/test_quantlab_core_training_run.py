@@ -1,0 +1,229 @@
+import hashlib
+import json
+import tempfile
+import unittest
+from dataclasses import asdict, replace
+from datetime import date
+from pathlib import Path
+
+import polars as pl
+from quantlab_core import (
+    FEATURE_COLUMNS,
+    load_model_bundle,
+    make_training_dataset_manifest,
+    make_training_job_bundle,
+    run_training_job,
+    synthetic_daily_bars,
+    xnys_sessions,
+)
+
+
+def _job(manifest: bytes) -> bytes:
+    sessions = xnys_sessions(date(2022, 1, 3), date(2024, 12, 31))
+    return make_training_job_bundle(
+        {
+            "format": "quantlab-training-job-v1",
+            "job_id": "training-run-test",
+            "strategy": {"name": "momentum_baseline", "market_symbol": "SPY"},
+            "features": list(FEATURE_COLUMNS),
+            "target": {
+                "name": "absolute_five_session_open_to_open_return",
+                "horizon_sessions": 5,
+                "entry": "next_open",
+                "exit": "open_after_five_sessions",
+            },
+            "dataset": {
+                "provider": "tiingo",
+                "manifest_sha256": hashlib.sha256(manifest).hexdigest(),
+                "retrieval": (
+                    "Tiingo adjusted daily OHLCV from immutable Parquet inputs; "
+                    "no live retrieval or provider credential."
+                ),
+                "development_start": sessions[0].isoformat(),
+                "development_end": sessions[337].isoformat(),
+                "holdout_start": sessions[338].isoformat(),
+                "holdout_end": sessions[370].isoformat(),
+            },
+            "split": {
+                "train_start": sessions[205].isoformat(),
+                "train_end": sessions[270].isoformat(),
+                "validation_start": sessions[276].isoformat(),
+                "validation_end": sessions[330].isoformat(),
+                "purge_sessions": 6,
+            },
+            "seed": 42,
+            "model": {"type": "ridge", "alpha": 1.0},
+            "output_schema": {
+                "format": "quantlab-training-result-v1",
+                "required": [
+                    "job_id",
+                    "model_type",
+                    "settings",
+                    "train_rows",
+                    "validation_rows",
+                    "validation_mse",
+                    "model_bundle_sha256",
+                    "dataset_manifest_sha256",
+                    "input_files_sha256",
+                ],
+            },
+        }
+    )
+
+
+class TrainingRunTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.directory = Path(self.temporary.name)
+        sessions = xnys_sessions(date(2022, 1, 3), date(2024, 12, 31))[:337]
+        bars = synthetic_daily_bars(("SPY", "AAA", "BBB"), sessions, seed=12)
+        bars = tuple(
+            replace(bar, provider="tiingo", license="licensed test fixture") for bar in bars
+        )
+        pl.DataFrame([asdict(bar) for bar in bars]).write_parquet(self.directory / "bars.parquet")
+        pl.DataFrame(
+            {
+                "session": sessions,
+                "symbols": [["AAA", "BBB"] for _ in sessions],
+            },
+            schema={"session": pl.Date, "symbols": pl.List(pl.String)},
+        ).write_parquet(self.directory / "eligibility.parquet")
+        self.manifest = make_training_dataset_manifest(
+            self.directory,
+            provider="tiingo",
+            provider_plan="eligible test plan",
+            eligibility_source="point-in-time fixture membership",
+            terms_url="https://app.tiingo.com/tos/",
+            reviewed_on=date.today(),
+            source_retention_allowed=True,
+            derived_artifacts_allowed=True,
+        )
+
+    def tearDown(self):
+        self.temporary.cleanup()
+
+    def test_trains_exports_only_train_validation_and_hashes_result(self):
+        bundle, result_bytes = run_training_job(_job(self.manifest), self.manifest, self.directory)
+        result = json.loads(result_bytes)
+        self.assertEqual(result["model_type"], "ridge")
+        self.assertGreater(result["train_rows"], 0)
+        self.assertGreater(result["validation_rows"], 0)
+        self.assertEqual(result["model_bundle_sha256"], hashlib.sha256(bundle).hexdigest())
+        self.assertEqual(
+            result["dataset_manifest_sha256"], hashlib.sha256(self.manifest).hexdigest()
+        )
+        self.assertEqual(
+            result["input_files_sha256"],
+            {
+                name: hashlib.sha256((self.directory / name).read_bytes()).hexdigest()
+                for name in ("bars.parquet", "eligibility.parquet")
+            },
+        )
+        model, metadata = load_model_bundle(bundle)
+        self.assertEqual(metadata["training_job"]["job_id"], "training-run-test")
+        self.assertEqual(metadata["validation_mse"], result["validation_mse"])
+        self.assertGreater(len(model._coefficients), 0)
+
+    def test_rejects_boolean_bar_columns(self):
+        bars_path = self.directory / "bars.parquet"
+        bars = pl.read_parquet(bars_path).with_columns(pl.lit(True).alias("open"))
+        bars.write_parquet(bars_path)
+        manifest = make_training_dataset_manifest(
+            self.directory,
+            provider="tiingo",
+            provider_plan="eligible test plan",
+            eligibility_source="point-in-time fixture membership",
+            terms_url="https://app.tiingo.com/tos/",
+            reviewed_on=date.today(),
+            source_retention_allowed=True,
+            derived_artifacts_allowed=True,
+        )
+        with self.assertRaisesRegex(ValueError, "schema does not match"):
+            run_training_job(_job(manifest), manifest, self.directory)
+
+    def test_rejects_incomplete_validation_labels(self):
+        sessions = xnys_sessions(date(2022, 1, 3), date(2024, 12, 31))[:337]
+        bars_path = self.directory / "bars.parquet"
+        bars = pl.read_parquet(bars_path).filter(
+            (pl.col("symbol") != "AAA") | (pl.col("session") <= sessions[330])
+        )
+        bars.write_parquet(bars_path)
+        eligibility_path = self.directory / "eligibility.parquet"
+        eligibility = pl.read_parquet(eligibility_path).with_columns(
+            pl.when(pl.col("session") > sessions[330])
+            .then(pl.lit(["BBB"], dtype=pl.List(pl.String)))
+            .otherwise(pl.col("symbols"))
+            .alias("symbols")
+        )
+        eligibility.write_parquet(eligibility_path)
+        manifest = make_training_dataset_manifest(
+            self.directory,
+            provider="tiingo",
+            provider_plan="eligible test plan",
+            eligibility_source="point-in-time fixture membership",
+            terms_url="https://app.tiingo.com/tos/",
+            reviewed_on=date.today(),
+            source_retention_allowed=True,
+            derived_artifacts_allowed=True,
+        )
+        with self.assertRaisesRegex(ValueError, "complete forward label"):
+            run_training_job(_job(manifest), manifest, self.directory)
+
+    def test_rejects_modified_dataset_rights_and_holdout_observations(self):
+        job = _job(self.manifest)
+        with self.assertRaisesRegex(ValueError, "does not match the training job"):
+            run_training_job(job, self.manifest + b" ", self.directory)
+        bars_path = self.directory / "bars.parquet"
+        original = bars_path.read_bytes()
+        bars_path.write_bytes(original + b"changed")
+        with self.assertRaisesRegex(ValueError, "checksum mismatch"):
+            run_training_job(job, self.manifest, self.directory)
+        bars_path.write_bytes(original)
+
+        denied = make_training_dataset_manifest(
+            self.directory,
+            provider="tiingo",
+            provider_plan="eligible test plan",
+            eligibility_source="point-in-time fixture membership",
+            terms_url="https://app.tiingo.com/tos/",
+            reviewed_on=date.today(),
+            source_retention_allowed=True,
+            derived_artifacts_allowed=False,
+        )
+        with self.assertRaisesRegex(ValueError, "derived artifacts"):
+            run_training_job(_job(denied), denied, self.directory)
+
+        sessions = xnys_sessions(date(2022, 1, 3), date(2024, 12, 31))
+        extra = tuple(
+            replace(bar, provider="tiingo", license="licensed test fixture")
+            for bar in synthetic_daily_bars(("SPY", "AAA", "BBB"), sessions[337:339], seed=13)
+        )
+        bars = pl.read_parquet(bars_path)
+        pl.concat([bars, pl.DataFrame([asdict(bar) for bar in extra])]).write_parquet(bars_path)
+        eligibility_path = self.directory / "eligibility.parquet"
+        eligibility = pl.read_parquet(eligibility_path)
+        pl.concat(
+            [
+                eligibility,
+                pl.DataFrame(
+                    {"session": sessions[337:339], "symbols": [["AAA", "BBB"]] * 2},
+                    schema={"session": pl.Date, "symbols": pl.List(pl.String)},
+                ),
+            ]
+        ).write_parquet(eligibility_path)
+        includes_holdout = make_training_dataset_manifest(
+            self.directory,
+            provider="tiingo",
+            provider_plan="eligible test plan",
+            eligibility_source="point-in-time fixture membership",
+            terms_url="https://app.tiingo.com/tos/",
+            reviewed_on=date.today(),
+            source_retention_allowed=True,
+            derived_artifacts_allowed=True,
+        )
+        with self.assertRaisesRegex(ValueError, "final-holdout observations"):
+            run_training_job(_job(includes_holdout), includes_holdout, self.directory)
+
+
+if __name__ == "__main__":
+    unittest.main()

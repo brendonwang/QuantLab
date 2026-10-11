@@ -56,6 +56,30 @@ def test_empty_store_fetches_from_requested_start(tmp_path):
     assert provider.calls == [("SPY", bars[0].session, bars[-1].session)]
 
 
+def test_initial_range_with_corporate_actions_is_fetched_once(tmp_path):
+    bars = [
+        bar("2024-01-02"),
+        DailyOHLCV("SPY", date(2024, 1, 3), 100, 102, 99, 101, 10, dividend_cash=0.25),
+    ]
+    provider = RecordingProvider(bars)
+    with ParquetMarketDataStore(tmp_path / "market.duckdb") as store:
+        assert ingest_daily(provider, store, "SPY", bars[0].session, bars[-1].session) == tuple(
+            bars
+        )
+    assert provider.calls == [("SPY", bars[0].session, bars[-1].session)]
+
+
+def test_ingestion_backfills_interior_xnys_gaps(tmp_path):
+    bars = [bar("2024-01-02"), bar("2024-01-03", 103), bar("2024-01-04", 104)]
+    provider = RecordingProvider(bars)
+    with ParquetMarketDataStore(tmp_path / "market.duckdb") as store:
+        store.put([bars[0], bars[2]])
+        assert ingest_daily(provider, store, "SPY", bars[0].session, bars[-1].session) == tuple(
+            bars
+        )
+    assert provider.calls == [("SPY", bars[1].session, bars[2].session)]
+
+
 @pytest.mark.parametrize(
     "invalid",
     [
@@ -85,13 +109,15 @@ def test_rejects_duplicate_provider_bars(tmp_path):
             )
 
 
-def test_existing_bar_conflicts_keep_store_behavior(tmp_path):
+def test_ingestion_refreshes_corrected_provider_rows(tmp_path):
     existing = bar("2024-01-02")
-    provider = RecordingProvider([bar("2024-01-02", 102)])
+    revised = bar("2024-01-02", 102)
+    provider = RecordingProvider([revised])
     with ParquetMarketDataStore(tmp_path / "market.duckdb") as store:
         store.put([existing])
-        with pytest.raises(ValueError, match="conflicts"):
-            ingest_daily(provider, store, "SPY", existing.session, existing.session)
+        assert ingest_daily(
+            provider, store, "SPY", existing.session, existing.session
+        ) == (revised,)
 
 
 def test_new_action_refetches_full_range_once_and_stored_overlap_does_not(tmp_path):

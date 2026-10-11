@@ -18,6 +18,7 @@ class LightGBMRegressor:
         learning_rate: float = 0.05,
         num_leaves: int = 15,
         num_boost_round: int = 100,
+        seed: int = 0,
     ) -> None:
         if isinstance(learning_rate, (bool, np.bool_)) or not isinstance(
             learning_rate, (int, float, np.integer, np.floating)
@@ -41,6 +42,8 @@ class LightGBMRegressor:
             or not 1 <= num_boost_round <= 1000
         ):
             raise ValueError("num_boost_round must be an integer from 1 to 1000")
+        if isinstance(seed, bool) or not isinstance(seed, int) or not 0 <= seed <= 2**32 - 1:
+            raise ValueError("seed must be an unsigned 32-bit integer")
         self._params = {
             "objective": "regression",
             "metric": "l2",
@@ -49,7 +52,7 @@ class LightGBMRegressor:
             "deterministic": True,
             "force_col_wise": True,
             "num_threads": 1,
-            "seed": 0,
+            "seed": seed,
             "verbosity": -1,
         }
         self._num_boost_round = num_boost_round

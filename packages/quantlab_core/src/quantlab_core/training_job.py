@@ -14,7 +14,8 @@ from .features import FEATURE_COLUMNS
 _FORMAT = "quantlab-training-job-v1"
 _TARGET = "absolute_five_session_open_to_open_return"
 _RETRIEVAL = (
-    "Tiingo adjusted daily OHLCV; retrieve by date range and universe using a Colab Secret."
+    "Tiingo adjusted daily OHLCV from immutable Parquet inputs; "
+    "no live retrieval or provider credential."
 )
 _HEX = re.compile(r"^[0-9a-f]{64}$")
 _JOB_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
@@ -165,8 +166,8 @@ def validate_training_job(job: Any) -> None:
         raise ValueError("training dates are outside the supported XNYS calendar") from exc
     if len(calendar) - 1 < 6 or split["purge_sessions"] != 6:
         raise ValueError("split must keep a six-session label purge")
-    if len(holdout_gap) - 1 < 6:
-        raise ValueError("validation must remain six XNYS sessions before final holdout")
+    if len(holdout_gap) - 1 < 7:
+        raise ValueError("validation labels must finish before the untouched final holdout")
     if (
         isinstance(job["seed"], bool)
         or not isinstance(job["seed"], int)
@@ -213,6 +214,8 @@ def validate_training_job(job: Any) -> None:
             "validation_rows",
             "validation_mse",
             "model_bundle_sha256",
+            "dataset_manifest_sha256",
+            "input_files_sha256",
         ],
     }:
         raise ValueError("expected output schema is unsupported")

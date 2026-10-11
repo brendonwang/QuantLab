@@ -247,6 +247,8 @@ def _validate_model_matches_job(
             "num_leaves": model._params["num_leaves"],
             "num_boost_round": model._num_boost_round,
         }
+        if model._params.get("seed") != job["seed"]:
+            raise ValueError("model seed does not match training job")
     if actual != configuration:
         raise ValueError("model configuration does not match training job")
 

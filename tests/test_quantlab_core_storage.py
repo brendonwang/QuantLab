@@ -5,7 +5,7 @@ import pytest
 from quantlab_core import DailyOHLCV, ParquetMarketDataStore
 
 
-def test_parquet_store_round_trips_metadata_and_rejects_conflicts(tmp_path):
+def test_parquet_store_round_trips_metadata_and_rejects_provenance_conflicts(tmp_path):
     database = tmp_path / "market.duckdb"
     bar = DailyOHLCV(
         "spy",
@@ -32,7 +32,7 @@ def test_parquet_store_round_trips_metadata_and_rejects_conflicts(tmp_path):
         assert store.get_daily("SPY", date(2024, 1, 1), date(2024, 1, 3)) == (bar,)
         with pytest.raises(ValueError, match="conflicts"):
             store.put(
-                [DailyOHLCV("SPY", bar.session, 100, 103, 99, 101, 50, "provider", "license")]
+                [DailyOHLCV("SPY", bar.session, 100, 103, 99, 101, 50, "provider", "other")]
             )
     parquet = database.with_suffix(".parquet")
     assert parquet.exists()
@@ -41,7 +41,7 @@ def test_parquet_store_round_trips_metadata_and_rejects_conflicts(tmp_path):
         assert store.get_daily("SPY", bar.session, bar.session) == (bar,)
 
 
-def test_adjusted_values_refresh_only_when_raw_and_actions_match(tmp_path):
+def test_provider_revisions_replace_snapshot_but_missing_adjusted_fields_are_preserved(tmp_path):
     database = tmp_path / "market.duckdb"
     raw = DailyOHLCV("SPY", date(2024, 1, 2), 100, 102, 99, 101, 50, "p", "l", 99, 101, 98, 100, 51)
     revised = DailyOHLCV(
@@ -53,14 +53,15 @@ def test_adjusted_values_refresh_only_when_raw_and_actions_match(tmp_path):
         assert store.get_daily("SPY", raw.session, raw.session) == (revised,)
         store.put([DailyOHLCV("SPY", raw.session, 100, 102, 99, 101, 50, "p", "l")])
         assert store.get_daily("SPY", raw.session, raw.session) == (revised,)
+
+        corrected_action = DailyOHLCV(
+            "SPY", raw.session, 100, 102, 99, 101, 50, "p", "l", 98, 100, 97, 99, 52, 0.25, 1
+        )
+        store.put([corrected_action])
+        assert store.get_daily("SPY", raw.session, raw.session) == (corrected_action,)
+
         with pytest.raises(ValueError, match="conflicts"):
-            store.put(
-                [
-                    DailyOHLCV(
-                        "SPY", raw.session, 100, 102, 99, 101, 50, "p", "l", 98, 100, 97, 99, 52, 1
-                    )
-                ]
-            )
+            store.put([DailyOHLCV("SPY", raw.session, 100, 102, 99, 101, 50, "other", "l")])
 
 
 def test_migrates_legacy_database_and_parquet_snapshot(tmp_path):

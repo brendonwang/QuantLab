@@ -15,6 +15,7 @@ from app.main import (
     BacktestJob,
     BrokerEmergencyStop,
     BrokerOrderIntent,
+    MarketDataIngestionJob,
     ModelActivation,
     ModelRegistration,
     OrderIntentConflict,
@@ -78,8 +79,8 @@ def _valid_model_bundle() -> bytes:
                 "provider": "tiingo",
                 "manifest_sha256": "a" * 64,
                 "retrieval": (
-                    "Tiingo adjusted daily OHLCV; retrieve by date range and universe "
-                    "using a Colab Secret."
+                    "Tiingo adjusted daily OHLCV from immutable Parquet inputs; "
+                    "no live retrieval or provider credential."
                 ),
                 "development_start": "2024-01-02",
                 "development_end": "2024-12-31",
@@ -105,6 +106,8 @@ def _valid_model_bundle() -> bytes:
                     "validation_rows",
                     "validation_mse",
                     "model_bundle_sha256",
+                    "dataset_manifest_sha256",
+                    "input_files_sha256",
                 ],
             },
         }
@@ -1167,22 +1170,72 @@ class ApiTest(unittest.TestCase):
         token = "private-test-token"
         bar = DailyOHLCV("SPY", date(2024, 1, 2), 10, 12, 9, 11, 100, "Mock", "local")
         with patch.dict(os.environ, {"TIINGO_API_TOKEN": token}):
+            os.environ.pop("TIINGO_PERSISTENT_STORAGE_AUTHORIZED", None)
+            with patch("app.main.TiingoMarketDataProvider") as blocked_provider:
+                blocked = self.client.post(
+                    "/api/market-data/SPY/ingest?start=2024-01-01&end=2024-01-03"
+                )
+                blocked_provider.assert_not_called()
+            self.assertEqual(blocked.status_code, 503)
+            self.assertIn("must permit persistent", blocked.text)
+
+            os.environ["TIINGO_PERSISTENT_STORAGE_AUTHORIZED"] = "1"
             with patch("app.main.TiingoMarketDataProvider") as provider_type:
                 provider_type.return_value.get_daily.return_value = (bar,)
                 response = self.client.post(
                     "/api/market-data/SPY/ingest?start=2024-01-01&end=2024-01-03"
                 )
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json()[0]["provider"], "Mock")
+                self.assertEqual(response.status_code, 202, response.text)
+                payload = response.json()
+                self.assertEqual(payload["status"], "queued")
+                self.assertEqual(payload["symbol"], "SPY")
+                self.assertNotIn(token, response.text)
+                deadline = time.monotonic() + 5
+                while time.monotonic() < deadline:
+                    completed = self.client.get(f"/api/market-data/ingestions/{payload['id']}")
+                    if completed.json()["status"] in {"completed", "failed"}:
+                        break
+                    time.sleep(0.02)
+                self.assertEqual(completed.status_code, 200)
+                self.assertEqual(completed.json()["status"], "completed", completed.text)
+                self.assertEqual(completed.json()["row_count"], 1)
+                self.assertNotIn(token, completed.text)
         provider_type.assert_called_once_with(token)
 
         with patch.dict(os.environ, {}, clear=False):
             os.environ.pop("TIINGO_API_TOKEN", None)
+            os.environ["TIINGO_PERSISTENT_STORAGE_AUTHORIZED"] = "1"
             missing = self.client.post(
                 "/api/market-data/SPY/ingest?start=2024-01-01&end=2024-01-03"
             )
         self.assertEqual(missing.status_code, 503)
         self.assertNotIn(token, missing.text)
+
+    def test_market_data_ingestion_failure_is_generic_and_status_route_is_safe(self):
+        token = "secret-token-that-must-not-leak"
+        with (
+            patch.dict(
+                os.environ,
+                {
+                    "TIINGO_API_TOKEN": token,
+                    "TIINGO_PERSISTENT_STORAGE_AUTHORIZED": "1",
+                },
+            ),
+            patch("app.main.TiingoMarketDataProvider", side_effect=RuntimeError(token)),
+        ):
+            response = self.client.post(
+                "/api/market-data/SPY/ingest?start=2024-01-01&end=2024-01-03"
+            )
+            job_id = response.json()["id"]
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                status = self.client.get(f"/api/market-data/ingestions/{job_id}")
+                if status.json()["status"] in {"completed", "failed"}:
+                    break
+                time.sleep(0.02)
+        self.assertEqual(status.json()["status"], "failed")
+        self.assertEqual(status.json()["error"], "market-data ingestion failed")
+        self.assertNotIn(token, response.text + status.text)
 
     def test_market_data_quality_reports_missing_sessions_and_snapshot_fingerprint(self):
         bars = (
@@ -1506,14 +1559,24 @@ class ApiTest(unittest.TestCase):
         engine = _engines[str((Path(self.temp_dir.name) / "quantlab.db").resolve())]
         with Session(engine) as session:
             job = BacktestJob(status="running", snapshot={}, created_at=datetime.now(timezone.utc))
-            session.add(job)
+            ingestion = MarketDataIngestionJob(
+                status="running",
+                symbol="SPY",
+                start=date(2024, 1, 1),
+                end=date(2024, 1, 3),
+                created_at=datetime.now(timezone.utc),
+            )
+            session.add_all([job, ingestion])
             session.commit()
-            job_id = job.id
+            job_id, ingestion_id = job.id, ingestion.id
         self.client.__exit__(None, None, None)
         with TestClient(app) as restarted:
             status = restarted.get(f"/api/backtests/{job_id}").json()
             self.assertEqual(status["status"], "failed")
             self.assertEqual(status["error"], "interrupted by restart")
+            ingestion_status = restarted.get(f"/api/market-data/ingestions/{ingestion_id}").json()
+            self.assertEqual(ingestion_status["status"], "failed")
+            self.assertEqual(ingestion_status["error"], "interrupted by restart")
             self.client = restarted
 
     def test_backtest_history_and_result_export_hide_strategy_snapshot(self):

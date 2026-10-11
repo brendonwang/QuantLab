@@ -16,6 +16,12 @@ export type MarketDataQuality = {
   valid: boolean; missing_sessions: string[]; duplicate_sessions: string[];
   unexpected_sessions: string[]; snapshot_sha256: string | null;
 };
+export type MarketDataIngestion = {
+  id: number; status: "queued" | "running" | "completed" | "failed"; symbol: string;
+  start: string; end: string; created_at: string; started_at: string | null;
+  finished_at: string | null; error: string | null; row_count: number | null;
+};
+export type MarketDataIngestionRequest = Pick<MarketDataIngestion, "id" | "symbol" | "start" | "end"> & { status: "queued" };
 export type Experiment = { verification_status: "unverified"; id: number; status: string; model: string; target: string; train_start: string; train_end: string; validation_start: string; validation_end: string; seed: number; model_settings: Record<string, unknown>; trials: { settings: Record<string, unknown>; validation_mse: number }[]; selected_validation_mse: number | null; code_revision: string; shared_core_version: string; artifact_id: string | null; failure_code: string | null; created_at: string };
 export type ImportedModel = { artifact_id: string; model_type: string; model_version: string; target: string; feature_columns: string[]; validation_mse: number; training_job_id: string; integrity_validated: true; provenance_verified: false };
 export type RegisteredModel = { artifact_id: string; target: string; model_type: string; bundle_version: string; feature_columns: string[]; validation_mse: number; registry_version: number; provenance_verified: false; created_at: string };
@@ -61,7 +67,8 @@ export const api = {
   activateModel: (artifactId: string) => request<ActiveModel>(`/api/models/${encodeURIComponent(artifactId)}/activate`, { method: "POST" }),
   listActiveModels: () => request<ActiveModel[]>("/api/models/active"),
   ingestMarketData: (symbol: string, start: string, end: string) =>
-    request<DailyBar[]>(`/api/market-data/${encodeURIComponent(symbol)}/ingest?start=${start}&end=${end}`, { method: "POST" }),
+    request<MarketDataIngestionRequest>(`/api/market-data/${encodeURIComponent(symbol)}/ingest?start=${start}&end=${end}`, { method: "POST" }),
+  getMarketDataIngestion: (id: number) => request<MarketDataIngestion>(`/api/market-data/ingestions/${id}`),
   listBacktests: () => request<BacktestJob[]>("/api/backtests"),
   submitBacktest: (payload: { strategy_id: number; start: string; end: string; initial_cash: number; participation_rate: number; commission_bps: number; slippage_bps: number }) => request<{ id: number; status: string }>("/api/backtests", { method: "POST", body: JSON.stringify(payload) }),
   getBacktestResult: (id: number) => request<BacktestArtifact>(`/api/backtests/${id}/result`),

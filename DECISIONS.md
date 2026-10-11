@@ -37,7 +37,7 @@
 ## D-007 — Verification policy
 
 **Status:** Accepted
-**Decision:** Report Colab Linux execution, GitHub macOS ARM64 CI, and local Mac acceptance separately. A Colab pass does not prove ARM64 compatibility. Keep the ARM64 workflow manual and short; check included Actions usage before each dispatch and never intentionally consume billable runner minutes.
+**Decision:** Report Colab Linux execution, GitHub macOS ARM64 CI, and local Mac acceptance separately. A Colab pass does not prove ARM64 compatibility. Keep the ARM64 workflow manual and short on the standard GitHub-hosted M1 runner (currently `macos-15` in this repository; use a documented standard equivalent if availability changes). For the private repository, confirm included Actions minutes cover the run before dispatch and stop before any billable runner use; see the [runner reference](https://docs.github.com/en/actions/reference/runners/github-hosted-runners) and [Actions limits](https://docs.github.com/en/actions/reference/limits).
 
 ## D-008 — Initial historical data provider
 
@@ -262,3 +262,10 @@
 **Decision:** Compare supported models, including the momentum baseline, only on the same session/symbol rows from all five purged development folds and the fixed absolute five-session open-to-open return target. Report per-fold MSE/MAE, sample-weighted pooled MSE/MAE, paired MSE deltas versus momentum, and best/median/worst fold MSE with its range. Never evaluate or include the final holdout. Mark caller-supplied predictions and their diagnostics unverified; do not describe the report as profitability, statistical significance, or automatic model-promotion evidence.
 
 **Reason:** Matched chronological rows make relative prediction errors comparable while keeping the final holdout untouched and preserving the existing explicit model-activation rule.
+
+## D-040 — Market-data retention eligibility
+
+**Status:** Accepted
+**Decision:** Tiingo Starter and trial access must not feed QuantLab's persistent market-data store: Tiingo's [current terms](https://app.tiingo.com/tos/) prohibit persistent retention of both source data and derived products on those plans. The API ingestion route fails closed unless `TIINGO_PERSISTENT_STORAGE_AUTHORIZED=1`; that value is an operator attestation and does not verify the provider plan. Set it only when the active plan explicitly permits local retention, and remove retained data when required by cancellation or downgrade terms. The Colab training runner likewise requires a dated human review permitting source-data retention and derived-model storage; the manifest does not verify the provider plan. Review of free Alpaca Basic and Alpha Vantage terms found no explicit durable-retention grant, and Alpha Vantage's daily-adjusted endpoint is documented as premium ([Alpaca terms](https://files.alpaca.markets/disclosures/library/TermsAndConditions.pdf), [Alpha Vantage terms](https://www.alphavantage.co/terms_of_service/), [API docs](https://www.alphavantage.co/documentation/)). Do not treat free access or personal-use language as storage permission. Keep T021 incomplete until a free historical source with terms compatible with the product's local persistence model is verified, or an eligible licensed plan is explicitly chosen.
+
+**Reason:** The local DuckDB/Parquet product requires durable market history, which the current free Starter/trial terms do not allow. This supersedes D-008's free-tier retention assumption while keeping its Tiingo adapter available for eligible plans.

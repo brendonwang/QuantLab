@@ -22,8 +22,8 @@ def sample_job():
             "provider": "tiingo",
             "manifest_sha256": "a" * 64,
             "retrieval": (
-                "Tiingo adjusted daily OHLCV; retrieve by date range and universe "
-                "using a Colab Secret."
+                "Tiingo adjusted daily OHLCV from immutable Parquet inputs; "
+                "no live retrieval or provider credential."
             ),
             "development_start": "2024-01-02",
             "development_end": "2024-12-31",
@@ -49,6 +49,8 @@ def sample_job():
                 "validation_rows",
                 "validation_mse",
                 "model_bundle_sha256",
+                "dataset_manifest_sha256",
+                "input_files_sha256",
             ],
         },
     }
@@ -84,6 +86,15 @@ class TrainingJobBundleTests(unittest.TestCase):
         job = sample_job()
         job["split"]["validation_end"] = "2025-01-10"
         with self.assertRaises(ValueError):
+            make_training_job_bundle(job)
+
+    def test_validation_label_must_finish_before_holdout(self):
+        job = sample_job()
+        job["split"]["validation_end"] = "2025-01-02"
+        job["dataset"]["holdout_start"] = "2025-01-10"
+        job["dataset"]["holdout_end"] = "2025-06-30"
+        job["dataset"]["development_end"] = "2025-01-03"
+        with self.assertRaisesRegex(ValueError, "untouched final holdout"):
             make_training_job_bundle(job)
 
     def test_rejects_model_settings_outside_shared_core_bounds(self):

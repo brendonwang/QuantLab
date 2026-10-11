@@ -3,6 +3,7 @@
 from datetime import date
 from typing import Protocol
 
+from .calendar import xnys_sessions
 from .market_data import DailyOHLCV, _symbol
 from .storage import ParquetMarketDataStore
 
@@ -18,36 +19,47 @@ def ingest_daily(
     start: date,
     end: date,
 ) -> tuple[DailyOHLCV, ...]:
-    """Fetch the initial range or stored tail, overlapping the latest stored session."""
+    """Fetch missing XNYS sessions and overlap the latest stored session."""
     existing = store.get_daily(symbol, start, end)
-    # shortcut: repairs the tail only; add calendar-based gap backfills when available.
-    fetch_start = existing[-1].session if existing else start
-    bars = tuple(provider.get_daily(symbol, fetch_start, end))
     ticker = _symbol(symbol)
-    if any(
-        not isinstance(bar, DailyOHLCV)
-        or bar.symbol != ticker
-        or not fetch_start <= bar.session <= end
-        for bar in bars
-    ):
-        raise ValueError(
-            "provider returned invalid bars or bars outside the requested symbol/range"
-        )
-    if len({bar.session for bar in bars}) != len(bars):
-        raise ValueError("provider returned duplicate daily bars")
     latest = existing[-1].session if existing else None
-    if latest is not None and any(
-        bar.session > latest and (bar.dividend_cash != 0 or bar.split_factor != 1) for bar in bars
-    ):
-        bars = tuple(provider.get_daily(symbol, start, end))
+    by_session = {bar.session: bar for bar in existing}
+    missing = set(xnys_sessions(start, end)) - by_session.keys()
+    fetch_starts = list(missing)
+    if latest is not None:
+        fetch_starts.append(latest)
+    fetch_start = min(fetch_starts) if fetch_starts else start
+
+    def fetch(first: date) -> tuple[DailyOHLCV, ...]:
+        bars = tuple(provider.get_daily(symbol, first, end))
         if any(
             not isinstance(bar, DailyOHLCV)
             or bar.symbol != ticker
-            or not start <= bar.session <= end
+            or not first <= bar.session <= end
             for bar in bars
-        ) or len({bar.session for bar in bars}) != len(bars):
+        ):
             raise ValueError(
                 "provider returned invalid bars or bars outside the requested symbol/range"
             )
+        if len({bar.session for bar in bars}) != len(bars):
+            raise ValueError("provider returned duplicate daily bars")
+        return bars
+
+    bars = fetch(fetch_start)
+    revised_actions = False
+    for bar in bars:
+        stored = by_session.get(bar.session)
+        bar_has_action = bar.dividend_cash != 0 or bar.split_factor != 1
+        if stored is None:
+            revised_actions |= bar_has_action
+        elif (stored.dividend_cash, stored.split_factor) != (
+            bar.dividend_cash,
+            bar.split_factor,
+        ):
+            revised_actions |= (
+                bar_has_action or stored.dividend_cash != 0 or stored.split_factor != 1
+            )
+    if latest is not None and revised_actions:
+        bars = fetch(start)
     store.put(bars)
     return store.get_daily(symbol, start, end)

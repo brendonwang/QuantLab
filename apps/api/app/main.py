@@ -118,6 +118,22 @@ class BacktestJob(Base):
     artifact_id: Mapped[str | None] = mapped_column(String(64))
 
 
+class MarketDataIngestionJob(Base):
+    __tablename__ = "market_data_ingestion_jobs"
+    __table_args__ = (Index("ix_market_data_ingestion_jobs_status_id", "status", "id"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    status: Mapped[str] = mapped_column(String(20), nullable=False)
+    symbol: Mapped[str] = mapped_column(String(16), nullable=False)
+    start: Mapped[date] = mapped_column(Date, nullable=False)
+    end: Mapped[date] = mapped_column(Date, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    error: Mapped[str | None] = mapped_column(String(200))
+    row_count: Mapped[int | None] = mapped_column(Integer)
+
+
 class ExperimentRun(Base):
     __tablename__ = "experiment_runs"
 
@@ -899,6 +915,11 @@ async def lifespan(_: FastAPI):
                 )
                 for job in interrupted:
                     job.status, job.finished_at, job.error = "failed", now, "interrupted by restart"
+                ingestion_jobs = session.scalars(
+                    select(MarketDataIngestionJob).where(MarketDataIngestionJob.status == "running")
+                )
+                for job in ingestion_jobs:
+                    job.status, job.finished_at, job.error = "failed", now, "interrupted by restart"
                 session.commit()
             _worker_stop = Event()
             _worker = Thread(target=_backtest_worker, args=(_worker_stop,), name="backtest-worker")
@@ -1347,38 +1368,74 @@ def _backtest_worker(stop: Event) -> None:
     engine = _ensure_database(settings)
     while not stop.is_set():
         with Session(engine) as session:
-            job = session.scalar(
+            backtest = session.scalar(
                 select(BacktestJob)
                 .where(BacktestJob.status == "queued")
-                .order_by(BacktestJob.id)
+                .order_by(BacktestJob.created_at, BacktestJob.id)
                 .limit(1)
             )
-            if job is not None:
-                job.status, job.started_at = "running", datetime.now(timezone.utc)
+            ingestion = session.scalar(
+                select(MarketDataIngestionJob)
+                .where(MarketDataIngestionJob.status == "queued")
+                .order_by(MarketDataIngestionJob.created_at, MarketDataIngestionJob.id)
+                .limit(1)
+            )
+            if backtest is not None and (
+                ingestion is None or backtest.created_at <= ingestion.created_at
+            ):
+                backtest.status, backtest.started_at = "running", datetime.now(timezone.utc)
                 session.commit()
-                job_id, snapshot = job.id, job.snapshot
+                job_kind, job_id, snapshot = "backtest", backtest.id, backtest.snapshot
+            elif ingestion is not None:
+                ingestion.status, ingestion.started_at = "running", datetime.now(timezone.utc)
+                session.commit()
+                job_kind, job_id = "ingestion", ingestion.id
+                snapshot = (ingestion.symbol, ingestion.start, ingestion.end)
             else:
-                job_id = None
+                job_kind = job_id = None
         if job_id is None:
             stop.wait(0.2)
             continue
+        if job_kind == "backtest":
+            try:
+                artifact_id = _execute_backtest(snapshot, settings)
+                status, error = "completed", None
+            except Exception:
+                artifact_id, status, error = (
+                    None,
+                    "failed",
+                    "backtest failed; check data and strategy configuration",
+                )
+            with Session(engine) as session:
+                job = session.get(BacktestJob, job_id)
+                if job is not None:
+                    job.status, job.finished_at, job.artifact_id, job.error = (
+                        status, datetime.now(timezone.utc), artifact_id, error
+                    )
+                    session.commit()
+            continue
         try:
-            artifact_id = _execute_backtest(snapshot, settings)
-            status, error = "completed", None
+            token = os.environ.get("TIINGO_API_TOKEN")
+            if (
+                os.environ.get("TIINGO_PERSISTENT_STORAGE_AUTHORIZED") != "1"
+                or not token
+                or not token.strip()
+            ):
+                raise ValueError("provider unavailable")
+            symbol, start, end = snapshot
+            with ParquetMarketDataStore(settings.market_data_dir / "market.duckdb") as store:
+                bars = ingest_daily(TiingoMarketDataProvider(token), store, symbol, start, end)
+            status, error, row_count = "completed", None, len(bars)
         except Exception:
-            artifact_id, status, error = (
-                None,
-                "failed",
-                "backtest failed; check data and strategy configuration",
-            )
+            status, error, row_count = "failed", "market-data ingestion failed", None
         with Session(engine) as session:
-            job = session.get(BacktestJob, job_id)
+            job = session.get(MarketDataIngestionJob, job_id)
             if job is not None:
-                job.status, job.finished_at, job.artifact_id, job.error = (
+                job.status, job.finished_at, job.error, job.row_count = (
                     status,
                     datetime.now(timezone.utc),
-                    artifact_id,
                     error,
+                    row_count,
                 )
                 session.commit()
 
@@ -1450,16 +1507,45 @@ def ingest_market_data(symbol: str, start: date, end: date):
         _symbol(symbol)
     except ValueError as error:
         raise HTTPException(status_code=422, detail=str(error)) from None
+    if os.environ.get("TIINGO_PERSISTENT_STORAGE_AUTHORIZED") != "1":
+        raise HTTPException(
+            status_code=503,
+            detail="provider plan must permit persistent market-data retention",
+        )
     token = os.environ.get("TIINGO_API_TOKEN")
     if not token or not token.strip():
         raise HTTPException(status_code=503, detail="market-data provider is not configured")
-    settings = Settings.from_env()
-    try:
-        with ParquetMarketDataStore(settings.market_data_dir / "market.duckdb") as store:
-            bars = ingest_daily(TiingoMarketDataProvider(token), store, symbol, start, end)
-            return [_bar_payload(bar) for bar in bars]
-    except Exception:
-        raise HTTPException(status_code=503, detail="market-data ingestion failed") from None
+    ticker = _symbol(symbol)
+    with Session(_ensure_database(Settings.from_env())) as session:
+        job = MarketDataIngestionJob(
+            status="queued", symbol=ticker, start=start, end=end,
+            created_at=datetime.now(timezone.utc),
+        )
+        session.add(job)
+        session.commit()
+        return Response(
+            content=json.dumps(_ingestion_job_payload(job), default=str),
+            status_code=202,
+            media_type="application/json",
+        )
+
+
+def _ingestion_job_payload(job: MarketDataIngestionJob) -> dict[str, Any]:
+    return {
+        "id": job.id, "status": job.status, "symbol": job.symbol,
+        "start": job.start, "end": job.end, "created_at": job.created_at,
+        "started_at": job.started_at, "finished_at": job.finished_at,
+        "error": job.error, "row_count": job.row_count,
+    }
+
+
+@app.get("/api/market-data/ingestions/{job_id}")
+def get_market_data_ingestion(job_id: int):
+    with Session(_ensure_database(Settings.from_env())) as session:
+        job = session.get(MarketDataIngestionJob, job_id)
+        if job is None:
+            raise HTTPException(status_code=404, detail="market-data ingestion job not found")
+        return _ingestion_job_payload(job)
 
 
 @app.get("/api/health")

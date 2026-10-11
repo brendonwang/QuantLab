@@ -152,25 +152,27 @@ class ParquetMarketDataStore:
             )
             conflict = self._connection.execute(
                 """SELECT 1 FROM incoming i JOIN daily_bars d USING (symbol, session)
-                   WHERE i.open IS DISTINCT FROM d.open OR i.high IS DISTINCT FROM d.high
-                      OR i.low IS DISTINCT FROM d.low OR i.close IS DISTINCT FROM d.close
-                      OR i.volume IS DISTINCT FROM d.volume
-                      OR i.provider IS DISTINCT FROM d.provider
-                      OR i.license IS DISTINCT FROM d.license
-                      OR i.dividend_cash IS DISTINCT FROM d.dividend_cash
-                      OR i.split_factor IS DISTINCT FROM d.split_factor LIMIT 1"""
+                   WHERE i.provider IS DISTINCT FROM d.provider
+                      OR i.license IS DISTINCT FROM d.license LIMIT 1"""
             ).fetchone()
             if conflict:
-                raise ValueError("stored bar conflicts with incoming symbol/session pair")
+                raise ValueError(
+                    "stored bar provenance conflicts with incoming symbol/session pair"
+                )
             self._connection.execute(
                 """INSERT INTO daily_bars SELECT * FROM incoming
                    ON CONFLICT (symbol, session) DO UPDATE SET
+                   open = excluded.open, high = excluded.high, low = excluded.low,
+                   close = excluded.close, volume = excluded.volume,
+                   provider = excluded.provider, license = excluded.license,
                    adjusted_open = COALESCE(excluded.adjusted_open, daily_bars.adjusted_open),
                    adjusted_high = COALESCE(excluded.adjusted_high, daily_bars.adjusted_high),
                    adjusted_low = COALESCE(excluded.adjusted_low, daily_bars.adjusted_low),
                    adjusted_close = COALESCE(excluded.adjusted_close, daily_bars.adjusted_close),
                    adjusted_volume = COALESCE(excluded.adjusted_volume,
-                                              daily_bars.adjusted_volume)"""
+                                              daily_bars.adjusted_volume),
+                   dividend_cash = excluded.dividend_cash,
+                   split_factor = excluded.split_factor"""
             )
         finally:
             self._connection.execute("DROP TABLE incoming")

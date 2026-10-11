@@ -66,6 +66,7 @@ export default function MarketDataPanel() {
   const [error, setError] = useState("");
   const [qualityError, setQualityError] = useState("");
   const [busy, setBusy] = useState<"read" | "ingest" | "">("");
+  const [ingestionStatus, setIngestionStatus] = useState("");
 
   async function load(ingest: boolean) {
     if (!symbol.trim() || !start || !end || start > end) {
@@ -75,12 +76,22 @@ export default function MarketDataPanel() {
     setBusy(ingest ? "ingest" : "read");
     setError("");
     setQualityError("");
+    setIngestionStatus("");
     setBars(null);
     setQuality(null);
     try {
-      const retrieved = ingest
-        ? await api.ingestMarketData(symbol.trim(), start, end)
-        : await api.getMarketData(symbol.trim(), start, end);
+      if (ingest) {
+        const submitted = await api.ingestMarketData(symbol.trim(), start, end);
+        let job = await api.getMarketDataIngestion(submitted.id);
+        while (job.status === "queued" || job.status === "running") {
+          setIngestionStatus(`Download ${job.status}…`);
+          await new Promise((resolve) => setTimeout(resolve, 1000));
+          job = await api.getMarketDataIngestion(submitted.id);
+        }
+        if (job.status === "failed") throw new Error(job.error || "Market data download failed.");
+        setIngestionStatus("");
+      }
+      const retrieved = await api.getMarketData(symbol.trim(), start, end);
       setBars(retrieved);
       try {
         setQuality(await api.getMarketDataQuality(symbol.trim(), start, end));
@@ -89,6 +100,7 @@ export default function MarketDataPanel() {
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Market data request failed.");
+      setIngestionStatus("");
     } finally {
       setBusy("");
     }
@@ -115,6 +127,7 @@ export default function MarketDataPanel() {
       </form>
       <p className="market-help">Enter a ticker symbol and date range. Retrieval reads locally persisted records; download/update requests the configured Tiingo provider only when pressed.</p>
       {error && <div className="error-banner" role="alert">{error}</div>}
+      {ingestionStatus && <div className="market-help" role="status">{ingestionStatus} The persisted history and quality report will refresh when it finishes.</div>}
       <div className="market-facts">
         <div><span>COVERAGE</span><strong>{coverage}</strong></div>
         <div><span>PROVIDER / LICENSE</span><strong>{providers.length ? providers.join("; ") : bars ? "Unavailable in returned records" : "Not loaded"}</strong></div>
