@@ -280,6 +280,7 @@ Implement the following 92 tasks, splitting individual tasks further when approp
   - Allocation: Implement packaging and operations locally. Build compatible static assets and run release integration in Colab; check ARM64 packaging in short CI and targeted Mac acceptance. Production runs on the Mac.
 - [ ] **T082:** Implement the single-process/local-worker startup and shutdown workflow.
   - Allocation: Implement packaging and operations locally. Build compatible static assets and run release integration in Colab; check ARM64 packaging in short CI and targeted Mac acceptance. Production runs on the Mac.
+  - Progress: Added an advisory lock held for the FastAPI lifetime before database recovery and worker startup, and serialized launcher start/stop commands to prevent competing processes from corrupting PID ownership. Five focused service tests pass locally on macOS ARM64, including second-instance rejection, lock release, and protection of unrelated PID files. The ARM64 workflow now includes these tests; CI and Colab/Linux verification are pending. Shutdown still waits for an active backtest to finish, so a long job can delay stopping the service.
 - [ ] **T083:** Build the production frontend bundle in Colab.
   - Allocation: Implement packaging and operations locally. Build compatible static assets and run release integration in Colab; check ARM64 packaging in short CI and targeted Mac acceptance. Production runs on the Mac.
 - [ ] **T084:** Package the compiled frontend, backend, and runtime assets for macOS.

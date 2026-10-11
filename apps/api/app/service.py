@@ -10,6 +10,7 @@ from urllib.error import URLError
 from urllib.request import urlopen
 
 from app.config import Settings
+from app.instance_lock import advisory_lock
 
 HOST = "127.0.0.1"
 PORT = 8765
@@ -17,6 +18,10 @@ PORT = 8765
 
 def _pid_path(settings: Settings) -> Path:
     return settings.config_dir / "service.pid"
+
+
+def _operation_lock(settings: Settings):
+    return advisory_lock(settings.config_dir / "service-operation.lock")
 
 
 def _healthy() -> bool:
@@ -65,6 +70,11 @@ def _owns_service(pid: int) -> bool:
 
 def start(settings: Settings) -> bool:
     settings.ensure_directories()
+    with _operation_lock(settings):
+        return _start(settings)
+
+
+def _start(settings: Settings) -> bool:
     pid_path = _pid_path(settings)
     pid = _pid(pid_path)
     if pid and _alive(pid) and _owns_service(pid) and _healthy():
@@ -105,7 +115,7 @@ def start(settings: Settings) -> bool:
         if _healthy():
             return True
         time.sleep(0.1)
-    stop(settings)
+    _stop(settings)
     raise RuntimeError(f"service did not become healthy; see {log}")
 
 
@@ -115,6 +125,11 @@ def status(settings: Settings) -> bool:
 
 
 def stop(settings: Settings) -> bool:
+    with _operation_lock(settings):
+        return _stop(settings)
+
+
+def _stop(settings: Settings) -> bool:
     pid_path = _pid_path(settings)
     pid = _pid(pid_path)
     if not pid or not _alive(pid):

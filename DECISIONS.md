@@ -10,7 +10,7 @@
 ## D-002 — Local production boundary
 
 **Status:** Accepted
-**Decision:** The finished single-user application runs on the Mac: static Next.js assets served by FastAPI, SQLite for application metadata, DuckDB and Parquet for analytical data, a local worker, model inference, backtesting, optimization, and simulated paper trading. Bind to `127.0.0.1`; do not require a hosted backend, database, frontend, or active Colab runtime. Persist user data under `~/Library/Application Support/QuantLab` on macOS.
+**Decision:** The finished single-user application runs on the Mac: static Next.js assets served by FastAPI, SQLite for application metadata, DuckDB and Parquet for analytical data, a local worker, model inference, backtesting, optimization, and simulated paper trading. One FastAPI process owns the local worker; a per-data-directory OS lock prevents concurrent instances from recovering or claiming each other's jobs. Bind to `127.0.0.1`; do not require a hosted backend, database, frontend, or active Colab runtime. Persist user data under `~/Library/Application Support/QuantLab` on macOS.
 
 ## D-003 — Shared quantitative package
 

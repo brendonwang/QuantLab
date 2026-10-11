@@ -25,6 +25,8 @@ jobs:
         run: uv sync --locked --all-packages
       - name: Run macOS compatibility smoke check
         run: uv run python scripts/verify_macos_arm64.py
+      - name: Check single-process service lifecycle
+        run: uv run pytest apps/api/tests/test_service.py -q
       - name: Check portable model prediction parity
         run: uv run pytest tests/test_quantlab_core_model_bundle.py -k ridge_round_trip -q
       - name: Check model import, inference, and registry APIs

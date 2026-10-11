@@ -73,6 +73,7 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, rela
 
 from app.broker import AccountSnapshot, Broker, ExecutionMode, MarketOrderRequest, OrderSnapshot
 from app.config import Settings
+from app.instance_lock import LockUnavailableError, advisory_lock
 
 
 class Base(DeclarativeBase):
@@ -884,19 +885,29 @@ def get_session():
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     global _worker, _worker_stop
-    _ensure_database(Settings.from_env())
-    with Session(_engines[str(Settings.from_env().database_path)]) as session:
-        now = datetime.now(timezone.utc)
-        for job in session.scalars(select(BacktestJob).where(BacktestJob.status == "running")):
-            job.status, job.finished_at, job.error = "failed", now, "interrupted by restart"
-        session.commit()
-    _worker_stop = Event()
-    _worker = Thread(target=_backtest_worker, args=(_worker_stop,), name="backtest-worker")
-    _worker.start()
-    yield
-    _worker_stop.set()
-    _worker.join()
-    _worker = _worker_stop = None
+    settings = Settings.from_env()
+    try:
+        with advisory_lock(settings.config_dir / "instance.lock", blocking=False):
+            _ensure_database(settings)
+            with Session(_engines[str(settings.database_path)]) as session:
+                now = datetime.now(timezone.utc)
+                interrupted = session.scalars(
+                    select(BacktestJob).where(BacktestJob.status == "running")
+                )
+                for job in interrupted:
+                    job.status, job.finished_at, job.error = "failed", now, "interrupted by restart"
+                session.commit()
+            _worker_stop = Event()
+            _worker = Thread(target=_backtest_worker, args=(_worker_stop,), name="backtest-worker")
+            _worker.start()
+            try:
+                yield
+            finally:
+                _worker_stop.set()
+                _worker.join()
+                _worker = _worker_stop = None
+    except LockUnavailableError as error:
+        raise RuntimeError("another QuantLab API process already owns the instance lock") from error
 
 
 app = FastAPI(title="QuantLab API", lifespan=lifespan)
