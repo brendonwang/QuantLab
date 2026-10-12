@@ -1,7 +1,7 @@
 "use client";
 
 import { FormEvent, useState } from "react";
-import { api, DailyBar, MarketDataQuality, Strategy } from "./api-client";
+import { api, DailyBar, MarketDataQuality, StoredInstrument, Strategy } from "./api-client";
 import SectionHeading from "./section-heading";
 
 function localDate(date: Date) {
@@ -68,6 +68,26 @@ export default function MarketDataPanel({ onDemoCreated }: { onDemoCreated: (str
   const [qualityError, setQualityError] = useState("");
   const [busy, setBusy] = useState<"read" | "ingest" | "demo" | "">("");
   const [ingestionStatus, setIngestionStatus] = useState("");
+  const [instrumentQuery, setInstrumentQuery] = useState("");
+  const [storedInstruments, setStoredInstruments] = useState<StoredInstrument[]>([]);
+  const [searchError, setSearchError] = useState("");
+  const [didSearch, setDidSearch] = useState(false);
+
+  async function searchStored(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!instrumentQuery.trim() || instrumentQuery.trim().length > 16) {
+      setSearchError("Enter a search of 1–16 characters.");
+      return;
+    }
+    setSearchError("");
+    setDidSearch(true);
+    try {
+      setStoredInstruments(await api.searchStoredInstruments(instrumentQuery.trim()));
+    } catch (err) {
+      setStoredInstruments([]);
+      setSearchError(err instanceof Error ? err.message : "Could not search stored instruments.");
+    }
+  }
 
   async function load(ingest: boolean) {
     if (!symbol.trim() || !start || !end || start > end) {
@@ -152,6 +172,14 @@ export default function MarketDataPanel({ onDemoCreated }: { onDemoCreated: (str
         <button className="market-button" type="button" disabled={!!busy} onClick={() => void load(true)}>{busy === "ingest" ? "Updating…" : "Download / update"}</button>
         <button className="market-button secondary" type="button" disabled={!!busy} onClick={() => void loadDemo()}>{busy === "demo" ? "Generating…" : "Create synthetic demo"}</button>
       </form>
+      <form className="market-controls" onSubmit={searchStored}>
+        <label>SEARCH STORED SYMBOLS<input aria-label="Search stored symbols" value={instrumentQuery} onChange={(event) => setInstrumentQuery(event.target.value)} maxLength={16} placeholder="SP" /></label>
+        <button className="market-button secondary" type="submit">Search locally stored</button>
+      </form>
+      <p className="market-help">Search covers symbols with locally persisted bars only (up to 20 prefix matches); unimported assets are not listed.</p>
+      {searchError && <div className="error-banner" role="alert">{searchError}</div>}
+      {didSearch && !searchError && <p className="market-help" role="status">{storedInstruments.length ? `${storedInstruments.length} locally stored symbols matched.` : "No locally stored symbols matched this search."}</p>}
+      {storedInstruments.length > 0 && <div className="table-scroll"><table><thead><tr><th>SYMBOL</th><th>FIRST SESSION</th><th>LAST SESSION</th><th>STORED BARS</th><th></th></tr></thead><tbody>{storedInstruments.map((instrument) => <tr key={instrument.symbol}><td>{instrument.symbol}</td><td>{instrument.first_session}</td><td>{instrument.last_session}</td><td>{instrument.bar_count}</td><td><button className="market-button secondary" type="button" onClick={() => setSymbol(instrument.symbol)}>Use symbol</button></td></tr>)}</tbody></table></div>}
       <p className="market-help">Enter a ticker symbol and date range. Retrieval reads locally persisted records; download/update requests the configured Tiingo provider only when pressed. Create synthetic demo generates clearly labeled local-only bars and a baseline momentum strategy.</p>
       {error && <div className="error-banner" role="alert">{error}</div>}
       {ingestionStatus && <div className="market-help" role="status">{ingestionStatus} The persisted history and quality report will refresh when it finishes.</div>}

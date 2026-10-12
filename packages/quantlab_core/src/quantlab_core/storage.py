@@ -221,3 +221,17 @@ class ParquetMarketDataStore:
             [ticker, start, end],
         ).fetchall()
         return tuple(DailyOHLCV(*row) for row in rows)
+
+    def search_instruments(self, query: str) -> tuple[dict[str, object], ...]:
+        ticker = _symbol(query)
+        if len(ticker) > 16:
+            raise ValueError("search query must be at most 16 characters")
+        rows = self._connection.execute(
+            """SELECT symbol, min(session), max(session), count(*) FROM daily_bars
+               WHERE symbol LIKE ? GROUP BY symbol ORDER BY symbol LIMIT 20""",
+            [f"{ticker}%"],
+        ).fetchall()
+        return tuple(
+            {"symbol": row[0], "first_session": row[1], "last_session": row[2], "bar_count": row[3]}
+            for row in rows
+        )

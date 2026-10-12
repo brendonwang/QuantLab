@@ -105,6 +105,19 @@ def main() -> None:
                         page.get_by_text("Connected", exact=True).wait_for(timeout=10000)
                         page.get_by_role("heading", name="Overview").wait_for()
 
+                        page.get_by_role("link", name="Research / Models").click()
+                        colab_link = page.get_by_role(
+                            "link", name="Open the QuantLab notebook in Colab"
+                        )
+                        colab_link.wait_for(state="visible")
+                        if (
+                            colab_link.get_attribute("href")
+                            != "https://colab.research.google.com/drive/1uuvooi6l0jEm1BcWuCzEKaiFlkFiM6-c"
+                            or colab_link.get_attribute("target") != "_blank"
+                            or colab_link.get_attribute("rel") != "noopener noreferrer"
+                        ):
+                            raise RuntimeError("Research / Models has no safe QuantLab Colab link.")
+
                         page.get_by_role("link", name="Market Data").click()
                         page.get_by_role("heading", name="Market Data").wait_for()
                         page.get_by_label("Instrument symbol").fill("QLSMOKE")
@@ -134,6 +147,15 @@ def main() -> None:
                         ).wait_for(
                             timeout=30000
                         )
+                        page.get_by_label("Search stored symbols").fill("QL")
+                        page.get_by_role("button", name="Search locally stored").click()
+                        stored_symbol = page.get_by_role("row").filter(has_text="QLSMOKE")
+                        stored_symbol.wait_for(timeout=10000)
+                        stored_symbol.get_by_role("button", name="Use symbol").click()
+                        if page.get_by_label("Instrument symbol").input_value() != "QLSMOKE":
+                            raise RuntimeError(
+                                "Stored-instrument search did not select the symbol."
+                            )
 
                         page.get_by_role("link", name="Backtesting").click()
                         page.get_by_role("heading", name="Backtesting").wait_for()

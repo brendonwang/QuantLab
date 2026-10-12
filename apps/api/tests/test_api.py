@@ -2106,6 +2106,37 @@ class ApiTest(unittest.TestCase):
             422,
         )
 
+    def test_market_data_search_returns_only_stored_symbol_coverage(self):
+        database = Path(self.temp_dir.name) / "market-data" / "market.duckdb"
+        bars = tuple(
+            DailyOHLCV(symbol, date(2024, 1, day), 10, 12, 9, 11, 100, "Fixture", "local only")
+            for symbol, day in (("SPY", 2), ("SPY", 3), ("SPY.A", 4), ("QQQ", 5))
+        )
+        with ParquetMarketDataStore(database) as store:
+            store.put(bars)
+
+        response = self.client.get("/api/market-data/search?q=sp")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            response.json(),
+            [
+                {
+                    "symbol": "SPY",
+                    "first_session": "2024-01-02",
+                    "last_session": "2024-01-03",
+                    "bar_count": 2,
+                },
+                {
+                    "symbol": "SPY.A",
+                    "first_session": "2024-01-04",
+                    "last_session": "2024-01-04",
+                    "bar_count": 1,
+                },
+            ],
+        )
+        self.assertEqual(self.client.get("/api/market-data/search?q=").status_code, 422)
+        self.assertEqual(self.client.get("/api/market-data/search?q=" + "x" * 17).status_code, 422)
+
     def test_market_data_ingest_mocked_and_missing_token(self):
         token = "private-test-token"
         bar = DailyOHLCV("SPY", date(2024, 1, 2), 10, 12, 9, 11, 100, "Mock", "local")

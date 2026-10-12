@@ -1936,6 +1936,15 @@ def _bar_payload(bar):
     }
 
 
+@app.get("/api/market-data/search")
+def search_market_data_instruments(q: str = Query(min_length=1, max_length=16)):
+    try:
+        with ParquetMarketDataStore(Settings.from_env().market_data_dir / "market.duckdb") as store:
+            return store.search_instruments(q)
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from None
+
+
 @app.get("/api/market-data/{symbol}")
 def get_market_data(symbol: str, start: date, end: date):
     settings = Settings.from_env()
