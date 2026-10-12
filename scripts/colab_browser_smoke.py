@@ -296,6 +296,103 @@ def main() -> None:
                                 "Portfolio allocation history did not render any rebalance rows."
                             )
 
+                        page.get_by_role("link", name="Paper Trading").click()
+                        page.get_by_role("heading", name="Paper Trading").wait_for(timeout=30000)
+                        page.locator("#paper-initial-cash").fill("10000")
+                        with page.expect_response(
+                            lambda response: response.url.endswith("/api/paper-trading/accounts")
+                            and response.request.method == "POST",
+                            timeout=30000,
+                        ) as account_response:
+                            page.get_by_role("button", name="Create account").click()
+                        if account_response.value.status != 201:
+                            raise RuntimeError(
+                                "Local simulated account creation failed: "
+                                f"HTTP {account_response.value.status}."
+                            )
+                        account_id = account_response.value.json()["id"]
+                        order_box = page.locator(".paper-layout .paper-box").filter(
+                            has=page.get_by_role("heading", name="Submit market order")
+                        )
+                        order_inputs = order_box.locator("input")
+                        order_inputs.nth(0).fill("QLSMOKE")
+                        order_box.locator("select").select_option("buy")
+                        order_inputs.nth(1).fill("1")
+                        order_inputs.nth(2).fill("2024-01-02")
+                        with page.expect_response(
+                            lambda response: response.url.endswith(
+                                f"/api/paper-trading/accounts/{account_id}/orders"
+                            )
+                            and response.request.method == "POST",
+                            timeout=30000,
+                        ) as order_response:
+                            order_box.get_by_role("button", name="Submit order").click()
+                        if order_response.value.status != 200:
+                            raise RuntimeError(
+                                "Local simulated order submission failed: "
+                                f"HTTP {order_response.value.status}."
+                            )
+                        submitted_order = order_response.value.json()
+                        if (
+                            submitted_order["status"] != "accepted"
+                            or submitted_order["eligible_session"] != "2024-01-03"
+                        ):
+                            raise RuntimeError(
+                                "Local simulated order was not accepted for the next session."
+                            )
+                        with page.expect_response(
+                            lambda response: response.url.endswith(
+                                f"/api/paper-trading/accounts/{account_id}/process"
+                            )
+                            and response.request.method == "POST",
+                            timeout=30000,
+                        ) as process_response:
+                            page.get_by_role("button", name="Process due orders").click()
+                        if process_response.value.status != 200:
+                            raise RuntimeError(
+                                "Local simulated order processing failed: "
+                                f"HTTP {process_response.value.status}."
+                            )
+                        processed = process_response.value.json()
+                        filled_order = next(
+                            row
+                            for row in processed["orders"]
+                            if row["client_order_id"] == submitted_order["client_order_id"]
+                        )
+                        position = next(
+                            row
+                            for row in processed["account"]["positions"]
+                            if row["symbol"] == "QLSMOKE"
+                        )
+                        if (
+                            filled_order["status"] != "filled"
+                            or filled_order["filled_quantity"] != 1
+                            or not filled_order["average_fill_price_usd"]
+                            or position["quantity"] != 1
+                        ):
+                            raise RuntimeError(
+                                "Local simulated order did not produce the expected fill "
+                                "and position."
+                            )
+                        page.get_by_role("heading", name="Recorded fills").wait_for(
+                            timeout=30000
+                        )
+                        fill_row = page.locator(".paper-orders").filter(
+                            has=page.get_by_role("heading", name="Recorded fills")
+                        ).get_by_role("row").filter(has_text="QLSMOKE")
+                        fill_row.wait_for(timeout=30000)
+                        if fill_row.locator("td").nth(3).inner_text().strip() != "1":
+                            raise RuntimeError("Paper Trading did not render the completed fill.")
+                        position_box = page.locator(".paper-layout .paper-box").filter(
+                            has=page.get_by_role("heading", name="Current positions")
+                        )
+                        position_box.get_by_role("row").filter(has_text="QLSMOKE").wait_for(
+                            timeout=30000
+                        )
+                        page.locator(".paper-orders").filter(
+                            has=page.get_by_role("heading", name="Orders and history")
+                        ).get_by_role("row").filter(has_text="filled").wait_for(timeout=30000)
+
                         page.get_by_role("link", name="Settings").click()
                         page.get_by_role("heading", name="Settings").wait_for()
                         page.get_by_text(str(data_dir), exact=True).wait_for(timeout=15000)
@@ -304,7 +401,8 @@ def main() -> None:
                         print(
                             "Colab browser smoke passed: health, synthetic demo, two completed "
                             "backtests, descriptive comparison table, historical allocation "
-                            "rows, persisted export, and isolated Settings data directory."
+                            "rows, local simulated paper fill, persisted export, and isolated "
+                            "Settings data directory."
                         )
                     finally:
                         browser.close()
