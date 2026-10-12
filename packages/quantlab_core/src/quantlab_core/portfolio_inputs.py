@@ -1,18 +1,47 @@
 """Validated five-session inputs for portfolio optimization."""
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import date, datetime
-from math import isfinite
+from datetime import date, datetime, timedelta
+from math import fsum, isfinite
 from numbers import Real
 from types import MappingProxyType
 
 import numpy as np
 
-from .calendar import is_xnys_session
-from .market_data import _symbol
+from .calendar import is_xnys_session, xnys_sessions
+from .market_data import DailyOHLCV, _symbol
 
 OPTIMIZATION_HORIZON_SESSIONS = 5
+
+
+def average_daily_dollar_volume(
+    bars: Iterable[DailyOHLCV], symbols: Sequence[str], signal_session: date
+) -> dict[str, float]:
+    """Estimate mean raw close-times-volume over the prior 20 XNYS sessions."""
+    sessions = xnys_sessions(signal_session - timedelta(days=40), signal_session)[-20:]
+    if len(sessions) != 20:
+        raise ValueError("insufficient sessions for liquidity estimates")
+    by_key = {(bar.symbol, bar.session): bar for bar in bars}
+    missing = {
+        (symbol, session)
+        for symbol in symbols
+        for session in sessions
+        if (symbol, session) not in by_key
+    }
+    if missing:
+        raise ValueError("missing bars for signal-date liquidity estimates")
+    result = {
+        symbol: fsum(
+            by_key[(symbol, session)].close * by_key[(symbol, session)].volume
+            for session in sessions
+        )
+        / len(sessions)
+        for symbol in symbols
+    }
+    if any(not isfinite(value) or value < 0 for value in result.values()):
+        raise ValueError("liquidity estimates must be finite")
+    return result
 
 
 def _signal_session(value: date) -> date:

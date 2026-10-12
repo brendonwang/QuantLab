@@ -1,8 +1,15 @@
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
+from unittest.mock import patch
 
 import numpy as np
 import pytest
-from quantlab_core import CovarianceEstimate, ExpectedReturns
+from quantlab_core import (
+    CovarianceEstimate,
+    DailyOHLCV,
+    ExpectedReturns,
+    average_daily_dollar_volume,
+    xnys_sessions,
+)
 
 SESSION = date(2024, 1, 2)
 
@@ -73,3 +80,49 @@ def test_covariance_contract_rejects_invalid_matrices(symbols, matrix, message):
 def test_optimization_inputs_require_an_xnys_date_without_time(session):
     with pytest.raises(ValueError, match="signal_session"):
         ExpectedReturns(session, {"SPY": 0.01})
+
+
+def test_average_daily_dollar_volume_means_raw_close_times_volume():
+    signal_session = date(2024, 12, 31)
+    sessions = xnys_sessions(signal_session - timedelta(days=40), signal_session)[-20:]
+    bars = [
+        DailyOHLCV(
+            symbol,
+            day,
+            close,
+            close,
+            close,
+            close,
+            volume,
+            adjusted_open=close * 2,
+            adjusted_high=close * 2,
+            adjusted_low=close * 2,
+            adjusted_close=close * 2,
+            adjusted_volume=volume * 2,
+        )
+        for symbol, close, volume in (("AAA", 2.0, 10.0), ("BBB", 4.0, 5.0))
+        for day in sessions
+    ]
+
+    assert average_daily_dollar_volume(bars, ("AAA", "BBB"), signal_session) == {
+        "AAA": 20.0,
+        "BBB": 20.0,
+    }
+
+
+def test_average_daily_dollar_volume_rejects_missing_bar():
+    signal_session = date(2024, 12, 31)
+    sessions = xnys_sessions(signal_session - timedelta(days=40), signal_session)[-20:]
+    bars = [DailyOHLCV("AAA", day, 1.0, 1.0, 1.0, 1.0, 10.0) for day in sessions[:-1]]
+
+    with pytest.raises(ValueError, match="missing bars"):
+        average_daily_dollar_volume(bars, ("AAA",), signal_session)
+
+
+def test_average_daily_dollar_volume_rejects_insufficient_sessions():
+    signal_session = date(2024, 12, 31)
+    sessions = xnys_sessions(signal_session - timedelta(days=40), signal_session)[-20:]
+    with patch(
+        "quantlab_core.portfolio_inputs.xnys_sessions", return_value=sessions[-19:]
+    ), pytest.raises(ValueError, match="insufficient sessions"):
+        average_daily_dollar_volume((), ("AAA",), signal_session)

@@ -55,6 +55,7 @@ from .portfolio_inputs import (
     OPTIMIZATION_HORIZON_SESSIONS,
     CovarianceEstimate,
     ExpectedReturns,
+    average_daily_dollar_volume,
 )
 from .preprocessing import FeatureStandardizer
 from .ridge import RidgeRegressor
@@ -100,6 +101,7 @@ __all__ = [
     "OPTIMIZATION_HORIZON_SESSIONS",
     "ExpectedReturns",
     "CovarianceEstimate",
+    "average_daily_dollar_volume",
     "PortfolioTargets",
     "PortfolioConstraints",
     "optimize_portfolio",

@@ -46,6 +46,7 @@ from quantlab_core import (
     TiingoMarketDataProvider,
     TransactionCostModel,
     analyze_backtest,
+    average_daily_dollar_volume,
     build_point_in_time_features,
     build_rebalance_events,
     check_daily_data_quality,
@@ -1552,32 +1553,6 @@ def _validated_strategy_config(config: object) -> dict[str, Any]:
     return normalized
 
 
-def _average_daily_dollar_volume(bars, symbols, signal_session: date) -> dict[str, float]:
-    sessions = xnys_sessions(signal_session - timedelta(days=40), signal_session)[-20:]
-    if len(sessions) != 20:
-        raise ValueError("insufficient sessions for liquidity estimates")
-    by_key = {(bar.symbol, bar.session): bar for bar in bars}
-    missing = {
-        (symbol, session)
-        for symbol in symbols
-        for session in sessions
-        if (symbol, session) not in by_key
-    }
-    if missing:
-        raise ValueError("missing bars for signal-date liquidity estimates")
-    result = {
-        symbol: fsum(
-            by_key[(symbol, session)].close * by_key[(symbol, session)].volume
-            for session in sessions
-        )
-        / len(sessions)
-        for symbol in symbols
-    }
-    if any(not isfinite(value) or value < 0 for value in result.values()):
-        raise ValueError("liquidity estimates must be finite")
-    return result
-
-
 def _execute_backtest(snapshot: dict[str, Any], settings: Settings) -> str:
     params = snapshot["parameters"]
     config = _validated_strategy_config(snapshot["strategy_config"])
@@ -1748,7 +1723,7 @@ def _execute_backtest(snapshot: dict[str, Any], settings: Settings) -> str:
                 transaction_cost_model=cost_model,
                 min_cash_weight=config["min_cash_weight"],
                 symbol_max_weights=symbol_max_weights,
-                average_daily_dollar_volume=_average_daily_dollar_volume(
+                average_daily_dollar_volume=average_daily_dollar_volume(
                     feature_bars, tuple(expected.values), event.signal_session
                 ),
                 portfolio_equity=equity,
