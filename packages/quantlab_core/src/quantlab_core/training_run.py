@@ -23,8 +23,8 @@ from .features import FEATURE_COLUMNS, build_point_in_time_features
 from .labels import five_session_forward_return
 from .lightgbm_regression import LightGBMRegressor
 from .market_data import DailyOHLCV, _symbol
-from .model_evaluation import compare_walk_forward_predictions
 from .model_bundle import export_model_bundle
+from .model_evaluation import compare_walk_forward_predictions
 from .ridge import RidgeRegressor
 from .strategies import momentum_baseline_predictions
 from .temporal_split import purged_walk_forward_splits

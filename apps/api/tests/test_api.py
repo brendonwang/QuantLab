@@ -796,6 +796,7 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(created.status_code, 201)
         strategy = created.json()
         self.assertEqual(strategy["name"], "Trend")
+        self.assertEqual(strategy["version"], 1)
         self.assertFalse(strategy["archived"])
         self.assertEqual(self.client.get("/api/strategies").json(), [strategy])
 
@@ -1848,6 +1849,7 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(second.status_code, 200, second.text)
         self.assertEqual(first.json()["strategy"]["id"], second.json()["strategy"]["id"])
         strategy = first.json()["strategy"]
+        self.assertEqual(strategy["version"], 1)
         config = strategy["config"]
         self.assertEqual(config["max_weight"], 0.2)
         warmup = xnys_sessions(
@@ -1913,6 +1915,7 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(updated.status_code, 200)
         self.assertEqual(updated.json()["name"], "Trend v2")
         self.assertEqual(updated.json()["config"], {"window": 20})
+        self.assertEqual(updated.json()["version"], 2)
         engine = _engines[str((Path(self.temp_dir.name) / "quantlab.db").resolve())]
         with Session(engine) as session:
             versions = session.scalars(
@@ -2208,6 +2211,9 @@ class ApiTest(unittest.TestCase):
         jobs = self.client.get("/api/backtests").json()
         self.assertEqual([job["id"] for job in jobs[:2]], [pending_id, completed_id])
         self.assertEqual(jobs[1]["strategy_version"], 2)
+        completed_only = self.client.get("/api/backtests?status=completed&limit=1").json()
+        self.assertEqual([job["id"] for job in completed_only], [completed_id])
+        self.assertEqual(self.client.get("/api/backtests?status=unknown").status_code, 422)
         self.assertNotIn("strategy_config", str(jobs))
         self.assertEqual(self.client.get(f"/api/backtests/{pending_id}/result").status_code, 409)
 

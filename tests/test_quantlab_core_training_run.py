@@ -131,7 +131,9 @@ class TrainingRunTests(unittest.TestCase):
         )
         self.assertEqual(result["format"], "quantlab-model-comparison-v1")
         self.assertEqual(result["job_id"], "training-run-test")
-        self.assertEqual(result["dataset_manifest_sha256"], hashlib.sha256(self.manifest).hexdigest())
+        self.assertEqual(
+            result["dataset_manifest_sha256"], hashlib.sha256(self.manifest).hexdigest()
+        )
         self.assertEqual(result["license_review"], json.loads(self.manifest)["license_review"])
         self.assertEqual(result["report"]["verification_status"], "unverified")
         self.assertEqual(

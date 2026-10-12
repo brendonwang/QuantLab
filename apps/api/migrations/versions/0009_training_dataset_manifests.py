@@ -26,7 +26,9 @@ def upgrade() -> None:
         sa.ForeignKeyConstraint(
             ["dataset_manifest_sha256"], ["training_dataset_manifests.sha256"]
         ),
-        sa.CheckConstraint("length(artifact_id) = 64", name="ck_imported_training_result_artifact_id"),
+        sa.CheckConstraint(
+            "length(artifact_id) = 64", name="ck_imported_training_result_artifact_id"
+        ),
     )
 
 

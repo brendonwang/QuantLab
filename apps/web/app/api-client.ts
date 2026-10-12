@@ -1,4 +1,4 @@
-export type Strategy = { id: number; name: string; description: string | null; config: Record<string, unknown>; archived: boolean };
+export type Strategy = { id: number; version: number; name: string; description: string | null; config: Record<string, unknown>; archived: boolean };
 export type DailyBar = {
   symbol: string; session: string; open: number; high: number; low: number; close: number;
   volume: number; provider: string; license: string; adjusted_open: number | null;
@@ -97,7 +97,7 @@ export const api = {
   ingestMarketData: (symbol: string, start: string, end: string) =>
     request<MarketDataIngestionRequest>(`/api/market-data/${encodeURIComponent(symbol)}/ingest?start=${start}&end=${end}`, { method: "POST" }),
   getMarketDataIngestion: (id: number) => request<MarketDataIngestion>(`/api/market-data/ingestions/${id}`),
-  listBacktests: () => request<BacktestJob[]>("/api/backtests"),
+  listBacktests: (status?: BackgroundJobStatus) => request<BacktestJob[]>(`/api/backtests${status ? `?status=${status}` : ""}`),
   submitBacktest: (payload: { strategy_id: number; start: string; end: string; initial_cash: number; participation_rate: number; commission_bps: number; slippage_bps: number }) => request<{ id: number; status: "queued" }>("/api/backtests", { method: "POST", body: JSON.stringify(payload) }),
   getBacktestResult: (id: number) => request<BacktestArtifact>(`/api/backtests/${id}/result`),
   listPaperTradingAccounts: () => request<PaperTradingAccount[]>("/api/paper-trading/accounts"),

@@ -62,9 +62,9 @@ from quantlab_core import (
     weekly_rebalance_sessions,
     xnys_sessions,
 )
-from quantlab_core.training_run import _load_dataset_manifest
 from quantlab_core.market_data import _symbol
 from quantlab_core.risk import MAX_SYMBOL_WEIGHT
+from quantlab_core.training_run import _load_dataset_manifest
 from sqlalchemy import (
     JSON,
     Boolean,
@@ -712,10 +712,30 @@ class StrategyUpdate(BaseModel):
 
 class StrategyOut(BaseModel):
     id: int
+    version: int
     name: str
     description: str | None
     config: dict[str, Any]
     archived: bool
+
+
+def _strategy_payload(strategy: Strategy, version: int) -> dict[str, Any]:
+    return {
+        "id": strategy.id,
+        "version": version,
+        "name": strategy.name,
+        "description": strategy.description,
+        "config": strategy.config,
+        "archived": strategy.archived,
+    }
+
+
+def _current_strategy_version(session: Session, strategy_id: int) -> int:
+    return session.scalar(
+        select(func.max(StrategyVersion.version)).where(
+            StrategyVersion.strategy_id == strategy_id
+        )
+    ) or 0
 
 
 _engines: dict[str, Any] = {}
@@ -1873,13 +1893,9 @@ def create_synthetic_market_data_demo(symbol: str, start: date, end: date):
                     session.commit()
                     session.refresh(strategy)
                 return {
-                    "strategy": {
-                        "id": strategy.id,
-                        "name": strategy.name,
-                        "description": strategy.description,
-                        "config": strategy.config,
-                        "archived": strategy.archived,
-                    },
+                    "strategy": _strategy_payload(
+                        strategy, _current_strategy_version(session, strategy.id)
+                    ),
                     "symbol": ticker,
                     "start": start,
                     "end": end,
@@ -2714,9 +2730,19 @@ def paper_clear_stop(account_id: str, session: Session = Depends(get_session)):
 
 @app.get("/api/strategies", response_model=list[StrategyOut])
 def list_strategies(session: Session = Depends(get_session)):
-    return session.scalars(
+    strategies = session.scalars(
         select(Strategy).where(Strategy.archived.is_(False)).order_by(Strategy.id)
     ).all()
+    if not strategies:
+        return []
+    versions = dict(
+        session.execute(
+            select(StrategyVersion.strategy_id, func.max(StrategyVersion.version))
+            .where(StrategyVersion.strategy_id.in_([strategy.id for strategy in strategies]))
+            .group_by(StrategyVersion.strategy_id)
+        ).all()
+    )
+    return [_strategy_payload(strategy, versions.get(strategy.id, 0)) for strategy in strategies]
 
 
 @app.get("/api/strategies/{strategy_id}", response_model=StrategyOut)
@@ -2724,7 +2750,7 @@ def get_strategy(strategy_id: int, session: Session = Depends(get_session)):
     strategy = session.get(Strategy, strategy_id)
     if strategy is None or strategy.archived:
         raise HTTPException(status_code=404, detail="strategy not found")
-    return strategy
+    return _strategy_payload(strategy, _current_strategy_version(session, strategy.id))
 
 
 @app.post("/api/strategies", response_model=StrategyOut, status_code=201)
@@ -2738,7 +2764,7 @@ def create_strategy(payload: StrategyCreate, session: Session = Depends(get_sess
     session.add(strategy)
     session.commit()
     session.refresh(strategy)
-    return strategy
+    return _strategy_payload(strategy, 1)
 
 
 @app.patch("/api/strategies/{strategy_id}", response_model=StrategyOut)
@@ -2772,17 +2798,17 @@ def update_strategy(
             strategy.versions.append(StrategyVersion(version=version + 1, config=payload.config))
     session.commit()
     session.refresh(strategy)
-    return strategy
+    return _strategy_payload(strategy, _current_strategy_version(session, strategy.id))
 
 
-def _archive_strategy(strategy_id: int, session: Session) -> Strategy:
+def _archive_strategy(strategy_id: int, session: Session) -> dict[str, Any]:
     strategy = session.get(Strategy, strategy_id)
     if strategy is None:
         raise HTTPException(status_code=404, detail="strategy not found")
     strategy.archived = True
     session.commit()
     session.refresh(strategy)
-    return strategy
+    return _strategy_payload(strategy, _current_strategy_version(session, strategy.id))
 
 
 @app.post("/api/strategies/{strategy_id}/archive", response_model=StrategyOut)
@@ -2812,7 +2838,8 @@ def create_experiment(payload: ExperimentCreate, session: Session = Depends(get_
 async def register_training_dataset_manifest(
     request: Request, session: Session = Depends(get_session)
 ):
-    if request.headers.get("content-type", "").split(";", 1)[0].strip().lower() != "application/json":
+    content_type = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+    if content_type != "application/json":
         raise HTTPException(status_code=415, detail="dataset manifest must use application/json")
     body = bytearray()
     async for chunk in request.stream():
@@ -2835,7 +2862,9 @@ async def register_training_dataset_manifest(
             or manifest["provider"].casefold() != "tiingo"
         ):
             raise ValueError("manifest fields are invalid")
-        canonical = json.dumps(manifest, sort_keys=True, separators=(",", ":"), allow_nan=False) + "\n"
+        canonical = json.dumps(
+            manifest, sort_keys=True, separators=(",", ":"), allow_nan=False
+        ) + "\n"
         canonical_bytes = canonical.encode("utf-8")
         digest = hashlib.sha256(canonical_bytes).hexdigest()
         _load_dataset_manifest(
@@ -2861,7 +2890,8 @@ async def register_training_dataset_manifest(
 async def import_training_result(
     request: Request, response: Response, session: Session = Depends(get_session)
 ):
-    if request.headers.get("content-type", "").split(";", 1)[0].strip().lower() != "application/json":
+    content_type = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+    if content_type != "application/json":
         raise HTTPException(status_code=415, detail="training result must use application/json")
     body = bytearray()
     async for chunk in request.stream():
@@ -2916,7 +2946,9 @@ async def import_training_result(
     except (TypeError, ValueError):
         raise HTTPException(status_code=500, detail="stored dataset manifest is invalid") from None
     if result.input_files_sha256 != manifest.get("files"):
-        raise HTTPException(status_code=422, detail="training result file hashes do not match manifest")
+        raise HTTPException(
+            status_code=422, detail="training result file hashes do not match manifest"
+        )
 
     record = {
         "verification_status": "unverified",
@@ -2947,7 +2979,9 @@ async def import_training_result(
         existing = session.get(ImportedTrainingResult, artifact_id)
         if existing is not None:
             if existing.record_json != serialized:
-                raise HTTPException(status_code=409, detail="artifact already has a different result")
+                raise HTTPException(
+                    status_code=409, detail="artifact already has a different result"
+                )
             response.status_code = 200
             imported_at = existing.imported_at
             if imported_at.tzinfo is None:
@@ -3039,9 +3073,14 @@ def submit_backtest(payload: BacktestCreate, session: Session = Depends(get_sess
 
 @app.get("/api/backtests")
 def list_backtests(
-    limit: int = Query(default=50, ge=1, le=100), session: Session = Depends(get_session)
+    limit: int = Query(default=50, ge=1, le=100),
+    status: Literal["queued", "running", "completed", "failed"] | None = Query(default=None),
+    session: Session = Depends(get_session),
 ):
-    jobs = session.scalars(select(BacktestJob).order_by(BacktestJob.id.desc()).limit(limit)).all()
+    query = select(BacktestJob)
+    if status is not None:
+        query = query.where(BacktestJob.status == status)
+    jobs = session.scalars(query.order_by(BacktestJob.id.desc()).limit(limit)).all()
     output = []
     for job in jobs:
         parameters = job.snapshot.get("parameters", {}) if isinstance(job.snapshot, dict) else {}
@@ -3187,11 +3226,16 @@ async def import_model_comparison(request: Request):
     if destination.exists():
         try:
             existing = ImportedModelComparison.model_validate_json(destination.read_bytes())
-            if existing.artifact_id != artifact_id or _model_comparison_artifact_id(existing.report) != artifact_id:
+            if (
+                existing.artifact_id != artifact_id
+                or _model_comparison_artifact_id(existing.report) != artifact_id
+            ):
                 raise ValueError("stored content hash does not match")
             return existing.model_dump(mode="json")
         except (OSError, ValueError):
-            raise HTTPException(status_code=500, detail="stored model comparison is invalid") from None
+            raise HTTPException(
+                status_code=500, detail="stored model comparison is invalid"
+            ) from None
 
     imported = ImportedModelComparison(
         artifact_id=artifact_id,
@@ -3205,7 +3249,9 @@ async def import_model_comparison(request: Request):
     directory.mkdir(parents=True, exist_ok=True)
     temporary_path = None
     try:
-        with tempfile.NamedTemporaryFile(dir=directory, prefix=".model-comparison-", delete=False) as stream:
+        with tempfile.NamedTemporaryFile(
+            dir=directory, prefix=".model-comparison-", delete=False
+        ) as stream:
             temporary_path = Path(stream.name)
             stream.write(serialized)
             stream.flush()

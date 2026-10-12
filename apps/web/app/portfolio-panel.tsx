@@ -15,7 +15,7 @@ export default function PortfolioPanel() {
 
   useEffect(() => {
     let cancelled = false;
-    api.listBacktests().then(async (jobs: BacktestJob[]) => {
+    api.listBacktests("completed").then(async (jobs: BacktestJob[]) => {
       const latest = jobs.find(job => job.status === "completed");
       if (!latest) return;
       const result = await api.getBacktestResult(latest.id);
