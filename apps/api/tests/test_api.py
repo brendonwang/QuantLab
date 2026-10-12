@@ -1971,6 +1971,7 @@ class ApiTest(unittest.TestCase):
         broker = FakeBroker()
         with Session(engine) as session:
             submit_idempotent_order(session, broker, "account-1", request, _risk_context(request))
+            broker.orders.clear()
             result = reconcile_broker_orders(session, broker, "account-1")
             self.assertIn("local_order_missing_remotely", result["discrepancies"])
             with self.assertRaisesRegex(ValueError, "active or unresolved local orders"):
