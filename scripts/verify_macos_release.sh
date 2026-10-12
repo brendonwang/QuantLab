@@ -96,7 +96,8 @@ export UV_PYTHON
 export HOME="$TEST_HOME"
 export QUANTLAB_DATA_DIR="$TEST_ROOT/data"
 export UV_OFFLINE=1
-PATH=/usr/bin:/bin:/usr/sbin:/sbin
+BREW_DIR=$(dirname "$(command -v brew)")
+PATH=/usr/bin:/bin:/usr/sbin:/sbin:$BREW_DIR
 export PATH
 if command -v uv >/dev/null 2>&1; then
   echo "Release acceptance PATH unexpectedly contains uv." >&2
