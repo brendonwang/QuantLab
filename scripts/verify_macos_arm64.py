@@ -88,11 +88,14 @@ def main() -> None:
             assert db.execute("select value from check_value").fetchone() == (42,)
             assert db.execute("pragma integrity_check").fetchone() == ("ok",)
 
-        market_db = Path(data_dir) / "market.duckdb"
-        bar = DailyOHLCV("SPY", date(2024, 1, 2), 100, 102, 99, 101, 50, "fixture", "test")
+        market_db = Path(data_dir) / "market-data" / "market.duckdb"
+        bars = (
+            DailyOHLCV("SPY", date(2024, 1, 2), 100, 102, 99, 101, 50, "fixture", "test"),
+            DailyOHLCV("SPY", date(2024, 1, 3), 101, 103, 100, 102, 60, "fixture", "test"),
+        )
         with ParquetMarketDataStore(market_db) as store:
-            store.put([bar])
-            assert store.get_daily("SPY", bar.session, bar.session) == (bar,)
+            store.put(bars)
+            assert store.get_daily("SPY", bars[0].session, bars[-1].session) == bars
         assert market_db.with_suffix(".parquet").is_file()
 
         with socket.socket() as sock:
@@ -139,6 +142,16 @@ def main() -> None:
             with urlopen(f"{base_url}/", timeout=3) as response:
                 assert "QuantLab" in response.read().decode()
 
+            with urlopen(f"{base_url}/api/market-data/search?q=SP", timeout=3) as response:
+                assert json.load(response) == [
+                    {
+                        "symbol": "SPY",
+                        "first_session": "2024-01-02",
+                        "last_session": "2024-01-03",
+                        "bar_count": 2,
+                    }
+                ]
+
             request = Request(
                 f"{base_url}/api/strategies",
                 data=json.dumps({"name": "ARM64 smoke"}).encode(),
@@ -160,7 +173,7 @@ def main() -> None:
 
     print(
         "PASS: optimizer, model load/inference, shared core, SQLite, DuckDB/Parquet, "
-        "API startup, persistence, and shutdown"
+        "stored-market search, API startup, persistence, and shutdown"
     )
 
 
