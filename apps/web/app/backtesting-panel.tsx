@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useCallback, useEffect, useState } from "react";
+import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { api, BacktestArtifact, BacktestJob, Strategy } from "./api-client";
 import SectionHeading from "./section-heading";
 
@@ -41,22 +41,24 @@ function MetricGrid({ values }: { values: Record<string, number | null> }) {
   return <dl className="bt-metrics">{Object.entries(values).map(([key,value]) => typeof value === "number" && Number.isFinite(value) ? <div key={key}><dt>{metricNames[key] ?? key.replaceAll("_", " ")}</dt><dd>{percentMetrics.has(key) ? `${(value * 100).toFixed(2)}%` : key === "turnover" ? `${value.toFixed(3)}× NAV` : key === "profit_loss" ? `$${value.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : value.toFixed(3)}</dd></div> : null)}</dl>;
 }
 
-export default function BacktestingPanel({ strategies, demoBacktest }: { strategies: Strategy[]; demoBacktest?: { strategyId: number; start: string; end: string } | null }) {
+export default function BacktestingPanel({ strategies, demoBacktest, onCompleted }: { strategies: Strategy[]; demoBacktest?: { strategyId: number; start: string; end: string } | null; onCompleted: () => void }) {
   const [jobs, setJobs] = useState<BacktestJob[]>([]), [selected, setSelected] = useState<number | null>(null), [artifact, setArtifact] = useState<BacktestArtifact | null>(null);
   const [compareIds, setCompareIds] = useState<number[]>([]), [comparison, setComparison] = useState<Awaited<ReturnType<typeof api.compareBacktests>> | null>(null);
   const [loading, setLoading] = useState(true), [busy, setBusy] = useState(false), [error, setError] = useState("");
   const [strategyId, setStrategyId] = useState(""), [start, setStart] = useState("2024-01-01"), [end, setEnd] = useState("2024-12-31");
   const [cash, setCash] = useState("100000"), [participation, setParticipation] = useState("0.01"), [commission, setCommission] = useState("1"), [slippage, setSlippage] = useState("5");
+  const submittedJobId = useRef<number | null>(null);
   useEffect(() => { if (demoBacktest) { setStrategyId(String(demoBacktest.strategyId)); setStart(demoBacktest.start); setEnd(demoBacktest.end); } }, [demoBacktest]);
   const refresh = useCallback(async () => { try { const rows = await api.listBacktests(); setJobs(rows); setSelected(current => current ?? rows[0]?.id ?? null); setError(""); } catch (e) { setError(safeMessage(e instanceof Error ? e.message : "")); } finally { setLoading(false); } }, []);
   useEffect(() => { void refresh(); }, [refresh]);
   const active = jobs.some(j => ["queued", "running"].includes(j.status));
   useEffect(() => { if (!active) return; const timer = window.setInterval(() => { void refresh(); }, 1500); return () => window.clearInterval(timer); }, [active, refresh]);
   const job = jobs.find(j => j.id === selected) ?? null;
+  useEffect(() => { if (jobs.some(item => item.id === submittedJobId.current && item.status === "completed")) { submittedJobId.current = null; onCompleted(); } }, [jobs, onCompleted]);
   useEffect(() => { let cancelled = false; setArtifact(null); if (!job || job.status !== "completed") return; api.getBacktestResult(job.id).then(value => { if (!cancelled) setArtifact(value); }).catch(e => { if (!cancelled) setError(safeMessage(e instanceof Error ? e.message : "")); }); return () => { cancelled = true; }; }, [job?.id, job?.status]);
   async function submit(event: FormEvent) {
     event.preventDefault(); setError(""); setBusy(true);
-    try { const created = await api.submitBacktest({ strategy_id: Number(strategyId), start, end, initial_cash: Number(cash), participation_rate: Number(participation), commission_bps: Number(commission), slippage_bps: Number(slippage) }); setSelected(created.id); await refresh(); }
+    try { const created = await api.submitBacktest({ strategy_id: Number(strategyId), start, end, initial_cash: Number(cash), participation_rate: Number(participation), commission_bps: Number(commission), slippage_bps: Number(slippage) }); submittedJobId.current = created.id; setSelected(created.id); await refresh(); }
     catch (e) { setError(safeMessage(e instanceof Error ? e.message : "")); } finally { setBusy(false); }
   }
   async function compareRuns() {

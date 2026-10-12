@@ -19,7 +19,7 @@ function metric(value: number | null | undefined, percent = false) {
   return percent ? `${(value * 100).toFixed(2)}%` : value.toFixed(3);
 }
 
-export default function BacktestOverview() {
+export default function BacktestOverview({ refreshKey }: { refreshKey: number }) {
   const [jobs, setJobs] = useState<BacktestJob[]>([]);
   const [result, setResult] = useState<BacktestArtifact | null>(null);
   const [experiments, setExperiments] = useState<Experiment[] | null>(null);
@@ -29,8 +29,7 @@ export default function BacktestOverview() {
   const [paperAccount, setPaperAccount] = useState<PaperTradingAccountDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [refreshKey, setRefreshKey] = useState(0);
-
+  const [manualRefreshKey, setManualRefreshKey] = useState(0);
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
@@ -87,7 +86,7 @@ export default function BacktestOverview() {
       if (!cancelled) setError("Could not load dashboard activity. Refresh to try again.");
     }).finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
-  }, [refreshKey]);
+  }, [refreshKey, manualRefreshKey]);
 
   const lastEquity = result?.result.daily.at(-1)?.equity;
   const strategy = result?.performance.strategy;
@@ -99,7 +98,7 @@ export default function BacktestOverview() {
     <section className="dashboard-panel" aria-label="Latest persisted backtest performance">
       <div className="equity-empty">
         {loading ? <><strong>Loading saved backtests…</strong><span>Reading persisted job and result records.</span></> : error ? <><strong>Backtest summary unavailable</strong><span role="alert">{error}</span></> : result ? <><strong>Latest completed backtest · run {result.run_id.slice(0, 10)}</strong><span>Final persisted equity ${lastEquity?.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) ?? "Unavailable"}. This is a historical simulation, not a live portfolio.</span><a href="#backtesting">Open backtest workspace</a></> : <><strong>No completed backtest results yet</strong><span>Saved completed runs will appear here. This view does not represent a live portfolio.</span><a href="#backtesting">Run a backtest</a></>}
-        <button className="overview-refresh" type="button" disabled={loading} onClick={() => setRefreshKey(value => value + 1)}>{loading ? "Refreshing…" : "Refresh"}</button>
+        <button className="overview-refresh" type="button" disabled={loading} onClick={() => setManualRefreshKey(value => value + 1)}>{loading ? "Refreshing…" : "Refresh"}</button>
       </div>
       {result && <div className="overview-equity-chart"><h3>Persisted equity curve <span>Historical simulation · not live portfolio data</span></h3><div className="bt-legend"><span><i/>Portfolio</span><span><i className="benchmark-line"/>SPY benchmark</span></div><EquityChart portfolio={result.result.daily} benchmark={result.performance.benchmark_equity} /></div>}
       <dl className="metrics-grid">

@@ -8,13 +8,15 @@ function money(value: number | undefined) {
   return value == null || !Number.isFinite(value) ? "Unavailable" : `$${value.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
 
-export default function PortfolioPanel() {
+export default function PortfolioPanel({ refreshKey }: { refreshKey: number }) {
   const [artifact, setArtifact] = useState<BacktestArtifact | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
   useEffect(() => {
     let cancelled = false;
+    setLoading(true);
+    setError("");
     api.listBacktests("completed").then(async (jobs: BacktestJob[]) => {
       const latest = jobs.find(job => job.status === "completed");
       if (!latest) return;
@@ -24,7 +26,7 @@ export default function PortfolioPanel() {
       if (!cancelled) setError("Could not load the latest saved backtest result.");
     }).finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
-  }, []);
+  }, [refreshKey]);
 
   const manifest = artifact?.manifest as { events?: { signal_session?: string; execution_session?: string; weights?: Record<string, number>; cash_weight?: number }[]; parameters?: { allocation_method?: string } } | undefined;
   const events = manifest?.events ?? [];

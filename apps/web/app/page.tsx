@@ -16,6 +16,7 @@ export default function Home() {
   const [strategies, setStrategies] = useState<Strategy[]>([]);
   const [models, setModels] = useState<RegisteredModel[] | null>(null);
   const [demoBacktest, setDemoBacktest] = useState<{ strategyId: number; start: string; end: string } | null>(null);
+  const [backtestRefreshKey, setBacktestRefreshKey] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [name, setName] = useState("");
@@ -159,7 +160,7 @@ export default function Home() {
         <div className="content">
           <div className="heading-row"><div><div className="eyebrow">RESEARCH WORKSPACE</div><h1>Overview</h1><p className="subtitle">Portfolio performance and research activity.</p></div><div className="date-chip">LOCAL <span>·</span> RESEARCH</div></div>
 
-          <BacktestOverview />
+          <BacktestOverview refreshKey={backtestRefreshKey} />
 
           <SectionHeading index="03" title="Strategies" id="strategies" aside={<span className="count">{loading ? "—" : String(strategies.length).padStart(2, "0")}</span>} />
           {error && <div className="error-banner" role="alert"><span>{error}</span><button onClick={() => void loadStrategies()}>Retry</button></div>}
@@ -194,12 +195,12 @@ export default function Home() {
               <div className="form-foot">Strategies are saved to your research API.</div>
             </section>
           </div>
-          <BacktestingPanel strategies={strategies} demoBacktest={demoBacktest} />
+          <BacktestingPanel strategies={strategies} demoBacktest={demoBacktest} onCompleted={() => setBacktestRefreshKey(value => value + 1)} />
           <MarketDataPanel onDemoCreated={(strategy, start, end) => {
             setStrategies(current => [...current.filter(item => item.id !== strategy.id), strategy]);
             setDemoBacktest({ strategyId: strategy.id, start, end });
           }} />
-          <PortfolioPanel />
+          <PortfolioPanel refreshKey={backtestRefreshKey} />
           <PaperTradingPanel />
           <ResearchModelsPanel />
           <SettingsPanel />

@@ -208,7 +208,7 @@ def main() -> None:
                         date_inputs.nth(0).fill("2024-01-02")
                         date_inputs.nth(1).fill("2024-02-02")
                         number_inputs = page.locator('.bt-fields input[type="number"]')
-                        for index, value in enumerate(("100000", "0.01", "1", "5")):
+                        for index, value in enumerate(("200000", "0.01", "1", "5")):
                             number_inputs.nth(index).fill(value)
                         with page.expect_response(
                             lambda response: response.url.endswith("/api/backtests")
@@ -223,6 +223,26 @@ def main() -> None:
                             )
                         second_job_id = second_backtest_response.value.json()["id"]
                         wait_for_completed_run(page, second_job_id)
+                        second_export = page.request.get(
+                            f"{BASE_URL}/api/backtests/{second_job_id}/export",
+                            timeout=30000,
+                        )
+                        if second_export.status != 200:
+                            raise RuntimeError(
+                                f"Second backtest export failed: HTTP {second_export.status}."
+                            )
+                        second_artifact = second_export.json()
+                        final_equity = second_artifact["result"]["daily"][-1]["equity"]
+                        formatted_equity = f"${final_equity:,.2f}"
+                        page.get_by_text(
+                            f"Latest completed backtest · run {second_artifact['run_id'][:10]}",
+                            exact=True,
+                        ).wait_for(timeout=30000)
+                        page.get_by_text(
+                            "FINAL SIMULATED TOTAL EQUITY", exact=True
+                        ).locator("xpath=..").get_by_text(
+                            formatted_equity, exact=True
+                        ).wait_for(timeout=30000)
 
                         compare_labels = page.locator(".bt-compare label")
                         compare_labels.filter(has_text=f"Run #{job_id}").locator("input").check()
