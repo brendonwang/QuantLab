@@ -54,18 +54,21 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 mkdir -p "$TEST_HOME"
 
-# Package committed source with a tiny acceptance export; production assets are supplied by Colab.
-mkdir -p "$TEST_ROOT/static-export"
-cat > "$TEST_ROOT/static-export/index.html" <<'HTML'
+# Use a supplied Colab export when available; otherwise keep the lightweight fixture.
+STATIC_EXPORT=${QUANTLAB_STATIC_EXPORT:-"$TEST_ROOT/static-export"}
+if [ -z "${QUANTLAB_STATIC_EXPORT:-}" ]; then
+  mkdir -p "$STATIC_EXPORT"
+  cat > "$STATIC_EXPORT/index.html" <<'HTML'
 <!doctype html><html><title>QuantLab release acceptance</title></html>
 HTML
-git -C "$ROOT" rev-parse HEAD > "$TEST_ROOT/static-export/quantlab-source-revision.txt"
-python3 "$ROOT/scripts/package_macos.py" "$TEST_ROOT/static-export" "$PACKAGE"
+  git -C "$ROOT" rev-parse HEAD > "$STATIC_EXPORT/quantlab-source-revision.txt"
+fi
+python3 "$ROOT/scripts/package_macos.py" "$STATIC_EXPORT" "$PACKAGE"
 mkdir -p "$TEST_ROOT/package"
 tar -xzf "$PACKAGE" -C "$TEST_ROOT/package"
 test -x "$SOURCE/tools/uv"
 "$SOURCE/tools/uv" --version | grep -F 'uv 0.11.14'
-python3 - "$SOURCE/release-manifest.json" "$(git -C "$ROOT" rev-parse HEAD)" "$TEST_ROOT/static-export" <<'PY'
+python3 - "$SOURCE/release-manifest.json" "$(git -C "$ROOT" rev-parse HEAD)" "$STATIC_EXPORT" <<'PY'
 import hashlib
 import json
 import sys
@@ -114,7 +117,8 @@ test -x "$TEST_HOME/Applications/QuantLab Stop.command"
 
 "$APP/scripts/quantlab" start
 "$APP/scripts/quantlab" status | grep -Fx running
-curl --fail --silent --show-error http://127.0.0.1:8765/ | grep -F "QuantLab release acceptance"
+curl --fail --silent --show-error http://127.0.0.1:8765/ > "$TEST_ROOT/index.html"
+grep -Eiq '<!doctype html|<html' "$TEST_ROOT/index.html"
 
 curl --fail --silent --show-error \
   -H 'Content-Type: application/json' \
