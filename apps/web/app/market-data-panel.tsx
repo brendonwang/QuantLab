@@ -42,13 +42,13 @@ function priceChart(bars: DailyBar[]) {
         const bodyWidth = Math.max(1, Math.min(8, step * 0.62));
         const volumeHeight = (bar.volume / maxVolume) * 38;
         return <g key={bar.session}>
-          <title>{`${bar.session} O ${bar.open} H ${bar.high} L ${bar.low} C ${bar.close} V ${bar.volume}`}</title>
+          <title>{`${bar.session} O ${bar.open} H ${bar.high} L ${bar.low} C ${bar.close} (price currency unspecified) V ${bar.volume} shares`}</title>
           <line x1={x} x2={x} y1={y(bar.high)} y2={y(bar.low)} className={rising ? "candle-up" : "candle-down"} />
           <rect x={x - bodyWidth / 2} y={top} width={bodyWidth} height={bodyHeight} className={rising ? "candle-up" : "candle-down"} />
           <rect x={x - Math.max(1, step * 0.32)} y={volumeBottom - volumeHeight} width={Math.max(2, step * 0.64)} height={volumeHeight} className={rising ? "volume-up" : "volume-down"} />
         </g>;
       })}
-      <text x="4" y="258" className="chart-label">VOLUME</text>
+      <text x="4" y="258" className="chart-label">VOLUME (SHARES)</text>
       <text x="4" y="304" className="chart-label">{bars[0].session}</text>
       {bars.length > 1 && <text x={width - 4} y="304" textAnchor="end" className="chart-label">{bars[bars.length - 1].session}</text>}
     </svg>
@@ -160,7 +160,7 @@ export default function MarketDataPanel({ onDemoCreated }: { onDemoCreated: (str
         <div><span>PROVIDER / LICENSE</span><strong>{providers.length ? providers.join("; ") : bars ? "Unavailable in returned records" : "Not loaded"}</strong></div>
         <div><span>DATA TYPE</span><strong>{bars?.length ? [...new Set(bars.map(dataOrigin))].join("; ") : bars ? "Unavailable in returned records" : "Not loaded"}</strong></div>
       </div>
-      {bars && bars.length > 0 && <div className="chart-wrap"><div className="market-subhead">DAILY OHLC · VOLUME</div>{priceChart(bars)}</div>}
+      {bars && bars.length > 0 && <div className="chart-wrap"><div className="market-subhead">DAILY OHLC · PRICE CURRENCY UNSPECIFIED · VOLUME (SHARES)</div>{priceChart(bars)}</div>}
       {bars?.length === 0 && <div className="market-empty">No persisted bars were returned for this symbol and date range.</div>}
       <div className="market-reports">
         <div><span>DATA QUALITY</span><strong>{quality ? `${quality.valid ? "Valid" : "Issues found"} · ${quality.duplicate_sessions.length} duplicate · ${quality.unexpected_sessions.length} unexpected` : qualityError ? "Report unavailable" : bars ? "Loading report…" : "Not loaded"}</strong></div>
@@ -170,7 +170,7 @@ export default function MarketDataPanel({ onDemoCreated }: { onDemoCreated: (str
         <div><span>STORED RANGE FINGERPRINT</span><strong>{quality?.snapshot_sha256 ? `SHA-256 fingerprint of bars currently stored in the requested range: ${quality.snapshot_sha256}` : qualityError ? "Report unavailable" : bars ? "Fingerprint unavailable" : "Not loaded"}</strong></div>
       </div>
       {qualityError && <div className="market-help" role="status">Quality report unavailable: {qualityError} Retrieved bars are still shown above.</div>}
-      <div className="market-actions"><div className="market-subhead">CORPORATE ACTIONS</div>{!bars ? <p>Retrieve history to inspect returned dividend and split fields.</p> : actions.length === 0 ? <p>No dividend or split values were reported in these records.</p> : <div className="table-scroll"><table><thead><tr><th>SESSION</th><th>DIVIDEND CASH</th><th>SPLIT FACTOR</th></tr></thead><tbody>{actions.map((bar) => <tr key={bar.session}><td>{bar.session}</td><td>{bar.dividend_cash}</td><td>{bar.split_factor}</td></tr>)}</tbody></table></div>}</div>
+      <div className="market-actions"><div className="market-subhead">CORPORATE ACTIONS</div>{!bars ? <p>Retrieve history to inspect returned dividend and split fields.</p> : actions.length === 0 ? <p>No dividend or split values were reported in these records.</p> : <div className="table-scroll"><table><thead><tr><th>SESSION</th><th>DIVIDEND CASH / SHARE (CURRENCY UNSPECIFIED)</th><th>SPLIT RATIO</th></tr></thead><tbody>{actions.map((bar) => <tr key={bar.session}><td>{bar.session}</td><td>{bar.dividend_cash}</td><td>{bar.split_factor}</td></tr>)}</tbody></table></div>}</div>
     </section>
   </section>;
 }
