@@ -75,7 +75,7 @@ Edit source and do Git work locally. Run substantial model training/tuning, larg
 
 ## Next work
 
-1. In the new [QuantLab Colab notebook](https://colab.research.google.com/drive/1qelUctgjNr09pNLjxJ9WiOHUWuwdjNuU), add a fine-grained GitHub token scoped to `brendonwang/QuantLab` with Contents: Read-only as the `QUANTLAB_GITHUB_TOKEN` Secret and grant this notebook access. The notebook defaults `QUANTLAB_REF` to `codex/quantlab-corrected-allocation`; verify `QUANTLAB_SOURCE_REVISION` matches the full SHA of that branch's current tip.
+1. In the updated [QuantLab Colab notebook](https://colab.research.google.com/drive/1uuvooi6l0jEm1BcWuCzEKaiFlkFiM6-c), add a fine-grained GitHub token scoped to `brendonwang/QuantLab` with Contents: Read-only as the `QUANTLAB_GITHUB_TOKEN` Secret and grant this notebook access. The notebook defaults `QUANTLAB_REF` to `codex/quantlab-corrected-allocation`; verify `QUANTLAB_SOURCE_REVISION` matches the full SHA of that branch's current tip.
 2. Run the setup notebook in a fresh Colab runtime and record Linux results separately.
 3. Run the frontend typecheck/build and `scripts/colab_browser_smoke.py` to verify the synthetic strategy-to-backtest flow, completed result, and persisted JSON export; then verify T047/T048 plus the T069 `.qmodel` import/registration flow in the Colab browser and smoke-check the T070 forecast-only endpoint. Keep T049 unchecked until this browser flow passes.
 4. Run the remaining T074–T080 broker and paper-trading integration in Colab after source sync is available; typecheck and browser-check both the new Alpaca paper order lifecycle and local simulation, then continue the release and documentation tasks in `TASKS.md`.

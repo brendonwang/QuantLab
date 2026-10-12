@@ -31,7 +31,7 @@ Implement the following 92 tasks, splitting individual tasks further when approp
   - Allocation: Source, dependency, notebook, and Git work is done locally. Colab runs installs, meaningful setup checks, and Linux verification; macOS ARM64 checks cover platform compatibility.
 - [ ] **T010:** Verify the complete setup from a fresh Colab runtime.
   - Allocation: Source, dependency, notebook, and Git work is done locally. Colab runs installs, meaningful setup checks, and Linux verification; macOS ARM64 checks cover platform compatibility.
-  - Progress: Added a reproducible 22-cell Colab notebook with pinned Python, Node, uv, and pnpm versions, private-repository sync through the read-only `QUANTLAB_GITHUB_TOKEN` Secret, optional shared-core HPO, and a sizable deterministic synthetic backtest. The repository notebook includes staged, collision-safe artifact persistence, but the uploaded Drive copy is older and its Secrets pane is empty. No source was synced, so fresh-runtime Linux verification has not run.
+  - Progress: Added a reproducible 22-cell Colab notebook with pinned Python, Node, uv, and pnpm versions, private-repository sync through the read-only `QUANTLAB_GITHUB_TOKEN` Secret, optional shared-core HPO, and a sizable deterministic synthetic backtest. The updated Drive copy now includes staged, collision-safe artifact persistence. Its Secrets pane is empty, so no source was synced and fresh-runtime Linux verification has not run.
 
 **Gate A:** Colab can build and test the project without using the user's Mac.
   - Verification allocation: Source, dependency, notebook, and Git work is done locally. Colab runs installs, meaningful setup checks, and Linux verification; macOS ARM64 checks cover platform compatibility.
