@@ -89,6 +89,10 @@ export default function BacktestOverview({ refreshKey }: { refreshKey: number })
   }, [refreshKey, manualRefreshKey]);
 
   const lastEquity = result?.result.daily.at(-1)?.equity;
+  const daily = result?.result.daily;
+  const firstSession = daily?.[0]?.session;
+  const lastSession = daily?.at(-1)?.session;
+  const persistedPeriod = firstSession && lastSession ? `${firstSession} to ${lastSession}` : "Unavailable";
   const strategy = result?.performance.strategy;
   const benchmark = result?.performance.benchmark;
   const latestCompletedJob = jobs.find(job => job.status === "completed");
@@ -97,21 +101,21 @@ export default function BacktestOverview({ refreshKey }: { refreshKey: number })
     <SectionHeading index="01" title="Latest backtest" aside={<span className="count">PERSISTED RESULTS</span>} />
     <section className="dashboard-panel" aria-label="Latest persisted backtest performance">
       <div className="equity-empty">
-        {loading ? <><strong>Loading saved backtests…</strong><span>Reading persisted job and result records.</span></> : error ? <><strong>Backtest summary unavailable</strong><span role="alert">{error}</span></> : result ? <><strong>Latest completed backtest · run {result.run_id.slice(0, 10)}</strong><span>Final persisted equity ${lastEquity?.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) ?? "Unavailable"}. This is a historical simulation, not a live portfolio.</span><a href="#backtesting">Open backtest workspace</a></> : <><strong>No completed backtest results yet</strong><span>Saved completed runs will appear here. This view does not represent a live portfolio.</span><a href="#backtesting">Run a backtest</a></>}
+        {loading ? <><strong>Loading saved backtests…</strong><span>Reading persisted job and result records.</span></> : error ? <><strong>Backtest summary unavailable</strong><span role="alert">{error}</span></> : result ? <><strong>Latest completed backtest · run {result.run_id.slice(0, 10)}</strong><span>Persisted sessions: {persistedPeriod}. Final persisted equity ${lastEquity?.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) ?? "Unavailable"}. This is a historical simulation, not a live portfolio.</span><a href="#backtesting">Open backtest workspace</a></> : <><strong>No completed backtest results yet</strong><span>Saved completed runs will appear here. This view does not represent a live portfolio.</span><a href="#backtesting">Run a backtest</a></>}
         <button className="overview-refresh" type="button" disabled={loading} onClick={() => setManualRefreshKey(value => value + 1)}>{loading ? "Refreshing…" : "Refresh"}</button>
       </div>
       {result && <div className="overview-equity-chart"><h3>Persisted equity curve <span>Historical simulation · not live portfolio data</span></h3><div className="bt-legend"><span><i/>Portfolio</span><span><i className="benchmark-line"/>SPY benchmark</span></div><EquityChart portfolio={result.result.daily} benchmark={result.performance.benchmark_equity} /></div>}
       <dl className="metrics-grid">
         {[
           ["Latest backtest equity", lastEquity == null ? "Unavailable" : `$${lastEquity.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`],
-          ["Strategy return", metric(strategy?.total_return, true)],
-          ["Strategy CAGR", metric(strategy?.annualized_return, true)],
-          ["SPY benchmark return", metric(benchmark?.total_return, true)],
-          ["Return relative to SPY", metric(result?.performance.benchmark_relative_return, true)],
+          ["Run-period strategy return", metric(strategy?.total_return, true)],
+          ["Annualized strategy return (CAGR)", metric(strategy?.annualized_return, true)],
+          ["Run-period SPY benchmark return", metric(benchmark?.total_return, true)],
+          ["Run-period return relative to SPY", metric(result?.performance.benchmark_relative_return, true)],
           ["Strategy annualized volatility", metric(strategy?.annualized_volatility, true)],
-          ["Strategy Sharpe ratio", metric(strategy?.sharpe_ratio)],
-          ["Strategy maximum drawdown", metric(strategy?.max_drawdown, true)],
-          ["Benchmark maximum drawdown", metric(benchmark?.max_drawdown, true)],
+          ["Annualized strategy Sharpe ratio", metric(strategy?.sharpe_ratio)],
+          ["Run-period strategy maximum drawdown", metric(strategy?.max_drawdown, true)],
+          ["Run-period benchmark maximum drawdown", metric(benchmark?.max_drawdown, true)],
         ].map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{loading ? "Loading…" : value}</dd></div>)}
       </dl>
     </section>
