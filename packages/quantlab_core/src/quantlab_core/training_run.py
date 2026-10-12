@@ -25,13 +25,14 @@ from .lightgbm_regression import LightGBMRegressor
 from .market_data import DailyOHLCV, _symbol
 from .model_bundle import export_model_bundle
 from .model_evaluation import compare_walk_forward_predictions
+from .model_search import bounded_hyperparameter_search
 from .ridge import RidgeRegressor
 from .strategies import momentum_baseline_predictions
 from .temporal_split import purged_walk_forward_splits
 from .training_job import load_training_job_bundle
 
 _HEX = re.compile(r"^[0-9a-f]{64}$")
-_MANIFEST_FORMAT = "quantlab-training-dataset-v1"
+_MANIFEST_FORMAT = "quantlab-training-dataset-v2"
 _BAR_FIELDS = {field.name for field in fields(DailyOHLCV)}
 _BAR_REQUIRED = {
     "session",
@@ -72,6 +73,7 @@ def make_training_dataset_manifest(
     reviewed_on: date,
     source_retention_allowed: bool,
     derived_artifacts_allowed: bool,
+    cloud_processing_allowed: bool,
 ) -> bytes:
     """Create a manifest for bars.parquet and eligibility.parquet.
 
@@ -89,6 +91,7 @@ def make_training_dataset_manifest(
         reviewed_on.isoformat(),
         source_retention_allowed,
         derived_artifacts_allowed,
+        cloud_processing_allowed,
     )
     manifest = {
         "format": _MANIFEST_FORMAT,
@@ -103,6 +106,7 @@ def make_training_dataset_manifest(
             "reviewed_on": reviewed_on.isoformat(),
             "source_retention_allowed": source_retention_allowed,
             "derived_artifacts_allowed": derived_artifacts_allowed,
+            "cloud_processing_allowed": cloud_processing_allowed,
         },
     }
     return _canonical_json(manifest)
@@ -117,52 +121,7 @@ def run_training_job(
     job, manifest, bars, eligible_by_session = _load_training_inputs(
         job_bundle, dataset_manifest, dataset_directory
     )
-    sessions = {bar.session for bar in bars}
-    split = job["split"]
-    data = job["dataset"]
-    validation_end = date.fromisoformat(split["validation_end"])
-    holdout_start = date.fromisoformat(data["holdout_start"])
-    validation_to_holdout = xnys_sessions(validation_end, holdout_start)
-    if len(validation_to_holdout) <= 7 or validation_to_holdout[6] >= holdout_start:
-        raise ValueError("validation labels must finish before the untouched final holdout")
-    final_label_session = validation_to_holdout[6]
-    if any(session >= holdout_start for session in sessions):
-        raise ValueError("training inputs must not contain final-holdout observations")
-    if max(sessions) < final_label_session:
-        raise ValueError("training inputs must include every validation label session")
-    bars = tuple(bar for bar in bars if bar.session <= final_label_session)
-    eligible_by_session = {
-        session: symbols
-        for session, symbols in eligible_by_session.items()
-        if session <= final_label_session
-    }
-    features = build_point_in_time_features(
-        bars,
-        eligible_by_session,
-        market_symbol=job["strategy"]["market_symbol"],
-    )
-    labeled = _labeled_development_features(bars, features, job)
-
-    train_start = date.fromisoformat(split["train_start"])
-    train_end = date.fromisoformat(split["train_end"])
-    validation_start = date.fromisoformat(split["validation_start"])
-    validation_end = date.fromisoformat(split["validation_end"])
-    expected_features = features.filter(
-        pl.col("session").is_between(train_start, train_end)
-        | pl.col("session").is_between(validation_start, validation_end)
-    ).select("session", "symbol")
-    if expected_features.join(
-        labeled.select("session", "symbol"), on=["session", "symbol"], how="anti"
-    ).height:
-        raise ValueError(
-            "every train and validation feature row must have a complete forward label"
-        )
-    training = labeled.filter(pl.col("session").is_between(train_start, train_end))
-    validation = labeled.filter(pl.col("session").is_between(validation_start, validation_end))
-    if not training.height or not validation.height:
-        raise ValueError(
-            "training and validation partitions must both contain labeled feature rows"
-        )
+    training, validation = _training_validation_partitions(job, bars, eligible_by_session)
 
     training_features = training.select(FEATURE_COLUMNS)
     validation_features = validation.select(FEATURE_COLUMNS)
@@ -193,6 +152,93 @@ def run_training_job(
         "input_files_sha256": manifest["files"],
     }
     return model_bundle, _canonical_json(result)
+
+
+def run_hyperparameter_search(
+    job_bundle: bytes,
+    dataset_manifest: bytes,
+    dataset_directory: str | Path,
+    candidates: Any,
+) -> bytes:
+    """Search declared development partitions; validation scores remain unverified."""
+    job, manifest, bars, eligible_by_session = _load_training_inputs(
+        job_bundle, dataset_manifest, dataset_directory
+    )
+    training, validation = _training_validation_partitions(job, bars, eligible_by_session)
+    result = bounded_hyperparameter_search(
+        training.select(FEATURE_COLUMNS),
+        training["target"].to_numpy(),
+        validation.select(FEATURE_COLUMNS),
+        validation["target"].to_numpy(),
+        candidates,
+        seed=job["seed"],
+    )
+    return _canonical_json(
+        {
+            "format": "quantlab-hyperparameter-search-v1",
+            "job_id": job["job_id"],
+            "dataset_manifest_sha256": hashlib.sha256(dataset_manifest).hexdigest(),
+            "input_files_sha256": manifest["files"],
+            "license_review": manifest["license_review"],
+            "seed": job["seed"],
+            "best_settings": result.best_settings,
+            "best_validation_mse": result.best_validation_mse,
+            "trials": [asdict(trial) for trial in result.trials],
+            "verification_status": "unverified",
+        }
+    )
+
+
+def _training_validation_partitions(
+    job: dict[str, Any],
+    bars: tuple[DailyOHLCV, ...],
+    eligible_by_session: dict[date, tuple[str, ...]],
+) -> tuple[pl.DataFrame, pl.DataFrame]:
+    """Apply run_training_job's common holdout, label-completeness, and split checks."""
+    sessions = {bar.session for bar in bars}
+    split = job["split"]
+    data = job["dataset"]
+    validation_end = date.fromisoformat(split["validation_end"])
+    holdout_start = date.fromisoformat(data["holdout_start"])
+    validation_to_holdout = xnys_sessions(validation_end, holdout_start)
+    if len(validation_to_holdout) <= 7 or validation_to_holdout[6] >= holdout_start:
+        raise ValueError("validation labels must finish before the untouched final holdout")
+    final_label_session = validation_to_holdout[6]
+    if any(session >= holdout_start for session in sessions):
+        raise ValueError("training inputs must not contain final-holdout observations")
+    if max(sessions) < final_label_session:
+        raise ValueError("training inputs must include every validation label session")
+    bars = tuple(bar for bar in bars if bar.session <= final_label_session)
+    eligible_by_session = {
+        session: symbols
+        for session, symbols in eligible_by_session.items()
+        if session <= final_label_session
+    }
+    features = build_point_in_time_features(
+        bars, eligible_by_session, market_symbol=job["strategy"]["market_symbol"]
+    )
+    labeled = _labeled_development_features(bars, features, job)
+    train_start = date.fromisoformat(split["train_start"])
+    train_end = date.fromisoformat(split["train_end"])
+    validation_start = date.fromisoformat(split["validation_start"])
+    validation_end = date.fromisoformat(split["validation_end"])
+    expected_features = features.filter(
+        pl.col("session").is_between(train_start, train_end)
+        | pl.col("session").is_between(validation_start, validation_end)
+    ).select("session", "symbol")
+    if expected_features.join(
+        labeled.select("session", "symbol"), on=["session", "symbol"], how="anti"
+    ).height:
+        raise ValueError(
+            "every train and validation feature row must have a complete forward label"
+        )
+    training = labeled.filter(pl.col("session").is_between(train_start, train_end))
+    validation = labeled.filter(pl.col("session").is_between(validation_start, validation_end))
+    if not training.height or not validation.height:
+        raise ValueError(
+            "training and validation partitions must both contain labeled feature rows"
+        )
+    return training, validation
 
 
 def run_walk_forward_comparison(
@@ -260,7 +306,7 @@ def run_walk_forward_comparison(
             raise ValueError("walk-forward prediction rows do not match validation targets")
     report = asdict(compare_walk_forward_predictions(validation, predictions))
     payload = {
-        "format": "quantlab-model-comparison-v1",
+        "format": "quantlab-model-comparison-v2",
         "job_id": job["job_id"],
         "dataset_manifest_sha256": hashlib.sha256(dataset_manifest).hexdigest(),
         "input_files_sha256": manifest["files"],
@@ -357,9 +403,7 @@ def _labeled_development_features(
     targets = pl.DataFrame(
         target_rows, schema={"session": pl.Date, "symbol": pl.String, "target": pl.Float64}
     )
-    return features.join(targets, on=["session", "symbol"], how="inner").sort(
-        ["session", "symbol"]
-    )
+    return features.join(targets, on=["session", "symbol"], how="inner").sort(["session", "symbol"])
 
 
 def _configured_model(job: dict[str, Any]) -> RidgeRegressor | LightGBMRegressor:
@@ -429,6 +473,7 @@ def _load_dataset_manifest(data: bytes, job: dict[str, Any]) -> dict[str, Any]:
         "reviewed_on",
         "source_retention_allowed",
         "derived_artifacts_allowed",
+        "cloud_processing_allowed",
     }:
         raise ValueError("dataset license review fields are invalid")
     _validate_terms_review(
@@ -436,12 +481,15 @@ def _load_dataset_manifest(data: bytes, job: dict[str, Any]) -> dict[str, Any]:
         review["reviewed_on"],
         review["source_retention_allowed"],
         review["derived_artifacts_allowed"],
+        review["cloud_processing_allowed"],
     )
     if (
         review["source_retention_allowed"] is not True
         or review["derived_artifacts_allowed"] is not True
     ):
         raise ValueError("training requires permission to retain source data and derived artifacts")
+    if review["cloud_processing_allowed"] is not True:
+        raise ValueError("training requires an affirmative cloud-processing attestation")
     _short_description(review["provider_plan"], "provider_plan")
     return manifest
 
@@ -451,6 +499,7 @@ def _validate_terms_review(
     reviewed_on: Any,
     source_retention_allowed: Any,
     derived_artifacts_allowed: Any,
+    cloud_processing_allowed: Any,
 ) -> None:
     if not isinstance(terms_url, str):
         raise ValueError("terms_url must be an HTTPS URL")
@@ -470,8 +519,13 @@ def _validate_terms_review(
         raise ValueError("reviewed_on must be a date") from exc
     if review_date.isoformat() != reviewed_on or review_date > date.today():
         raise ValueError("reviewed_on must be a valid date no later than today")
-    if not isinstance(source_retention_allowed, bool) or not isinstance(
-        derived_artifacts_allowed, bool
+    if not all(
+        isinstance(value, bool)
+        for value in (
+            source_retention_allowed,
+            derived_artifacts_allowed,
+            cloud_processing_allowed,
+        )
     ):
         raise ValueError("license review permissions must be boolean values")
 

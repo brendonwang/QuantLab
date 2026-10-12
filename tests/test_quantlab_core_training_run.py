@@ -1,3 +1,4 @@
+import ast
 import hashlib
 import json
 import tempfile
@@ -12,6 +13,7 @@ from quantlab_core import (
     load_model_bundle,
     make_training_dataset_manifest,
     make_training_job_bundle,
+    run_hyperparameter_search,
     run_training_job,
     run_walk_forward_comparison,
     synthetic_daily_bars,
@@ -98,6 +100,7 @@ class TrainingRunTests(unittest.TestCase):
             reviewed_on=date.today(),
             source_retention_allowed=True,
             derived_artifacts_allowed=True,
+            cloud_processing_allowed=True,
         )
 
     def tearDown(self):
@@ -125,16 +128,34 @@ class TrainingRunTests(unittest.TestCase):
         self.assertEqual(metadata["validation_mse"], result["validation_mse"])
         self.assertGreater(len(model._coefficients), 0)
 
+    def test_hyperparameter_search_returns_unverified_provenance(self):
+        payload = run_hyperparameter_search(
+            _job(self.manifest), self.manifest, self.directory, [{"alpha": 1.0}]
+        )
+        result = json.loads(payload)
+        self.assertEqual(result["format"], "quantlab-hyperparameter-search-v1")
+        self.assertEqual(result["job_id"], "training-run-test")
+        self.assertEqual(result["seed"], 42)
+        self.assertEqual(result["verification_status"], "unverified")
+        self.assertEqual(result["best_settings"], {"alpha": 1.0})
+        self.assertEqual(
+            result["dataset_manifest_sha256"], hashlib.sha256(self.manifest).hexdigest()
+        )
+        self.assertEqual(result["input_files_sha256"], json.loads(self.manifest)["files"])
+        self.assertEqual(result["license_review"], json.loads(self.manifest)["license_review"])
+        self.assertEqual(len(result["trials"]), 1)
+
     def test_walk_forward_report_uses_five_unverified_development_folds(self):
         result = json.loads(
             run_walk_forward_comparison(_job(self.manifest), self.manifest, self.directory)
         )
-        self.assertEqual(result["format"], "quantlab-model-comparison-v1")
+        self.assertEqual(result["format"], "quantlab-model-comparison-v2")
         self.assertEqual(result["job_id"], "training-run-test")
         self.assertEqual(
             result["dataset_manifest_sha256"], hashlib.sha256(self.manifest).hexdigest()
         )
         self.assertEqual(result["license_review"], json.loads(self.manifest)["license_review"])
+        self.assertIs(result["license_review"]["cloud_processing_allowed"], True)
         self.assertEqual(result["report"]["verification_status"], "unverified")
         self.assertEqual(
             {model["model"] for model in result["report"]["models"]},
@@ -197,6 +218,57 @@ class TrainingRunTests(unittest.TestCase):
         self.assertEqual(metadata["validation_mse"], result["validation_mse"])
         self.assertEqual(result["job_id"], training_job["job_id"])
 
+    def test_colab_hyperparameter_cell_saves_validated_search_report(self):
+        notebook = json.loads(Path("colab/00_setup.ipynb").read_text())
+        cell = next(
+            "".join(candidate["source"])
+            for candidate in notebook["cells"]
+            if candidate["cell_type"] == "code"
+            and "run_hyperparameter_search(" in "".join(candidate["source"])
+        )
+        output_root = self.directory / "hpo-output"
+        job_bundle = _job(self.manifest)
+        training_job = json.loads(job_bundle)
+        candidates_bytes = b'[{"alpha": 0.1}, {"alpha": 1.0}]'
+        run_directory = output_root / training_job["job_id"]
+        run_directory.mkdir(parents=True)
+        for name in (
+            "model.qmodel",
+            "training-result.json",
+            "model-comparison.json",
+            "dataset-manifest.json",
+        ):
+            (run_directory / name).write_bytes(b"fixture")
+        source_revision = "a" * 40
+        (run_directory / "source-revision.txt").write_text(source_revision + "\n")
+        cell = cell.replace("from google.colab import files\n", "")
+        cell = cell.replace(
+            "uploaded_candidates = files.upload()",
+            f'uploaded_candidates = {{"hyperparameter-candidates.json": {candidates_bytes!r}}}',
+        )
+        cell = cell.replace("/content/QuantLab-data", str(self.directory))
+        cell = cell.replace("/content/QuantLab-training-output", str(output_root))
+        namespace = {
+            "job_bundle": job_bundle,
+            "dataset_manifest": self.manifest,
+            "training_job": training_job,
+            "SOURCE_REVISION": source_revision,
+        }
+
+        exec(compile(cell, "colab/00_setup.ipynb#hpo", "exec"), namespace)
+
+        report_path = run_directory / "hyperparameter-search.json"
+        report = json.loads(report_path.read_bytes())
+        self.assertEqual(report["format"], "quantlab-hyperparameter-search-v1")
+        self.assertEqual(report["job_id"], training_job["job_id"])
+        self.assertEqual(report["seed"], training_job["seed"])
+        self.assertEqual(report["verification_status"], "unverified")
+        self.assertEqual(report["license_review"], json.loads(self.manifest)["license_review"])
+        self.assertEqual(
+            [trial["settings"] for trial in report["trials"]],
+            [{"alpha": 0.1}, {"alpha": 1.0}],
+        )
+
     def test_rejects_boolean_bar_columns(self):
         bars_path = self.directory / "bars.parquet"
         bars = pl.read_parquet(bars_path).with_columns(pl.lit(True).alias("open"))
@@ -210,6 +282,7 @@ class TrainingRunTests(unittest.TestCase):
             reviewed_on=date.today(),
             source_retention_allowed=True,
             derived_artifacts_allowed=True,
+            cloud_processing_allowed=True,
         )
         with self.assertRaisesRegex(ValueError, "schema does not match"):
             run_training_job(_job(manifest), manifest, self.directory)
@@ -238,6 +311,7 @@ class TrainingRunTests(unittest.TestCase):
             reviewed_on=date.today(),
             source_retention_allowed=True,
             derived_artifacts_allowed=True,
+            cloud_processing_allowed=True,
         )
         with self.assertRaisesRegex(ValueError, "complete forward label"):
             run_training_job(_job(manifest), manifest, self.directory)
@@ -262,11 +336,30 @@ class TrainingRunTests(unittest.TestCase):
             reviewed_on=date.today(),
             source_retention_allowed=True,
             derived_artifacts_allowed=False,
+            cloud_processing_allowed=True,
         )
         with self.assertRaisesRegex(ValueError, "derived artifacts"):
             run_training_job(_job(denied), denied, self.directory)
         with self.assertRaisesRegex(ValueError, "derived artifacts"):
             run_walk_forward_comparison(_job(denied), denied, self.directory)
+
+        cloud_denied = make_training_dataset_manifest(
+            self.directory,
+            provider="tiingo",
+            provider_plan="eligible test plan",
+            eligibility_source="point-in-time fixture membership",
+            terms_url="https://app.tiingo.com/tos/",
+            reviewed_on=date.today(),
+            source_retention_allowed=True,
+            derived_artifacts_allowed=True,
+            cloud_processing_allowed=False,
+        )
+        with self.assertRaisesRegex(ValueError, "cloud-processing"):
+            run_training_job(_job(cloud_denied), cloud_denied, self.directory)
+        with self.assertRaisesRegex(ValueError, "cloud-processing"):
+            run_hyperparameter_search(
+                _job(cloud_denied), cloud_denied, self.directory, [{"alpha": 1.0}]
+            )
 
         sessions = xnys_sessions(date(2022, 1, 3), date(2024, 12, 31))
         extra = tuple(
@@ -295,9 +388,39 @@ class TrainingRunTests(unittest.TestCase):
             reviewed_on=date.today(),
             source_retention_allowed=True,
             derived_artifacts_allowed=True,
+            cloud_processing_allowed=True,
         )
         with self.assertRaisesRegex(ValueError, "final-holdout observations"):
             run_training_job(_job(includes_holdout), includes_holdout, self.directory)
+        with self.assertRaisesRegex(ValueError, "final-holdout observations"):
+            run_hyperparameter_search(
+                _job(includes_holdout), includes_holdout, self.directory, [{"alpha": 1.0}]
+            )
+
+
+class ColabSyntheticBacktestNotebookTests(unittest.TestCase):
+    def test_large_synthetic_cell_is_reproducible_and_keeps_execution_in_range(self):
+        notebook = json.loads(Path("colab/00_setup.ipynb").read_text())
+        cell = next(
+            "".join(candidate["source"])
+            for candidate in notebook["cells"]
+            if candidate["cell_type"] == "code"
+            and "SYNTHETIC_SEED = 20261011" in "".join(candidate["source"])
+        )
+        ast.parse(cell)
+        for call in (
+            "synthetic_daily_bars(",
+            "build_point_in_time_features(",
+            "build_rebalance_events(predictions, start, sessions[-2]",
+            "run_historical_backtest(",
+            "analyze_backtest(",
+            "input_bars_sha256(bars)",
+        ):
+            self.assertIn(call, cell)
+        self.assertIn('"data_status": "synthetic_only_not_market_evidence"', cell)
+        self.assertIn('"source_revision": revision', cell)
+        self.assertIn("allow_nan=False", cell)
+        self.assertNotIn("write_parquet", cell)
 
 
 if __name__ == "__main__":

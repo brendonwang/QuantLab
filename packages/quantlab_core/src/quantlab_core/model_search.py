@@ -32,8 +32,12 @@ def bounded_hyperparameter_search(
     validation_features: pl.DataFrame,
     validation_targets: np.ndarray,
     candidates: Sequence[Mapping[str, int | float | str]],
+    *,
+    seed: int = 0,
 ) -> HyperparameterSearchResult:
     """Select by validation MSE; candidate order breaks exact ties deterministically."""
+    if type(seed) is not int or not 0 <= seed <= 0xFFFFFFFF:
+        raise ValueError("seed must be an unsigned 32-bit integer")
     training_x = FeatureStandardizer._values(training_features)
     validation_x = FeatureStandardizer._values(validation_features)
     train_y = _targets(training_targets, len(training_x), "training")
@@ -52,7 +56,7 @@ def bounded_hyperparameter_search(
             "num_leaves",
             "num_boost_round",
         }:
-            model = LightGBMRegressor(**settings)
+            model = LightGBMRegressor(**settings, seed=seed)
         else:
             raise ValueError("candidate must specify ridge alpha or LightGBM settings")
         model.fit(training_features, train_y)

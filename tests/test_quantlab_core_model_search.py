@@ -28,6 +28,28 @@ class ModelSearchTests(unittest.TestCase):
                 [{"alpha": 1.0}] * 17,
             )
 
+    def test_seed_is_uint32_and_reaches_lightgbm(self):
+        with self.assertRaisesRegex(ValueError, "unsigned 32-bit"):
+            bounded_hyperparameter_search(
+                self.train,
+                self.train_y,
+                self.validation,
+                self.validation_y,
+                [{"model": "lightgbm"}],
+                seed=True,
+            )
+        with patch("quantlab_core.model_search.LightGBMRegressor") as model:
+            model.return_value.predict.return_value = np.array([0.04])
+            bounded_hyperparameter_search(
+                self.train,
+                self.train_y,
+                self.validation,
+                self.validation_y,
+                [{"model": "lightgbm"}],
+                seed=0xFFFFFFFF,
+            )
+            self.assertEqual(model.call_args.kwargs["seed"], 0xFFFFFFFF)
+
     def test_validates_partitions_and_candidate_settings(self):
         with self.assertRaisesRegex(ValueError, "schema"):
             bounded_hyperparameter_search(

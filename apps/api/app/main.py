@@ -514,6 +514,7 @@ class ModelComparisonLicenseReview(BaseModel):
     reviewed_on: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$", strict=True)
     source_retention_allowed: bool = Field(strict=True)
     derived_artifacts_allowed: bool = Field(strict=True)
+    cloud_processing_allowed: bool = Field(strict=True)
 
     @model_validator(mode="after")
     def validate_attestation(self):
@@ -538,15 +539,21 @@ class ModelComparisonLicenseReview(BaseModel):
             raise ValueError("reviewed_on must be an ISO calendar date") from None
         if reviewed.isoformat() != self.reviewed_on or reviewed > datetime.now(timezone.utc).date():
             raise ValueError("reviewed_on must be a valid date no later than today")
-        if self.source_retention_allowed is not True or self.derived_artifacts_allowed is not True:
-            raise ValueError("both retention permissions must be affirmatively attested")
+        if (
+            self.source_retention_allowed is not True
+            or self.derived_artifacts_allowed is not True
+            or self.cloud_processing_allowed is not True
+        ):
+            raise ValueError(
+                "retention and cloud-processing permissions must be affirmatively attested"
+            )
         return self
 
 
 class ModelComparisonEnvelope(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    format: Literal["quantlab-model-comparison-v1"]
+    format: Literal["quantlab-model-comparison-v2"]
     job_id: str = Field(min_length=1, max_length=128, pattern=r"^[A-Za-z0-9._-]+$")
     dataset_manifest_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
     input_files_sha256: dict[str, str]

@@ -40,9 +40,9 @@ export type ActiveModel = { target: string; artifact_id: string; registry_versio
 export type ModelInference = { artifact_id: string; model_type: string; model_version: string; target: string; signal_session: string; market_symbol: string; eligibility_source: string; eligibility_source_verified: false; data_freshness_verified: false; provenance_verified: false; forecast_only: true; orders_created: false; predictions: { symbol: string; expected_absolute_return_5d: number }[] };
 export type ModelComparisonFold = { fold: number; validation_start: string; validation_end: string; sample_count: number; mse: number; mae: number; mse_delta_vs_momentum_baseline: number };
 export type ModelComparisonSummary = { model: string; sample_count: number; pooled_mse: number; pooled_mae: number; best_fold_mse: number; median_fold_mse: number; worst_fold_mse: number; fold_mse_range: number; pooled_mse_delta_vs_momentum_baseline: number; folds: ModelComparisonFold[] };
-export type ModelComparisonLicenseReview = { provider_plan: string; reviewed_on: string; terms_url: string; source_retention_allowed: boolean; derived_artifacts_allowed: boolean };
+export type ModelComparisonLicenseReview = { provider_plan: string; reviewed_on: string; terms_url: string; source_retention_allowed: boolean; derived_artifacts_allowed: boolean; cloud_processing_allowed: boolean };
 export type ModelComparisonMetrics = { target: string; verification_status: "unverified"; baseline_model: string; models: ModelComparisonSummary[] };
-export type ModelComparisonEnvelope = { format: "quantlab-model-comparison-v1"; job_id: string; dataset_manifest_sha256: string; input_files_sha256: Record<string, string>; license_review: ModelComparisonLicenseReview; report: ModelComparisonMetrics };
+export type ModelComparisonEnvelope = { format: "quantlab-model-comparison-v2"; job_id: string; dataset_manifest_sha256: string; input_files_sha256: Record<string, string>; license_review: ModelComparisonLicenseReview; report: ModelComparisonMetrics };
 export type ImportedModelComparison = { artifact_id: string; imported_at: string; report: ModelComparisonEnvelope };
 
 const API_BASE = (process.env.NEXT_PUBLIC_API_URL ?? "").replace(/\/$/, "");

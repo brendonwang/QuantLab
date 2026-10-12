@@ -156,7 +156,7 @@ def _model_comparison_payload():
         }
 
     return {
-        "format": "quantlab-model-comparison-v1",
+        "format": "quantlab-model-comparison-v2",
         "job_id": "comparison-test",
         "dataset_manifest_sha256": "a" * 64,
         "input_files_sha256": {"bars.parquet": "b" * 64, "eligibility.parquet": "c" * 64},
@@ -166,6 +166,7 @@ def _model_comparison_payload():
             "reviewed_on": "2024-01-02",
             "source_retention_allowed": True,
             "derived_artifacts_allowed": True,
+            "cloud_processing_allowed": True,
         },
         "report": {
             "target": "absolute_five_session_open_to_open_return",
@@ -325,7 +326,7 @@ class ApiTest(unittest.TestCase):
     @staticmethod
     def _dataset_manifest():
         return {
-            "format": "quantlab-training-dataset-v1",
+            "format": "quantlab-training-dataset-v2",
             "provider": "tiingo",
             "eligibility_source": "fixed universe",
             "files": {"bars.parquet": "a" * 64, "eligibility.parquet": "b" * 64},
@@ -335,6 +336,7 @@ class ApiTest(unittest.TestCase):
                 "reviewed_on": "2024-01-02",
                 "source_retention_allowed": True,
                 "derived_artifacts_allowed": True,
+                "cloud_processing_allowed": True,
             },
         }
 
@@ -463,6 +465,7 @@ class ApiTest(unittest.TestCase):
         result = imported.json()
         self.assertEqual(len(result["artifact_id"]), 64)
         self.assertEqual(result["report"]["report"]["verification_status"], "unverified")
+        self.assertIs(result["report"]["license_review"]["cloud_processing_allowed"], True)
         report_path = (
             Path(self.temp_dir.name)
             / "reports"
@@ -486,6 +489,11 @@ class ApiTest(unittest.TestCase):
         payload["license_review"]["derived_artifacts_allowed"] = False
         invalid_license = self.client.post("/api/model-comparisons/import", json=payload)
         self.assertEqual(invalid_license.status_code, 422)
+
+        payload = _model_comparison_payload()
+        payload["license_review"]["cloud_processing_allowed"] = False
+        invalid_cloud_attestation = self.client.post("/api/model-comparisons/import", json=payload)
+        self.assertEqual(invalid_cloud_attestation.status_code, 422)
 
         oversized = self.client.post(
             "/api/model-comparisons/import",
