@@ -664,6 +664,41 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(usage["areas"]["models"], 7)
         self.assertEqual(usage["total_bytes"], sum(usage["areas"].values()))
 
+    def test_settings_clear_service_log_only_truncates_managed_regular_file(self):
+        settings = Settings(Path(self.temp_dir.name))
+        settings.logs_dir.mkdir(parents=True, exist_ok=True)
+        log_path = settings.logs_dir / "service.log"
+        log_path.write_text("old diagnostics\n")
+
+        cleared = self.client.post("/api/settings/logs/clear")
+
+        self.assertEqual(cleared.status_code, 200)
+        self.assertEqual(cleared.json(), {"cleared": True})
+        self.assertEqual(log_path.read_bytes(), b"")
+        self.assertEqual(
+            self.client.get("/api/settings/diagnostics").json()["log"]["size_bytes"], 0
+        )
+
+        private_log = Path(self.temp_dir.name) / "private.log"
+        private_log.write_text("must remain intact\n")
+        log_path.unlink()
+        log_path.symlink_to(private_log)
+        refused = self.client.post("/api/settings/logs/clear")
+        self.assertEqual(
+            (refused.status_code, refused.json()["detail"]),
+            (409, "managed_log_path_unsafe"),
+        )
+        self.assertEqual(private_log.read_text(), "must remain intact\n")
+
+        log_path.unlink()
+        os.link(private_log, log_path)
+        refused_hardlink = self.client.post("/api/settings/logs/clear")
+        self.assertEqual(
+            (refused_hardlink.status_code, refused_hardlink.json()["detail"]),
+            (409, "managed_log_path_unsafe"),
+        )
+        self.assertEqual(private_log.read_text(), "must remain intact\n")
+
     def test_settings_diagnostics_report_tiingo_provider_without_exposing_token(self):
         with patch.dict(os.environ, {"QUANTLAB_DATA_DIR": self.temp_dir.name}, clear=True):
             unconfigured = self.client.get("/api/settings/diagnostics")

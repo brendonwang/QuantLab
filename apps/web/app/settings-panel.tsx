@@ -30,6 +30,9 @@ export default function SettingsPanel() {
   const [riskBusy, setRiskBusy] = useState(false);
   const [riskError, setRiskError] = useState("");
   const [riskSaved, setRiskSaved] = useState(false);
+  const [logClearBusy, setLogClearBusy] = useState(false);
+  const [logClearError, setLogClearError] = useState("");
+  const [logClearStatus, setLogClearStatus] = useState("");
 
   useEffect(() => {
     api.diagnostics().then(setDiagnostics).catch((err: unknown) => {
@@ -46,6 +49,31 @@ export default function SettingsPanel() {
       setStorageError(err instanceof Error ? err.message : "Could not calculate storage use.");
     } finally {
       setStorageBusy(false);
+    }
+  }
+
+  async function clearServiceLog() {
+    if (!window.confirm("Clear the local service log? This cannot be undone.")) return;
+    setLogClearBusy(true);
+    setLogClearError("");
+    setLogClearStatus("");
+    try {
+      const result = await api.clearServiceLog();
+      if (!result.cleared) {
+        setLogClearStatus("The service log was already empty.");
+      } else {
+        setLogClearStatus("Service log cleared.");
+      }
+      setStorageUsage(null);
+      try {
+        setDiagnostics(await api.diagnostics());
+      } catch {
+        setLogClearError("Service log action completed, but diagnostics could not be refreshed.");
+      }
+    } catch (err) {
+      setLogClearError(err instanceof Error ? err.message : "Could not clear the service log.");
+    } finally {
+      setLogClearBusy(false);
     }
   }
 
@@ -157,6 +185,10 @@ QUANTLAB_DATA_DIR="$HOME/Library/Application Support/QuantLab-restored" "$APP" s
       </section>
       <section className="settings-box" aria-label="Recent service log">
         <h3>{diagnostics.log.name}<span>{bytes(diagnostics.log.size_bytes)} · latest 100 lines</span></h3>
+        <p className="settings-state">Clearing removes the current service log; new entries may appear while QuantLab is running.</p>
+        <button type="button" className="market-button secondary" onClick={() => void clearServiceLog()} disabled={logClearBusy}>{logClearBusy ? "Clearing…" : "Clear service log"}</button>
+        {logClearError && <p className="error-banner" role="alert">{logClearError}</p>}
+        {logClearStatus && <p className="settings-state" role="status">{logClearStatus}</p>}
         {diagnostics.log.lines.length ? <pre className="settings-log">{diagnostics.log.lines.join("\n")}</pre> : <p className="settings-state">No service log has been written yet.</p>}
       </section>
     </>}

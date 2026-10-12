@@ -61,6 +61,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 export const api = {
   health: () => request<{ status: "ok" }>("/api/health"),
   diagnostics: () => request<Diagnostics>("/api/settings/diagnostics"),
+  clearServiceLog: () => request<{ cleared: boolean }>("/api/settings/logs/clear", { method: "POST" }),
   updateRiskLimits: (local_paper_max_symbol_weight: number) =>
     request<{ local_paper_max_symbol_weight: number }>("/api/settings/risk-limits", {
       method: "PUT",

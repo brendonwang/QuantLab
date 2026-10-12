@@ -2128,6 +2128,44 @@ def settings_storage_usage():
     return {"areas": usage, "total_bytes": sum(usage.values())}
 
 
+@app.post("/api/settings/logs/clear")
+def settings_clear_service_log():
+    settings = Settings.from_env()
+    try:
+        directory_fd = os.open(
+            settings.logs_dir, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+        )
+    except FileNotFoundError:
+        return {"cleared": False}
+    except OSError as error:
+        status = 409 if error.errno in {errno.ELOOP, errno.ENOTDIR, errno.EISDIR} else 503
+        raise HTTPException(status, "managed_log_path_unsafe") from None
+    try:
+        try:
+            log_fd = os.open(
+                "service.log",
+                os.O_WRONLY | os.O_NONBLOCK | os.O_NOFOLLOW,
+                dir_fd=directory_fd,
+            )
+        except FileNotFoundError:
+            return {"cleared": False}
+        except OSError as error:
+            status = 409 if error.errno in {errno.ELOOP, errno.ENOTDIR, errno.EISDIR} else 503
+            raise HTTPException(status, "managed_log_path_unsafe") from None
+        try:
+            info = os.fstat(log_fd)
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                raise HTTPException(409, "managed_log_path_unsafe")
+            os.ftruncate(log_fd, 0)
+        except OSError:
+            raise HTTPException(503, "managed_log_cleanup_unavailable") from None
+        finally:
+            os.close(log_fd)
+    finally:
+        os.close(directory_fd)
+    return {"cleared": True}
+
+
 @app.get("/api/accounts", response_model=list[SimulatedAccountOut])
 def list_accounts(session: Session = Depends(get_session)):
     return [
