@@ -1,7 +1,7 @@
 "use client";
 
 import { ChangeEvent, useCallback, useEffect, useState } from "react";
-import { ActiveModel, api, Experiment, ImportedModel, ImportedModelComparison, ImportedTrainingResult, ModelImportance, ModelInference, RegisteredModel } from "./api-client";
+import { ActiveModel, api, Experiment, ImportedModel, ImportedModelComparison, ImportedTrainingResult, ModelImportance, ModelInference, RegisteredModel, TrainingDatasetManifest } from "./api-client";
 import SectionHeading from "./section-heading";
 
 function show(value: unknown) { return JSON.stringify(value, null, 2); }
@@ -9,7 +9,6 @@ function show(value: unknown) { return JSON.stringify(value, null, 2); }
 const trainingFeatures = ["momentum_5", "momentum_20", "momentum_60", "short_term_reversal", "volatility_20", "atr_14", "moving_average_distance_20", "relative_volume_20", "dollar_volume", "market_relative_strength_20", "spy_momentum_20", "spy_momentum_60", "spy_ma_200_distance", "momentum_5_percentile_rank", "momentum_20_percentile_rank", "momentum_60_percentile_rank"];
 const trainingRetrieval = "Tiingo adjusted daily OHLCV from immutable Parquet inputs; no live retrieval or provider credential.";
 const outputSchema = { format: "quantlab-training-result-v1", required: ["job_id", "model_type", "settings", "train_rows", "validation_rows", "validation_mse", "model_bundle_sha256", "dataset_manifest_sha256", "input_files_sha256"] };
-type DatasetManifest = { format: string; provider: string; eligibility_source: string; files: Record<string, string>; license_review: { source_retention_allowed: boolean; derived_artifacts_allowed: boolean; cloud_processing_allowed: boolean } };
 function canonicalJson(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
   if (value && typeof value === "object") return `{${Object.entries(value).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([key, item]) => `${JSON.stringify(key)}:${canonicalJson(item)}`).join(",")}}`;
@@ -34,8 +33,8 @@ async function sha256(bytes: ArrayBuffer): Promise<string> {
 async function makeTrainingJob(manifestFile: File, fields: { jobId: string; developmentStart: string; developmentEnd: string; holdoutStart: string; holdoutEnd: string; trainStart: string; trainEnd: string; validationStart: string; validationEnd: string; seed: string; model: string; alpha: string; learningRate: string; numLeaves: string; rounds: string }): Promise<string> {
   if (manifestFile.size === 0 || manifestFile.size > 64 * 1024) throw new Error("Dataset manifests must be nonempty and no larger than 64 KiB.");
   const bytes = await manifestFile.arrayBuffer();
-  const manifest = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)) as DatasetManifest;
-  const review = manifest?.license_review as (DatasetManifest["license_review"] & { provider_plan?: string; terms_url?: string; reviewed_on?: string }) | undefined;
+  const manifest = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)) as TrainingDatasetManifest;
+  const review = manifest?.license_review;
   let validTerms = false;
   try { const url = new URL(review?.terms_url ?? ""); validTerms = url.protocol === "https:" && Boolean(url.hostname) && !url.username && !url.password; } catch {}
   if (!manifest || Object.keys(manifest).sort().join(",") !== "eligibility_source,files,format,license_review,provider" || manifest.format !== "quantlab-training-dataset-v2" || typeof manifest.provider !== "string" || manifest.provider.toLowerCase() !== "tiingo" || typeof manifest.eligibility_source !== "string" || !manifest.eligibility_source.trim() || manifest.eligibility_source.length > 256 || !manifest.files || Array.isArray(manifest.files) || Object.keys(manifest.files).sort().join(",") !== "bars.parquet,eligibility.parquet" || Object.values(manifest.files).some(value => typeof value !== "string" || !/^[0-9a-f]{64}$/.test(value)) || !review || Object.keys(review).sort().join(",") !== "cloud_processing_allowed,derived_artifacts_allowed,provider_plan,reviewed_on,source_retention_allowed,terms_url" || typeof review.provider_plan !== "string" || !review.provider_plan.trim() || review.provider_plan.length > 256 || !validTerms || !calendarDate(review.reviewed_on ?? "") || review.source_retention_allowed !== true || review.derived_artifacts_allowed !== true || review.cloud_processing_allowed !== true) throw new Error("Choose a valid Tiingo dataset manifest with file digests and affirmative retention and cloud-processing attestations.");
@@ -85,11 +84,11 @@ export default function ResearchModelsPanel() {
     try {
       if (!datasetManifest) throw new Error("Select a dataset manifest JSON file.");
       const json = await makeTrainingJob(datasetManifest, jobFields);
-      const manifest = JSON.parse(await datasetManifest.text()) as DatasetManifest;
+      const manifest = JSON.parse(await datasetManifest.text()) as TrainingDatasetManifest;
       const registered = await api.registerTrainingDatasetManifest(manifest);
       if (registered.sha256 !== JSON.parse(json).dataset.manifest_sha256) throw new Error("Registered manifest hash does not match the training job.");
       const url = URL.createObjectURL(new Blob([json], { type: "application/json" }));
-      const anchor = document.createElement("a"); anchor.href = url; anchor.download = `${jobFields.jobId}.training-job.json`; anchor.click(); setTimeout(() => URL.revokeObjectURL(url), 0);
+      const anchor = document.createElement("a"); anchor.href = url; anchor.download = "training-job.json"; anchor.click(); setTimeout(() => URL.revokeObjectURL(url), 0);
     } catch (err) { setError(err instanceof Error ? err.message : "Could not create training job."); }
   }
 

@@ -46,6 +46,7 @@ export type ModelComparisonLicenseReview = { provider_plan: string; reviewed_on:
 export type ModelComparisonMetrics = { target: string; verification_status: "unverified"; baseline_model: string; models: ModelComparisonSummary[] };
 export type ModelComparisonEnvelope = { format: "quantlab-model-comparison-v2"; job_id: string; dataset_manifest_sha256: string; input_files_sha256: Record<string, string>; license_review: ModelComparisonLicenseReview; report: ModelComparisonMetrics };
 export type ImportedModelComparison = { artifact_id: string; imported_at: string; report: ModelComparisonEnvelope };
+export type TrainingDatasetManifest = { format: "quantlab-training-dataset-v2"; provider: "tiingo"; eligibility_source: string; files: Record<"bars.parquet" | "eligibility.parquet", string>; license_review: ModelComparisonLicenseReview };
 
 const API_BASE = (process.env.NEXT_PUBLIC_API_URL ?? "").replace(/\/$/, "");
 
@@ -96,7 +97,7 @@ export const api = {
   getMarketDataQuality: (symbol: string, start: string, end: string) =>
     request<MarketDataQuality>(`/api/market-data/${encodeURIComponent(symbol)}/quality?start=${start}&end=${end}`),
   listExperiments: () => request<Experiment[]>("/api/experiments"),
-  registerTrainingDatasetManifest: (manifest: unknown) => request<RegisteredTrainingDatasetManifest>("/api/training-dataset-manifests", { method: "POST", body: JSON.stringify(manifest) }),
+  registerTrainingDatasetManifest: (manifest: TrainingDatasetManifest) => request<RegisteredTrainingDatasetManifest>("/api/training-dataset-manifests", { method: "POST", body: JSON.stringify(manifest) }),
   importTrainingResult: (result: ArrayBuffer) => request<ImportedTrainingResult>("/api/training-results/import", { method: "POST", body: result }),
   listTrainingResults: () => request<ImportedTrainingResult[]>("/api/training-results"),
   importModel: (bundle: ArrayBuffer) => request<ImportedModel>("/api/models/import", { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: bundle }),
