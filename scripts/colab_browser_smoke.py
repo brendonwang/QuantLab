@@ -441,22 +441,32 @@ def main() -> None:
                             "value: {writeText: async text => {window.quantlabClipboard = text}}})"
                         )
                         page.get_by_role("button", name="Copy backup commands").click()
-                        backup_commands = (
-                            'APP="$HOME/Library/Application Support/QuantLab/app/scripts/quantlab"\n'
-                            '"$APP" stop\n'
-                            '"$APP" backup "$HOME/QuantLab-backup.zip"'
+                        app_command = (
+                            'APP="$HOME/Library/Application Support/QuantLab/'
+                            'app/scripts/quantlab"'
+                        )
+                        backup_commands = "\n".join(
+                            (
+                                app_command,
+                                '"$APP" stop',
+                                '"$APP" backup "$HOME/QuantLab-backup.zip"',
+                            )
                         )
                         if page.evaluate("window.quantlabClipboard") != backup_commands:
-                            raise RuntimeError("Backup command copy did not match the CLI sequence.")
+                            raise RuntimeError(
+                                "Backup command copy did not match the CLI sequence."
+                            )
 
                         restore_button = page.get_by_role(
                             "button", name="Copy restore commands…"
                         )
                         dialog_messages = []
-                        page.once(
-                            "dialog",
-                            lambda dialog: (dialog_messages.append(dialog.message), dialog.dismiss()),
-                        )
+
+                        def dismiss_restore_confirmation(dialog) -> None:
+                            dialog_messages.append(dialog.message)
+                            dialog.dismiss()
+
+                        page.once("dialog", dismiss_restore_confirmation)
                         restore_button.click()
                         if (
                             not dialog_messages
@@ -469,13 +479,15 @@ def main() -> None:
 
                         page.once("dialog", lambda dialog: dialog.accept())
                         restore_button.click()
-                        restore_commands = (
-                            'APP="$HOME/Library/Application Support/QuantLab/app/scripts/quantlab"\n'
-                            '"$APP" stop\n'
-                            '"$APP" restore "$HOME/QuantLab-backup.zip" '
-                            '"$HOME/Library/Application Support/QuantLab-restored"\n'
-                            'QUANTLAB_DATA_DIR="$HOME/Library/Application Support/QuantLab-restored" '
-                            '"$APP" start'
+                        restore_commands = "\n".join(
+                            (
+                                app_command,
+                                '"$APP" stop',
+                                '"$APP" restore "$HOME/QuantLab-backup.zip" '
+                                '"$HOME/Library/Application Support/QuantLab-restored"',
+                                'QUANTLAB_DATA_DIR="$HOME/Library/Application Support/'
+                                'QuantLab-restored" "$APP" start',
+                            )
                         )
                         if page.evaluate("window.quantlabClipboard") != restore_commands:
                             raise RuntimeError(
