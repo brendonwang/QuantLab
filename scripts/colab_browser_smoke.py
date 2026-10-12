@@ -20,6 +20,21 @@ PORT = 8765
 BASE_URL = f"http://{HOST}:{PORT}"
 
 
+def wait_for_completed_run(page, job_id: int) -> None:
+    status = page.locator(".bt-status strong")
+    status.wait_for(timeout=30000)
+    deadline = time.monotonic() + 120
+    while time.monotonic() < deadline:
+        status_text = status.inner_text(timeout=10000)
+        if status_text == f"Run #{job_id} · completed":
+            page.get_by_role("heading", name="Performance").wait_for(timeout=30000)
+            return
+        if status_text == f"Run #{job_id} · failed":
+            raise RuntimeError(f"Synthetic backtest #{job_id} failed in the UI.")
+        time.sleep(1)
+    raise RuntimeError(f"Synthetic backtest #{job_id} did not complete in 120 seconds.")
+
+
 def main() -> None:
     if platform.system() != "Linux":
         raise SystemExit(
@@ -94,7 +109,7 @@ def main() -> None:
                         page.get_by_role("heading", name="Market Data").wait_for()
                         page.get_by_label("Instrument symbol").fill("QLSMOKE")
                         page.get_by_label("Start date").fill("2024-01-02")
-                        page.get_by_label("End date").fill("2024-01-05")
+                        page.get_by_label("End date").fill("2024-02-02")
                         with page.expect_response(
                             lambda response: response.url.endswith("/api/market-data/demo")
                             and response.request.method == "POST",
@@ -105,6 +120,7 @@ def main() -> None:
                             raise RuntimeError(
                                 f"Synthetic demo failed: HTTP {demo_response.value.status}."
                             )
+                        demo_strategy = demo_response.value.json()["strategy"]
                         page.get_by_text(
                             re.compile(
                                 r"Generated \d+ synthetic bars\. This is not real market history\."
@@ -114,13 +130,19 @@ def main() -> None:
                             timeout=30000
                         )
                         page.get_by_text(
-                            "Synthetic momentum demo QLSMOKE 2024-01-02 to 2024-01-05"
+                            "Synthetic momentum demo QLSMOKE 2024-01-02 to 2024-02-02"
                         ).wait_for(
                             timeout=30000
                         )
 
                         page.get_by_role("link", name="Backtesting").click()
                         page.get_by_role("heading", name="Backtesting").wait_for()
+                        date_inputs = page.locator('.bt-fields input[type="date"]')
+                        date_inputs.nth(0).fill("2024-01-02")
+                        date_inputs.nth(1).fill("2024-02-02")
+                        number_inputs = page.locator('.bt-fields input[type="number"]')
+                        for index, value in enumerate(("100000", "0.01", "1", "5")):
+                            number_inputs.nth(index).fill(value)
                         with page.expect_response(
                             lambda response: response.url.endswith("/api/backtests")
                             and response.request.method == "POST",
@@ -129,30 +151,23 @@ def main() -> None:
                             page.get_by_role("button", name="Run backtest").click()
                         if backtest_response.value.status != 202:
                             raise RuntimeError(
-                                f"Backtest submission failed: HTTP {backtest_response.value.status}."
+                                "Backtest submission failed: "
+                                f"HTTP {backtest_response.value.status}."
                             )
                         job = backtest_response.value.json()
                         job_id = job["id"]
-                        status = page.locator(".bt-status strong")
-                        status.wait_for(timeout=30000)
-                        deadline = time.monotonic() + 120
-                        while time.monotonic() < deadline:
-                            status_text = status.inner_text(timeout=10000)
-                            if status_text == f"Run #{job_id} · completed":
-                                break
-                            if status_text == f"Run #{job_id} · failed":
-                                raise RuntimeError(f"Synthetic backtest #{job_id} failed in the UI.")
-                            time.sleep(1)
-                        else:
-                            raise RuntimeError(f"Synthetic backtest #{job_id} did not complete in 120 seconds.")
-                        page.get_by_role("heading", name="Performance").wait_for(timeout=30000)
+                        wait_for_completed_run(page, job_id)
                         export_link = page.get_by_role("link", name="Download JSON")
                         export_path = export_link.get_attribute("href")
                         if export_path is None or not export_path.endswith(
                             f"/api/backtests/{job_id}/export"
                         ):
                             raise RuntimeError("Completed backtest has no persisted export link.")
-                        export_url = export_path if export_path.startswith("http") else BASE_URL + export_path
+                        export_url = (
+                            export_path
+                            if export_path.startswith("http")
+                            else BASE_URL + export_path
+                        )
                         exported = page.request.get(export_url, timeout=30000)
                         if exported.status != 200:
                             raise RuntimeError(f"Backtest export failed: HTTP {exported.status}.")
@@ -160,7 +175,126 @@ def main() -> None:
                         if not isinstance(artifact, dict) or not {
                             "result", "performance", "manifest"
                         }.issubset(artifact):
-                            raise RuntimeError("Backtest export did not contain the persisted result.")
+                            raise RuntimeError(
+                                "Backtest export did not contain the persisted result."
+                            )
+
+                        second_config = dict(demo_strategy["config"])
+                        second_config["threshold"] = 0.0001
+                        second_strategy_response = page.request.post(
+                            f"{BASE_URL}/api/strategies",
+                            data={
+                                "name": f"{demo_strategy['name']} comparison variant",
+                                "description": "Synthetic browser comparison variant.",
+                                "config": second_config,
+                            },
+                            timeout=30000,
+                        )
+                        if second_strategy_response.status != 201:
+                            raise RuntimeError(
+                                "Comparison strategy creation failed: "
+                                f"HTTP {second_strategy_response.status}."
+                            )
+                        second_strategy = second_strategy_response.json()
+                        page.reload(wait_until="domcontentloaded", timeout=30000)
+                        page.get_by_text("Connected", exact=True).wait_for(timeout=10000)
+                        page.get_by_role("link", name="Backtesting").click()
+                        page.get_by_role("heading", name="Backtesting").wait_for()
+                        page.locator("#bt-strategy").locator(
+                            f'option[value="{second_strategy["id"]}"]'
+                        ).wait_for(timeout=30000)
+                        page.locator("#bt-strategy").select_option(str(second_strategy["id"]))
+                        date_inputs = page.locator('.bt-fields input[type="date"]')
+                        date_inputs.nth(0).fill("2024-01-02")
+                        date_inputs.nth(1).fill("2024-02-02")
+                        number_inputs = page.locator('.bt-fields input[type="number"]')
+                        for index, value in enumerate(("100000", "0.01", "1", "5")):
+                            number_inputs.nth(index).fill(value)
+                        with page.expect_response(
+                            lambda response: response.url.endswith("/api/backtests")
+                            and response.request.method == "POST",
+                            timeout=30000,
+                        ) as second_backtest_response:
+                            page.get_by_role("button", name="Run backtest").click()
+                        if second_backtest_response.value.status != 202:
+                            raise RuntimeError(
+                                "Comparison backtest submission failed: "
+                                f"HTTP {second_backtest_response.value.status}."
+                            )
+                        second_job_id = second_backtest_response.value.json()["id"]
+                        wait_for_completed_run(page, second_job_id)
+
+                        compare_labels = page.locator(".bt-compare label")
+                        compare_labels.filter(has_text=f"Run #{job_id}").locator("input").check()
+                        compare_labels.filter(has_text=f"Run #{second_job_id}").locator(
+                            "input"
+                        ).check()
+                        with page.expect_response(
+                            lambda response: response.url.endswith("/api/backtests/compare")
+                            and response.request.method == "POST",
+                            timeout=30000,
+                        ) as comparison_response:
+                            page.get_by_role("button", name="Compare runs").click()
+                        if comparison_response.value.status != 200:
+                            raise RuntimeError(
+                                "Backtest comparison failed: "
+                                f"HTTP {comparison_response.value.status}."
+                            )
+                        comparison = comparison_response.value.json()
+                        comparison_ids = {row["job_id"] for row in comparison["rows"]}
+                        if comparison_ids != {job_id, second_job_id}:
+                            raise RuntimeError(
+                                "Comparison response did not contain both selected runs."
+                            )
+                        page.get_by_role("heading", name="Descriptive comparison").wait_for(
+                            timeout=30000
+                        )
+                        comparison_rows = page.locator(".bt-chart").filter(
+                            has_text="Descriptive comparison"
+                        ).locator("tbody tr")
+                        if comparison_rows.count() != 2:
+                            raise RuntimeError(
+                                "Comparison table did not render both selected runs."
+                            )
+                        expected_thresholds = {
+                            job_id: "0.0",
+                            second_job_id: "0.0001",
+                        }
+                        for row in comparison_rows.all():
+                            row_text = row.inner_text()
+                            matched_id = next(
+                                (
+                                    run_id
+                                    for run_id in expected_thresholds
+                                    if f"#{run_id}" in row_text
+                                ),
+                                None,
+                            )
+                            if matched_id is None:
+                                raise RuntimeError(
+                                    "Comparison table is missing a selected run row."
+                                )
+                            row.locator("summary").click()
+                            if (
+                                "threshold" not in row.inner_text()
+                                or expected_thresholds[matched_id] not in row.inner_text()
+                            ):
+                                raise RuntimeError(
+                                    "Comparison table did not show each strategy setting."
+                                )
+
+                        page.get_by_role("link", name="Portfolio").click()
+                        page.get_by_role("heading", name="Portfolio").wait_for(timeout=30000)
+                        page.get_by_role("heading", name="Allocation history").wait_for(
+                            timeout=30000
+                        )
+                        allocation_rows = page.locator(
+                            '[aria-label="Historical allocation history"] tbody tr'
+                        )
+                        if allocation_rows.count() < 1:
+                            raise RuntimeError(
+                                "Portfolio allocation history did not render any rebalance rows."
+                            )
 
                         page.get_by_role("link", name="Settings").click()
                         page.get_by_role("heading", name="Settings").wait_for()
@@ -168,8 +302,9 @@ def main() -> None:
                         page.get_by_text("API TOKEN", exact=True).wait_for()
                         page.get_by_text("Not configured", exact=True).wait_for()
                         print(
-                            "Colab browser smoke passed: health, synthetic demo, completed "
-                            "backtest with persisted export, and isolated Settings data directory."
+                            "Colab browser smoke passed: health, synthetic demo, two completed "
+                            "backtests, descriptive comparison table, historical allocation "
+                            "rows, persisted export, and isolated Settings data directory."
                         )
                     finally:
                         browser.close()

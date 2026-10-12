@@ -43,6 +43,7 @@ function MetricGrid({ values }: { values: Record<string, number | null> }) {
 
 export default function BacktestingPanel({ strategies, demoBacktest }: { strategies: Strategy[]; demoBacktest?: { strategyId: number; start: string; end: string } | null }) {
   const [jobs, setJobs] = useState<BacktestJob[]>([]), [selected, setSelected] = useState<number | null>(null), [artifact, setArtifact] = useState<BacktestArtifact | null>(null);
+  const [compareIds, setCompareIds] = useState<number[]>([]), [comparison, setComparison] = useState<Awaited<ReturnType<typeof api.compareBacktests>> | null>(null);
   const [loading, setLoading] = useState(true), [busy, setBusy] = useState(false), [error, setError] = useState("");
   const [strategyId, setStrategyId] = useState(""), [start, setStart] = useState("2024-01-01"), [end, setEnd] = useState("2024-12-31");
   const [cash, setCash] = useState("100000"), [participation, setParticipation] = useState("0.01"), [commission, setCommission] = useState("1"), [slippage, setSlippage] = useState("5");
@@ -57,6 +58,10 @@ export default function BacktestingPanel({ strategies, demoBacktest }: { strateg
     event.preventDefault(); setError(""); setBusy(true);
     try { const created = await api.submitBacktest({ strategy_id: Number(strategyId), start, end, initial_cash: Number(cash), participation_rate: Number(participation), commission_bps: Number(commission), slippage_bps: Number(slippage) }); setSelected(created.id); await refresh(); }
     catch (e) { setError(safeMessage(e instanceof Error ? e.message : "")); } finally { setBusy(false); }
+  }
+  async function compareRuns() {
+    setError(""); setComparison(null);
+    try { setComparison(await api.compareBacktests(compareIds)); } catch (e) { setError(safeMessage(e instanceof Error ? e.message : "")); }
   }
   const daily = artifact?.result.daily ?? [];
   let peak = 0;
@@ -78,7 +83,9 @@ export default function BacktestingPanel({ strategies, demoBacktest }: { strateg
       <section className="bt-results" aria-label="Backtest jobs and results">
         <div className="bt-job-head"><h3>Run history</h3><button type="button" className="bt-refresh" onClick={() => void refresh()}>Refresh</button></div>
         {loading ? <p className="state">Loading saved runs…</p> : jobs.length ? <label className="bt-job-select">SELECT RUN<select value={selected ?? ""} onChange={e => setSelected(Number(e.target.value))}>{jobs.map(item => <option key={item.id} value={item.id}>#{item.id} · {item.status} · {new Date(item.created_at).toLocaleString()}</option>)}</select></label> : <p className="state empty">No saved backtests yet.</p>}
+        {jobs.some(item => item.status === "completed") && <div className="bt-compare"><h4>Compare completed runs</h4><p>Select 2–4 runs with matching data, code, sessions, and execution costs.</p>{jobs.filter(item => item.status === "completed").map(item => <label key={item.id}><input type="checkbox" checked={compareIds.includes(item.id)} onChange={e => { setCompareIds(current => e.target.checked ? current.length < 4 ? [...current, item.id] : current : current.filter(id => id !== item.id)); setComparison(null); }} /> Run #{item.id}</label>)}<button type="button" className="bt-refresh" disabled={compareIds.length < 2 || compareIds.length > 4} onClick={() => void compareRuns()}>Compare runs</button></div>}
         {error && <p role="alert" className="bt-error">{error}</p>}
+        {comparison && <div className="bt-chart"><h4>Descriptive comparison</h4><p>Historical simulated results; this comparison does not establish profitability.</p><div className="table-scroll"><table><thead><tr><th>RUN / STRATEGY</th><th>STRATEGY RETURN</th><th>CAGR</th><th>SHARPE</th><th>MAX DRAWDOWN</th><th>RELATIVE TO SPY</th><th>STRATEGY / MODEL / ALLOCATION SETTINGS</th></tr></thead><tbody>{comparison.rows.map(row => <tr key={row.job_id}><td>#{row.job_id}<br />Strategy {row.strategy_id ?? "unavailable"} · version {row.strategy_version ?? "unavailable"}</td><td>{formatComparisonMetric(row.strategy.total_return, true)}</td><td>{formatComparisonMetric(row.strategy.annualized_return, true)}</td><td>{formatComparisonMetric(row.strategy.sharpe_ratio)}</td><td>{formatComparisonMetric(row.strategy.max_drawdown, true)}</td><td>{formatComparisonMetric(row.benchmark_relative_return, true)}</td><td><details><summary>View settings</summary><code>{JSON.stringify(Object.fromEntries(Object.entries(row.parameters).filter(([key]) => !["initial_cash", "participation_rate", "commission_bps", "slippage_bps"].includes(key))), null, 2)}</code></details></td></tr>)}</tbody></table></div></div>}
         {job && <><div className="bt-status"><strong>Run #{job.id} · {job.status}</strong><span>{job.strategy_id ? `Strategy ${job.strategy_id}` : "Strategy unavailable"} · version {job.strategy_version ?? "unavailable"}</span>{job.started_at && <span>Started {new Date(job.started_at).toLocaleString()}</span>}{job.status === "queued" || job.status === "running" ? <progress aria-label={`${job.status} backtest`} /> : null}{job.status === "failed" && job.error && <p className="bt-error" role="alert">{safeMessage(job.error)}</p>}</div>
           {artifact && <><div className="bt-job-head"><h3>Performance</h3><a className="bt-export" href={`${(process.env.NEXT_PUBLIC_API_URL ?? "").replace(/\/$/, "")}/api/backtests/${job.id}/export`}>Download JSON</a></div><div className="bt-metric-groups"><div><h4>Strategy</h4><MetricGrid values={artifact.performance.strategy} /></div><div><h4>SPY benchmark</h4><MetricGrid values={artifact.performance.benchmark} /></div><div><h4>Relative to SPY</h4><MetricGrid values={{ benchmark_relative_return: artifact.performance.benchmark_relative_return, tracking_error: artifact.performance.tracking_error, information_ratio: artifact.performance.information_ratio }} /></div></div>
             <div className="bt-chart"><h4>Equity and SPY benchmark</h4><div className="bt-legend"><span><i/>Portfolio</span><span><i className="benchmark-line"/>SPY benchmark</span></div><EquityChart portfolio={daily.map(({session,equity}) => ({session,equity}))} benchmark={artifact.performance.benchmark_equity} /></div>
@@ -89,4 +96,8 @@ export default function BacktestingPanel({ strategies, demoBacktest }: { strateg
       </section>
     </div>
   </section>;
+}
+
+function formatComparisonMetric(value: number | null | undefined, percent = false) {
+  return typeof value === "number" && Number.isFinite(value) ? percent ? `${(value * 100).toFixed(2)}%` : value.toFixed(3) : "—";
 }

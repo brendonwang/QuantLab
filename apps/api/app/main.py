@@ -55,6 +55,7 @@ from quantlab_core import (
     ingest_daily,
     input_bars_sha256,
     is_xnys_session,
+    model_feature_importance,
     momentum_baseline_predictions,
     next_xnys_session,
     optimize_portfolio,
@@ -346,6 +347,18 @@ class BacktestCreate(BaseModel):
     participation_rate: float = Field(ge=0, le=1, allow_inf_nan=False, strict=True)
     commission_bps: float = Field(ge=0, allow_inf_nan=False, strict=True)
     slippage_bps: float = Field(ge=0, allow_inf_nan=False, strict=True)
+
+
+class BacktestCompare(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    run_ids: list[int] = Field(min_length=2, max_length=4)
+
+    @model_validator(mode="after")
+    def unique_run_ids(self):
+        if len(set(self.run_ids)) != len(self.run_ids):
+            raise ValueError("run_ids must be unique")
+        return self
 
 
 class InferenceRequest(BaseModel):
@@ -3625,6 +3638,64 @@ def submit_backtest(payload: BacktestCreate, session: Session = Depends(get_sess
     return {"id": job.id, "status": job.status}
 
 
+@app.post("/api/backtests/compare")
+def compare_backtests(payload: BacktestCompare, session: Session = Depends(get_session)):
+    jobs = [session.get(BacktestJob, run_id) for run_id in payload.run_ids]
+    if any(job is None for job in jobs):
+        raise HTTPException(status_code=404, detail="one or more backtest runs were not found")
+    if any(job.status != "completed" or job.artifact_id is None for job in jobs):
+        raise HTTPException(status_code=409, detail="all compared runs must be completed")
+    artifacts = [_completed_backtest_artifact(job) for job in jobs]
+    try:
+        baseline = artifacts[0]
+        manifest = baseline["manifest"]
+        parameters = manifest["parameters"]
+        daily_sessions = [row["session"] for row in baseline["result"]["daily"]]
+        benchmark_sessions = [row["session"] for row in baseline["performance"]["benchmark_equity"]]
+        identity = (
+            manifest["input_bars_sha256"],
+            manifest["code_revision"],
+            manifest["shared_core_version"],
+        )
+        shared_parameters = ("initial_cash", "participation_rate", "commission_bps", "slippage_bps")
+        if not daily_sessions or not benchmark_sessions:
+            raise ValueError
+        rows = []
+        for job, artifact in zip(jobs, artifacts, strict=True):
+            current = artifact["manifest"]
+            current_parameters = current["parameters"]
+            if (
+                (
+                    current["input_bars_sha256"],
+                    current["code_revision"],
+                    current["shared_core_version"],
+                )
+                != identity
+                or [row["session"] for row in artifact["result"]["daily"]] != daily_sessions
+                or [row["session"] for row in artifact["performance"]["benchmark_equity"]]
+                != benchmark_sessions
+                or any(current_parameters[key] != parameters[key] for key in shared_parameters)
+            ):
+                raise ValueError
+            rows.append({
+                "job_id": job.id,
+                "run_id": artifact["run_id"],
+                "strategy_id": job.snapshot.get("parameters", {}).get("strategy_id"),
+                "strategy_version": job.snapshot.get("parameters", {}).get("strategy_version"),
+                "parameters": current_parameters,
+                "strategy": artifact["performance"]["strategy"],
+                "benchmark_relative_return": artifact["performance"]["benchmark_relative_return"],
+                "tracking_error": artifact["performance"]["tracking_error"],
+                "information_ratio": artifact["performance"]["information_ratio"],
+            })
+    except (KeyError, TypeError, ValueError, IndexError, AttributeError):
+        raise HTTPException(
+            status_code=409,
+            detail="backtest runs are incomplete or incompatible",
+        ) from None
+    return {"verification_status": "descriptive", "rows": rows}
+
+
 @app.get("/api/backtests")
 def list_backtests(
     limit: int = Query(default=50, ge=1, le=100),
@@ -3922,6 +3993,43 @@ def list_registered_models(
         .limit(limit)
     )
     return [_model_registration_payload(item) for item in registrations]
+
+
+@app.get("/api/models/{artifact_id}/importance")
+def get_model_importance(artifact_id: str, session: Session = Depends(get_session)):
+    registration = session.get(ModelRegistration, artifact_id)
+    if registration is None:
+        raise HTTPException(status_code=404, detail="model is not registered")
+    model, manifest = _load_registered_bundle(artifact_id)
+    if any(
+        registration_value != manifest_value
+        for registration_value, manifest_value in (
+            (registration.target, manifest["target"]),
+            (registration.model_type, manifest["model_type"]),
+            (registration.bundle_version, manifest["model_version"]),
+            (registration.feature_columns, manifest["feature_columns"]),
+            (registration.validation_mse, manifest["validation_mse"]),
+        )
+    ):
+        raise HTTPException(status_code=409, detail="registered model metadata does not match")
+    try:
+        method, features = model_feature_importance(model)
+    except (RuntimeError, TypeError, ValueError, OverflowError):
+        raise HTTPException(status_code=409, detail="model importance is unavailable") from None
+    if any(
+        not isfinite(row[key])
+        for row in features
+        for key in ("value", "importance", "share")
+    ):
+        raise HTTPException(status_code=409, detail="model importance is invalid")
+    return {
+        "artifact_id": artifact_id,
+        "target": registration.target,
+        "model_type": registration.model_type,
+        "provenance_verified": False,
+        "method": method,
+        "features": features,
+    }
 
 
 @app.post("/api/models/{artifact_id}/activate")

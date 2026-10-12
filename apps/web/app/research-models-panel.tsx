@@ -1,7 +1,7 @@
 "use client";
 
 import { ChangeEvent, useCallback, useEffect, useState } from "react";
-import { ActiveModel, api, Experiment, ImportedModel, ImportedModelComparison, ImportedTrainingResult, ModelInference, RegisteredModel } from "./api-client";
+import { ActiveModel, api, Experiment, ImportedModel, ImportedModelComparison, ImportedTrainingResult, ModelImportance, ModelInference, RegisteredModel } from "./api-client";
 import SectionHeading from "./section-heading";
 
 function show(value: unknown) { return JSON.stringify(value, null, 2); }
@@ -62,6 +62,7 @@ async function makeTrainingJob(manifestFile: File, fields: { jobId: string; deve
 export default function ResearchModelsPanel() {
   const [experiments, setExperiments] = useState<Experiment[]>([]);
   const [models, setModels] = useState<RegisteredModel[]>([]);
+  const [importance, setImportance] = useState<Record<string, ModelImportance | "loading" | "error">>({});
   const [active, setActive] = useState<ActiveModel[]>([]);
   const [comparisonReports, setComparisonReports] = useState<ImportedModelComparison[]>([]);
   const [trainingResults, setTrainingResults] = useState<ImportedTrainingResult[]>([]);
@@ -149,6 +150,16 @@ export default function ResearchModelsPanel() {
     finally { setBusy(false); }
   }
 
+  async function loadImportance(artifactId: string) {
+    if (importance[artifactId] === "loading") return;
+    setImportance(current => ({ ...current, [artifactId]: "loading" }));
+    try {
+      const result = await api.modelImportance(artifactId);
+      setImportance(current => ({ ...current, [artifactId]: result }));
+    }
+    catch { setImportance(current => ({ ...current, [artifactId]: "error" })); }
+  }
+
   async function runInference() {
     setInferenceError(""); setInference(null);
     const symbols = inferenceSymbols.split(/[\s,]+/).filter(Boolean);
@@ -214,7 +225,7 @@ export default function ResearchModelsPanel() {
       {jobFields.model === "ridge" ? field("Ridge alpha", "alpha", "number") : <>{field("Learning rate", "learningRate", "number")}{field("Number of leaves", "numLeaves", "number")}{field("Boosting rounds", "rounds", "number")}</>}
       <button type="button" className="market-button" onClick={() => void exportTrainingJob()}>Download training job JSON</button>
     </section>
-    <section className="bt-results" aria-label="Registered models"><h3>Registry</h3>{loading ? <p className="state">Loading models…</p> : models.length ? models.map(model => <article className="bt-status" key={model.artifact_id}><strong>{model.model_type} · registry v{model.registry_version} · Unverified</strong><span>Artifact ID: <code>{model.artifact_id}</code></span><span>Target: {model.target}</span><span>Bundle version: {model.bundle_version} · validation MSE {model.validation_mse}</span><details><summary>Feature schema</summary><pre>{show(model.feature_columns)}</pre></details><button type="button" className="market-button" disabled={busy || active.some(item => item.target === model.target && item.artifact_id === model.artifact_id)} onClick={() => void act(() => api.activateModel(model.artifact_id))}>Activate explicitly</button></article>) : <p className="state empty">No registered models.</p>}</section>
+    <section className="bt-results" aria-label="Registered models"><h3>Registry</h3>{loading ? <p className="state">Loading models…</p> : models.length ? models.map(model => <article className="bt-status" key={model.artifact_id}><strong>{model.model_type} · registry v{model.registry_version} · Unverified</strong><span>Artifact ID: <code>{model.artifact_id}</code></span><span>Target: {model.target}</span><span>Bundle version: {model.bundle_version} · validation MSE {model.validation_mse}</span><details><summary>Feature schema</summary><pre>{show(model.feature_columns)}</pre></details><details onToggle={event => { if (event.currentTarget.open && !importance[model.artifact_id]) void loadImportance(model.artifact_id); }}><summary>Feature importance · global · unverified</summary>{importance[model.artifact_id] === "loading" && <p className="state">Loading importance…</p>}{importance[model.artifact_id] === "error" && <p role="alert">Could not load feature importance. <button type="button" onClick={() => void loadImportance(model.artifact_id)}>Retry</button></p>}{importance[model.artifact_id] && importance[model.artifact_id] !== "loading" && importance[model.artifact_id] !== "error" && <><p className="market-help">{importance[model.artifact_id].method === "ridge_standardized_coefficient" ? "Ridge is a global conditional coefficient per training-standardized feature; correlated inputs can redistribute weight. It is not causal or per-row. " : "LightGBM gain is aggregate training split-loss reduction; it is unsigned, not causal or per-row. "}Shares normalize within this model only. Provenance remains unverified.</p><div className="table-scroll"><table><thead><tr><th>FEATURE</th><th>{importance[model.artifact_id].method === "ridge_standardized_coefficient" ? "SIGNED COEFFICIENT" : "GAIN"}</th><th>IMPORTANCE</th><th>WITHIN-MODEL SHARE</th></tr></thead><tbody>{importance[model.artifact_id].features.map(row => <tr key={row.feature}><td>{row.feature}</td><td>{row.value.toExponential(3)}</td><td>{row.importance.toExponential(3)}</td><td>{(row.share * 100).toFixed(2)}%</td></tr>)}</tbody></table></div></>}</details><button type="button" className="market-button" disabled={busy || active.some(item => item.target === model.target && item.artifact_id === model.artifact_id)} onClick={() => void act(() => api.activateModel(model.artifact_id))}>Activate explicitly</button></article>) : <p className="state empty">No registered models.</p>}</section>
     <section className="bt-results" aria-label="Active models"><h3>Active models</h3>{active.length ? active.map(model => <div className="bt-status" key={model.target}><strong>{model.target} · active · Unverified</strong><span>Artifact ID: <code>{model.artifact_id}</code></span><span>{model.model_type} · bundle {model.bundle_version} · registry v{model.registry_version}</span></div>) : <p className="state empty">No active models.</p>}</section>
     <section className="bt-results bt-form" aria-label="Local model inference"><h3>Forecast with a registered model</h3>
       <p className="market-help">Forecast only. This uses local point-in-time data and creates no orders. Data freshness, eligibility, and model provenance remain unverified.</p>

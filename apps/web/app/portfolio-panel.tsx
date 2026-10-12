@@ -27,7 +27,7 @@ export default function PortfolioPanel() {
   }, []);
 
   const manifest = artifact?.manifest as { events?: { signal_session?: string; execution_session?: string; weights?: Record<string, number>; cash_weight?: number }[]; parameters?: { allocation_method?: string } } | undefined;
-  const event = manifest?.events?.at(-1);
+  const events = manifest?.events ?? [];
   const final = artifact?.result.daily.at(-1);
   const cashPercent = final && final.equity !== 0 ? final.cash / final.equity * 100 : undefined;
 
@@ -42,11 +42,13 @@ export default function PortfolioPanel() {
         <div><span>ALLOCATION METHOD</span><strong>{manifest?.parameters?.allocation_method ?? "Unavailable in artifact"}</strong></div>
       </div>
       <div className="portfolio-columns">
-        <section className="portfolio-detail" aria-label="Latest historical rebalance targets">
-          <h3>Latest effective rebalance <span>Historical simulation</span></h3>
-          {event ? <><dl><div><dt>Signal date</dt><dd>{event.signal_session ?? "Unavailable"}</dd></div><div><dt>Execution date</dt><dd>{event.execution_session ?? "Unavailable"}</dd></div><div><dt>Cash target</dt><dd>{event.cash_weight == null ? "Unavailable" : `${(event.cash_weight * 100).toFixed(2)}%`}</dd></div></dl>
-            <div className="table-scroll"><table><caption>Target weights at latest effective rebalance; not current weights</caption><thead><tr><th scope="col">Ticker</th><th scope="col">Target weight</th></tr></thead><tbody>{Object.entries(event.weights ?? {}).sort(([a], [b]) => a.localeCompare(b)).map(([symbol, weight]) => <tr key={symbol}><td>{symbol}</td><td>{(weight * 100).toFixed(2)}%</td></tr>)}</tbody></table></div>
-          </> : <p className="portfolio-muted">No rebalance events were recorded in this artifact.</p>}
+        <section className="portfolio-detail" aria-label="Historical allocation history">
+          <h3>Allocation history <span>Historical simulation</span></h3>
+          {events.length ? <div className="table-scroll"><table><caption>Historical target weights; not current weights</caption><thead><tr><th scope="col">Signal date</th><th scope="col">Execution date</th><th scope="col">Cash target</th><th scope="col">Ticker</th><th scope="col">Target weight</th></tr></thead><tbody>{[...events].reverse().flatMap((event) => {
+            const targets: [string, number | undefined][] = Object.entries(event.weights ?? {}).sort(([a], [b]) => a.localeCompare(b));
+            if (!targets.length) targets.push(["Cash only", undefined]);
+            return targets.map(([symbol, weight]) => <tr key={`${event.signal_session}-${event.execution_session}-${symbol}`}><td>{event.signal_session ?? "Unavailable"}</td><td>{event.execution_session ?? "Unavailable"}</td><td>{event.cash_weight == null ? "Unavailable" : `${(event.cash_weight * 100).toFixed(2)}%`}</td><td>{symbol}</td><td>{weight == null ? "—" : `${(weight * 100).toFixed(2)}%`}</td></tr>);
+          })}</tbody></table></div> : <p className="portfolio-muted">No rebalance events were recorded in this artifact.</p>}
         </section>
         <section className="portfolio-detail" aria-label="Ending simulated share quantities">
           <h3>Ending share quantities <span>Final snapshot · historical simulation</span></h3>

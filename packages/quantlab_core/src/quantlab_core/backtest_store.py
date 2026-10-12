@@ -290,6 +290,9 @@ def _performance_data(performance: BacktestPerformance) -> dict[str, object]:
     return {
         "strategy": metrics_data(performance.strategy),
         "benchmark": metrics_data(performance.benchmark),
+        "benchmark_relative_return": performance.benchmark_relative_return,
+        "tracking_error": performance.tracking_error,
+        "information_ratio": performance.information_ratio,
         "benchmark_equity": [
             {"session": point.session.isoformat(), "equity": point.equity}
             for point in performance.benchmark_equity

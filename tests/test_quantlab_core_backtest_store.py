@@ -81,6 +81,25 @@ REVISION = "a" * 40
 
 
 class BacktestArtifactStoreTests(unittest.TestCase):
+    def test_relative_performance_metrics_are_persisted(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            store = BacktestArtifactStore(temporary)
+            report = performance()
+            run_id = store.write(
+                result(),
+                report,
+                code_revision=REVISION,
+                parameters=PARAMETERS,
+                events=(),
+                bars=[bar()],
+            )
+            persisted = store.read(run_id)["performance"]
+            self.assertEqual(
+                persisted["benchmark_relative_return"], report.benchmark_relative_return
+            )
+            self.assertIsNone(persisted["tracking_error"])
+            self.assertIsNone(persisted["information_ratio"])
+
     def test_provider_label_with_key_substring_is_accepted(self):
         with tempfile.TemporaryDirectory() as temporary:
             run_id = BacktestArtifactStore(temporary).write(

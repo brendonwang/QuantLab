@@ -41,6 +41,7 @@ from .model_evaluation import (
     ModelRobustnessSummary,
     compare_walk_forward_predictions,
 )
+from .model_importance import model_feature_importance
 from .model_search import (
     HyperparameterSearchResult,
     SearchTrial,
@@ -138,6 +139,7 @@ __all__ = [
     "ModelFoldMetrics",
     "ModelRobustnessSummary",
     "compare_walk_forward_predictions",
+    "model_feature_importance",
     "momentum_baseline_predictions",
     "EqualWeightTargets",
     "equal_weight_targets",

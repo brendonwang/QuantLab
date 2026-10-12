@@ -2733,6 +2733,99 @@ class ApiTest(unittest.TestCase):
             self.assertIn(f'filename="quantlab-backtest-{completed_id}.json"', disposition)
             self.assertEqual(exported.json(), artifact)
 
+    def test_backtest_comparison_requires_matched_completed_runs(self):
+        engine = _engines[str((Path(self.temp_dir.name) / "quantlab.db").resolve())]
+        params = {
+            "initial_cash": 1000.0,
+            "participation_rate": 0.1,
+            "commission_bps": 1.0,
+            "slippage_bps": 2.0,
+            "threshold": 0.01,
+        }
+        def artifact(run_id, **changes):
+            manifest = {
+                "input_bars_sha256": "a" * 64,
+                "code_revision": "b" * 40,
+                "shared_core_version": "1.0",
+                "parameters": params.copy(),
+            }
+            manifest.update(changes.pop("manifest", {}))
+            return {
+                "run_id": run_id,
+                "manifest": manifest,
+                "result": {"daily": [{"session": "2024-01-02"}]},
+                "performance": {
+                    "benchmark_equity": [{"session": "2024-01-02"}],
+                    "strategy": {"total_return": 0.1},
+                    "benchmark_relative_return": 0.02,
+                    "tracking_error": 0.1,
+                    "information_ratio": 0.2,
+                },
+                **changes,
+            }
+        records = {
+            "a" * 64: artifact("a" * 64),
+            "b" * 64: artifact(
+                "b" * 64,
+                manifest={"parameters": {**params, "threshold": 0.02}},
+            ),
+            "c" * 64: artifact(
+                "c" * 64,
+                manifest={"input_bars_sha256": "c" * 64},
+            ),
+            "d" * 64: artifact("d" * 64, manifest={"code_revision": "c" * 40}),
+            "e" * 64: artifact("e" * 64, manifest={"shared_core_version": "2.0"}),
+            "f" * 64: artifact("f" * 64, result={"daily": [{"session": "2024-01-03"}]}),
+            "g" * 64: artifact(
+                "g" * 64,
+                performance={"benchmark_equity": [{"session": "2024-01-03"}]},
+            ),
+            "h" * 64: artifact(
+                "h" * 64,
+                manifest={"parameters": {**params, "commission_bps": 3.0}},
+            ),
+        }
+        with Session(engine) as session:
+            jobs = [
+                BacktestJob(
+                    status="completed",
+                    snapshot={},
+                    created_at=datetime.now(timezone.utc),
+                    artifact_id=key,
+                )
+                for key in records
+            ]
+            pending = BacktestJob(
+                status="running", snapshot={}, created_at=datetime.now(timezone.utc)
+            )
+            session.add_all([*jobs, pending])
+            session.commit()
+            ids = [job.id for job in jobs]
+            pending_id = pending.id
+        with patch("app.main.BacktestArtifactStore.read", side_effect=lambda key: records[key]):
+            response = self.client.post("/api/backtests/compare", json={"run_ids": ids[:2]})
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.json()["verification_status"], "descriptive")
+            rows = response.json()["rows"]
+            self.assertEqual([row["parameters"]["threshold"] for row in rows], [0.01, 0.02])
+            for incompatible_id in ids[2:]:
+                incompatible = self.client.post(
+                    "/api/backtests/compare", json={"run_ids": [ids[0], incompatible_id]}
+                )
+                self.assertEqual(incompatible.status_code, 409)
+            incomplete = self.client.post(
+                "/api/backtests/compare", json={"run_ids": [ids[0], pending_id]}
+            )
+            self.assertEqual(incomplete.status_code, 409)
+        missing = self.client.post(
+            "/api/backtests/compare", json={"run_ids": [ids[0], 999999]}
+        )
+        self.assertEqual(missing.status_code, 404)
+        too_few = self.client.post(
+            "/api/backtests/compare", json={"run_ids": [ids[0]]}
+        )
+        self.assertEqual(too_few.status_code, 422)
+
     @staticmethod
     def _experiment_payload(**changes):
         payload = {
@@ -2920,6 +3013,38 @@ class ApiTest(unittest.TestCase):
         artifact.write_bytes(b"corrupt")
         self.assertEqual(self.client.post(f"/api/models/{artifact_id}/activate").status_code, 409)
         self.assertEqual(self.client.get("/api/models/active").json(), [])
+
+    def test_model_importance_requires_matching_registered_artifact(self):
+        imported = self.client.post(
+            "/api/models/import",
+            content=_valid_model_bundle(),
+            headers={"Content-Type": "application/octet-stream"},
+        )
+        artifact_id = imported.json()["artifact_id"]
+        self.assertEqual(
+            self.client.get(f"/api/models/{artifact_id}/importance").status_code, 404
+        )
+        self.assertEqual(
+            self.client.post(f"/api/models/{artifact_id}/register").status_code, 201
+        )
+
+        response = self.client.get(f"/api/models/{artifact_id}/importance")
+        self.assertEqual(response.status_code, 200, response.text)
+        result = response.json()
+        self.assertEqual(result["artifact_id"], artifact_id)
+        self.assertEqual(result["method"], "ridge_standardized_coefficient")
+        self.assertFalse(result["provenance_verified"])
+        self.assertEqual([row["feature"] for row in result["features"]], list(FEATURE_COLUMNS))
+        self.assertTrue(all(np.isfinite(row["value"]) for row in result["features"]))
+
+        engine = _engines[str((Path(self.temp_dir.name) / "quantlab.db").resolve())]
+        with Session(engine) as session:
+            registration = session.get(ModelRegistration, artifact_id)
+            registration.model_type = "lightgbm"
+            session.commit()
+        self.assertEqual(
+            self.client.get(f"/api/models/{artifact_id}/importance").status_code, 409
+        )
 
     def test_local_inference_uses_exact_signal_bars_and_returns_forecasts_only(self):
         imported = self.client.post(
