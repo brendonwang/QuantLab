@@ -193,8 +193,8 @@ export default function SettingsPanel() {
         <form onSubmit={event => { event.preventDefault(); void saveCredentials({ provider: "tiingo", token: tiingoToken }); }}>
           <label htmlFor="tiingo-token">Tiingo API token</label>
           <input id="tiingo-token" type="password" autoComplete="new-password" value={tiingoToken} onChange={event => setTiingoToken(event.target.value)} required />
-          <button type="submit" className="market-button secondary" disabled={credentialBusy || logRefreshBusy}>{credentialBusy ? "Saving…" : "Save Tiingo token"}</button>
-          <button type="button" className="market-button secondary" onClick={() => void clearCredentials("tiingo")} disabled={credentialBusy || logRefreshBusy}>Clear saved token</button>
+          <button type="submit" className="market-button secondary" disabled={credentialBusy || logRefreshBusy || logClearBusy}>{credentialBusy ? "Saving…" : "Save Tiingo token"}</button>
+          <button type="button" className="market-button secondary" onClick={() => void clearCredentials("tiingo")} disabled={credentialBusy || logRefreshBusy || logClearBusy}>Clear saved token</button>
         </form>
         {credentialError && <p className="error-banner" role="alert">{credentialError}</p>}
         {credentialMessage && <p className="settings-state" role="status">{credentialMessage}</p>}
@@ -260,8 +260,8 @@ export default function SettingsPanel() {
           <input id="alpaca-api-key" type="password" autoComplete="new-password" value={alpacaApiKey} onChange={event => setAlpacaApiKey(event.target.value)} required />
           <label htmlFor="alpaca-secret-key">Alpaca paper secret key</label>
           <input id="alpaca-secret-key" type="password" autoComplete="new-password" value={alpacaSecretKey} onChange={event => setAlpacaSecretKey(event.target.value)} required />
-          <button type="submit" className="market-button secondary" disabled={credentialBusy || logRefreshBusy}>{credentialBusy ? "Saving…" : "Save Alpaca paper credentials"}</button>
-          <button type="button" className="market-button secondary" onClick={() => void clearCredentials("alpaca")} disabled={credentialBusy || logRefreshBusy}>Clear saved credentials</button>
+          <button type="submit" className="market-button secondary" disabled={credentialBusy || logRefreshBusy || logClearBusy}>{credentialBusy ? "Saving…" : "Save Alpaca paper credentials"}</button>
+          <button type="button" className="market-button secondary" onClick={() => void clearCredentials("alpaca")} disabled={credentialBusy || logRefreshBusy || logClearBusy}>Clear saved credentials</button>
         </form>
         <p className="settings-state"><a href="#paper-trading">Open paper trading and read-only broker snapshot</a></p>
       </section>
@@ -294,7 +294,7 @@ QUANTLAB_DATA_DIR="$HOME/Library/Application Support/QuantLab-restored" "$APP" s
         <h3>{diagnostics.log.name}<span>{bytes(diagnostics.log.size_bytes)} · latest 100 lines</span></h3>
         <p className="settings-state">Clearing removes the current service log; new entries may appear while QuantLab is running.</p>
         <button type="button" className="market-button secondary" onClick={() => void refreshDiagnostics()} disabled={logClearBusy || logRefreshBusy || credentialBusy || riskBusy}>{logRefreshBusy ? "Refreshing…" : "Refresh diagnostics and log"}</button>
-        <button type="button" className="market-button secondary" onClick={() => void clearServiceLog()} disabled={logClearBusy || logRefreshBusy}>{logClearBusy ? "Clearing…" : "Clear service log"}</button>
+        <button type="button" className="market-button secondary" onClick={() => void clearServiceLog()} disabled={logClearBusy || logRefreshBusy || credentialBusy}>{logClearBusy ? "Clearing…" : "Clear service log"}</button>
         {logRefreshError && <p className="error-banner" role="alert">{logRefreshError}</p>}
         {logClearError && <p className="error-banner" role="alert">{logClearError}</p>}
         {logClearStatus && <p className="settings-state" role="status">{logClearStatus}</p>}
