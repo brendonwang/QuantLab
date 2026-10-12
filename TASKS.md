@@ -165,7 +165,7 @@ Implement the following 92 tasks, splitting individual tasks further when approp
   - Progress: Added bounded newest-first job history, completed-result retrieval, sanitized job errors, polling, and JSON export; non-completed jobs do not expose results. Focused API tests and Ruff pass locally; frontend typecheck, Colab/Linux browser integration, and Mac browser acceptance remain pending.
 - [ ] **T049:** Verify the complete strategy-to-backtest browser workflow.
   - Allocation: Implement UI and API code locally. Run full builds, browser workflows, and frontend/backend integration in Colab; verify Mac startup and browser acceptance on ARM64.
-  - Progress: The synthetic demo supplies local bars and a baseline strategy without licensed data. The Colab browser smoke now submits a UI backtest, waits for completion, and verifies the persisted JSON export. End-to-end browser execution remains pending because frontend dependencies are unavailable locally and the Colab Secret is not configured.
+  - Progress: The synthetic demo supplies local bars and a baseline strategy without licensed data. The Colab browser smoke submits a UI backtest, waits for completion, verifies the persisted JSON export, and checks that both backtest jobs used their selected strategy IDs. End-to-end browser execution remains pending because frontend dependencies are unavailable locally and the Colab Secret is not configured.
 
 **Gate E:** The user can create a strategy and run a functional backtest entirely through the local web application.
   - Verification allocation: Implement UI and API code locally. Run full builds, browser workflows, and frontend/backend integration in Colab; verify Mac startup and browser acceptance on ARM64.

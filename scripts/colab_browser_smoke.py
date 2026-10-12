@@ -178,6 +178,14 @@ def main() -> None:
                             raise RuntimeError(
                                 "Backtest export did not contain the persisted result."
                             )
+                        listed_jobs = page.request.get(
+                            f"{BASE_URL}/api/backtests?limit=100", timeout=30000
+                        ).json()
+                        listed_job = next(row for row in listed_jobs if row["id"] == job_id)
+                        if listed_job["strategy_id"] != demo_strategy["id"]:
+                            raise RuntimeError(
+                                "Backtest did not use the synthetic demo strategy."
+                            )
 
                         second_config = dict(demo_strategy["config"])
                         second_config["threshold"] = 0.0001
@@ -232,6 +240,16 @@ def main() -> None:
                                 f"Second backtest export failed: HTTP {second_export.status}."
                             )
                         second_artifact = second_export.json()
+                        listed_jobs = page.request.get(
+                            f"{BASE_URL}/api/backtests?limit=100", timeout=30000
+                        ).json()
+                        listed_job = next(
+                            row for row in listed_jobs if row["id"] == second_job_id
+                        )
+                        if listed_job["strategy_id"] != second_strategy["id"]:
+                            raise RuntimeError(
+                                "Comparison backtest did not use its selected strategy."
+                            )
                         final_equity = second_artifact["result"]["daily"][-1]["equity"]
                         formatted_equity = f"${final_equity:,.2f}"
                         page.get_by_text(
