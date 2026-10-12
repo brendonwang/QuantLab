@@ -109,11 +109,11 @@ export default function BacktestOverview({ refreshKey }: { refreshKey: number })
         {[
           ["Latest backtest equity", lastEquity == null ? "Unavailable" : `$${lastEquity.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`],
           ["Run-period strategy return", metric(strategy?.total_return, true)],
-          ["Annualized strategy return (CAGR)", metric(strategy?.annualized_return, true)],
+          ["Annualized strategy return (CAGR; 252 sessions/year)", metric(strategy?.annualized_return, true)],
           ["Run-period SPY benchmark return", metric(benchmark?.total_return, true)],
           ["Run-period return relative to SPY", metric(result?.performance.benchmark_relative_return, true)],
-          ["Strategy annualized volatility", metric(strategy?.annualized_volatility, true)],
-          ["Annualized strategy Sharpe ratio", metric(strategy?.sharpe_ratio)],
+          ["Strategy annualized volatility (252 sessions/year)", metric(strategy?.annualized_volatility, true)],
+          ["Annualized strategy Sharpe ratio (252 sessions/year)", metric(strategy?.sharpe_ratio)],
           ["Run-period strategy maximum drawdown", metric(strategy?.max_drawdown, true)],
           ["Run-period benchmark maximum drawdown", metric(benchmark?.max_drawdown, true)],
         ].map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{loading ? "Loading…" : value}</dd></div>)}
