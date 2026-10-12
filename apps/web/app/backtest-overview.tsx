@@ -1,7 +1,16 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { api, BacktestArtifact, BacktestJob } from "./api-client";
+import {
+  ActiveModel,
+  api,
+  BacktestArtifact,
+  BacktestJob,
+  Experiment,
+  ImportedTrainingResult,
+  PaperTradingAccount,
+  PaperTradingAccountDetail,
+} from "./api-client";
 import { EquityChart } from "./backtesting-panel";
 import SectionHeading from "./section-heading";
 
@@ -13,6 +22,11 @@ function metric(value: number | null | undefined, percent = false) {
 export default function BacktestOverview() {
   const [jobs, setJobs] = useState<BacktestJob[]>([]);
   const [result, setResult] = useState<BacktestArtifact | null>(null);
+  const [experiments, setExperiments] = useState<Experiment[] | null>(null);
+  const [trainingResults, setTrainingResults] = useState<ImportedTrainingResult[] | null>(null);
+  const [activeModels, setActiveModels] = useState<ActiveModel[] | null>(null);
+  const [paperAccounts, setPaperAccounts] = useState<PaperTradingAccount[] | null>(null);
+  const [paperAccount, setPaperAccount] = useState<PaperTradingAccountDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [refreshKey, setRefreshKey] = useState(0);
@@ -22,20 +36,55 @@ export default function BacktestOverview() {
     setLoading(true);
     setError("");
     setResult(null);
-    api.listBacktests().then(async rows => {
+    setJobs([]);
+    setExperiments(null);
+    setTrainingResults(null);
+    setActiveModels(null);
+    setPaperAccounts(null);
+    setPaperAccount(null);
+    Promise.allSettled([
+      api.listBacktests(),
+      api.listExperiments(),
+      api.listTrainingResults(),
+      api.listActiveModels(),
+      api.listPaperTradingAccounts(),
+    ]).then(async ([backtests, experimentRows, importedResults, models, accounts]) => {
       if (cancelled) return;
-      setJobs(rows);
-      const latestCompleted = rows.find(job => job.status === "completed");
-      if (latestCompleted) {
-        try {
-          const artifact = await api.getBacktestResult(latestCompleted.id);
-          if (!cancelled) setResult(artifact);
-        } catch {
-          if (!cancelled) setError("Could not load the saved result. Refresh to try again.");
-        }
+      if (backtests.status === "fulfilled") {
+        setJobs(backtests.value);
+      } else {
+        setError("Could not load saved backtests. Refresh to try again.");
       }
+      setExperiments(experimentRows.status === "fulfilled" ? experimentRows.value : null);
+      setTrainingResults(importedResults.status === "fulfilled" ? importedResults.value : null);
+      setActiveModels(models.status === "fulfilled" ? models.value : null);
+      const pendingDetails: Promise<void>[] = [];
+      const latestCompleted = backtests.status === "fulfilled"
+        ? backtests.value.find(job => job.status === "completed")
+        : undefined;
+      if (latestCompleted) {
+        pendingDetails.push(api.getBacktestResult(latestCompleted.id).then(artifact => {
+          if (!cancelled) setResult(artifact);
+        }).catch(() => {
+          if (!cancelled) setError("Could not load the saved result. Refresh to try again.");
+        }));
+      }
+      if (accounts.status === "fulfilled") {
+        setPaperAccounts(accounts.value);
+        const account = accounts.value[0];
+        if (account) {
+          pendingDetails.push(api.getPaperTradingAccount(account.id).then(detail => {
+            if (!cancelled) setPaperAccount(detail);
+          }).catch(() => {
+            if (!cancelled) setPaperAccount(null);
+          }));
+        }
+      } else {
+        setPaperAccounts(null);
+      }
+      await Promise.all(pendingDetails);
     }).catch(() => {
-      if (!cancelled) setError("Could not load saved backtests. Refresh to try again.");
+      if (!cancelled) setError("Could not load dashboard activity. Refresh to try again.");
     }).finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
   }, [refreshKey]);
@@ -43,6 +92,8 @@ export default function BacktestOverview() {
   const lastEquity = result?.result.daily.at(-1)?.equity;
   const strategy = result?.performance.strategy;
   const benchmark = result?.performance.benchmark;
+  const latestCompletedJob = jobs.find(job => job.status === "completed");
+  const recentFills = paperAccount?.orders.filter(order => order.filled_quantity > 0).slice(-3).reverse() ?? [];
   return <>
     <SectionHeading index="01" title="Latest backtest" aside={<span className="count">PERSISTED RESULTS</span>} />
     <section className="dashboard-panel" aria-label="Latest persisted backtest performance">
@@ -67,11 +118,34 @@ export default function BacktestOverview() {
     <SectionHeading index="02" title="Activity" aside={<span className="count">PERSISTED RECORDS</span>} />
     <section className="activity-grid" aria-label="Recent research and paper-trading activity">
       <div className="activity-item"><strong>Recent backtests</strong>{loading ? <span>Loading saved jobs…</span> : jobs.length ? <ul className="overview-job-list">{jobs.slice(0, 5).map(job => <li key={job.id}><a href="#backtesting">Run #{job.id}</a><span className={`job-status status-${job.status}`}>{job.status}</span></li>)}</ul> : <span>{error || "No saved backtests yet."}</span>}</div>
-      <div className="activity-item"><strong>Model training</strong><span>Training history is not available yet.</span></div>
-      <div className="activity-item"><strong>Active strategy</strong><span>Active selection is not available yet.</span></div>
-      <div className="activity-item"><strong>Paper trading</strong><span>Paper-trading status is not available yet.</span></div>
-      <div className="activity-item"><strong>Recent trades</strong><span>Paper-trading records are not available yet.</span></div>
-      <div className="activity-item"><strong>Alerts</strong><span>Persisted alerts are not available yet.</span></div>
+      <div className="activity-item">
+        <strong>Model training</strong>
+        {loading ? <span>Loading training records…</span> : experiments === null && trainingResults === null ? <span>Training history unavailable.</span> : <>
+          {experiments === null ? <span>Experiment history unavailable.</span> : experiments[0] ? <span>Latest experiment · {experiments[0].model} / {experiments[0].target} · {experiments[0].status} · {experiments[0].created_at.slice(0, 10)} · unverified</span> : <span>No experiment runs recorded.</span>}
+          {trainingResults === null ? <span>Imported results unavailable.</span> : trainingResults[0] ? <span>Imported Colab result · {trainingResults[0].model_type} / {trainingResults[0].target} · reported validation MSE {trainingResults[0].validation_mse.toExponential(4)} · unverified</span> : <span>No Colab result imported.</span>}
+        </>}
+      </div>
+      <div className="activity-item">
+        <strong>Active inference models</strong>
+        {loading ? <span>Loading model registry…</span> : activeModels === null ? <span>Model registry unavailable.</span> : activeModels.length ? <ul className="overview-job-list">{activeModels.map(model => <li key={model.target}><span>{model.target} · {model.model_type} · v{model.registry_version}</span><span>unverified</span></li>)}</ul> : <span>No model is active; activation is explicit.</span>}
+      </div>
+      <div className="activity-item">
+        <strong>Strategy used</strong>
+        {loading ? <span>Loading saved backtests…</span> : !latestCompletedJob ? <span>Each backtest selects a saved strategy; there is no global active strategy.</span> : latestCompletedJob.strategy_id == null ? <span>Latest completed run has no linked strategy.</span> : <span>Run #{latestCompletedJob.id} used strategy #{latestCompletedJob.strategy_id}, version {latestCompletedJob.strategy_version ?? "unknown"}.</span>}
+      </div>
+      <div className="activity-item">
+        <strong>Local paper account</strong>
+        {loading ? <span>Loading simulated account…</span> : paperAccounts === null ? <span>Paper account status unavailable.</span> : paperAccounts.length === 0 ? <span>No local simulated account yet. Create one in Paper Trading.</span> : !paperAccount ? <span>Account detail unavailable; review the Paper Trading page.</span> : <>
+          <span>First listed account · {paperAccount.account.id} · change on <a href="#paper-trading">Paper Trading</a>.</span>
+          <span>Equity ${paperAccount.account.equity_usd.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} · cash ${paperAccount.account.cash_usd.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} · {paperAccount.account.positions.length} positions</span>
+          <span>{paperAccount.emergency_stop ? "Emergency stop active." : "Local simulation only; live orders are not supported."} Data · {paperAccount.data_status}</span>
+        </>}
+      </div>
+      <div className="activity-item">
+        <strong>Recent local paper fills</strong>
+        {loading ? <span>Loading simulated fills…</span> : paperAccounts === null ? <span>Paper fill history unavailable.</span> : !paperAccounts.length ? <span>No local simulated account yet.</span> : !paperAccount ? <span>Paper fill history unavailable.</span> : recentFills.length ? <ul className="overview-job-list" aria-label="Recent local simulated order fills">{recentFills.map(order => <li key={order.client_order_id}><span>{order.symbol} {order.side} · {order.filled_quantity.toLocaleString(undefined, { maximumFractionDigits: 6 })} @ {order.average_fill_price_usd == null ? "price unavailable" : `$${order.average_fill_price_usd.toFixed(2)}`}</span><span>{order.eligible_session ?? order.signal_session}</span></li>)}</ul> : <span>No local simulated fills recorded.</span>}
+      </div>
+      <div className="activity-item"><strong>Alerts</strong><span>No alert feed is configured.</span></div>
     </section>
   </>;
 }
