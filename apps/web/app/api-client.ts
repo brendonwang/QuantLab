@@ -62,7 +62,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
 export const api = {
   health: () => request<{ status: "ok" }>("/api/health"),
-  diagnostics: () => request<Diagnostics>("/api/settings/diagnostics"),
+  diagnostics: () => request<Diagnostics>("/api/settings/diagnostics", { cache: "no-store" }),
   clearServiceLog: () => request<{ cleared: boolean }>("/api/settings/logs/clear", { method: "POST" }),
   saveProviderCredentials: (credentials: { provider: "tiingo"; token: string } | { provider: "alpaca"; api_key: string; secret_key: string }) =>
     request<{ saved: boolean; provider: string }>("/api/settings/provider-credentials", { method: "PUT", body: JSON.stringify(credentials) }),
