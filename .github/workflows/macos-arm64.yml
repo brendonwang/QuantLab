@@ -56,8 +56,8 @@ jobs:
         run: uv run pytest tests/test_quantlab_core_risk.py -q
       - name: Check local simulated paper-trading lifecycle
         run: uv run pytest apps/api/tests/test_api.py -k paper -q
-      - name: Check read-only Alpaca snapshot API
-        run: uv run pytest apps/api/tests/test_api.py -k alpaca_snapshot -q
+      - name: Check Alpaca paper order lifecycle API
+        run: uv run pytest apps/api/tests/test_api.py -k alpaca -q
       - name: Check Alpaca paper adapter contracts
         run: uv run pytest apps/api/tests/test_alpaca.py -q
       - name: Build local Python wheels

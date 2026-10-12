@@ -303,6 +303,8 @@ class AlpacaPaperSnapshot(BaseModel):
 class AlpacaPaperSnapshotEnvelope(BaseModel):
     status: Literal["not_configured", "misconfigured", "unavailable", "connected"]
     snapshot: AlpacaPaperSnapshot | None
+    intents: list[dict[str, Any]] = Field(default_factory=list)
+    emergency_stopped_account_ids: list[str] = Field(default_factory=list)
 
 
 class BacktestCreate(BaseModel):
@@ -967,7 +969,11 @@ def _snapshot_matches_order(snapshot: OrderSnapshot, original: OrderSnapshot) ->
 
 
 def _activate_emergency_stop(session: Session, broker: Broker, account_id: str) -> None:
-    key = (broker.mode.value, account_id)
+    _latch_emergency_stop(session, broker.mode.value, account_id)
+
+
+def _latch_emergency_stop(session: Session, broker_mode: str, account_id: str) -> None:
+    key = (broker_mode, account_id)
     if session.get(BrokerEmergencyStop, key) is None:
         session.add(
             BrokerEmergencyStop(
@@ -1003,7 +1009,16 @@ def reconcile_broker_orders(session: Session, broker: Broker, account_id: str) -
     """Refresh local intents from remote broker state and fail closed on discrepancies."""
     _validate_broker_account_id(account_id)
     with _order_submission_lock:
-        _validate_broker_account(broker, account_id)
+        try:
+            _validate_broker_account(broker, account_id)
+        except Exception:
+            _activate_emergency_stop(session, broker, account_id)
+            return {
+                "updated_order_ids": [],
+                "discrepancies": ["account_validation_failed"],
+                "canceled_order_ids": [],
+                "failures": [{"order_id": "*", "code": "account_validation_failed"}],
+            }
         try:
             remote = broker.list_orders()
         except Exception:
@@ -2318,12 +2333,9 @@ def _paper_detail(account_id: str, session: Session):
     }
 
 
-@app.get("/api/paper-trading/alpaca/snapshot", response_model=AlpacaPaperSnapshotEnvelope)
-def paper_alpaca_snapshot():
+def _alpaca_paper_broker() -> AlpacaPaperBroker:
     settings = Settings.from_env()
     api_key, secret_key = settings.alpaca_paper_api_key, settings.alpaca_paper_secret_key
-    if api_key is None and secret_key is None:
-        return {"status": "not_configured", "snapshot": None}
     if (
         not api_key
         or not api_key.strip()
@@ -2332,7 +2344,63 @@ def paper_alpaca_snapshot():
         or not secret_key.strip()
         or secret_key != secret_key.strip()
     ):
-        return {"status": "misconfigured", "snapshot": None}
+        raise HTTPException(503, "alpaca_paper_credentials_unavailable")
+    return AlpacaPaperBroker(api_key, secret_key)
+
+
+def _validate_alpaca_account_id(account_id: str) -> None:
+    try:
+        _validate_broker_account_id(account_id)
+    except ValueError:
+        raise HTTPException(422, "invalid_alpaca_account_id") from None
+
+
+def _alpaca_tracked_state(session: Session, account_id: str | None = None) -> dict[str, Any]:
+    intent_query = select(BrokerOrderIntent).where(
+        BrokerOrderIntent.broker_mode == ExecutionMode.ALPACA_PAPER.value
+    )
+    stop_query = select(BrokerEmergencyStop.broker_account_id).where(
+        BrokerEmergencyStop.broker_mode == ExecutionMode.ALPACA_PAPER.value
+    )
+    if account_id is not None:
+        intent_query = intent_query.where(BrokerOrderIntent.broker_account_id == account_id)
+        stop_query = stop_query.where(BrokerEmergencyStop.broker_account_id == account_id)
+    intents = list(
+        session.scalars(
+            intent_query.order_by(BrokerOrderIntent.id)
+        )
+    )
+    stopped = list(session.scalars(stop_query))
+    return {
+        "intents": [
+            {
+                "broker_account_id": row.broker_account_id,
+                "client_order_id": row.client_order_id,
+                "status": row.status,
+                "request": row.request,
+                "snapshot": row.snapshot,
+            }
+            for row in intents
+        ],
+        "emergency_stopped_account_ids": stopped,
+    }
+
+
+@app.get("/api/paper-trading/alpaca/snapshot", response_model=AlpacaPaperSnapshotEnvelope)
+def paper_alpaca_snapshot(session: Session = Depends(get_session)):
+    settings = Settings.from_env()
+    api_key, secret_key = settings.alpaca_paper_api_key, settings.alpaca_paper_secret_key
+    if api_key is None and secret_key is None:
+        return {"status": "not_configured", "snapshot": None, **_alpaca_tracked_state(session)}
+    if (
+        not api_key
+        or not api_key.strip()
+        or api_key != api_key.strip()
+        or not secret_key
+        or not secret_key.strip()
+        or secret_key != secret_key.strip()
+    ):
+        return {"status": "misconfigured", "snapshot": None, **_alpaca_tracked_state(session)}
     try:
         broker = AlpacaPaperBroker(api_key, secret_key)
         snapshot = AlpacaPaperSnapshot(
@@ -2341,8 +2409,256 @@ def paper_alpaca_snapshot():
             orders=broker.list_orders(),
         )
     except (AlpacaError, KeyError, TypeError, ValueError):
-        return {"status": "unavailable", "snapshot": None}
-    return {"status": "connected", "snapshot": snapshot}
+        return {
+            "status": "unavailable",
+            "snapshot": None,
+            **_alpaca_tracked_state(session),
+        }
+    return {
+        "status": "connected",
+        "snapshot": snapshot,
+        **_alpaca_tracked_state(session, snapshot.account.account_id),
+    }
+
+
+def _alpaca_risk_context(
+    session: Session,
+    broker: AlpacaPaperBroker,
+    account_id: str,
+    request: MarketOrderRequest,
+) -> tuple[PreTradeRiskContext | None, str | None]:
+    _validate_broker_account_id(account_id)
+    account = broker.get_account()
+    if account.mode is not ExecutionMode.ALPACA_PAPER or account.account_id != account_id:
+        raise HTTPException(409, "alpaca_account_mismatch")
+    now = broker._now()
+    if now.date() != request.signal_session or now.hour < 19:
+        return None, "outside_signal_window"
+    if not request.quantity.is_integer():
+        return None, "whole_shares_required"
+    intents = list(
+        session.scalars(
+            select(BrokerOrderIntent).where(
+                BrokerOrderIntent.broker_mode == broker.mode.value,
+                BrokerOrderIntent.broker_account_id == account_id,
+            )
+        )
+    )
+    if any(
+        row.status in ("intent", "unknown") and row.client_order_id != request.client_order_id
+        for row in intents
+    ):
+        return None, "unresolved_order_intent"
+    positions = broker.list_positions()
+    orders = broker.list_orders()
+    if any(position.mode is not broker.mode for position in positions) or any(
+        order.mode is not broker.mode for order in orders
+    ):
+        raise ValueError("broker returned a snapshot for another execution mode")
+    pending = [
+        PendingOrder(order.symbol, order.side, order.quantity - order.filled_quantity)
+        for order in orders
+        if order.status in ("accepted", "partially_filled")
+    ]
+    reference_symbols = {request.symbol} | {
+        order.symbol for order in pending if order.side == "buy"
+    }
+    reference_bars = []
+    for symbol in sorted(reference_symbols):
+        try:
+            bars = _paper_market_bars(symbol, request.signal_session, request.signal_session)
+        except (OSError, ValueError, TypeError, KeyError):
+            return None, "signal_data_unavailable"
+        bar = next((item for item in bars if item.session == request.signal_session), None)
+        if bar is None:
+            return None, (
+                "missing_exact_signal_bar"
+                if symbol == request.symbol
+                else "missing_exact_pending_symbol_bar"
+            )
+        reference_bars.append(bar)
+    return (
+        PreTradeRiskContext(
+            mode=broker.mode.value,
+            account_id=account_id,
+            signal_session=request.signal_session,
+            cash_usd=account.cash_usd,
+            equity_usd=account.equity_usd,
+            positions={position.symbol: position.quantity for position in positions},
+            pending_orders=pending,
+            reference_bars=reference_bars,
+            symbol_max_weight=MAX_SYMBOL_WEIGHT,
+        ),
+        None,
+    )
+
+
+@app.post("/api/paper-trading/alpaca/accounts/{account_id}/orders")
+@_paper_serialized
+def paper_alpaca_submit(
+    account_id: str, payload: PaperOrderCreate, session: Session = Depends(get_session)
+):
+    _validate_alpaca_account_id(account_id)
+    try:
+        request = MarketOrderRequest(**payload.model_dump())
+    except (TypeError, ValueError):
+        raise HTTPException(422, "invalid_alpaca_order_request") from None
+    existing = session.scalar(
+        select(BrokerOrderIntent).where(
+            BrokerOrderIntent.broker_mode == ExecutionMode.ALPACA_PAPER.value,
+            BrokerOrderIntent.broker_account_id == account_id,
+            BrokerOrderIntent.client_order_id == request.client_order_id,
+        )
+    )
+    if existing is not None and existing.request != request.model_dump(mode="json"):
+        raise HTTPException(409, "client_order_id_conflict")
+    if existing is not None and existing.status in ("submitted", "rejected"):
+        snapshot = OrderSnapshot.model_validate(existing.snapshot)
+        if snapshot.status == "rejected":
+            raise HTTPException(409, snapshot.rejection_reason or "order_rejected")
+        return snapshot.model_dump(mode="json")
+    try:
+        broker = _alpaca_paper_broker()
+    except HTTPException:
+        raise
+    try:
+        if existing is None:
+            risk_context, risk_rejection = _alpaca_risk_context(
+                session, broker, account_id, request
+            )
+            snapshot = submit_idempotent_order(
+                session, broker, account_id, request, risk_context, risk_rejection
+            )
+        else:
+            _validate_broker_account(broker, account_id)
+            snapshot = submit_idempotent_order(session, broker, account_id, request)
+    except HTTPException:
+        raise
+    except OrderIntentConflict:
+        raise HTTPException(409, "client_order_id_conflict") from None
+    except OrderOutcomeUnknown:
+        raise HTTPException(409, "order_outcome_unknown") from None
+    except (AlpacaError, OSError, ValueError, TypeError, KeyError):
+        raise HTTPException(503, "alpaca_paper_order_unavailable") from None
+    if snapshot.status == "rejected":
+        raise HTTPException(409, snapshot.rejection_reason or "order_rejected")
+    return snapshot.model_dump(mode="json")
+
+
+@app.post("/api/paper-trading/alpaca/accounts/{account_id}/orders/{client_order_id}/cancel")
+@_paper_serialized
+def paper_alpaca_cancel(
+    account_id: str, client_order_id: str, session: Session = Depends(get_session)
+):
+    _validate_alpaca_account_id(account_id)
+    intent = session.scalar(
+        select(BrokerOrderIntent).where(
+            BrokerOrderIntent.broker_mode == ExecutionMode.ALPACA_PAPER.value,
+            BrokerOrderIntent.broker_account_id == account_id,
+            BrokerOrderIntent.client_order_id == client_order_id,
+        )
+    )
+    if intent is None:
+        raise HTTPException(404, "tracked order not found")
+    if intent.status == "rejected" and intent.snapshot:
+        return intent.snapshot
+    broker = None
+    try:
+        broker = _alpaca_paper_broker()
+        _validate_broker_account(broker, account_id)
+        request = MarketOrderRequest.model_validate(intent.request)
+        remote = broker.get_order(client_order_id)
+        if remote is None or not _snapshot_matches_request(remote, request, broker.mode):
+            _activate_emergency_stop(session, broker, account_id)
+            intent.status = "unknown"
+            session.commit()
+            emergency_stop(session, broker, account_id)
+            raise HTTPException(409, "tracked_order_unconfirmed")
+        local = OrderSnapshot.model_validate(intent.snapshot) if intent.snapshot else None
+        if local is not None and not _snapshot_matches_order(remote, local):
+            _activate_emergency_stop(session, broker, account_id)
+            intent.status = "unknown"
+            session.commit()
+            emergency_stop(session, broker, account_id)
+            raise HTTPException(409, "tracked_order_mismatch")
+        snapshot = (
+            broker.cancel_order(client_order_id)
+            if remote.status in ("accepted", "partially_filled")
+            else remote
+        )
+        if not _snapshot_matches_order(snapshot, remote):
+            _activate_emergency_stop(session, broker, account_id)
+            intent.status = "unknown"
+            intent.snapshot = snapshot.model_dump(mode="json")
+            session.commit()
+            emergency_stop(session, broker, account_id)
+            raise HTTPException(502, "alpaca_paper_cancel_unconfirmed")
+        if snapshot.status in ("accepted", "partially_filled"):
+            intent.status = "unknown"
+            intent.snapshot = snapshot.model_dump(mode="json")
+            session.commit()
+            emergency_stop(session, broker, account_id)
+            raise HTTPException(502, "alpaca_paper_cancel_unconfirmed")
+        intent.status = "submitted"
+        intent.snapshot = snapshot.model_dump(mode="json")
+        session.commit()
+        return snapshot.model_dump(mode="json")
+    except HTTPException:
+        raise
+    except Exception:
+        if broker is None:
+            _latch_emergency_stop(session, ExecutionMode.ALPACA_PAPER.value, account_id)
+        else:
+            emergency_stop(session, broker, account_id)
+        intent.status = "unknown"
+        session.commit()
+        raise HTTPException(502, "alpaca_paper_cancel_unavailable") from None
+
+
+@app.post("/api/paper-trading/alpaca/accounts/{account_id}/reconcile")
+@_paper_serialized
+def paper_alpaca_reconcile(account_id: str, session: Session = Depends(get_session)):
+    _validate_alpaca_account_id(account_id)
+    try:
+        broker = _alpaca_paper_broker()
+        return reconcile_broker_orders(session, broker, account_id)
+    except HTTPException:
+        _latch_emergency_stop(session, ExecutionMode.ALPACA_PAPER.value, account_id)
+        raise
+    except Exception:
+        _latch_emergency_stop(session, ExecutionMode.ALPACA_PAPER.value, account_id)
+        raise HTTPException(503, "alpaca_paper_reconciliation_unavailable") from None
+
+
+@app.post("/api/paper-trading/alpaca/accounts/{account_id}/emergency-stop")
+@_paper_serialized
+def paper_alpaca_emergency_stop(account_id: str, session: Session = Depends(get_session)):
+    _validate_alpaca_account_id(account_id)
+    try:
+        broker = _alpaca_paper_broker()
+    except HTTPException:
+        _latch_emergency_stop(session, ExecutionMode.ALPACA_PAPER.value, account_id)
+        return {
+            "canceled_order_ids": [],
+            "failures": [{"order_id": "*", "code": "credentials_unavailable"}],
+        }
+    return emergency_stop(session, broker, account_id)
+
+
+@app.delete("/api/paper-trading/alpaca/accounts/{account_id}/emergency-stop")
+@_paper_serialized
+def paper_alpaca_clear_emergency_stop(account_id: str, session: Session = Depends(get_session)):
+    _validate_alpaca_account_id(account_id)
+    try:
+        broker = _alpaca_paper_broker()
+        clear_emergency_stop(session, broker, account_id)
+    except HTTPException:
+        raise
+    except ValueError as error:
+        raise HTTPException(409, str(error)) from None
+    except Exception:
+        raise HTTPException(503, "alpaca_paper_stop_clear_unavailable") from None
+    return {"emergency_stop": False}
 
 
 @app.get("/api/paper-trading/accounts")

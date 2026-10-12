@@ -7,6 +7,7 @@ import unittest
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import patch
+from zoneinfo import ZoneInfo
 
 import numpy as np
 import polars as pl
@@ -231,7 +232,10 @@ class FakeBroker:
         self.snapshot = None
         self.raise_submit = False
         self.orders = []
+        self.positions = []
+        self.now = datetime(2025, 1, 2, 19, 0, tzinfo=ZoneInfo("America/New_York"))
         self.cancel_error = False
+        self.cancel_pending = False
         self.cancel_calls = []
 
     def submit_order(self, request):
@@ -239,11 +243,17 @@ class FakeBroker:
         if self.raise_submit:
             raise RuntimeError("ambiguous broker outcome")
         self.snapshot = _order_snapshot(request, self.mode)
+        self.orders.append(self.snapshot)
         return self.snapshot
 
     def get_order(self, client_order_id):
         self.lookups += 1
-        return self.snapshot
+        for order in self.orders:
+            if order.client_order_id == client_order_id:
+                return order
+        if self.snapshot and self.snapshot.client_order_id == client_order_id:
+            return self.snapshot
+        return None
 
     def get_account(self):
         return AccountSnapshot(
@@ -251,16 +261,21 @@ class FakeBroker:
         )
 
     def list_positions(self):
-        raise NotImplementedError
+        return list(self.positions)
 
     def list_orders(self):
         return list(self.orders)
+
+    def _now(self):
+        return self.now
 
     def cancel_order(self, client_order_id):
         self.cancel_calls.append(client_order_id)
         if self.cancel_error:
             raise RuntimeError("provider details must not escape")
         order = next(item for item in self.orders if item.client_order_id == client_order_id)
+        if self.cancel_pending:
+            return order
         canceled = order.model_copy(update={"status": "canceled"})
         self.orders = [
             canceled if item.client_order_id == client_order_id else item for item in self.orders
@@ -686,7 +701,15 @@ class ApiTest(unittest.TestCase):
     def test_alpaca_snapshot_reports_unconfigured_and_partial_credentials(self):
         with patch.dict(os.environ, {"QUANTLAB_DATA_DIR": self.temp_dir.name}, clear=True):
             response = self.client.get("/api/paper-trading/alpaca/snapshot")
-        self.assertEqual(response.json(), {"status": "not_configured", "snapshot": None})
+        self.assertEqual(
+            response.json(),
+            {
+                "status": "not_configured",
+                "snapshot": None,
+                "intents": [],
+                "emergency_stopped_account_ids": [],
+            },
+        )
 
         with (
             patch.dict(
@@ -697,7 +720,15 @@ class ApiTest(unittest.TestCase):
             patch("app.main.AlpacaPaperBroker") as broker,
         ):
             response = self.client.get("/api/paper-trading/alpaca/snapshot")
-        self.assertEqual(response.json(), {"status": "misconfigured", "snapshot": None})
+        self.assertEqual(
+            response.json(),
+            {
+                "status": "misconfigured",
+                "snapshot": None,
+                "intents": [],
+                "emergency_stopped_account_ids": [],
+            },
+        )
         broker.assert_not_called()
 
         with patch.dict(
@@ -709,7 +740,15 @@ class ApiTest(unittest.TestCase):
             },
         ):
             response = self.client.get("/api/paper-trading/alpaca/snapshot")
-        self.assertEqual(response.json(), {"status": "misconfigured", "snapshot": None})
+        self.assertEqual(
+            response.json(),
+            {
+                "status": "misconfigured",
+                "snapshot": None,
+                "intents": [],
+                "emergency_stopped_account_ids": [],
+            },
+        )
 
     def test_alpaca_snapshot_returns_read_only_normalized_data(self):
         account = AccountSnapshot(
@@ -783,9 +822,257 @@ class ApiTest(unittest.TestCase):
                 "private provider detail"
             )
             response = self.client.get("/api/paper-trading/alpaca/snapshot")
-        self.assertEqual(response.json(), {"status": "unavailable", "snapshot": None})
+        self.assertEqual(
+            response.json(),
+            {
+                "status": "unavailable",
+                "snapshot": None,
+                "intents": [],
+                "emergency_stopped_account_ids": [],
+            },
+        )
         self.assertNotIn("private provider detail", response.text)
         self.assertNotIn("paper-secret", response.text)
+
+    def test_alpaca_order_submit_is_idempotent_and_uses_shared_risk_checks(self):
+        broker = FakeBroker()
+        signal = DailyOHLCV("AAA", date(2025, 1, 2), 100, 100, 100, 100, 10000)
+        payload = {
+            "client_order_id": "alpaca-submit-once",
+            "symbol": "AAA",
+            "side": "buy",
+            "quantity": 1.0,
+            "signal_session": "2025-01-02",
+        }
+        with (
+            patch.dict(
+                os.environ,
+                {
+                    "QUANTLAB_DATA_DIR": self.temp_dir.name,
+                    "ALPACA_PAPER_API_KEY": "paper-key",
+                    "ALPACA_PAPER_SECRET_KEY": "paper-secret",
+                },
+                clear=True,
+            ),
+            patch("app.main.AlpacaPaperBroker", return_value=broker),
+            patch("app.main._paper_market_bars", return_value=(signal,)),
+        ):
+            first = self.client.post(
+                "/api/paper-trading/alpaca/accounts/account-1/orders", json=payload
+            )
+            status = self.client.get("/api/paper-trading/alpaca/snapshot")
+        with patch.dict(
+            os.environ, {"QUANTLAB_DATA_DIR": self.temp_dir.name}, clear=True
+        ):
+            second = self.client.post(
+                "/api/paper-trading/alpaca/accounts/account-1/orders", json=payload
+            )
+            conflicting = self.client.post(
+                "/api/paper-trading/alpaca/accounts/account-1/orders",
+                json={**payload, "quantity": 2.0},
+            )
+        self.assertEqual((first.status_code, second.status_code), (200, 200))
+        self.assertEqual(first.json(), second.json())
+        self.assertEqual(
+            (conflicting.status_code, conflicting.json()["detail"]),
+            (409, "client_order_id_conflict"),
+        )
+        self.assertEqual(broker.submits, 1)
+        self.assertEqual(status.json()["intents"][0]["status"], "submitted")
+        self.assertNotIn("paper-secret", status.text)
+
+        too_large = {**payload, "client_order_id": "alpaca-risk-rejected", "quantity": 3.0}
+        with (
+            patch.dict(
+                os.environ,
+                {
+                    "QUANTLAB_DATA_DIR": self.temp_dir.name,
+                    "ALPACA_PAPER_API_KEY": "paper-key",
+                    "ALPACA_PAPER_SECRET_KEY": "paper-secret",
+                },
+                clear=True,
+            ),
+            patch("app.main.AlpacaPaperBroker", return_value=broker),
+            patch("app.main._paper_market_bars", return_value=(signal,)),
+        ):
+            rejected = self.client.post(
+                "/api/paper-trading/alpaca/accounts/account-1/orders", json=too_large
+            )
+        self.assertEqual(
+            (rejected.status_code, rejected.json()["detail"]),
+            (409, "symbol_exposure_limit"),
+        )
+        self.assertEqual(broker.submits, 1)
+
+    def test_alpaca_submission_window_and_whole_share_rules_fail_closed(self):
+        broker = FakeBroker()
+        signal = DailyOHLCV("AAA", date(2025, 1, 2), 100, 100, 100, 100, 10000)
+        requests = [
+            ({"client_order_id": "alpaca-too-early", "quantity": 1.0}, "outside_signal_window"),
+            ({"client_order_id": "alpaca-fractional", "quantity": 1.5}, "whole_shares_required"),
+        ]
+        with (
+            patch.dict(
+                os.environ,
+                {
+                    "QUANTLAB_DATA_DIR": self.temp_dir.name,
+                    "ALPACA_PAPER_API_KEY": "paper-key",
+                    "ALPACA_PAPER_SECRET_KEY": "paper-secret",
+                },
+                clear=True,
+            ),
+            patch("app.main.AlpacaPaperBroker", return_value=broker),
+            patch("app.main._paper_market_bars", return_value=(signal,)),
+        ):
+            for index, (override, expected) in enumerate(requests):
+                broker.now = datetime(
+                    2025,
+                    1,
+                    2,
+                    18 if index == 0 else 19,
+                    59 if index == 0 else 0,
+                    tzinfo=ZoneInfo("America/New_York"),
+                )
+                payload = {
+                    "client_order_id": override["client_order_id"],
+                    "symbol": "AAA",
+                    "side": "buy",
+                    "quantity": override["quantity"],
+                    "signal_session": "2025-01-02",
+                }
+                response = self.client.post(
+                    "/api/paper-trading/alpaca/accounts/account-1/orders", json=payload
+                )
+                self.assertEqual((response.status_code, response.json()["detail"]), (409, expected))
+        self.assertEqual(broker.submits, 0)
+
+    def test_alpaca_unknown_order_outcome_is_never_blindly_resubmitted(self):
+        broker = FakeBroker()
+        broker.raise_submit = True
+        signal = DailyOHLCV("AAA", date(2025, 1, 2), 100, 100, 100, 100, 10000)
+        payload = {
+            "client_order_id": "alpaca-unknown",
+            "symbol": "AAA",
+            "side": "buy",
+            "quantity": 1.0,
+            "signal_session": "2025-01-02",
+        }
+        with (
+            patch.dict(
+                os.environ,
+                {
+                    "QUANTLAB_DATA_DIR": self.temp_dir.name,
+                    "ALPACA_PAPER_API_KEY": "paper-key",
+                    "ALPACA_PAPER_SECRET_KEY": "paper-secret",
+                },
+                clear=True,
+            ),
+            patch("app.main.AlpacaPaperBroker", return_value=broker),
+            patch("app.main._paper_market_bars", return_value=(signal,)),
+        ):
+            first = self.client.post(
+                "/api/paper-trading/alpaca/accounts/account-1/orders", json=payload
+            )
+            second = self.client.post(
+                "/api/paper-trading/alpaca/accounts/account-1/orders", json=payload
+            )
+        self.assertEqual((first.status_code, second.status_code), (409, 409))
+        self.assertEqual(first.json()["detail"], "order_outcome_unknown")
+        self.assertEqual(broker.submits, 1)
+
+    def test_alpaca_cancel_reconcile_and_stop_are_account_scoped(self):
+        broker = FakeBroker()
+        request = MarketOrderRequest(
+            client_order_id="alpaca-cancel",
+            symbol="AAA",
+            side="buy",
+            quantity=1,
+            signal_session=date(2025, 1, 2),
+        )
+        snapshot = _order_snapshot(request)
+        broker.snapshot = snapshot
+        broker.orders = [snapshot]
+        engine = _engines[str((Path(self.temp_dir.name) / "quantlab.db").resolve())]
+        with Session(engine) as session:
+            submit_idempotent_order(session, broker, "account-1", request, _risk_context(request))
+        with (
+            patch.dict(
+                os.environ,
+                {
+                    "QUANTLAB_DATA_DIR": self.temp_dir.name,
+                    "ALPACA_PAPER_API_KEY": "paper-key",
+                    "ALPACA_PAPER_SECRET_KEY": "paper-secret",
+                },
+                clear=True,
+            ),
+            patch("app.main.AlpacaPaperBroker", return_value=broker),
+        ):
+            canceled = self.client.post(
+                "/api/paper-trading/alpaca/accounts/account-1/orders/alpaca-cancel/cancel"
+            )
+            reconciled = self.client.post(
+                "/api/paper-trading/alpaca/accounts/wrong-account/reconcile"
+            )
+            stopped = self.client.get("/api/paper-trading/alpaca/snapshot")
+        self.assertEqual(canceled.status_code, 200)
+        self.assertEqual(canceled.json()["status"], "canceled")
+        self.assertEqual(broker.cancel_calls, ["alpaca-cancel"])
+        self.assertEqual(reconciled.json()["discrepancies"], ["account_validation_failed"])
+        self.assertNotIn("wrong-account", stopped.json()["emergency_stopped_account_ids"])
+        with Session(engine) as session:
+            self.assertIsNotNone(
+                session.get(BrokerEmergencyStop, ("alpaca_paper", "wrong-account"))
+            )
+
+    def test_alpaca_cancel_pending_response_latches_stop_and_stays_unresolved(self):
+        broker = FakeBroker()
+        request = MarketOrderRequest(
+            client_order_id="alpaca-cancel-pending",
+            symbol="AAA",
+            side="buy",
+            quantity=1,
+            signal_session=date(2025, 1, 2),
+        )
+        snapshot = _order_snapshot(request)
+        broker.snapshot = snapshot
+        broker.orders = [snapshot]
+        broker.cancel_pending = True
+        engine = _engines[str((Path(self.temp_dir.name) / "quantlab.db").resolve())]
+        with Session(engine) as session:
+            submit_idempotent_order(session, broker, "account-1", request, _risk_context(request))
+        with (
+            patch.dict(
+                os.environ,
+                {
+                    "QUANTLAB_DATA_DIR": self.temp_dir.name,
+                    "ALPACA_PAPER_API_KEY": "paper-key",
+                    "ALPACA_PAPER_SECRET_KEY": "paper-secret",
+                },
+                clear=True,
+            ),
+            patch("app.main.AlpacaPaperBroker", return_value=broker),
+        ):
+            canceled = self.client.post(
+                "/api/paper-trading/alpaca/accounts/account-1/orders/alpaca-cancel-pending/cancel"
+            )
+            state = self.client.get("/api/paper-trading/alpaca/snapshot")
+        self.assertEqual(canceled.status_code, 502)
+        self.assertIn("account-1", state.json()["emergency_stopped_account_ids"])
+        self.assertEqual(state.json()["intents"][0]["status"], "unknown")
+
+    def test_alpaca_emergency_stop_latches_without_credentials(self):
+        with patch.dict(os.environ, {"QUANTLAB_DATA_DIR": self.temp_dir.name}, clear=True):
+            response = self.client.post(
+                "/api/paper-trading/alpaca/accounts/account-1/emergency-stop"
+            )
+            state = self.client.get("/api/paper-trading/alpaca/snapshot")
+            clear = self.client.delete(
+                "/api/paper-trading/alpaca/accounts/account-1/emergency-stop"
+            )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["failures"][0]["code"], "credentials_unavailable")
+        self.assertIn("account-1", state.json()["emergency_stopped_account_ids"])
+        self.assertEqual(clear.status_code, 503)
 
     def test_strategy_lifecycle_and_initial_version(self):
         self.assertEqual(self.client.get("/api/health").json(), {"status": "ok"})
