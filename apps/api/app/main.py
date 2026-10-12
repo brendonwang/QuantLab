@@ -3385,6 +3385,7 @@ async def register_training_dataset_manifest(
     async for chunk in request.stream():
         if len(body) + len(chunk) > 64 * 1024:
             raise HTTPException(status_code=413, detail="dataset manifest exceeds size limit")
+        body.extend(chunk)
 
     def reject_duplicate_keys(pairs):
         value = {}
@@ -3437,6 +3438,7 @@ async def import_training_result(
     async for chunk in request.stream():
         if len(body) + len(chunk) > 64 * 1024:
             raise HTTPException(status_code=413, detail="training result exceeds size limit")
+        body.extend(chunk)
 
     def reject_duplicate_keys(pairs):
         value = {}
