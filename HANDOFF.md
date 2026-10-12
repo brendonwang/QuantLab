@@ -81,5 +81,5 @@ Edit source and do Git work locally. Run substantial model training/tuning, larg
 
 - The local Colab bootstrap verifies requested full-SHA fetches against the resolved commit. The open Colab notebook has no `QUANTLAB_GITHUB_TOKEN` Secret and has not synced the current branch. The user selected the read-only Secret route; no source reached Colab.
 - No Colab tests, Linux integration, training, large backtest, or compatible build has been verified.
-- The macOS ARM64 workflow is manual with a 12-minute timeout, installs Homebrew `libomp`, runs the Mac smoke, focused model parity and API checks, and builds core/API wheels. Run #52 passed in 1m22s job time. The refreshed GitHub usage page now shows $1.98 gross Actions usage for October, fully offset by included usage ($0 billed); confirm usage before any later dispatch.
+- The macOS ARM64 workflow is manual with a 12-minute timeout, installs Homebrew `libomp`, runs the Mac smoke, focused model parity and API checks, and builds core/API wheels. Run #52 passed in 1m22s job time. On 2026-10-11, GitHub billing reported $2.77 gross Actions usage for October and $0 billed; confirm included usage before each later dispatch.
 - The product remains an early scaffold; all remaining unchecked items in `TASKS.md` are still required.
