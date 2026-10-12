@@ -4,6 +4,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from app.credentials import get_credential
+
 
 @dataclass(frozen=True)
 class Settings:
@@ -101,8 +103,8 @@ class Settings:
     def from_env(cls) -> "Settings":
         configured = os.environ.get("QUANTLAB_DATA_DIR")
         development_frontend_origin = os.environ.get("QUANTLAB_DEV_FRONTEND_ORIGIN")
-        alpaca_paper_api_key = os.environ.get("ALPACA_PAPER_API_KEY")
-        alpaca_paper_secret_key = os.environ.get("ALPACA_PAPER_SECRET_KEY")
+        alpaca_paper_api_key = get_credential("ALPACA_PAPER_API_KEY")
+        alpaca_paper_secret_key = get_credential("ALPACA_PAPER_SECRET_KEY")
         if configured:
             return cls(
                 Path(configured).expanduser().resolve(),

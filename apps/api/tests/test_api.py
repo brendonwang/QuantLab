@@ -288,10 +288,13 @@ class ApiTest(unittest.TestCase):
         self.temp_dir = tempfile.TemporaryDirectory()
         self.old_data_dir = os.environ.get("QUANTLAB_DATA_DIR")
         os.environ["QUANTLAB_DATA_DIR"] = self.temp_dir.name
-        self.client = TestClient(app)
+        self.client = TestClient(app, client=("127.0.0.1", 12345))
         self.client.__enter__()
+        self.keychain_patcher = patch("app.credentials._keychain_read", return_value=None)
+        self.keychain_patcher.start()
 
     def tearDown(self):
+        self.keychain_patcher.stop()
         self.client.__exit__(None, None, None)
         os.environ.pop("QUANTLAB_DATA_DIR", None)
         if self.old_data_dir is not None:
@@ -707,6 +710,7 @@ class ApiTest(unittest.TestCase):
             {
                 "provider": "Tiingo",
                 "token_configured": False,
+                "token_environment_override": False,
                 "persistent_storage_authorized": False,
             },
         )
@@ -728,10 +732,74 @@ class ApiTest(unittest.TestCase):
             {
                 "provider": "Tiingo",
                 "token_configured": True,
+                "token_environment_override": True,
                 "persistent_storage_authorized": True,
             },
         )
         self.assertNotIn(token, configured.text)
+
+    def test_provider_credentials_are_saved_without_returning_values(self):
+        token = "private-tiingo-token"
+        with patch("app.credentials.sys.platform", "darwin"), patch(
+            "app.main.save_credential"
+        ) as save:
+            response = self.client.put(
+                "/api/settings/provider-credentials", json={"provider": "tiingo", "token": token}
+            )
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.json(), {"saved": True, "provider": "tiingo"})
+            self.assertNotIn(token, response.text)
+            save.assert_called_once_with("TIINGO_API_TOKEN", token)
+            api_key, secret_key = "paper-api-key", "paper-secret-key"
+            response = self.client.put(
+                "/api/settings/provider-credentials",
+                json={"provider": "alpaca", "api_key": api_key, "secret_key": secret_key},
+            )
+        self.assertEqual(response.status_code, 200)
+        self.assertNotIn(api_key, response.text)
+        self.assertNotIn(secret_key, response.text)
+        save.assert_any_call("ALPACA_PAPER_API_KEY", api_key)
+        save.assert_any_call("ALPACA_PAPER_SECRET_KEY", secret_key)
+
+    def test_provider_credential_validation_does_not_echo_secret(self):
+        secret = "must-not-appear-in-422"
+        response = self.client.put(
+            "/api/settings/provider-credentials",
+            json={"provider": "tiingo", "token": secret, "unexpected": "field"},
+        )
+        self.assertEqual(response.status_code, 422)
+        self.assertNotIn(secret, response.text)
+
+    def test_provider_credential_mutations_require_loopback_client(self):
+        remote = TestClient(app, client=("192.0.2.1", 12345))
+        response = remote.put(
+            "/api/settings/provider-credentials",
+            json={"provider": "tiingo", "token": "private-token"},
+        )
+        self.assertEqual(
+            (response.status_code, response.json()["detail"]), (403, "local_request_required")
+        )
+
+    def test_provider_credentials_reject_non_macos_storage_and_environment_wins(self):
+        with patch("app.credentials.sys.platform", "linux"):
+            response = self.client.put(
+                "/api/settings/provider-credentials",
+                json={"provider": "alpaca", "api_key": "paper-key", "secret_key": "paper-secret"},
+            )
+        self.assertEqual(
+            (response.status_code, response.json()["detail"]),
+            (503, "macos_keychain_unavailable"),
+        )
+        with patch.dict(os.environ, {"TIINGO_API_TOKEN": "environment-token"}), patch(
+            "app.credentials.sys.platform", "darwin"
+        ), patch("app.credentials._keychain_read", return_value="keychain-token"):
+            from app.credentials import get_credential
+
+            self.assertEqual(get_credential("TIINGO_API_TOKEN"), "environment-token")
+        with patch.dict(os.environ, {"TIINGO_API_TOKEN": "   "}, clear=True), patch(
+            "app.credentials.sys.platform", "darwin"
+        ), patch("app.credentials._keychain_read", return_value="keychain-token"):
+            self.assertEqual(get_credential("TIINGO_API_TOKEN"), "keychain-token")
 
     def test_alpaca_snapshot_reports_unconfigured_and_partial_credentials(self):
         with patch.dict(os.environ, {"QUANTLAB_DATA_DIR": self.temp_dir.name}, clear=True):

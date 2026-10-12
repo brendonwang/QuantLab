@@ -17,7 +17,7 @@ export type AlpacaPaperOrder = Omit<PaperTradingOrder, "mode" | "status" | "comm
 export type AlpacaPaperSnapshot = { account: { mode: "alpaca_paper"; account_id: string; currency: "USD"; cash_usd: number; equity_usd: number }; positions: { mode: "alpaca_paper"; symbol: string; quantity: number; market_value_usd: number }[]; orders: AlpacaPaperOrder[] };
 export type AlpacaPaperIntent = { broker_account_id: string; client_order_id: string; status: PaperTradingOrder["status"]; request: Pick<PaperTradingOrder, "client_order_id" | "symbol" | "side" | "quantity" | "signal_session">; snapshot: AlpacaPaperOrder | null };
 export type AlpacaPaperSnapshotResponse = { status: "connected"; snapshot: AlpacaPaperSnapshot; intents: AlpacaPaperIntent[]; emergency_stopped_account_ids: string[] } | { status: "not_configured" | "misconfigured" | "unavailable"; snapshot: null; intents: AlpacaPaperIntent[]; emergency_stopped_account_ids: string[] };
-export type Diagnostics = { status: string; app_version: string; market_data_provider: { provider: string; token_configured: boolean; persistent_storage_authorized: boolean }; risk_limits: { local_paper_max_symbol_weight: number }; data_dir: string; storage: { total_bytes: number; free_bytes: number }; storage_paths: Record<string, { path: string; exists: boolean }>; log: { name: string; size_bytes: number; lines: string[] } };
+export type Diagnostics = { status: string; app_version: string; market_data_provider: { provider: string; token_configured: boolean; token_environment_override: boolean; persistent_storage_authorized: boolean }; broker_credentials: { alpaca_api_key_configured: boolean; alpaca_secret_key_configured: boolean; environment_override: boolean }; risk_limits: { local_paper_max_symbol_weight: number }; data_dir: string; storage: { total_bytes: number; free_bytes: number }; storage_paths: Record<string, { path: string; exists: boolean }>; log: { name: string; size_bytes: number; lines: string[] } };
 export type StorageUsage = { areas: Record<string, number>; total_bytes: number };
 export type MarketDataQuality = {
   symbol: string; start: string; end: string; expected_sessions: number; observed_sessions: number;
@@ -63,6 +63,10 @@ export const api = {
   health: () => request<{ status: "ok" }>("/api/health"),
   diagnostics: () => request<Diagnostics>("/api/settings/diagnostics"),
   clearServiceLog: () => request<{ cleared: boolean }>("/api/settings/logs/clear", { method: "POST" }),
+  saveProviderCredentials: (credentials: { provider: "tiingo"; token: string } | { provider: "alpaca"; api_key: string; secret_key: string }) =>
+    request<{ saved: boolean; provider: string }>("/api/settings/provider-credentials", { method: "PUT", body: JSON.stringify(credentials) }),
+  clearProviderCredentials: (provider: "tiingo" | "alpaca") =>
+    request<{ cleared: boolean; provider: string }>("/api/settings/provider-credentials", { method: "DELETE", body: JSON.stringify({ provider }) }),
   updateRiskLimits: (local_paper_max_symbol_weight: number) =>
     request<{ local_paper_max_symbol_weight: number }>("/api/settings/risk-limits", {
       method: "PUT",

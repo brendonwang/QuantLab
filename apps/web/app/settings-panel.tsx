@@ -33,6 +33,12 @@ export default function SettingsPanel() {
   const [logClearBusy, setLogClearBusy] = useState(false);
   const [logClearError, setLogClearError] = useState("");
   const [logClearStatus, setLogClearStatus] = useState("");
+  const [tiingoToken, setTiingoToken] = useState("");
+  const [alpacaApiKey, setAlpacaApiKey] = useState("");
+  const [alpacaSecretKey, setAlpacaSecretKey] = useState("");
+  const [credentialBusy, setCredentialBusy] = useState(false);
+  const [credentialMessage, setCredentialMessage] = useState("");
+  const [credentialError, setCredentialError] = useState("");
 
   useEffect(() => {
     api.diagnostics().then(setDiagnostics).catch((err: unknown) => {
@@ -77,6 +83,48 @@ export default function SettingsPanel() {
     }
   }
 
+  async function saveCredentials(credentials: { provider: "tiingo"; token: string } | { provider: "alpaca"; api_key: string; secret_key: string }) {
+    setCredentialBusy(true);
+    setCredentialError("");
+    setCredentialMessage("");
+    try {
+      await api.saveProviderCredentials(credentials);
+      setTiingoToken("");
+      setAlpacaApiKey("");
+      setAlpacaSecretKey("");
+      setCredentialMessage("Credentials saved to macOS Keychain. Values are not shown again.");
+      try {
+        setDiagnostics(await api.diagnostics());
+      } catch {
+        setCredentialMessage("Credentials saved, but Settings could not refresh their status.");
+      }
+    } catch (err) {
+      setCredentialError(err instanceof Error ? err.message : "Could not save credentials.");
+    } finally {
+      setCredentialBusy(false);
+    }
+  }
+
+  async function clearCredentials(provider: "tiingo" | "alpaca") {
+    if (!window.confirm(`Remove saved ${provider === "tiingo" ? "Tiingo" : "Alpaca paper"} credentials from macOS Keychain?`)) return;
+    setCredentialBusy(true);
+    setCredentialError("");
+    setCredentialMessage("");
+    try {
+      await api.clearProviderCredentials(provider);
+      setCredentialMessage("Saved Keychain credentials removed.");
+      try {
+        setDiagnostics(await api.diagnostics());
+      } catch {
+        setCredentialMessage("Credentials removed, but Settings could not refresh their status.");
+      }
+    } catch (err) {
+      setCredentialError(err instanceof Error ? err.message : "Could not clear credentials.");
+    } finally {
+      setCredentialBusy(false);
+    }
+  }
+
   useEffect(() => {
     api.listModels().then(setModels).catch(() => setModels("unavailable"));
     api.listActiveModels().then(setActiveModels).catch(() => setActiveModels("unavailable"));
@@ -102,7 +150,15 @@ export default function SettingsPanel() {
           <div><dt>API TOKEN</dt><dd>{diagnostics.market_data_provider.token_configured ? "Configured" : "Not configured"}</dd></div>
           <div><dt>PERSISTENT RETENTION</dt><dd>{diagnostics.market_data_provider.persistent_storage_authorized ? "Authorized" : "Not authorized"}</dd></div>
         </dl>
-        <p className="settings-state">Provider credentials are read from the local service environment and are never displayed here.</p>
+        <p className="settings-state">{diagnostics.market_data_provider.token_environment_override ? "The service environment overrides any saved Keychain token." : "Credentials are stored in macOS Keychain and are never returned to the browser."} Persistent retention still requires the separate operator authorization above.</p>
+        <form onSubmit={event => { event.preventDefault(); void saveCredentials({ provider: "tiingo", token: tiingoToken }); }}>
+          <label htmlFor="tiingo-token">Tiingo API token</label>
+          <input id="tiingo-token" type="password" autoComplete="new-password" value={tiingoToken} onChange={event => setTiingoToken(event.target.value)} required />
+          <button type="submit" className="market-button secondary" disabled={credentialBusy}>{credentialBusy ? "Saving…" : "Save Tiingo token"}</button>
+          <button type="button" className="market-button secondary" onClick={() => void clearCredentials("tiingo")} disabled={credentialBusy}>Clear saved token</button>
+        </form>
+        {credentialError && <p className="error-banner" role="alert">{credentialError}</p>}
+        {credentialMessage && <p className="settings-state" role="status">{credentialMessage}</p>}
       </section>
       <section className="settings-box" aria-label="Local paper trading risk limits">
         <h3>Risk limits</h3>
@@ -159,6 +215,15 @@ export default function SettingsPanel() {
           <div><dt>LOCAL PAPER EXECUTION</dt><dd>{executionAssumptions === "unavailable" ? "Unavailable" : executionAssumptions ? `${executionAssumptions.commission_bps} bps commission · ${executionAssumptions.slippage_bps} bps slippage · ${(executionAssumptions.participation_rate * 100).toFixed(0)}% volume cap` : "No local paper account"}</dd></div>
           <div><dt>ALPACA PAPER</dt><dd>{brokerStatus}</dd></div>
         </dl>
+        <p className="settings-state">{diagnostics.broker_credentials.environment_override ? "The service environment overrides saved Keychain credentials." : "Saved broker credentials are read only by the local API and never returned to the browser."}</p>
+        <form onSubmit={event => { event.preventDefault(); void saveCredentials({ provider: "alpaca", api_key: alpacaApiKey, secret_key: alpacaSecretKey }); }}>
+          <label htmlFor="alpaca-api-key">Alpaca paper API key</label>
+          <input id="alpaca-api-key" type="password" autoComplete="new-password" value={alpacaApiKey} onChange={event => setAlpacaApiKey(event.target.value)} required />
+          <label htmlFor="alpaca-secret-key">Alpaca paper secret key</label>
+          <input id="alpaca-secret-key" type="password" autoComplete="new-password" value={alpacaSecretKey} onChange={event => setAlpacaSecretKey(event.target.value)} required />
+          <button type="submit" className="market-button secondary" disabled={credentialBusy}>{credentialBusy ? "Saving…" : "Save Alpaca paper credentials"}</button>
+          <button type="button" className="market-button secondary" onClick={() => void clearCredentials("alpaca")} disabled={credentialBusy}>Clear saved credentials</button>
+        </form>
         <p className="settings-state"><a href="#paper-trading">Open paper trading and read-only broker snapshot</a></p>
       </section>
       <section className="settings-box" aria-label="Storage locations">

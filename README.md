@@ -29,7 +29,9 @@ On Apple Silicon, install Homebrew `libomp` first with `brew install libomp`; th
 
 ## Alpaca paper snapshot
 
-The Paper Trading page can display a point-in-time, read-only Alpaca paper account snapshot when the API process starts with both `ALPACA_PAPER_API_KEY` and `ALPACA_PAPER_SECRET_KEY` set in its environment. QuantLab does not write these credentials to application data or logs. The snapshot reads account, positions, and order history only; Alpaca order submission and cancellation are not exposed in the page. Local simulated trading remains separate.
+Settings can save the Tiingo token and Alpaca paper API key/secret to the macOS Keychain. Environment variables (`TIINGO_API_TOKEN`, `ALPACA_PAPER_API_KEY`, and `ALPACA_PAPER_SECRET_KEY`) override saved values and remain the supported path for development, CI, and Colab. Credential values are never returned to the browser or written to QuantLab application data/logs. Keychain writes are available only on macOS; other platforms use environment variables. Tiingo persistent ingestion still separately requires `TIINGO_PERSISTENT_STORAGE_AUTHORIZED=1` for an eligible plan.
+
+The Paper Trading page can display a point-in-time Alpaca paper account snapshot. The snapshot reads account, positions, and order history; paper order routes remain subject to the existing risk and execution rules. Local simulated trading remains separate.
 
 The API accepts browser requests only from the production origin `http://127.0.0.1:8765`. For local Next.js development, set `QUANTLAB_DEV_FRONTEND_ORIGIN` to the exact loopback origin (for example `http://localhost:3000`) before starting the API. Non-loopback development origins are rejected.
 

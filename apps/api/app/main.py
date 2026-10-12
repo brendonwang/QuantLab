@@ -1,5 +1,6 @@
 import errno
 import hashlib
+import ipaddress
 import json
 import os
 import re
@@ -96,6 +97,7 @@ from app.broker import (
     PositionSnapshot,
 )
 from app.config import Settings
+from app.credentials import clear_credential, credential_status, get_credential, save_credential
 from app.instance_lock import LockUnavailableError, advisory_lock
 
 
@@ -275,6 +277,31 @@ class LocalPaperRiskLimitsUpdate(BaseModel):
     local_paper_max_symbol_weight: float = Field(
         ge=0, le=MAX_SYMBOL_WEIGHT, allow_inf_nan=False, strict=True
     )
+
+
+class ProviderCredentialUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    provider: Literal["tiingo", "alpaca"]
+    token: str | None = Field(default=None, min_length=1, max_length=4096)
+    api_key: str | None = Field(default=None, min_length=1, max_length=4096)
+    secret_key: str | None = Field(default=None, min_length=1, max_length=4096)
+
+    @model_validator(mode="after")
+    def validate_provider_fields(self):
+        if self.provider == "tiingo":
+            valid = self.token is not None and self.api_key is None and self.secret_key is None
+        else:
+            valid = self.token is None and self.api_key is not None and self.secret_key is not None
+        if not valid:
+            raise ValueError("invalid provider credential fields")
+        return self
+
+
+class ProviderCredentialClear(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    provider: Literal["tiingo", "alpaca"]
 
 
 class SimulatedAccountOut(BaseModel):
@@ -1775,7 +1802,7 @@ def _backtest_worker(stop: Event) -> None:
                     session.commit()
             continue
         try:
-            token = os.environ.get("TIINGO_API_TOKEN")
+            token = get_credential("TIINGO_API_TOKEN")
             if (
                 os.environ.get("TIINGO_PERSISTENT_STORAGE_AUTHORIZED") != "1"
                 or not token
@@ -1963,7 +1990,7 @@ def ingest_market_data(symbol: str, start: date, end: date):
             status_code=503,
             detail="provider plan must permit persistent market-data retention",
         )
-    token = os.environ.get("TIINGO_API_TOKEN")
+    token = get_credential("TIINGO_API_TOKEN")
     if not token or not token.strip():
         raise HTTPException(status_code=503, detail="market-data provider is not configured")
     ticker = _symbol(symbol)
@@ -2053,15 +2080,27 @@ def settings_diagnostics(session: Session = Depends(get_session)):
         if error.errno not in {errno.ELOOP, errno.ENOTDIR}:
             raise
         log_lines, log_size = [], 0
-    provider_token = os.environ.get("TIINGO_API_TOKEN")
+    provider_token = get_credential("TIINGO_API_TOKEN")
+    tiingo_status = credential_status("TIINGO_API_TOKEN")
+    alpaca_key_status = credential_status("ALPACA_PAPER_API_KEY")
+    alpaca_secret_status = credential_status("ALPACA_PAPER_SECRET_KEY")
     return {
         "status": "ok",
         "app_version": version("quantlab-api"),
         "market_data_provider": {
             "provider": "Tiingo",
             "token_configured": bool(provider_token and provider_token.strip()),
+            "token_environment_override": tiingo_status["environment_override"],
             "persistent_storage_authorized": (
                 os.environ.get("TIINGO_PERSISTENT_STORAGE_AUTHORIZED") == "1"
+            ),
+        },
+        "broker_credentials": {
+            "alpaca_api_key_configured": alpaca_key_status["configured"],
+            "alpaca_secret_key_configured": alpaca_secret_status["configured"],
+            "environment_override": (
+                alpaca_key_status["environment_override"]
+                or alpaca_secret_status["environment_override"]
             ),
         },
         "risk_limits": {"local_paper_max_symbol_weight": max_symbol_weight},
@@ -2070,6 +2109,54 @@ def settings_diagnostics(session: Session = Depends(get_session)):
         "storage_paths": storage_paths,
         "log": {"name": log_path.name, "size_bytes": log_size, "lines": log_lines},
     }
+
+
+def _require_local_credential_request(request: Request) -> None:
+    if request.client is None:
+        raise HTTPException(403, "local_request_required")
+    try:
+        if not ipaddress.ip_address(request.client.host).is_loopback:
+            raise HTTPException(403, "local_request_required")
+    except ValueError as error:
+        raise HTTPException(403, "local_request_required") from error
+
+
+def _credential_names(provider: str) -> tuple[str, ...]:
+    return ("TIINGO_API_TOKEN",) if provider == "tiingo" else (
+        "ALPACA_PAPER_API_KEY", "ALPACA_PAPER_SECRET_KEY"
+    )
+
+
+@app.put("/api/settings/provider-credentials")
+def update_provider_credentials(payload: ProviderCredentialUpdate, request: Request):
+    _require_local_credential_request(request)
+    values = (
+        {"TIINGO_API_TOKEN": payload.token}
+        if payload.provider == "tiingo"
+        else {
+            "ALPACA_PAPER_API_KEY": payload.api_key,
+            "ALPACA_PAPER_SECRET_KEY": payload.secret_key,
+        }
+    )
+    if any(not value or not value.strip() or value != value.strip() for value in values.values()):
+        raise HTTPException(422, "invalid_provider_credentials")
+    try:
+        for name, value in values.items():
+            save_credential(name, value)
+    except RuntimeError as error:
+        raise HTTPException(503, str(error)) from error
+    return {"saved": True, "provider": payload.provider}
+
+
+@app.delete("/api/settings/provider-credentials")
+def delete_provider_credentials(payload: ProviderCredentialClear, request: Request):
+    _require_local_credential_request(request)
+    try:
+        for name in _credential_names(payload.provider):
+            clear_credential(name)
+    except RuntimeError as error:
+        raise HTTPException(503, str(error)) from error
+    return {"cleared": True, "provider": payload.provider}
 
 
 @app.put("/api/settings/risk-limits")
