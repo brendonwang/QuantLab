@@ -13,7 +13,7 @@ from dataclasses import replace
 from datetime import date, datetime, timedelta, timezone
 from functools import wraps
 from importlib.metadata import version
-from math import fsum, isclose, isfinite
+from math import fsum, isclose, isfinite, nextafter
 from pathlib import Path
 from threading import Event, Lock, RLock, Thread
 from typing import Any, Literal
@@ -41,6 +41,7 @@ from quantlab_core import (
     PreTradeRiskContext,
     RebalanceEvent,
     SimulatedMarketOrder,
+    SimulatedOrderFill,
     SymbolSignal,
     TiingoMarketDataProvider,
     TransactionCostModel,
@@ -2417,8 +2418,6 @@ def _paper_snapshot(row: BrokerOrderIntent) -> OrderSnapshot:
 def _paper_ledger(
     account: SimulatedAccount, orders: list[BrokerOrderIntent], through: date | None = None
 ):
-    from quantlab_core import SimulatedOrderFill
-
     cost_model = TransactionCostModel(0, 0)
     filled = sorted(
         (o for o in map(_paper_snapshot, orders) if o.filled_quantity),
@@ -3051,21 +3050,21 @@ def paper_process(account_id: str, session: Session = Depends(get_session)):
                 _paper_orders(session, account_id),
                 previous_xnys_session(day),
             )
-            cash = before["cash_usd"]
-            positions = {p["symbol"]: p["quantity"] for p in before["positions"]}
+            ledger = PortfolioLedger(
+                before["cash_usd"],
+                {p["symbol"]: p["quantity"] for p in before["positions"]},
+            )
             bars = {}
-            for symbol in set(positions) | {_paper_snapshot(r).symbol for r in todays}:
+            for symbol in set(ledger.positions) | {_paper_snapshot(r).symbol for r in todays}:
                 bars[symbol] = next(
                     (b for b in _paper_market_bars(symbol, day, day) if b.session == day), None
                 )
             if any(bar is None for bar in bars.values()):
-                if any(bars.get(symbol) is None for symbol in positions):
+                if any(bars.get(symbol) is None for symbol in ledger.positions):
                     raise HTTPException(409, "missing_held_symbol_session")
                 raise HTTPException(409, "missing_exact_execution_bar")
-            for symbol, quantity in list(positions.items()):
-                bar = bars[symbol]
-                positions[symbol] = quantity * bar.split_factor
-                cash += positions[symbol] * bar.dividend_cash
+            for symbol in tuple(ledger.positions):
+                ledger = ledger.apply_corporate_action(bars[symbol])
             # A daily bar cannot map a new order's quantity across an execution-day split.
             for row in todays:
                 order = _paper_snapshot(row)
@@ -3095,11 +3094,21 @@ def paper_process(account_id: str, session: Session = Depends(get_session)):
                     bar,
                     0.01,
                 ).filled_quantity
-                qty = min(liquidity, room, positions.get(order.symbol, 0))
+                qty = min(liquidity, room, ledger.positions.get(order.symbol, 0))
                 if qty:
                     used[order.symbol] = used.get(order.symbol, 0) + qty
-                    cash += qty * bar.open
-                    positions[order.symbol] = positions.get(order.symbol, 0) - qty
+                    ledger = ledger.apply_fill(
+                        SimulatedOrderFill(
+                            order.client_order_id,
+                            order.symbol,
+                            day,
+                            order.side,
+                            order.quantity - order.filled_quantity,
+                            qty,
+                            order.quantity - order.filled_quantity - qty,
+                            bar.open,
+                        )
+                    )
                     total = order.filled_quantity + qty
                     row.snapshot = order.model_copy(
                         update={
@@ -3141,10 +3150,28 @@ def paper_process(account_id: str, session: Session = Depends(get_session)):
                             }
                         ).model_dump(mode="json")
             total_cost = fsum(qty * bar.open for _, _, bar, qty in buys)
-            scale = min(1.0, cash / total_cost) if total_cost else 1.0
+            scale = 1.0
+            if total_cost > ledger.cash:
+                scale = max(0.0, nextafter(ledger.cash / total_cost, 0.0))
             for row, order, bar, qty in buys:
-                qty *= scale
+                qty = min(qty * scale, order.quantity - order.filled_quantity)
+                if qty * bar.open > ledger.cash:
+                    qty = min(qty, ledger.cash / bar.open)
+                    while qty and qty * bar.open > ledger.cash:
+                        qty = nextafter(qty, 0.0)
                 if qty:
+                    ledger = ledger.apply_fill(
+                        SimulatedOrderFill(
+                            order.client_order_id,
+                            order.symbol,
+                            day,
+                            order.side,
+                            order.quantity - order.filled_quantity,
+                            qty,
+                            order.quantity - order.filled_quantity - qty,
+                            bar.open,
+                        )
+                    )
                     total = order.filled_quantity + qty
                     row.snapshot = order.model_copy(
                         update={

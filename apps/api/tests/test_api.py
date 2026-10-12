@@ -1391,6 +1391,49 @@ class ApiTest(unittest.TestCase):
         self.assertAlmostEqual(fills["BBB"]["filled_quantity"], 6.25)
         self.assertAlmostEqual(result.json()["account"]["cash_usd"], 0)
 
+    def test_paper_buy_scaling_keeps_sequential_cash_nonnegative(self):
+        signal_session = date(2025, 1, 2)
+        execution_session = date(2025, 1, 3)
+        opens = {"AAA": 636.8513677121638, "BBB": 86.96664131253505}
+        fixture = {
+            (symbol, day): DailyOHLCV(
+                symbol, day, open_price, open_price, open_price, open_price, 10000
+            )
+            for symbol, execution_open in opens.items()
+            for day, open_price in (
+                (signal_session, 10.0),
+                (execution_session, execution_open),
+            )
+        }
+
+        def bars(symbol, start, end):
+            return tuple(
+                bar
+                for (ticker, day), bar in fixture.items()
+                if ticker == symbol and start <= day <= end
+            )
+
+        account = self.client.post(
+            "/api/paper-trading/accounts", json={"initial_cash_usd": 102.85344467210284}
+        ).json()
+        with patch("app.main._paper_market_bars", side_effect=bars):
+            for symbol in opens:
+                accepted = self.client.post(
+                    f"/api/paper-trading/accounts/{account['id']}/orders",
+                    json={
+                        "client_order_id": symbol,
+                        "symbol": symbol,
+                        "side": "buy",
+                        "quantity": 1.0,
+                        "signal_session": signal_session.isoformat(),
+                    },
+                )
+                self.assertEqual(accepted.status_code, 200)
+            result = self.client.post(f"/api/paper-trading/accounts/{account['id']}/process")
+
+        self.assertEqual(result.status_code, 200)
+        self.assertGreaterEqual(result.json()["account"]["cash_usd"], 0)
+
     def test_paper_volume_cap_is_aggregated_and_missing_execution_bar_can_retry(self):
         signal = DailyOHLCV("AAA", date(2025, 1, 2), 10, 10, 10, 10, 10000)
         execution = DailyOHLCV("AAA", date(2025, 1, 3), 10, 10, 10, 10, 1000)
