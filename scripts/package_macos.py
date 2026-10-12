@@ -16,6 +16,7 @@ import tempfile
 from pathlib import Path, PurePosixPath
 
 UV_VERSION = "0.11.14"
+SOURCE_REVISION_MARKER = "quantlab-source-revision.txt"
 EXCLUDED_PARTS = {
     ".git",
     ".next",
@@ -49,6 +50,15 @@ def add_file(archive: tarfile.TarFile, root: Path, path: Path, mtime: int) -> No
     info.uname = info.gname = ""
     with path.open("rb") as source:
         archive.addfile(info, source)
+
+
+def matches_source_revision(static_export: Path, revision: str) -> bool:
+    marker = static_export / SOURCE_REVISION_MARKER
+    return (
+        not marker.is_symlink()
+        and marker.is_file()
+        and marker.read_bytes() == f"{revision}\n".encode("ascii")
+    )
 
 
 def main() -> None:
@@ -85,6 +95,8 @@ def main() -> None:
         parser.error(f"cannot read static export: {error}")
     if not static_export.is_dir():
         parser.error("static export must be a directory")
+    if not matches_source_revision(static_export, revision):
+        parser.error("static export source revision does not match the packaged source commit")
     subprocess.run(
         [sys.executable, str(root / "scripts/validate_static_export.py"), str(static_export)],
         check=True,

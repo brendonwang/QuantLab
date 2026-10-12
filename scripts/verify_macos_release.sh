@@ -59,6 +59,7 @@ mkdir -p "$TEST_ROOT/static-export"
 cat > "$TEST_ROOT/static-export/index.html" <<'HTML'
 <!doctype html><html><title>QuantLab release acceptance</title></html>
 HTML
+git -C "$ROOT" rev-parse HEAD > "$TEST_ROOT/static-export/quantlab-source-revision.txt"
 python3 "$ROOT/scripts/package_macos.py" "$TEST_ROOT/static-export" "$PACKAGE"
 mkdir -p "$TEST_ROOT/package"
 tar -xzf "$PACKAGE" -C "$TEST_ROOT/package"

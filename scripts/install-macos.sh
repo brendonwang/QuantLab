@@ -29,9 +29,21 @@ if [ ! -f "$ROOT/apps/web/out/index.html" ]; then
   echo "Missing apps/web/out/index.html; build and sync the static frontend from Colab first." >&2
   exit 1
 fi
-APP_DIR="$HOME/Library/Application Support/QuantLab/app"
+APP_PARENT="$HOME/Library/Application Support/QuantLab"
+APP_DIR="$APP_PARENT/app"
 APPLICATIONS_DIR="$HOME/Applications"
-mkdir -p "$APP_DIR" "$APPLICATIONS_DIR"
+for path in "$HOME/Library" "$HOME/Library/Application Support" "$APP_PARENT" "$APP_DIR"; do
+  if [ -L "$path" ]; then
+    echo "Refusing unsafe app destination: $path" >&2
+    exit 1
+  fi
+done
+mkdir -p "$APP_PARENT" "$APPLICATIONS_DIR"
+if [ -e "$APP_DIR" ] && [ ! -d "$APP_DIR" ]; then
+  echo "Refusing unsafe app destination: $APP_DIR" >&2
+  exit 1
+fi
+mkdir -p "$APP_DIR"
 rsync -a --delete \
   --exclude .git --exclude '.env' --exclude '.env.*' \
   --exclude /tools/uv \
