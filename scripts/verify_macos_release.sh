@@ -95,7 +95,8 @@ UV_PYTHON=$("$SOURCE/tools/uv" python find 3.12)
 export UV_PYTHON
 export HOME="$TEST_HOME"
 export QUANTLAB_DATA_DIR="$TEST_ROOT/data"
-export UV_OFFLINE=1
+UV_OFFLINE=${UV_OFFLINE:-1}
+export UV_OFFLINE
 TEST_TOOLS="$TEST_ROOT/path"
 mkdir "$TEST_TOOLS"
 ln -s "$(command -v brew)" "$TEST_TOOLS/brew"
