@@ -16,6 +16,7 @@ from quantlab_core import (
     RebalanceEvent,
     SimulatedOrderFill,
     SymbolSignal,
+    analyze_backtest,
 )
 
 
@@ -27,7 +28,17 @@ def bar(
     session=date(2024, 4, 1),
 ):
     return DailyOHLCV(
-        symbol, session, 100, close, 99, close, 100,
+        symbol,
+        session,
+        100,
+        close,
+        99,
+        close,
+        100,
+        adjusted_open=close,
+        adjusted_high=close + 1,
+        adjusted_low=close - 1,
+        adjusted_close=close,
         provider=provider,
         license=license,
     )
@@ -40,10 +51,17 @@ def result(equity=1000):
     )
 
 
-def performance(total_return=0):
-    metrics = PerformanceMetrics(total_return, None, None, None, 0)
+def performance(total_return=0, equity=1000):
+    report = analyze_backtest(result(equity), [bar()])
+    if total_return == 0:
+        return report
     return BacktestPerformance(
-        metrics, metrics, (EquityPoint(date(2024, 4, 1), 100),)
+        PerformanceMetrics(total_return, None, None, None, 0),
+        report.benchmark,
+        report.benchmark_equity,
+        report.benchmark_relative_return,
+        report.tracking_error,
+        report.information_ratio,
     )
 
 
@@ -124,12 +142,8 @@ class BacktestArtifactStoreTests(unittest.TestCase):
             path = Path(temporary) / f"{run_id}.json"
             artifact_text = path.read_text()
             self.assertNotIn("1234.5", artifact_text)
-            self.assertEqual(
-                json.loads(artifact_text)["manifest"]["provider_labels"], ["fixture"]
-            )
-            self.assertEqual(
-                json.loads(artifact_text)["manifest"]["license_labels"], ["internal"]
-            )
+            self.assertEqual(json.loads(artifact_text)["manifest"]["provider_labels"], ["fixture"])
+            self.assertEqual(json.loads(artifact_text)["manifest"]["license_labels"], ["internal"])
             self.assertEqual(store.read(run_id, bars=bars)["run_id"], run_id)
             with self.assertRaisesRegex(ValueError, "fingerprint"):
                 store.read(run_id, bars=[bar(close=1234.6)])
@@ -145,7 +159,7 @@ class BacktestArtifactStoreTests(unittest.TestCase):
             )
             run_id = store.write(result(), performance(), **kwargs)
             with self.assertRaisesRegex(ValueError, "different artifact"):
-                store.write(result(equity=900), performance(), **kwargs)
+                store.write(result(equity=900), performance(equity=900), **kwargs)
             with self.assertRaisesRegex(ValueError, "exactly the T037"):
                 store.write(
                     result(),
@@ -177,7 +191,7 @@ class BacktestArtifactStoreTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "T037 backtest format"):
                 store.write(
                     unsafe_result,
-                    performance(),
+                    analyze_backtest(unsafe_result, [bar()]),
                     code_revision=REVISION,
                     parameters=PARAMETERS,
                     events=(),
@@ -210,8 +224,9 @@ class BacktestArtifactStoreTests(unittest.TestCase):
             self.assertEqual(manifest["provider_labels"], ["fixture", "other"])
             self.assertEqual(manifest["license_labels"], ["internal", "research"])
             for bad_bar in (bar(provider=""), bar(provider="token=hidden")):
-                with self.subTest(bad_bar=bad_bar), self.assertRaisesRegex(
-                    ValueError, "safe label"
+                with (
+                    self.subTest(bad_bar=bad_bar),
+                    self.assertRaisesRegex(ValueError, "safe label"),
                 ):
                     store.write(result(), performance(), bars=[bad_bar], **kwargs)
 

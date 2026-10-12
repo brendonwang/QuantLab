@@ -106,7 +106,9 @@ export default function BacktestOverview() {
         {[
           ["Latest backtest equity", lastEquity == null ? "Unavailable" : `$${lastEquity.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`],
           ["Strategy return", metric(strategy?.total_return, true)],
+          ["Strategy CAGR", metric(strategy?.annualized_return, true)],
           ["SPY benchmark return", metric(benchmark?.total_return, true)],
+          ["Return relative to SPY", metric(result?.performance.benchmark_relative_return, true)],
           ["Strategy annualized volatility", metric(strategy?.annualized_volatility, true)],
           ["Strategy Sharpe ratio", metric(strategy?.sharpe_ratio)],
           ["Strategy maximum drawdown", metric(strategy?.max_drawdown, true)],

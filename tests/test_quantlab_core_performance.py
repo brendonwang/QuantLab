@@ -1,12 +1,14 @@
 import unittest
 from datetime import date
 from math import sqrt
+from statistics import stdev
 
 from quantlab_core import (
     DailyBacktestSnapshot,
     DailyOHLCV,
     HistoricalBacktestResult,
     PortfolioLedger,
+    SimulatedOrderFill,
     analyze_backtest,
 )
 
@@ -49,11 +51,19 @@ class BacktestPerformanceTests(unittest.TestCase):
         self.assertAlmostEqual(analysis.strategy.max_drawdown, -0.1)
         self.assertAlmostEqual(analysis.strategy.annualized_volatility, sqrt(0.02 * 252))
         self.assertAlmostEqual(analysis.strategy.sharpe_ratio, 0)
-        self.assertAlmostEqual(analysis.benchmark.total_return, -0.1)
-        self.assertEqual(
-            tuple(point.equity for point in analysis.benchmark_equity), (100, 105, 90)
+        self.assertAlmostEqual(analysis.strategy.sortino_ratio, 0)
+        self.assertAlmostEqual(
+            analysis.strategy.calmar_ratio, analysis.strategy.annualized_return / 0.1
         )
+        self.assertAlmostEqual(analysis.benchmark.total_return, -0.1)
+        self.assertEqual(tuple(point.equity for point in analysis.benchmark_equity), (100, 105, 90))
         self.assertEqual(tuple(point.session for point in analysis.benchmark_equity), SESSIONS)
+        self.assertAlmostEqual(analysis.benchmark_relative_return, 0.09)
+        active = (0.10 - 0.05, -0.10 - (90 / 105 - 1))
+        self.assertAlmostEqual(analysis.tracking_error, stdev(active) * sqrt(252))
+        self.assertAlmostEqual(
+            analysis.information_ratio, sum(active) / 2 / stdev(active) * sqrt(252)
+        )
 
     def test_one_snapshot_has_defined_total_and_drawdown_only(self):
         single = HistoricalBacktestResult(
@@ -66,6 +76,10 @@ class BacktestPerformanceTests(unittest.TestCase):
             self.assertIsNone(metrics.annualized_return)
             self.assertIsNone(metrics.annualized_volatility)
             self.assertIsNone(metrics.sharpe_ratio)
+            self.assertIsNone(metrics.sortino_ratio)
+            self.assertIsNone(metrics.calmar_ratio)
+        self.assertIsNone(analysis.tracking_error)
+        self.assertIsNone(analysis.information_ratio)
 
     def test_flat_series_has_undefined_volatility_and_sharpe(self):
         flat = analyze_backtest(
@@ -77,6 +91,8 @@ class BacktestPerformanceTests(unittest.TestCase):
             self.assertEqual(metrics.max_drawdown, 0)
             self.assertIsNone(metrics.annualized_volatility)
             self.assertIsNone(metrics.sharpe_ratio)
+            self.assertIsNone(metrics.sortino_ratio)
+            self.assertIsNone(metrics.calmar_ratio)
 
     def test_rejects_missing_duplicate_off_session_and_invalid_series(self):
         valid = [spy(session, 100 + index) for index, session in enumerate(SESSIONS)]
@@ -90,6 +106,86 @@ class BacktestPerformanceTests(unittest.TestCase):
             analyze_backtest(result(), [spy(session, None) for session in SESSIONS])
         with self.assertRaisesRegex(ValueError, "positive"):
             analyze_backtest(result((100, 0, 99)), valid)
+
+    def test_fifo_metrics_include_fees_dividends_and_splits(self):
+        ledger = PortfolioLedger(100).apply_fill(
+            SimulatedOrderFill("buy", "SPY", SESSIONS[0], "buy", 2, 2, 0, 10), 2
+        )
+        ledger = ledger.apply_corporate_action(
+            DailyOHLCV("SPY", SESSIONS[1], 5, 6, 4, 5, 100, split_factor=2, dividend_cash=1)
+        )
+        ledger = ledger.apply_fill(
+            SimulatedOrderFill("sell", "SPY", SESSIONS[2], "sell", 2, 2, 0, 5.5), 1
+        )
+        self.assertEqual(ledger.corporate_actions[0].cash_change, 4)
+        self.assertEqual(ledger.corporate_actions[0].dividend_cash, 1)
+        snapshots = (
+            DailyBacktestSnapshot(SESSIONS[0], 100, 100, {}),
+            DailyBacktestSnapshot(SESSIONS[1], 102, 82, {"SPY": 4}),
+            DailyBacktestSnapshot(SESSIONS[2], 103, 92, {"SPY": 2}),
+        )
+        analysis = analyze_backtest(
+            HistoricalBacktestResult(snapshots, ledger),
+            [spy(session, 100) for session in SESSIONS],
+        )
+        self.assertAlmostEqual(analysis.strategy.profit_loss, 3)
+        self.assertAlmostEqual(analysis.strategy.turnover, 31 / ((100 + 102 + 103) / 3))
+        self.assertAlmostEqual(analysis.strategy.exposure, (0 + 20 / 102 + 11 / 103) / 3)
+        self.assertEqual(analysis.strategy.win_rate, 1)
+        self.assertIsNone(analysis.benchmark.win_rate)
+        self.assertEqual(analysis.benchmark.turnover, 0)
+        self.assertEqual(analysis.benchmark.exposure, 1)
+
+    def test_unfilled_sell_with_no_price_does_not_break_turnover(self):
+        ledger = PortfolioLedger(100).apply_fill(
+            SimulatedOrderFill("unfilled", "SPY", SESSIONS[0], "sell", 1, 0, 1, None)
+        )
+        single = HistoricalBacktestResult(
+            (DailyBacktestSnapshot(SESSIONS[0], 100, 100, {}),), ledger
+        )
+        analysis = analyze_backtest(single, [spy(SESSIONS[0], 100)])
+        self.assertEqual(analysis.strategy.turnover, 0)
+        self.assertIsNone(analysis.strategy.win_rate)
+
+    def test_tiny_valid_sell_is_counted(self):
+        quantity = 1e-13
+        ledger = PortfolioLedger(1).apply_fill(
+            SimulatedOrderFill("tiny-buy", "SPY", SESSIONS[0], "buy", quantity, quantity, 0, 1)
+        )
+        ledger = ledger.apply_fill(
+            SimulatedOrderFill("tiny-sell", "SPY", SESSIONS[1], "sell", quantity, quantity, 0, 2)
+        )
+        snapshots = (
+            DailyBacktestSnapshot(SESSIONS[0], 1, 1, {}),
+            DailyBacktestSnapshot(SESSIONS[1], 1 + quantity, 1 + quantity, {}),
+        )
+        analysis = analyze_backtest(
+            HistoricalBacktestResult(snapshots, ledger),
+            [spy(session, 100) for session in SESSIONS[:2]],
+        )
+        self.assertEqual(analysis.strategy.win_rate, 1)
+        self.assertGreater(analysis.strategy.turnover, 0)
+
+    def test_fifo_keeps_a_lot_after_a_partial_sell(self):
+        ledger = PortfolioLedger(100).apply_fill(
+            SimulatedOrderFill("buy", "SPY", SESSIONS[0], "buy", 2, 2, 0, 10)
+        )
+        ledger = ledger.apply_fill(
+            SimulatedOrderFill("sell-one", "SPY", SESSIONS[1], "sell", 1, 1, 0, 11)
+        )
+        ledger = ledger.apply_fill(
+            SimulatedOrderFill("sell-two", "SPY", SESSIONS[2], "sell", 1, 1, 0, 12)
+        )
+        snapshots = (
+            DailyBacktestSnapshot(SESSIONS[0], 100, 80, {"SPY": 2}),
+            DailyBacktestSnapshot(SESSIONS[1], 102, 91, {"SPY": 1}),
+            DailyBacktestSnapshot(SESSIONS[2], 103, 103, {}),
+        )
+        analysis = analyze_backtest(
+            HistoricalBacktestResult(snapshots, ledger),
+            [spy(session, 100) for session in SESSIONS],
+        )
+        self.assertEqual(analysis.strategy.win_rate, 1)
 
 
 if __name__ == "__main__":

@@ -141,9 +141,7 @@ class TrainingRunTests(unittest.TestCase):
             {"momentum_baseline", "ridge"},
         )
         folds = next(
-            model["folds"]
-            for model in result["report"]["models"]
-            if model["model"] == "ridge"
+            model["folds"] for model in result["report"]["models"] if model["model"] == "ridge"
         )
         self.assertEqual(len(folds), 5)
         self.assertTrue(all(isinstance(fold["validation_start"], str) for fold in folds))
@@ -154,7 +152,12 @@ class TrainingRunTests(unittest.TestCase):
 
     def test_colab_training_cell_validates_and_publishes_complete_output(self):
         notebook = json.loads(Path("colab/00_setup.ipynb").read_text())
-        cell = "".join(notebook["cells"][13]["source"])
+        cell = next(
+            "".join(candidate["source"])
+            for candidate in notebook["cells"]
+            if candidate["cell_type"] == "code"
+            and "run_walk_forward_comparison(" in "".join(candidate["source"])
+        )
         output_root = self.directory / "output"
         cell = cell.replace("/content/QuantLab-data", str(self.directory))
         cell = cell.replace("/content/QuantLab-training-output", str(output_root))
@@ -175,12 +178,20 @@ class TrainingRunTests(unittest.TestCase):
             {
                 "model.qmodel",
                 "training-result.json",
+                "model-comparison.json",
                 "dataset-manifest.json",
                 "source-revision.txt",
             },
         )
         self.assertEqual((run_directory / "source-revision.txt").read_text(), "a" * 40 + "\n")
         result = json.loads((run_directory / "training-result.json").read_bytes())
+        comparison = json.loads((run_directory / "model-comparison.json").read_bytes())
+        self.assertEqual(comparison["job_id"], training_job["job_id"])
+        self.assertEqual(
+            comparison["dataset_manifest_sha256"], hashlib.sha256(self.manifest).hexdigest()
+        )
+        self.assertEqual(comparison["input_files_sha256"], json.loads(self.manifest)["files"])
+        self.assertEqual(comparison["report"]["verification_status"], "unverified")
         model, metadata = load_model_bundle((run_directory / "model.qmodel").read_bytes())
         self.assertGreater(len(model._coefficients), 0)
         self.assertEqual(metadata["validation_mse"], result["validation_mse"])

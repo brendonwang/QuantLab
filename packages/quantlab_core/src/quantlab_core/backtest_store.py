@@ -17,7 +17,7 @@ from .backtest import HistoricalBacktestResult
 from .calendar import is_xnys_session, next_xnys_session
 from .events import RebalanceEvent
 from .market_data import DailyOHLCV, _symbol
-from .performance import BacktestPerformance, _metrics
+from .performance import BacktestPerformance, analyze_backtest
 
 
 def _canonical(value: object) -> bytes:
@@ -289,6 +289,11 @@ class BacktestArtifactStore:
         if not isinstance(parameters, Mapping):
             raise ValueError("parameters must be a mapping")
         parameters = _run_parameters(parameters)
+        bars = tuple(bars)
+        fingerprint = input_bars_sha256(bars)
+        expected_performance = analyze_backtest(
+            result, (bar for bar in bars if bar.symbol == "SPY")
+        )
 
         expected_sessions = tuple(snapshot.session for snapshot in result.daily)
         if (
@@ -296,12 +301,17 @@ class BacktestArtifactStore:
             or tuple(point.session for point in performance.benchmark_equity) != expected_sessions
         ):
             raise ValueError("benchmark equity sessions must exactly match daily snapshots")
-        if performance.strategy != _metrics(tuple(snapshot.equity for snapshot in result.daily)):
-            raise ValueError("strategy metrics do not match daily snapshot equity")
-        if performance.benchmark != _metrics(
-            tuple(point.equity for point in performance.benchmark_equity)
+        if performance.strategy != expected_performance.strategy:
+            raise ValueError("strategy metrics do not match backtest result")
+        if (
+            performance.benchmark != expected_performance.benchmark
+            or performance.benchmark_equity != expected_performance.benchmark_equity
+            or performance.benchmark_relative_return
+            != expected_performance.benchmark_relative_return
+            or performance.tracking_error != expected_performance.tracking_error
+            or performance.information_ratio != expected_performance.information_ratio
         ):
-            raise ValueError("benchmark metrics do not match benchmark equity")
+            raise ValueError("benchmark metrics do not match SPY bars")
 
         event_rows = []
         signal_sessions = set()
@@ -327,8 +337,6 @@ class BacktestArtifactStore:
             execution_sessions.add(event.execution_session)
             event_rows.append(_event_data(event))
         event_rows.sort(key=lambda row: (row["signal_session"], row["execution_session"]))
-        bars = tuple(bars)
-        fingerprint = input_bars_sha256(bars)
         provider_labels = sorted({_safe_label(bar.provider, "bar provider") for bar in bars})
         license_labels = sorted({_safe_label(bar.license, "bar license") for bar in bars})
         manifest = {
