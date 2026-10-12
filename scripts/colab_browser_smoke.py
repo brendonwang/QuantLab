@@ -436,11 +436,56 @@ def main() -> None:
                         page.get_by_text(str(data_dir), exact=True).wait_for(timeout=15000)
                         page.get_by_text("API TOKEN", exact=True).wait_for()
                         page.get_by_text("Not configured", exact=True).wait_for()
+                        page.evaluate(
+                            "Object.defineProperty(navigator, 'clipboard', {configurable: true, "
+                            "value: {writeText: async text => {window.quantlabClipboard = text}}})"
+                        )
+                        page.get_by_role("button", name="Copy backup commands").click()
+                        backup_commands = (
+                            'APP="$HOME/Library/Application Support/QuantLab/app/scripts/quantlab"\n'
+                            '"$APP" stop\n'
+                            '"$APP" backup "$HOME/QuantLab-backup.zip"'
+                        )
+                        if page.evaluate("window.quantlabClipboard") != backup_commands:
+                            raise RuntimeError("Backup command copy did not match the CLI sequence.")
+
+                        restore_button = page.get_by_role(
+                            "button", name="Copy restore commands…"
+                        )
+                        dialog_messages = []
+                        page.once(
+                            "dialog",
+                            lambda dialog: (dialog_messages.append(dialog.message), dialog.dismiss()),
+                        )
+                        restore_button.click()
+                        if (
+                            not dialog_messages
+                            or "Copy restore commands" not in dialog_messages[0]
+                            or page.evaluate("window.quantlabClipboard") != backup_commands
+                        ):
+                            raise RuntimeError(
+                                "Dismissing restore confirmation changed the clipboard."
+                            )
+
+                        page.once("dialog", lambda dialog: dialog.accept())
+                        restore_button.click()
+                        restore_commands = (
+                            'APP="$HOME/Library/Application Support/QuantLab/app/scripts/quantlab"\n'
+                            '"$APP" stop\n'
+                            '"$APP" restore "$HOME/QuantLab-backup.zip" '
+                            '"$HOME/Library/Application Support/QuantLab-restored"\n'
+                            'QUANTLAB_DATA_DIR="$HOME/Library/Application Support/QuantLab-restored" '
+                            '"$APP" start'
+                        )
+                        if page.evaluate("window.quantlabClipboard") != restore_commands:
+                            raise RuntimeError(
+                                "Restore command copy did not target a new data directory."
+                            )
                         print(
                             "Colab browser smoke passed: health, synthetic demo, two completed "
                             "backtests, descriptive comparison table, historical allocation "
-                            "rows, local simulated paper fill, persisted export, and isolated "
-                            "Settings data directory."
+                            "rows, local simulated paper fill, persisted export, isolated "
+                            "Settings data directory, and backup/restore command copying."
                         )
                     finally:
                         browser.close()
