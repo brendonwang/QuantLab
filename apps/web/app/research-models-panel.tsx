@@ -1,7 +1,7 @@
 "use client";
 
 import { ChangeEvent, useCallback, useEffect, useState } from "react";
-import { ActiveModel, api, Experiment, ImportedModel, ImportedModelComparison, ImportedTrainingResult, RegisteredModel } from "./api-client";
+import { ActiveModel, api, Experiment, ImportedModel, ImportedModelComparison, ImportedTrainingResult, ModelInference, RegisteredModel } from "./api-client";
 import SectionHeading from "./section-heading";
 
 function show(value: unknown) { return JSON.stringify(value, null, 2); }
@@ -70,6 +70,13 @@ export default function ResearchModelsPanel() {
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [datasetManifest, setDatasetManifest] = useState<File | null>(null);
+  const [inferenceArtifactId, setInferenceArtifactId] = useState("");
+  const [inferenceDate, setInferenceDate] = useState("");
+  const [inferenceSymbols, setInferenceSymbols] = useState("");
+  const [eligibilitySource, setEligibilitySource] = useState("");
+  const [inference, setInference] = useState<ModelInference | null>(null);
+  const [inferenceError, setInferenceError] = useState("");
+  const [inferenceBusy, setInferenceBusy] = useState(false);
   const [jobFields, setJobFields] = useState({ jobId: "quantlab-job", developmentStart: "", developmentEnd: "", holdoutStart: "", holdoutEnd: "", trainStart: "", trainEnd: "", validationStart: "", validationEnd: "", seed: "42", model: "ridge", alpha: "1", learningRate: "0.05", numLeaves: "31", rounds: "100" });
 
   async function exportTrainingJob() {
@@ -142,6 +149,23 @@ export default function ResearchModelsPanel() {
     finally { setBusy(false); }
   }
 
+  async function runInference() {
+    setInferenceError(""); setInference(null);
+    const symbols = inferenceSymbols.split(/[\s,]+/).filter(Boolean);
+    if (!inferenceArtifactId || !inferenceDate || !eligibilitySource.trim() || symbols.length === 0 || symbols.length > 500) {
+      setInferenceError("Choose a registered model, signal date, eligibility source, and 1–500 eligible symbols.");
+      return;
+    }
+    setInferenceBusy(true);
+    try {
+      setInference(await api.predictWithModel(inferenceArtifactId, { as_of: inferenceDate, eligible_symbols: symbols, eligibility_source: eligibilitySource.trim() }));
+    } catch (err) {
+      setInferenceError(err instanceof Error ? err.message : "Could not run local inference.");
+    } finally {
+      setInferenceBusy(false);
+    }
+  }
+
   return <section id="research-models" className="research-models-section" aria-labelledby="research-models-title">
     <SectionHeading index="08" title="Research / Models" titleId="research-models-title" aside={<button type="button" className="bt-refresh" onClick={() => void refresh()}>Refresh</button>} />
     <p className="market-help">Experiments and imported model artifacts are unverified for provenance. Bundle integrity validation confirms file contents match the bundle digest; it does not verify who produced them or how.</p>
@@ -192,6 +216,16 @@ export default function ResearchModelsPanel() {
     </section>
     <section className="bt-results" aria-label="Registered models"><h3>Registry</h3>{loading ? <p className="state">Loading models…</p> : models.length ? models.map(model => <article className="bt-status" key={model.artifact_id}><strong>{model.model_type} · registry v{model.registry_version} · Unverified</strong><span>Artifact ID: <code>{model.artifact_id}</code></span><span>Target: {model.target}</span><span>Bundle version: {model.bundle_version} · validation MSE {model.validation_mse}</span><details><summary>Feature schema</summary><pre>{show(model.feature_columns)}</pre></details><button type="button" className="market-button" disabled={busy || active.some(item => item.target === model.target && item.artifact_id === model.artifact_id)} onClick={() => void act(() => api.activateModel(model.artifact_id))}>Activate explicitly</button></article>) : <p className="state empty">No registered models.</p>}</section>
     <section className="bt-results" aria-label="Active models"><h3>Active models</h3>{active.length ? active.map(model => <div className="bt-status" key={model.target}><strong>{model.target} · active · Unverified</strong><span>Artifact ID: <code>{model.artifact_id}</code></span><span>{model.model_type} · bundle {model.bundle_version} · registry v{model.registry_version}</span></div>) : <p className="state empty">No active models.</p>}</section>
+    <section className="bt-results bt-form" aria-label="Local model inference"><h3>Forecast with a registered model</h3>
+      <p className="market-help">Forecast only. This uses local point-in-time data and creates no orders. Data freshness, eligibility, and model provenance remain unverified.</p>
+      <label htmlFor="inference-model">REGISTERED MODEL</label><select id="inference-model" value={inferenceArtifactId} onChange={event => setInferenceArtifactId(event.target.value)} disabled={inferenceBusy}><option value="">Choose a model</option>{models.map(model => <option key={model.artifact_id} value={model.artifact_id}>{model.model_type} · v{model.registry_version} · {model.artifact_id.slice(0, 12)}</option>)}</select>
+      <label htmlFor="inference-date">SIGNAL SESSION (XNYS)</label><input id="inference-date" type="date" value={inferenceDate} onChange={event => setInferenceDate(event.target.value)} disabled={inferenceBusy} />
+      <label htmlFor="inference-symbols">ELIGIBLE SYMBOLS (comma or space separated)</label><textarea id="inference-symbols" value={inferenceSymbols} onChange={event => setInferenceSymbols(event.target.value)} disabled={inferenceBusy} rows={3} />
+      <label htmlFor="eligibility-source">ELIGIBILITY SOURCE</label><input id="eligibility-source" value={eligibilitySource} onChange={event => setEligibilitySource(event.target.value)} disabled={inferenceBusy} maxLength={64} />
+      <button type="button" className="market-button" onClick={() => void runInference()} disabled={inferenceBusy || models.length === 0}>{inferenceBusy ? "Forecasting…" : "Run local forecast"}</button>
+      {inferenceError && <p className="bt-error" role="alert">{inferenceError}</p>}
+      {inference && <div className="bt-status" role="status"><strong>Forecast only · provenance, eligibility, and freshness unverified</strong><span>Signal session {inference.signal_session} · {inference.model_type} {inference.model_version} · target {inference.target}</span><span>Artifact ID: <code>{inference.artifact_id}</code></span><span>Eligibility source: {inference.eligibility_source} · no orders created</span><div className="table-scroll"><table><thead><tr><th>SYMBOL</th><th>EXPECTED ABSOLUTE RETURN · 5 SESSIONS</th></tr></thead><tbody>{inference.predictions.map(row => <tr key={row.symbol}><td>{row.symbol}</td><td>{(row.expected_absolute_return_5d * 100).toFixed(3)}%</td></tr>)}</tbody></table></div></div>}
+    </section>
     <section className="bt-results" aria-label="Experiment history"><h3>Experiment history</h3>{loading ? <p className="state">Loading experiments…</p> : experiments.length ? experiments.map(run => <article className="bt-status" key={run.id}><strong>Experiment #{run.id} · {run.status} · Unverified</strong><span>{run.model} · {run.target} · created {new Date(run.created_at).toLocaleString()}</span><span>Train {run.train_start} – {run.train_end} · validation {run.validation_start} – {run.validation_end} · seed {run.seed}</span><span>Code revision: <code>{run.code_revision}</code> · shared core {run.shared_core_version}</span><span>Artifact ID: <code>{run.artifact_id ?? "Unavailable"}</code></span><span>Selected validation MSE: {run.selected_validation_mse ?? "Unavailable"}{run.failure_code ? ` · failure ${run.failure_code}` : ""}</span><details><summary>Model settings and trials</summary><pre>{show({ model_settings: run.model_settings, trials: run.trials })}</pre></details></article>) : <p className="state empty">No saved experiments.</p>}</section>
   </section>;
 }
