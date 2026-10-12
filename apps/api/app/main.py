@@ -29,6 +29,7 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from quantlab_core import (
+    FEATURE_COLUMNS,
     MAX_MODEL_BUNDLE_BYTES,
     BacktestArtifactStore,
     ExpectedReturns,
@@ -49,6 +50,7 @@ from quantlab_core import (
     check_daily_data_quality,
     estimate_5d_covariance,
     evaluate_pretrade_risk,
+    infer_five_session_return_series,
     infer_five_session_returns,
     ingest_daily,
     input_bars_sha256,
@@ -1374,6 +1376,7 @@ def _validated_strategy_config(config: object) -> dict[str, Any]:
         "threshold",
         "max_weight",
         "allocation_method",
+        "model_artifact_id",
         *optimizer_fields,
     }:
         raise ValueError("invalid baseline strategy configuration")
@@ -1424,6 +1427,11 @@ def _validated_strategy_config(config: object) -> dict[str, Any]:
         "max_weight": float(max_weight),
         "allocation_method": allocation_method,
     }
+    artifact_id = config.get("model_artifact_id")
+    if artifact_id is not None:
+        if not isinstance(artifact_id, str) or not re.fullmatch(r"[0-9a-f]{64}", artifact_id):
+            raise ValueError("invalid model artifact ID")
+        normalized["model_artifact_id"] = artifact_id
     if allocation_method == "equal_weight":
         if set(config) & optimizer_fields:
             raise ValueError("invalid baseline strategy configuration")
@@ -1569,6 +1577,33 @@ def _execute_backtest(snapshot: dict[str, Any], settings: Settings) -> str:
     start, end = date.fromisoformat(params["start"]), date.fromisoformat(params["end"])
     if start > end:
         raise ValueError("start must be on or before end")
+    selected_model = None
+    model_registration = snapshot.get("model_registration")
+    if config.get("model_artifact_id") is not None:
+        if (
+            not isinstance(model_registration, dict)
+            or model_registration.get("artifact_id") != config["model_artifact_id"]
+        ):
+            raise ValueError("registered model snapshot is invalid")
+        selected_model, model_manifest = ModelBundleStore(settings.models_dir).load(
+            config["model_artifact_id"]
+        )
+        target = "absolute_five_session_open_to_open_return"
+        if (
+            model_registration.get("target") != target
+            or model_registration.get("model_type") != model_manifest.get("model_type")
+            or model_registration.get("bundle_version") != model_manifest.get("model_version")
+            or model_registration.get("feature_columns") != list(FEATURE_COLUMNS)
+            or model_manifest.get("target") != target
+            or model_manifest.get("feature_columns") != list(FEATURE_COLUMNS)
+            or not isinstance(model_registration.get("registry_version"), int)
+            or model_registration.get("registry_version", 0) < 1
+        ):
+            raise ValueError("registered model does not match the supported forecast contract")
+        training_job = model_manifest["training_job"]
+        holdout_start = date.fromisoformat(training_job["dataset"]["holdout_start"])
+        if start < holdout_start:
+            raise ValueError("backtest starts before model out-of-sample holdout")
     sessions = xnys_sessions(start, end)
     if not sessions:
         raise ValueError("requested range has no XNYS sessions")
@@ -1604,9 +1639,30 @@ def _execute_backtest(snapshot: dict[str, Any], settings: Settings) -> str:
         raise ValueError("SPY bars missing")
     feature_bars = tuple(bar for bar in bars if min(feature_sessions) <= bar.session <= end)
     features = build_point_in_time_features(feature_bars, membership)
-    predictions = momentum_baseline_predictions(features).filter(
-        pl.col("session").is_between(start, end, closed="both")
-    )
+    benchmark_predictions = momentum_baseline_predictions(features)
+    if selected_model is None:
+        predictions = benchmark_predictions
+    else:
+        model_features = features.filter(pl.col("session").is_between(start, end, closed="both"))
+        model_predictions = infer_five_session_return_series(selected_model, model_features)
+        predictions = model_predictions.join(
+            benchmark_predictions.select("session", "symbol", "expected_benchmark_return_5d"),
+            on=["session", "symbol"],
+            how="left",
+        ).with_columns(
+            (pl.col("expected_absolute_return_5d") - pl.col("expected_benchmark_return_5d")).alias(
+                "expected_excess_return_5d"
+            )
+        )
+        eligible = {(session, symbol) for session in sessions for symbol in membership[session]}
+        covered = set(
+            predictions.filter(pl.col("session").is_between(start, end, closed="both"))
+            .select("session", "symbol")
+            .iter_rows()
+        )
+        if not eligible <= covered or predictions["expected_benchmark_return_5d"].null_count():
+            raise ValueError("model forecasts do not cover the eligible backtest universe")
+    predictions = predictions.filter(pl.col("session").is_between(start, end, closed="both"))
     events = build_rebalance_events(
         predictions, start, end, config.get("threshold", 0.0), config.get("max_weight", 0.20)
     )
@@ -1734,6 +1790,18 @@ def _execute_backtest(snapshot: dict[str, Any], settings: Settings) -> str:
             json.dumps(config, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
         ).hexdigest(),
     )
+    if selected_model is not None:
+        artifact_parameters.update(
+            prediction_model="registered",
+            model_artifact_id=config["model_artifact_id"],
+            model_target=model_registration["target"],
+            model_type=model_registration["model_type"],
+            model_bundle_version=model_registration["bundle_version"],
+            model_feature_columns=model_registration["feature_columns"],
+            model_registry_version=model_registration["registry_version"],
+            model_provenance_verified=False,
+            benchmark_forecast_model="momentum_baseline",
+        )
     if config["allocation_method"] == "mean_variance":
         artifact_parameters.update(
             risk_aversion=config["risk_aversion"],
@@ -3498,6 +3566,40 @@ def submit_backtest(payload: BacktestCreate, session: Session = Depends(get_sess
         strategy_config = _validated_strategy_config(version.config)
     except ValueError:
         raise HTTPException(status_code=422, detail="strategy configuration is invalid") from None
+    model_registration = None
+    if strategy_config.get("model_artifact_id") is not None:
+        registration = session.get(ModelRegistration, strategy_config["model_artifact_id"])
+        if registration is None:
+            raise HTTPException(status_code=422, detail="selected model is not registered")
+        try:
+            _, manifest = ModelBundleStore(Settings.from_env().models_dir).load(
+                registration.artifact_id
+            )
+            if (
+                registration.target != "absolute_five_session_open_to_open_return"
+                or registration.model_type != manifest["model_type"]
+                or registration.bundle_version != manifest["model_version"]
+                or registration.feature_columns != list(FEATURE_COLUMNS)
+                or manifest["target"] != registration.target
+                or manifest["feature_columns"] != list(FEATURE_COLUMNS)
+            ):
+                raise ValueError("model registration does not match bundle")
+            holdout_start = date.fromisoformat(manifest["training_job"]["dataset"]["holdout_start"])
+            if payload.start < holdout_start:
+                raise ValueError("backtest starts before model out-of-sample holdout")
+            model_registration = {
+                "artifact_id": registration.artifact_id,
+                "target": registration.target,
+                "model_type": registration.model_type,
+                "bundle_version": registration.bundle_version,
+                "feature_columns": registration.feature_columns,
+                "registry_version": registration.registry_version,
+                "provenance_verified": False,
+            }
+        except (OSError, ValueError, TypeError, KeyError):
+            raise HTTPException(
+                status_code=422, detail="selected model is invalid for backtest"
+            ) from None
     params = {
         "strategy_id": strategy.id,
         "strategy_version": version.version,
@@ -3510,7 +3612,11 @@ def submit_backtest(payload: BacktestCreate, session: Session = Depends(get_sess
     }
     job = BacktestJob(
         status="queued",
-        snapshot={"parameters": params, "strategy_config": strategy_config},
+        snapshot={
+            "parameters": params,
+            "strategy_config": strategy_config,
+            **({"model_registration": model_registration} if model_registration else {}),
+        },
         created_at=datetime.now(timezone.utc),
     )
     session.add(job)

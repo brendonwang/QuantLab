@@ -5,6 +5,7 @@ from datetime import date
 from pathlib import Path
 
 from quantlab_core import (
+    FEATURE_COLUMNS,
     BacktestArtifactStore,
     BacktestPerformance,
     DailyBacktestSnapshot,
@@ -170,6 +171,46 @@ class BacktestArtifactStoreTests(unittest.TestCase):
                 store.write(result(), performance(), **{**kwargs, "code_revision": "abc1234"})
             with self.assertRaisesRegex(ValueError, "SHA-256"):
                 store.read("../" + run_id)
+
+    def test_registered_model_provenance_is_validated_and_persisted(self):
+        model_parameters = {
+            "prediction_model": "registered",
+            "model_artifact_id": "b" * 64,
+            "model_target": "absolute_five_session_open_to_open_return",
+            "model_type": "ridge",
+            "model_bundle_version": "1",
+            "model_feature_columns": list(FEATURE_COLUMNS),
+            "model_registry_version": 1,
+            "model_provenance_verified": False,
+            "benchmark_forecast_model": "momentum_baseline",
+        }
+        with tempfile.TemporaryDirectory() as temporary:
+            store = BacktestArtifactStore(temporary)
+            run_id = store.write(
+                result(),
+                performance(),
+                code_revision=REVISION,
+                parameters={**PARAMETERS, **model_parameters},
+                events=(),
+                bars=[bar()],
+            )
+            self.assertEqual(
+                store.read(run_id)["manifest"]["parameters"]["model_artifact_id"],
+                "b" * 64,
+            )
+            with self.assertRaisesRegex(ValueError, "registered model provenance"):
+                store.write(
+                    result(),
+                    performance(),
+                    code_revision=REVISION,
+                    parameters={
+                        **PARAMETERS,
+                        **model_parameters,
+                        "model_provenance_verified": True,
+                    },
+                    events=(),
+                    bars=[bar()],
+                )
 
     def test_credential_like_fill_order_id_is_rejected(self):
         with tempfile.TemporaryDirectory() as temporary:

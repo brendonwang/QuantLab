@@ -62,6 +62,8 @@ Colab training consumes an immutable `bars.parquet` snapshot and a point-in-time
 
 For the training workflow and dataset preparation, see [`colab/README.md`](colab/README.md). In Research / Models, import the exported `model.qmodel` bundle, then register and activate it explicitly. Bundle checksums validate file integrity, not who trained the model or whether its data rights are valid. Use **Forecast with a registered model** for local inference, or call `POST /api/models/{artifact_id}/predict` with an XNYS `as_of` date, the point-in-time `eligible_symbols`, and an `eligibility_source` label. Replace the URL placeholder below with the 64-character `artifact_id` returned by import.
 
+In Strategies, optionally pin a registered five-session return model by its exact artifact SHA; the momentum baseline remains the default. Backtests reload that artifact by SHA, verify its target and feature schema, and reject a start date before the bundle's declared holdout start. The selected model supplies absolute-return forecasts and the momentum baseline supplies expected SPY returns. Artifacts record the model and registry version with provenance marked unverified. This selection is explicit and does not follow the active model or place broker orders.
+
 ```sh
 curl --fail --silent --show-error \
   -H 'Content-Type: application/json' \

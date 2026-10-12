@@ -1,7 +1,7 @@
 "use client";
 
 import { FormEvent, useCallback, useEffect, useState } from "react";
-import { api, Strategy } from "./api-client";
+import { api, RegisteredModel, Strategy } from "./api-client";
 import MarketDataPanel from "./market-data-panel";
 import BacktestingPanel from "./backtesting-panel";
 import BacktestOverview from "./backtest-overview";
@@ -14,12 +14,14 @@ import SectionHeading from "./section-heading";
 export default function Home() {
   const [health, setHealth] = useState<"loading" | "online" | "offline">("loading");
   const [strategies, setStrategies] = useState<Strategy[]>([]);
+  const [models, setModels] = useState<RegisteredModel[] | null>(null);
   const [demoBacktest, setDemoBacktest] = useState<{ strategyId: number; start: string; end: string } | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [configText, setConfigText] = useState("{}");
+  const [modelArtifactId, setModelArtifactId] = useState("");
   const [editingId, setEditingId] = useState<number | null>(null);
   const [formError, setFormError] = useState("");
   const [saving, setSaving] = useState(false);
@@ -49,6 +51,7 @@ export default function Home() {
   useEffect(() => {
     api.health().then(() => setHealth("online")).catch(() => setHealth("offline"));
     void loadStrategies();
+    api.listModels().then(setModels).catch(() => setModels([]));
   }, [loadStrategies]);
 
   function editStrategy(strategy: Strategy) {
@@ -56,6 +59,7 @@ export default function Home() {
     setName(strategy.name);
     setDescription(strategy.description ?? "");
     setConfigText(JSON.stringify(strategy.config, null, 2));
+    setModelArtifactId(typeof strategy.config.model_artifact_id === "string" ? strategy.config.model_artifact_id : "");
     setFormError("");
     location.hash = "#strategies";
   }
@@ -65,6 +69,7 @@ export default function Home() {
     setName("");
     setDescription("");
     setConfigText("{}");
+    setModelArtifactId("");
     setFormError("");
   }
 
@@ -80,6 +85,8 @@ export default function Home() {
       setFormError("Configuration must be a valid JSON object.");
       return;
     }
+    if (modelArtifactId) config.model_artifact_id = modelArtifactId;
+    else delete config.model_artifact_id;
     setSaving(true);
     setError("");
     setFormError("");
@@ -170,6 +177,13 @@ export default function Home() {
                 <input id="strategy-name" value={name} onChange={(event) => setName(event.target.value)} maxLength={200} placeholder="e.g. Momentum rotation" required />
                 <label htmlFor="strategy-description">DESCRIPTION <span>OPTIONAL</span></label>
                 <textarea id="strategy-description" value={description} onChange={(event) => setDescription(event.target.value)} maxLength={2000} rows={3} placeholder="What are you researching?" />
+                <label htmlFor="strategy-model">FIVE-SESSION RETURN MODEL <span>OPTIONAL</span></label>
+                <select id="strategy-model" value={modelArtifactId} onChange={(event) => setModelArtifactId(event.target.value)} disabled={models === null}>
+                  <option value="">Momentum baseline</option>
+                  {modelArtifactId && !models?.some((model) => model.artifact_id === modelArtifactId) && <option value={modelArtifactId}>Unlisted artifact · {modelArtifactId}</option>}
+                  {(models ?? []).filter((model) => model.target === "absolute_five_session_open_to_open_return").map((model) => <option key={model.artifact_id} value={model.artifact_id}>{model.artifact_id} · {model.model_type} · registry v{model.registry_version}</option>)}
+                </select>
+                <p className="config-help">Selected models use the exact registered artifact SHA-256. Model provenance is unverified; selection is explicit and does not follow the active model.</p>
                 <label htmlFor="strategy-config">CONFIGURATION JSON <span>OBJECT</span></label>
                 <textarea id="strategy-config" className="config-editor" value={configText} onChange={(event) => setConfigText(event.target.value)} rows={7} spellCheck={false} aria-describedby="strategy-config-help" />
               <p className="config-help" id="strategy-config-help">Backtests snapshot this version and require `eligibility_source` plus `eligible_symbols_by_session` for each requested and warm-up session. For mean-variance allocation, set `allocation_method`, positive `risk_aversion`, and nonnegative `turnover_penalty`; optional cash, symbol, and point-in-time sector limits are supported. <a href="#backtesting">Configure a backtest</a>.</p>

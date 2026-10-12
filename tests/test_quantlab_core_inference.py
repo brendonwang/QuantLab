@@ -8,6 +8,8 @@ from quantlab_core import (
     FEATURE_COLUMNS,
     DailyOHLCV,
     RidgeRegressor,
+    build_point_in_time_features,
+    infer_five_session_return_series,
     infer_five_session_returns,
     xnys_sessions,
 )
@@ -65,6 +67,32 @@ class LocalInferenceTests(unittest.TestCase):
         short_bars = [bar for bar in self.bars if bar.session in short_sessions]
         with self.assertRaisesRegex(ValueError, "complete feature history"):
             infer_five_session_returns(self.model, short_bars, self.signal_session, ["AAA"])
+
+    def test_series_predicts_once_and_sorts_existing_point_in_time_features(self):
+        eligible = {session: ("AAA", "BBB") for session in self.sessions}
+        features = build_point_in_time_features(self.bars, eligible)
+        features = features.tail(6).reverse()
+        with patch.object(self.model, "predict", wraps=self.model.predict) as predict:
+            result = infer_five_session_return_series(self.model, features)
+        predict.assert_called_once()
+        self.assertEqual(result.columns, ["session", "symbol", "expected_absolute_return_5d"])
+        self.assertEqual(
+            list(zip(result["session"].to_list(), result["symbol"].to_list())),
+            sorted(zip(features["session"].to_list(), features["symbol"].to_list())),
+        )
+        np.testing.assert_allclose(result["expected_absolute_return_5d"], 0.05)
+
+    def test_series_rejects_duplicate_pairs_invalid_sessions_and_invalid_forecasts(self):
+        eligible = {session: ("AAA",) for session in self.sessions}
+        frame = build_point_in_time_features(self.bars, eligible).tail(2)
+        with self.assertRaisesRegex(ValueError, "unique session/symbol"):
+            infer_five_session_return_series(self.model, pl.concat([frame, frame.head(1)]))
+        invalid_session = frame.head(1).with_columns(pl.lit(date(2024, 1, 6)).alias("session"))
+        with self.assertRaisesRegex(ValueError, "XNYS session"):
+            infer_five_session_return_series(self.model, invalid_session)
+        with patch.object(self.model, "predict", return_value=np.array([-1.01])):
+            with self.assertRaisesRegex(ValueError, "invalid absolute-return forecast"):
+                infer_five_session_return_series(self.model, frame)
 
 
 if __name__ == "__main__":

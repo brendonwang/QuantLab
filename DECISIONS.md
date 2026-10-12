@@ -198,6 +198,8 @@
 **Status:** Accepted
 **Decision:** Register only locally stored bundles that pass content-address and bundle validation. Assign an immutable, monotonically increasing registry version per prediction target; derive model type, bundle version, feature schema, and validation MSE from the validated bundle while keeping publisher provenance unverified. Activation is an explicit user action recorded in append-only history, with the current selection resolved per target. Never promote a model by validation score or silently change the explicit-artifact inference route. Registry writes use a process-local lock under D-002's single-process local application boundary; add database-level serialization before supporting multiple API workers.
 
+Strategy backtests may pin a registered bundle by its exact SHA. Validate the registration, target, schema, and holdout start both when queuing and when executing the job; never resolve the selected model through the active-model pointer. Use its absolute-return forecasts for signal and optimizer inputs, retain the momentum baseline for expected SPY returns, and persist the selected SHA and registry metadata with provenance marked unverified.
+
 **Reason:** Content-addressed artifacts and explicit activation make model selection reviewable and reversible without treating validation metadata as evidence of a financially superior model.
 
 ## D-031 — Paper-trading broker boundary

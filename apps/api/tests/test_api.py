@@ -2443,6 +2443,113 @@ class ApiTest(unittest.TestCase):
                 self.assertEqual(response.status_code, 422)
                 self.assertNotIn("must not be copied", response.text)
 
+    def test_registered_model_backtest_is_exact_and_out_of_sample(self):
+        imported = self.client.post(
+            "/api/models/import",
+            content=_valid_model_bundle(),
+            headers={"Content-Type": "application/octet-stream"},
+        )
+        self.assertEqual(imported.status_code, 201)
+        artifact_id = imported.json()["artifact_id"]
+        registered = self.client.post(f"/api/models/{artifact_id}/register")
+        self.assertEqual(registered.status_code, 201)
+
+        def submit(config, start="2025-01-13"):
+            strategy = self.client.post(
+                "/api/strategies", json={"name": "Model selection", "config": config}
+            ).json()
+            return self.client.post(
+                "/api/backtests",
+                json={
+                    "strategy_id": strategy["id"],
+                    "start": start,
+                    "end": "2025-01-17",
+                    "initial_cash": 10000,
+                    "participation_rate": 0.01,
+                    "commission_bps": 0,
+                    "slippage_bps": 0,
+                },
+            )
+
+        base_config = {
+            "eligibility_source": "fixture",
+            "eligible_symbols_by_session": {},
+            "threshold": -1,
+        }
+        self.assertEqual(submit({**base_config, "model_artifact_id": "f" * 64}).status_code, 422)
+        config = {**base_config, "model_artifact_id": artifact_id}
+        engine = _engines[str((Path(self.temp_dir.name) / "quantlab.db").resolve())]
+        with Session(engine) as session:
+            registration = session.get(ModelRegistration, artifact_id)
+            registration.target = "unsupported_target"
+            session.commit()
+        self.assertEqual(submit(config).status_code, 422)
+        with Session(engine) as session:
+            session.get(ModelRegistration, artifact_id).target = (
+                "absolute_five_session_open_to_open_return"
+            )
+            session.commit()
+        self.assertEqual(submit(config, start="2025-01-09").status_code, 422)
+
+        start, end = date(2025, 1, 13), date(2025, 1, 17)
+        feature_sessions = (
+            *xnys_sessions(
+                previous_xnys_session(start) - timedelta(days=365), start - timedelta(days=1)
+            )[-200:],
+            *xnys_sessions(start, end),
+        )
+        membership = {session.isoformat(): ["AAA"] for session in feature_sessions}
+        all_sessions = xnys_sessions(min(feature_sessions), next_xnys_session(end))
+        bars = []
+        for symbol, multiplier in (("AAA", 0.02), ("SPY", 0.01)):
+            for index, session in enumerate(all_sessions):
+                close = 100 + index * multiplier
+                bars.append(
+                    DailyOHLCV(
+                        symbol,
+                        session,
+                        close,
+                        close * 1.01,
+                        close * 0.99,
+                        close,
+                        100_000,
+                        "Fixture",
+                        "local only",
+                        close,
+                        close * 1.01,
+                        close * 0.99,
+                        close,
+                    )
+                )
+        settings = Settings(Path(self.temp_dir.name))
+        with ParquetMarketDataStore(settings.market_data_dir / "market.duckdb") as store:
+            store.put(bars)
+        response = submit({**config, "eligible_symbols_by_session": membership})
+        self.assertEqual(response.status_code, 202, response.text)
+        with Session(engine) as session:
+            snapshot = session.get(BacktestJob, response.json()["id"]).snapshot
+        before_holdout = {
+            **snapshot,
+            "parameters": {**snapshot["parameters"], "start": "2025-01-09"},
+        }
+        with self.assertRaisesRegex(ValueError, "out-of-sample holdout"):
+            _execute_backtest(before_holdout, settings)
+        artifact = _execute_backtest(snapshot, settings)
+        manifest = BacktestArtifactStore(settings.backtests_dir).read(artifact)["manifest"]
+        params = manifest["parameters"]
+        self.assertEqual(params["model_artifact_id"], artifact_id)
+        self.assertEqual(params["model_target"], "absolute_five_session_open_to_open_return")
+        self.assertEqual(params["model_type"], "ridge")
+        self.assertEqual(params["model_registry_version"], 1)
+        self.assertFalse(params["model_provenance_verified"])
+        self.assertEqual(params["benchmark_forecast_model"], "momentum_baseline")
+        signal = manifest["events"][0]["signals"][0]
+        self.assertAlmostEqual(signal["expected_absolute_return_5d"], 0.05)
+        self.assertAlmostEqual(
+            signal["expected_excess_return_5d"],
+            signal["expected_absolute_return_5d"] - signal["expected_benchmark_return_5d"],
+        )
+
     def test_backtest_rejects_boolean_financial_inputs(self):
         strategy = self.client.post(
             "/api/strategies",

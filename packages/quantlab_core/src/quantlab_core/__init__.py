@@ -22,7 +22,7 @@ from .events import (
     weekly_rebalance_sessions,
 )
 from .features import FEATURE_COLUMNS, build_point_in_time_features
-from .inference import infer_five_session_returns
+from .inference import infer_five_session_return_series, infer_five_session_returns
 from .ingestion import ingest_daily
 from .labels import five_session_forward_return
 from .ledger import CorporateActionEntry, LedgerEntry, PortfolioLedger
@@ -119,6 +119,7 @@ __all__ = [
     "check_daily_data_quality",
     "build_point_in_time_features",
     "infer_five_session_returns",
+    "infer_five_session_return_series",
     "FEATURE_COLUMNS",
     "FeatureStandardizer",
     "RidgeRegressor",

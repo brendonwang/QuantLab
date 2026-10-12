@@ -1,6 +1,7 @@
 """XNYS trading-session dates backed by exchange_calendars."""
 
 from datetime import date, datetime, timedelta
+from functools import lru_cache
 from zoneinfo import ZoneInfo
 
 import exchange_calendars as xcals
@@ -33,10 +34,14 @@ def xnys_sessions(start: date | datetime, end: date | datetime) -> tuple[date, .
     )
 
 
+@lru_cache(maxsize=8192)
+def _is_xnys_session(label: pd.Timestamp) -> bool:
+    return bool(_calendar(label, label).is_session(label))
+
+
 def is_xnys_session(value: date | datetime) -> bool:
     """Return whether the New York calendar date has an XNYS session."""
-    label = _session_label(value)
-    return bool(_calendar(label, label).is_session(label))
+    return _is_xnys_session(_session_label(value))
 
 
 def next_xnys_session(value: date | datetime) -> date:

@@ -16,6 +16,7 @@ from typing import Iterable, Mapping
 from .backtest import HistoricalBacktestResult
 from .calendar import is_xnys_session, next_xnys_session
 from .events import RebalanceEvent
+from .features import FEATURE_COLUMNS
 from .market_data import DailyOHLCV, _symbol
 from .performance import BacktestPerformance, analyze_backtest
 
@@ -33,6 +34,17 @@ def _run_parameters(parameters: Mapping[str, object]) -> dict[str, object]:
         "commission_bps",
         "slippage_bps",
     }
+    model_fields = {
+        "prediction_model",
+        "model_artifact_id",
+        "model_target",
+        "model_type",
+        "model_bundle_version",
+        "model_feature_columns",
+        "model_registry_version",
+        "model_provenance_verified",
+        "benchmark_forecast_model",
+    }
     optional = {
         "allocation_method",
         "threshold",
@@ -43,7 +55,7 @@ def _run_parameters(parameters: Mapping[str, object]) -> dict[str, object]:
         "max_sector_exposure",
         "symbol_max_weights",
         "strategy_config_sha256",
-    }
+    } | model_fields
     if not required <= set(parameters) or set(parameters) - required - optional:
         raise ValueError("parameters must contain exactly the T037 backtest fields")
     output: dict[str, object] = {}
@@ -62,7 +74,30 @@ def _run_parameters(parameters: Mapping[str, object]) -> dict[str, object]:
         if key == "participation_rate" and value > 1:
             raise ValueError("participation_rate must be at most one")
         output[key] = value
+    selected_model_fields = set(parameters) & model_fields
+    if selected_model_fields:
+        if selected_model_fields != model_fields or (
+            parameters["prediction_model"] != "registered"
+            or not isinstance(parameters["model_artifact_id"], str)
+            or not re.fullmatch(r"[0-9a-f]{64}", parameters["model_artifact_id"])
+            or parameters["model_target"] != "absolute_five_session_open_to_open_return"
+            or not isinstance(parameters["model_type"], str)
+            or parameters["model_type"] not in {"ridge", "lightgbm"}
+            or not isinstance(parameters["model_bundle_version"], str)
+            or not parameters["model_bundle_version"].strip()
+            or len(parameters["model_bundle_version"]) > 128
+            or parameters["model_feature_columns"] != list(FEATURE_COLUMNS)
+            or isinstance(parameters["model_registry_version"], bool)
+            or not isinstance(parameters["model_registry_version"], int)
+            or parameters["model_registry_version"] < 1
+            or parameters["model_provenance_verified"] is not False
+            or parameters["benchmark_forecast_model"] != "momentum_baseline"
+        ):
+            raise ValueError("registered model provenance is invalid")
+        output.update((key, parameters[key]) for key in model_fields)
     for key in sorted(set(parameters) & optional):
+        if key in model_fields:
+            continue
         value = parameters[key]
         if key == "allocation_method":
             if not isinstance(value, str) or value not in {"equal_weight", "mean_variance"}:

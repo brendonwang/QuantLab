@@ -6,7 +6,7 @@ from typing import Iterable
 
 import polars as pl
 
-from .calendar import is_xnys_session
+from .calendar import is_xnys_session, xnys_sessions
 from .features import FEATURE_COLUMNS, build_point_in_time_features
 from .lightgbm_regression import LightGBMRegressor
 from .market_data import DailyOHLCV, _symbol
@@ -66,6 +66,48 @@ def infer_five_session_returns(
         {
             "session": [signal_session] * len(symbols),
             "symbol": current["symbol"].to_list(),
+            "expected_absolute_return_5d": predictions,
+        },
+        schema={
+            "session": pl.Date,
+            "symbol": pl.String,
+            "expected_absolute_return_5d": pl.Float64,
+        },
+    )
+
+
+def infer_five_session_return_series(
+    model: RidgeRegressor | LightGBMRegressor, features: pl.DataFrame
+) -> pl.DataFrame:
+    """Apply one fitted model to an existing multi-session feature frame."""
+    if not isinstance(model, _MODEL_TYPES):
+        raise TypeError("model must be a supported fitted regressor")
+    if not isinstance(features, pl.DataFrame):
+        raise TypeError("features must be a Polars DataFrame")
+    required = {"session", "symbol", *FEATURE_COLUMNS}
+    if not required.issubset(features.columns):
+        raise ValueError("features must include session, symbol, and all supported features")
+    if features.is_empty():
+        raise ValueError("features must contain at least one row")
+    if features.select(pl.struct("session", "symbol").is_duplicated().any()).item():
+        raise ValueError("features must have unique session/symbol pairs")
+    sessions = features.get_column("session").to_list()
+    if any(not isinstance(session, date) or isinstance(session, datetime) for session in sessions):
+        raise ValueError("features must use XNYS session dates")
+    unique_sessions = set(sessions)
+    if not unique_sessions <= set(xnys_sessions(min(unique_sessions), max(unique_sessions))):
+        raise ValueError("features must use XNYS session dates")
+    if features.get_column("symbol").null_count():
+        raise ValueError("features must have non-null symbols")
+
+    ordered = features.select("session", "symbol", *FEATURE_COLUMNS).sort("session", "symbol")
+    predictions = model.predict(ordered.select(FEATURE_COLUMNS))
+    if not all(isfinite(float(value)) and float(value) >= -1 for value in predictions):
+        raise ValueError("model produced an invalid absolute-return forecast")
+    return pl.DataFrame(
+        {
+            "session": ordered["session"],
+            "symbol": ordered["symbol"],
             "expected_absolute_return_5d": predictions,
         },
         schema={
