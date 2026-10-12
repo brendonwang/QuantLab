@@ -33,6 +33,7 @@ export default function SettingsPanel() {
   const [logClearBusy, setLogClearBusy] = useState(false);
   const [logClearError, setLogClearError] = useState("");
   const [logClearStatus, setLogClearStatus] = useState("");
+  const [backupCommandStatus, setBackupCommandStatus] = useState("");
   const [tiingoToken, setTiingoToken] = useState("");
   const [alpacaApiKey, setAlpacaApiKey] = useState("");
   const [alpacaSecretKey, setAlpacaSecretKey] = useState("");
@@ -80,6 +81,27 @@ export default function SettingsPanel() {
       setLogClearError(err instanceof Error ? err.message : "Could not clear the service log.");
     } finally {
       setLogClearBusy(false);
+    }
+  }
+
+  async function copyBackupCommands(restore: boolean) {
+    if (
+      restore &&
+      !window.confirm(
+        "Copy restore commands to the clipboard? Running them will stop QuantLab and restore into a new directory; existing data will not be replaced.",
+      )
+    ) {
+      return;
+    }
+    const app = '"$HOME/Library/Application Support/QuantLab/app/scripts/quantlab"';
+    const commands = restore
+      ? `APP=${app}\n"$APP" stop\n"$APP" restore "$HOME/QuantLab-backup.zip" "$HOME/Library/Application Support/QuantLab-restored"\nQUANTLAB_DATA_DIR="$HOME/Library/Application Support/QuantLab-restored" "$APP" start`
+      : `APP=${app}\n"$APP" stop\n"$APP" backup "$HOME/QuantLab-backup.zip"`;
+    try {
+      await navigator.clipboard.writeText(commands.trim());
+      setBackupCommandStatus(restore ? "Restore commands copied. Review the archive and destination before running them." : "Backup commands copied.");
+    } catch {
+      setBackupCommandStatus("Could not access the clipboard. Copy the commands shown below.");
     }
   }
 
@@ -239,14 +261,17 @@ export default function SettingsPanel() {
       <section className="settings-box" aria-label="Backup and restore instructions">
         <h3>Backup and restore</h3>
         <p className="settings-state">Backups require QuantLab to be stopped. Save the archive outside the active data directory ({diagnostics.data_dir}). If you start QuantLab with a custom QUANTLAB_DATA_DIR, set the same value in Terminal before running these commands.</p>
+        <button type="button" className="market-button secondary" onClick={() => void copyBackupCommands(false)}>Copy backup commands</button>
         <pre className="settings-log">{`APP="$HOME/Library/Application Support/QuantLab/app/scripts/quantlab"
 "$APP" stop
 "$APP" backup "$HOME/QuantLab-backup.zip"`}</pre>
-        <p className="settings-state">Restore to a new directory; existing data is never replaced. After restoring, start QuantLab with that directory.</p>
+        <p className="settings-state">Restore requires confirmation, targets a new directory, and never replaces existing data. After restoring, start QuantLab with that directory.</p>
+        <button type="button" className="market-button secondary" onClick={() => void copyBackupCommands(true)}>Copy restore commands…</button>
         <pre className="settings-log">{`APP="$HOME/Library/Application Support/QuantLab/app/scripts/quantlab"
 "$APP" stop
 "$APP" restore "$HOME/QuantLab-backup.zip" "$HOME/Library/Application Support/QuantLab-restored"
 QUANTLAB_DATA_DIR="$HOME/Library/Application Support/QuantLab-restored" "$APP" start`}</pre>
+        {backupCommandStatus && <p className="settings-state" role="status">{backupCommandStatus}</p>}
       </section>
       <section className="settings-box" aria-label="Recent service log">
         <h3>{diagnostics.log.name}<span>{bytes(diagnostics.log.size_bytes)} · latest 100 lines</span></h3>
