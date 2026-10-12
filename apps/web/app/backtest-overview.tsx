@@ -131,7 +131,7 @@ export default function BacktestOverview() {
       </div>
       <div className="activity-item">
         <strong>Strategy used</strong>
-        {loading ? <span>Loading saved backtests…</span> : !latestCompletedJob ? <span>Each backtest selects a saved strategy; there is no global active strategy.</span> : latestCompletedJob.strategy_id == null ? <span>Latest completed run has no linked strategy.</span> : <span>Run #{latestCompletedJob.id} used strategy #{latestCompletedJob.strategy_id}, version {latestCompletedJob.strategy_version ?? "unknown"}.</span>}
+        {loading ? <span>Loading saved backtests…</span> : error && !jobs.length ? <span>Backtest history unavailable.</span> : !latestCompletedJob ? <span>Each backtest selects a saved strategy; there is no global active strategy.</span> : latestCompletedJob.strategy_id == null ? <span>Latest completed run has no linked strategy.</span> : <span>Run #{latestCompletedJob.id} used strategy #{latestCompletedJob.strategy_id}, version {latestCompletedJob.strategy_version ?? "unknown"}.</span>}
       </div>
       <div className="activity-item">
         <strong>Local paper account</strong>
