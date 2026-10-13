@@ -12,6 +12,30 @@ from fastapi.testclient import TestClient
 
 
 class ServiceTests(unittest.TestCase):
+    def test_owns_service_requires_the_exact_launcher_argument_vector(self):
+        with patch.object(
+            service.subprocess,
+            "run",
+            return_value=service.subprocess.CompletedProcess(
+                [],
+                0,
+                "/Users/test/Library/Application Support/QuantLab/.venv/bin/python "
+                "-m uvicorn app.main:app --host 127.0.0.1 --port 8765\n",
+            ),
+        ):
+            self.assertTrue(service._owns_service(123))
+
+        with patch.object(
+            service.subprocess,
+            "run",
+            return_value=service.subprocess.CompletedProcess(
+                [],
+                0,
+                "/usr/bin/python -c 'print(uvicorn app.main:app --host 127.0.0.1 --port 8765)'\n",
+            ),
+        ):
+            self.assertFalse(service._owns_service(123))
+
     def test_advisory_lock_excludes_a_second_process_handle(self):
         with tempfile.TemporaryDirectory() as data_dir:
             lock_path = Path(data_dir) / "instance.lock"

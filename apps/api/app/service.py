@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import shlex
 import signal
 import subprocess
 import sys
@@ -61,11 +62,14 @@ def _owns_service(pid: int) -> bool:
         ).stdout.strip()
     except (OSError, subprocess.SubprocessError):
         return False
+    try:
+        arguments = shlex.split(command)
+    except ValueError:
+        return False
     return (
-        "uvicorn" in command
-        and "app.main:app" in command
-        and "--host 127.0.0.1" in command
-        and "--port 8765" in command
+        len(arguments) >= 8
+        and Path(" ".join(arguments[:-7])).name.startswith("python")
+        and arguments[-7:] == ["-m", "uvicorn", "app.main:app", "--host", HOST, "--port", str(PORT)]
     )
 
 

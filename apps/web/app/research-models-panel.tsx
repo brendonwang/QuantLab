@@ -97,6 +97,7 @@ export default function ResearchModelsPanel() {
   }
 
   const refresh = useCallback(async () => {
+    setLoading(true);
     setError("");
     try {
       const [runs, registered, activated, comparisons, importedResults] = await Promise.all([api.listExperiments(), api.listModels(), api.listActiveModels(), api.listModelComparisons(), api.listTrainingResults()]);

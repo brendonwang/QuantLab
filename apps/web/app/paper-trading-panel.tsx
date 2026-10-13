@@ -117,7 +117,10 @@ export default function PaperTradingPanel() {
     if (!Number.isFinite(amount) || amount <= 0 || loading || busy) return;
     setBusy(true); setError(""); setNotice("");
     try { const created = await api.createPaperTradingAccount(amount); await refresh(created.id); setNotice("Local simulated paper account created."); }
-    catch (e) { setError(e instanceof Error ? e.message : "Could not create paper account."); }
+    catch (e) {
+      await refresh(accountId).catch(() => undefined);
+      setError(e instanceof Error ? e.message : "Could not create paper account.");
+    }
     finally { setBusy(false); }
   }
 
