@@ -119,8 +119,12 @@ def _start(settings: Settings) -> bool:
     process.terminate()
     try:
         process.wait(timeout=10)
-    except subprocess.TimeoutExpired as error:
-        raise RuntimeError(f"service PID {process.pid} did not stop after SIGTERM") from error
+    except subprocess.TimeoutExpired:
+        process.kill()
+        try:
+            process.wait(timeout=10)
+        except subprocess.TimeoutExpired as error:
+            raise RuntimeError(f"service PID {process.pid} did not stop after SIGKILL") from error
     pid_path.unlink(missing_ok=True)
     raise RuntimeError(f"service did not become healthy; see {log}")
 

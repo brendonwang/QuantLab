@@ -75,6 +75,18 @@ class BackupTests(unittest.TestCase):
                 backup(settings, archive)
             self.assertFalse(archive.exists())
 
+    def test_backup_rejects_file_hard_linked_outside_data_dir(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            settings = Settings(root / "data")
+            settings.ensure_directories()
+            outside = root / "outside.txt"
+            outside.write_text("outside data")
+            (settings.models_dir / "linked.txt").hardlink_to(outside)
+
+            with self.assertRaisesRegex(RuntimeError, "file is hard-linked"):
+                backup(settings, root / "backup.zip")
+
     def test_backup_file_open_does_not_follow_directory_symlink(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

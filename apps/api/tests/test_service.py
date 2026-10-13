@@ -105,7 +105,7 @@ class ServiceTests(unittest.TestCase):
                 popen.return_value.wait.assert_called_once_with(timeout=10)
             self.assertIsNone(service._pid(service._pid_path(settings)))
 
-    def test_start_keeps_pid_file_if_timed_out_child_cannot_be_reaped(self):
+    def test_start_kills_child_that_ignores_sigterm(self):
         with tempfile.TemporaryDirectory() as data_dir:
             settings = Settings(Path(data_dir))
             with (
@@ -114,14 +114,16 @@ class ServiceTests(unittest.TestCase):
                 patch.object(service.time, "monotonic", side_effect=(0, 60)),
             ):
                 popen.return_value.pid = 123
-                popen.return_value.wait.side_effect = service.subprocess.TimeoutExpired(
-                    "uvicorn", 10
-                )
-                with self.assertRaisesRegex(RuntimeError, "did not stop after SIGTERM"):
+                popen.return_value.wait.side_effect = [
+                    service.subprocess.TimeoutExpired("uvicorn", 10),
+                    123,
+                ]
+                with self.assertRaisesRegex(RuntimeError, "did not become healthy"):
                     service.start(settings)
                 popen.return_value.terminate.assert_called_once_with()
-                popen.return_value.wait.assert_called_once_with(timeout=10)
-            self.assertEqual(service._pid(service._pid_path(settings)), 123)
+                popen.return_value.kill.assert_called_once_with()
+                self.assertEqual(popen.return_value.wait.call_count, 2)
+            self.assertIsNone(service._pid(service._pid_path(settings)))
 
 
 if __name__ == "__main__":

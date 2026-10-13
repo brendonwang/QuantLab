@@ -418,7 +418,8 @@ def backup(settings: Settings, archive: Path) -> None:
         raise FileNotFoundError(archive.parent)
 
     with _offline(settings), _data_root(data_dir) as root_fd:
-        files, directories = _source_entries(root_fd)
+        root_identity = _filesystem_identity(root_fd)
+        files, directories = _source_entries(root_fd, mount_identity=root_identity)
         fd, temporary_name = tempfile.mkstemp(
             prefix=f".{archive.name}.", suffix=".tmp", dir=archive.parent
         )
@@ -434,6 +435,9 @@ def backup(settings: Settings, archive: Path) -> None:
                     file_fd = _open_data_file(root_fd, name)
                     with os.fdopen(file_fd, "rb") as source:
                         before = os.fstat(source.fileno())
+                        if before.st_nlink != 1:
+                            raise RuntimeError(f"managed data file is hard-linked: {name}")
+                        _require_same_filesystem(root_identity, source.fileno(), name)
                         digest = hashlib.sha256()
                         size = 0
                         with bundle.open(_zip_info(name), "w") as output:
