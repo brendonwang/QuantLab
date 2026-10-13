@@ -2,6 +2,7 @@
 
 ## Current state
 
+- 2026-10-13 optimizer correctness follow-up: the `sum(weights) <= 1` budget now participates directly in the CVXPY problem, fixing a case where post-solve scaling spread weight across more than five positive-return assets instead of selecting the objective optimum. The focused optimizer suite passes (14 tests); Ruff, formatting, and `git diff --check` pass. Colab optimization scenarios and current ARM64 workflow verification remain pending.
 - 2026-10-13 backtesting UI follow-up: comparison requests now ignore stale responses after selected runs change or a newer comparison starts. `pnpm web:typecheck` and `git diff --check` passed locally. No browser workflow was run; Colab/Linux and Mac browser acceptance remain pending.
 - 2026-10-13 launcher isolation follow-up: `scripts/quantlab` now ignores ambient `PYTHONPATH`, and a regression test confirms only the app API and shared-core paths reach the installed interpreter. The focused test, Ruff, and `git diff --check` passed locally. This does not verify package installation against the current Colab static export.
 - 2026-10-13 Paper Trading UI follow-up: emergency-stop actions now surface the canceled-order count and best-effort cancellation failure codes for both local and Alpaca accounts; the server stop latch remains active on cancellation failure. The existing frontend typecheck and `git diff --check` passed. This is code-level verification only; fresh Colab browser lifecycle verification remains pending.

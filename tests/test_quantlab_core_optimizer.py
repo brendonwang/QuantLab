@@ -56,6 +56,23 @@ def test_optimizer_keeps_cash_when_all_expected_returns_are_negative():
     assert targets.cash_weight == pytest.approx(1, abs=1e-6)
 
 
+def test_optimizer_enforces_total_budget_before_solving():
+    session = date(2024, 1, 3)
+    symbols = ("AAA", "BBB", "CCC", "DDD", "EEE", "FFF")
+    expected = ExpectedReturns(
+        session,
+        {symbol: value for symbol, value in zip(symbols, (0.20, 0.15, 0.10, 0.08, 0.06, 0.01))},
+    )
+    covariance = CovarianceEstimate(session, symbols, tuple((0.0,) * 6 for _ in symbols))
+
+    targets = optimize_portfolio(expected, covariance, risk_aversion=1)
+
+    assert [targets.weights[symbol] for symbol in symbols[:5]] == pytest.approx([0.2] * 5, abs=1e-6)
+    assert targets.weights["FFF"] == pytest.approx(0, abs=1e-6)
+    assert sum(targets.weights.values()) == pytest.approx(1, abs=1e-6)
+    assert targets.cash_weight == pytest.approx(0, abs=1e-6)
+
+
 def test_optimizer_requires_positive_explicit_risk_aversion():
     expected = ExpectedReturns(date(2024, 1, 3), {"SPY": 0.1})
     covariance = CovarianceEstimate(date(2024, 1, 3), ("SPY",), ((0.01,),))

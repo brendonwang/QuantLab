@@ -250,7 +250,6 @@ def optimize_portfolio(
                     bounds[index] = constraints.symbol_max_weights[symbol]
         terms[1] = weights <= bounds
         max_invested = 1 - constraints.min_cash_weight
-        terms.append(cp.sum(weights) <= max_invested)
         change = weights - current
         # L1 counts both buy and sell notionals, matching D-016's per-fill cost model.
         turnover_expr = cp.norm1(change)
@@ -298,6 +297,10 @@ def optimize_portfolio(
             )
             terms.append(exposure @ weights <= constraints.max_sector_exposure)
 
+    # Enforce the long-only, unlevered budget inside the optimization. Post-solve
+    # scaling alone changes the mean-variance optimum when the universe has more
+    # than five assets at the default 20% cap.
+    terms.append(cp.sum(weights) <= max_invested)
     problem = cp.Problem(cp.Maximize(objective), terms)
     try:
         problem.solve(solver=cp.CLARABEL)
