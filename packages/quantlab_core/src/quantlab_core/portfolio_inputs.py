@@ -19,6 +19,7 @@ def average_daily_dollar_volume(
     bars: Iterable[DailyOHLCV], symbols: Sequence[str], signal_session: date
 ) -> dict[str, float]:
     """Estimate mean raw close-times-volume over the prior 20 XNYS sessions."""
+    signal_session = _signal_session(signal_session)
     sessions = xnys_sessions(signal_session - timedelta(days=40), signal_session)[-20:]
     if len(sessions) != 20:
         raise ValueError("insufficient sessions for liquidity estimates")

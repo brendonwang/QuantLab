@@ -110,6 +110,12 @@ def test_average_daily_dollar_volume_means_raw_close_times_volume():
     }
 
 
+@pytest.mark.parametrize("signal_session", [date(2024, 12, 28), datetime(2024, 12, 31)])
+def test_average_daily_dollar_volume_requires_an_xnys_date(signal_session):
+    with pytest.raises(ValueError, match="signal_session"):
+        average_daily_dollar_volume((), ("AAA",), signal_session)
+
+
 def test_average_daily_dollar_volume_rejects_missing_bar():
     signal_session = date(2024, 12, 31)
     sessions = xnys_sessions(signal_session - timedelta(days=40), signal_session)[-20:]
