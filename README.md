@@ -21,11 +21,34 @@ uv run ruff check .
 
 Run the Python test suite, frontend typecheck/build, browser regression, Linux integration, large backtests, model training/tuning, and preprocessing in Colab. Use the manually dispatched macOS ARM64 workflow for platform checks only within included Actions usage; keep local Mac acceptance targeted to production startup, persistence, browser launch, and shutdown.
 
-## Production target
+## Install and operate on macOS ARM64
 
-For local development, run `scripts/quantlab start`, check with `scripts/quantlab status`, and stop with `scripts/quantlab stop`. The command serves static frontend files and the API at `http://127.0.0.1:8765`, with persistent Mac data under `~/Library/Application Support/QuantLab`.
+The release workflow uses Colab to build the static frontend, then packages and runs the application on Apple Silicon. The Colab-built export must contain `quantlab-source-revision.txt` matching the committed source SHA. Copy the export to the Mac (for example, retain the `apps/web/out` directory with the Colab Drive artifact helper and download it from Drive); keep the source checkout on the same commit. The Mac packager validates the export and refuses a dirty tracked checkout, stale assets, non-ARM64 macOS, or a uv version other than 0.11.14.
 
-On Apple Silicon, install Homebrew `libomp` first with `brew install libomp`; the installer checks for it and exits with this guidance if it is missing. Package the committed source with the Colab-built static export using `python3 scripts/package_macos.py /path/to/apps/web/out`. The export must include a `quantlab-source-revision.txt` marker matching the committed source SHA; the packager rejects stale frontend assets. The reproducible ARM64 archive includes the pinned uv 0.11.14 bootstrap and records its Git commit and export hash. Extract it, then run `sh QuantLab/scripts/install-macos.sh`; the installer uses bundled uv to create the locked private Python environment, downloading the Mac runtime and dependencies if needed. For direct source-checkout installs, it falls back to system uv. The installed launcher runs from the app's `.venv` without uv or Colab. App files live under `~/Library/Application Support/QuantLab/app`; user data remains in the surrounding `QuantLab` directory.
+On Apple Silicon, install Homebrew `libomp` with `brew install libomp`. For packaging, ensure `uv --version` reports exactly 0.11.14; install or select that version if needed. From the clean source checkout run:
+
+```sh
+python3 scripts/package_macos.py /path/to/apps/web/out
+```
+
+The command writes `dist/QuantLab-macos-arm64-<commit>.tar.gz`. Copy and extract that archive on the Mac, then install it:
+
+```sh
+tar -xzf dist/QuantLab-macos-arm64-<commit>.tar.gz
+sh QuantLab/scripts/install-macos.sh
+```
+
+The installer requires `rsync` on `PATH`, creates the locked private Python environment, and installs launchers in `~/Applications`. Launch `~/Applications/QuantLab.command`. For CLI control, run the installed app's launcher from any directory:
+
+```sh
+"$HOME/Library/Application Support/QuantLab/app/scripts/quantlab" status
+"$HOME/Library/Application Support/QuantLab/app/scripts/quantlab" stop
+"$HOME/Library/Application Support/QuantLab/app/scripts/quantlab" start
+```
+
+The stop launcher is also available at `~/Applications/QuantLab Stop.command`. The app serves the static frontend and FastAPI at `http://127.0.0.1:8765` and stores user data under `~/Library/Application Support/QuantLab`; app files are under its `app` subdirectory. The installed app uses its own environment and does not need uv or an active Colab session after installation. The package install may need network access once to fetch the Mac Python runtime and dependencies.
+
+The notebook's source-sync Secret was exposed during setup. Before any further Colab source sync, revoke the old GitHub token, create a replacement with access only to `QuantLab` and `Contents: Read-only`, and replace the Colab Secret `QUANTLAB_GITHUB_TOKEN`. Never put its value in the notebook, source, or chat. See [`colab/README.md`](colab/README.md#private-source-sync-and-secret-rotation).
 
 ## Alpaca paper snapshot
 
@@ -62,11 +85,11 @@ The adapter also preserves Tiingo's split- and dividend-adjusted OHLCV, `divCash
 
 Backtest artifacts keep the `annualized_return` field for compatibility; the UI labels it CAGR and annualizes over 252 observed XNYS intervals. Volatility, Sharpe, Sortino, tracking error, and information ratio use daily returns, a zero risk-free rate/target, and sample standard deviation where applicable. Sortino downside deviation uses all observed intervals and is unavailable without downside observations. Turnover is cumulative filled buy-plus-sell notional divided by mean daily equity; exposure is average invested equity. Net P/L is ending minus starting equity, while win rate uses profitable nonzero sell fills matched FIFO, including fees and pro-rata held dividends. Benchmark-relative return is strategy total return minus SPY total return. Insufficient or zero-denominator statistics are stored as null. See [D-046](DECISIONS.md#d-046--backtest-performance-metric-conventions) for the full formulas.
 
-Colab training consumes an immutable `bars.parquet` snapshot and a point-in-time `eligibility.parquet` file through `quantlab_core.run_training_job`; it does not fetch market data or need provider credentials. A v2 checksummed manifest records the provider, active plan, eligibility source, and dated human attestations for source-data retention, derived-model storage, and cloud processing. Training fails closed unless all three are affirmative. These attestations do not verify provider terms, plan eligibility, or permissions. The runner rejects holdout observations and incomplete labels, validates Parquet types, and emits a portable model bundle plus result metadata containing the manifest and input-file hashes. Keep the small manifest beside the model and result for provenance checks. Keep T021 incomplete until a source and plan with compatible persistence rights are explicitly chosen.
+Colab training consumes an immutable `bars.parquet` snapshot and a point-in-time `eligibility.parquet` file through `quantlab_core.run_training_job`; it does not fetch market data or need provider credentials. A v2 checksummed manifest records the provider, active plan, eligibility source, and dated human attestations for source-data retention, derived-model storage, and cloud processing. Training fails closed unless all three are affirmative. These attestations do not verify provider terms, plan eligibility, or permissions. The runner rejects holdout observations and incomplete labels, validates Parquet types, and emits a portable model bundle plus result metadata containing the manifest and input-file hashes. Preserve the output bundle, result JSON, and matching manifest outside the temporary Colab runtime only when the reviewed rights permit it. Keep T021 incomplete until a source and plan with compatible persistence rights are explicitly chosen.
 
 To prepare a run, first obtain and validate the two Parquet snapshots from a source whose terms permit the intended local retention and Colab processing; QuantLab does not currently fetch or convert them, and no verified free historical source has been selected. The Research / Models panel currently accepts only a Tiingo v2 dataset manifest. Select it and click **Download selected manifest for Colab** to save canonical `dataset-manifest.json`; enter the training dates/settings and download `training-job.json`. The notebook link opens the notebook only: upload both JSON files in its training cell and upload the two Parquet files separately to the runtime Files pane. No upload or job execution is automatic. Treat imported results and comparison reports as unverified diagnostics.
 
-For the training workflow and dataset preparation, see [`colab/README.md`](colab/README.md). In Research / Models, import the exported `model.qmodel` bundle, then register and activate it explicitly. Bundle checksums validate file integrity, not who trained the model or whether its data rights are valid. Use **Forecast with a registered model** for local inference, or call `POST /api/models/{artifact_id}/predict` with an XNYS `as_of` date, the point-in-time `eligible_symbols`, and an `eligibility_source` label. Replace the URL placeholder below with the 64-character `artifact_id` returned by import.
+For the training workflow and dataset preparation, see [`colab/README.md`](colab/README.md). In Research / Models, download `training-job.json` using the same `dataset-manifest.json` you used for training; this registers the manifest in that local QuantLab database. Copy the permitted `model.qmodel` and `training-result.json` from persistent storage to the Mac. Keep the same local data directory/database between job preparation and result import. Start QuantLab and open Research / Models. Import the `.qmodel` bundle, register the returned artifact, then optionally import the matching `training-result.json` for unverified diagnostics. Activate a model only as an explicit operator action. Bundle checksums validate file integrity, not who trained the model or whether its data rights are valid. Use **Forecast with a registered model** for local inference, or call `POST /api/models/{artifact_id}/predict` with an XNYS `as_of` date, the point-in-time `eligible_symbols`, and an `eligibility_source` label. Replace the URL placeholder below with the 64-character `artifact_id` returned by import.
 
 In Strategies, optionally pin a registered five-session return model by its exact artifact SHA; the momentum baseline remains the default. Backtests reload that artifact by SHA, verify its target and feature schema, and reject a start date before the bundle's declared holdout start. The selected model supplies absolute-return forecasts and the momentum baseline supplies expected SPY returns. Artifacts record the model and registry version with provenance marked unverified. This selection is explicit and does not follow the active model or place broker orders.
 
