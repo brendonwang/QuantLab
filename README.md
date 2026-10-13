@@ -73,7 +73,7 @@ Run this only after installing a package built from the current commit with its 
 
 4. Open **Portfolio** and confirm its values correspond to the latest completed run and use the displayed run-period and unit labels. In **Research / Models**, verify the empty state if no rights-approved model is installed. If a permitted model is available, import/register it, run forecast-only local inference, and confirm that inference creates no orders.
 
-5. Open **Paper Trading**, create a local simulated account with sufficient cash, submit one small order for the demo symbol using a signal session before the demo range ends, and process due orders. Confirm the fill and position appear. Restart the app with `"$APP" stop` then `"$APP" start`; verify the backtest and simulated account still appear. Alpaca checks are separate and must use paper credentials only.
+5. Open **Paper Trading**, create a local simulated account with sufficient cash, and submit one small order for the demo symbol. Choose a signal session whose next eligible XNYS session is no later than the most recently completed XNYS session; for a demo ending today, choose a signal session at least two XNYS sessions before today. Process due orders and confirm the fill and position appear. Restart the app with `"$APP" stop` then `"$APP" start`; verify the backtest and simulated account still appear. Alpaca checks are separate and must use paper credentials only.
 
 6. Open **Settings**, confirm the app version, data path, available storage, and bounded diagnostics. Finish with `"$APP" stop` and confirm `"$APP" status` reports stopped.
 
