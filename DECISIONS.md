@@ -344,3 +344,10 @@ Strategy backtests may pin a registered bundle by its exact SHA. Validate the re
 **Decision:** When a training dataset manifest already separates development and final-holdout intervals, build T061's five expanding validation folds from all labeled development signal dates whose `open[t+6]` target ends before the manifest holdout. Pass the declared XNYS holdout dates to the shared splitter as a boundary only; never load or score holdout bars in the comparison. Keep the existing D-021 trailing-15% behavior for callers that do not provide a separate manifest holdout. Retain the six-session training-label purge and the seven-session validation-to-holdout signal gap.
 
 **Reason:** A separately declared final holdout already supplies the untouched evaluation boundary. Reserving another 15% of development would discard usable development history without increasing protection for the actual holdout.
+
+## D-050 — Private local application data
+
+**Status:** Accepted
+**Decision:** Create QuantLab's managed data root and managed subdirectories with owner-only permissions (`0700`). On startup, tighten an existing managed data root to `0700` so SQLite, market data, model artifacts, and local paper-trading records are not traversable by other local accounts. This applies to the configured QuantLab data root, including an explicit `QUANTLAB_DATA_DIR`; it does not change permissions outside that root.
+
+**Reason:** QuantLab stores account and strategy data locally, so the managed application data should default to the current macOS user's access only.

@@ -91,6 +91,18 @@ class SettingsTests(unittest.TestCase):
             self.assertTrue(settings.config_dir.is_dir())
             self.assertEqual(settings.database_path.name, "quantlab.db")
 
+    def test_storage_root_and_new_directories_are_private(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            data_dir = Path(temporary) / "data"
+            data_dir.mkdir(mode=0o755)
+            data_dir.chmod(0o755)
+            settings = Settings(data_dir)
+
+            settings.ensure_directories()
+
+            self.assertEqual(data_dir.stat().st_mode & 0o777, 0o700)
+            self.assertEqual(settings.models_dir.stat().st_mode & 0o777, 0o700)
+
 
 if __name__ == "__main__":
     unittest.main()

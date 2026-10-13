@@ -98,7 +98,9 @@ class Settings:
             self.logs_dir,
             self.config_dir,
         ):
-            path.mkdir(parents=True, exist_ok=True)
+            path.mkdir(mode=0o700, parents=True, exist_ok=True)
+        # Existing data roots survive upgrades; keep their contents private too.
+        self.data_dir.chmod(0o700)
 
     @classmethod
     def from_env(cls) -> "Settings":
