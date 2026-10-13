@@ -31,6 +31,19 @@ class ServiceTests(unittest.TestCase):
             return_value=service.subprocess.CompletedProcess(
                 [],
                 0,
+                "/Users/test/Library/Application Support/QuantLab/.venv/bin/"
+                "Python.app/Contents/MacOS/Python "
+                "-m uvicorn app.main:app --host 127.0.0.1 --port 8765\n",
+            ),
+        ):
+            self.assertTrue(service._owns_service(123))
+
+        with patch.object(
+            service.subprocess,
+            "run",
+            return_value=service.subprocess.CompletedProcess(
+                [],
+                0,
                 "/usr/bin/python -c 'print(uvicorn app.main:app --host 127.0.0.1 --port 8765)'\n",
             ),
         ):

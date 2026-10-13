@@ -68,7 +68,7 @@ def _owns_service(pid: int) -> bool:
         return False
     return (
         len(arguments) >= 8
-        and Path(" ".join(arguments[:-7])).name.startswith("python")
+        and Path(" ".join(arguments[:-7])).name.lower().startswith("python")
         and arguments[-7:] == ["-m", "uvicorn", "app.main:app", "--host", HOST, "--port", str(PORT)]
     )
 
