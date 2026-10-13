@@ -92,6 +92,34 @@ class StaticExportTests(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("index.html: missing local asset ../private.js", result.stderr)
 
+    def test_rejects_symlinked_export_root(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            external = root / "external"
+            external.mkdir()
+            (external / "index.html").write_text("<main>outside</main>", encoding="utf-8")
+            link = root / "out"
+            link.symlink_to(external, target_is_directory=True)
+
+            result = subprocess.run([sys.executable, SCRIPT, link], capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("static export directory is a symlink", result.stderr)
+
+    def test_rejects_symlinked_export_page(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            external = root / "outside.html"
+            external.write_text("<main>outside</main>", encoding="utf-8")
+            export = root / "out"
+            export.mkdir()
+            (export / "index.html").symlink_to(external)
+
+            result = subprocess.run(
+                [sys.executable, SCRIPT, export], capture_output=True, text=True
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("index.html: symlink is not allowed", result.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

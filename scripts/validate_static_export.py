@@ -105,7 +105,12 @@ def _is_missing_local_reference(root: Path, base: Path, reference: str) -> bool:
 
 
 def validate_static_export(root: Path) -> list[str]:
+    if root.is_symlink():
+        return ["static export directory is a symlink"]
     root = root.resolve()
+    symlinks = sorted(path for path in root.rglob("*") if path.is_symlink())
+    if symlinks:
+        return [f"{path.relative_to(root)}: symlink is not allowed" for path in symlinks]
     if not (root / "index.html").is_file():
         return ["missing index.html"]
 
@@ -123,9 +128,6 @@ def validate_static_export(root: Path) -> list[str]:
                 errors.append(f"{page.relative_to(root)}: missing local asset {reference}")
 
     for stylesheet in sorted(root.rglob("*.css")):
-        if stylesheet.is_symlink():
-            errors.append(f"{stylesheet.relative_to(root)}: CSS file is a symlink")
-            continue
         for reference in _css_references(stylesheet.read_text(encoding="utf-8")):
             if _is_missing_local_reference(root, stylesheet.parent, reference):
                 errors.append(f"{stylesheet.relative_to(root)}: missing local asset {reference}")
