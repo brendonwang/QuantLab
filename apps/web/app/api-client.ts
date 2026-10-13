@@ -8,13 +8,13 @@ export type DailyBar = {
 export type BackgroundJobStatus = "queued" | "running" | "completed" | "failed";
 export type BacktestJob = { id: number; status: BackgroundJobStatus; created_at: string; started_at: string | null; finished_at: string | null; error: string | null; artifact_id: string | null; strategy_id: number | null; strategy_version: number | null };
 export type BacktestManifest = {
-  code_revision?: string;
-  shared_core_version?: string;
-  input_bars_sha256?: string;
-  provider_labels?: string[];
-  license_labels?: string[];
-  parameters?: { allocation_method?: string; [key: string]: unknown };
-  events?: { signal_session: string; execution_session: string; weights: Record<string, number>; cash_weight: number; signals: { symbol: string; expected_absolute_return_5d: number; expected_benchmark_return_5d: number; expected_excess_return_5d: number }[] }[];
+  code_revision: string;
+  shared_core_version: string;
+  input_bars_sha256: string;
+  provider_labels: string[];
+  license_labels: string[];
+  parameters: { allocation_method?: string; [key: string]: unknown };
+  events: { signal_session: string; execution_session: string; weights: Record<string, number>; cash_weight: number; signals: { symbol: string; expected_absolute_return_5d: number; expected_benchmark_return_5d: number; expected_excess_return_5d: number }[] }[];
 };
 export type BacktestArtifact = { run_id: string; manifest: BacktestManifest; result: { daily: { session: string; equity: number; cash: number; positions: Record<string, number> }[]; final_ledger: { cash: number; positions: Record<string, number>; fills: { fill: { order_id: string; symbol: string; session: string; side: string; requested_quantity: number; filled_quantity: number; unfilled_quantity: number; fill_price: number | null }; fee: number; cash_change: number }[]; corporate_actions: { symbol: string; session: string; split_factor: number; dividend_cash: number; shares_before: number; shares_after: number; cash_change: number }[] } }; performance: { strategy: Record<string, number | null>; benchmark: Record<string, number | null>; benchmark_equity: { session: string; equity: number }[]; benchmark_relative_return: number | null; tracking_error: number | null; information_ratio: number | null } };
 export type PaperTradingAccount = { id: string; mode: "local_simulated"; currency: "USD"; cash_usd: number; equity_usd: number; positions: { symbol: string; quantity: number; market_value_usd: number }[] };
