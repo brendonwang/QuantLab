@@ -10,8 +10,11 @@ from typing import Any
 
 from .calendar import is_xnys_session, xnys_sessions
 from .features import FEATURE_COLUMNS
-from .labels import LABEL_END_OFFSET_SESSIONS
-from .temporal_split import LABEL_PURGE_SESSIONS
+from .temporal_split import (
+    LABEL_PURGE_SESSIONS,
+    MIN_TRAIN_TO_VALIDATION_SIGNAL_INDEX_DISTANCE,
+    MIN_VALIDATION_TO_NEXT_PARTITION_SIGNAL_INDEX_DISTANCE,
+)
 
 _FORMAT = "quantlab-training-job-v1"
 _TARGET = "absolute_five_session_open_to_open_return"
@@ -166,9 +169,8 @@ def validate_training_job(job: Any) -> None:
         holdout_gap = xnys_sessions(validation_end, manifest_dates["holdout_start"])
     except (OverflowError, ValueError) as exc:
         raise ValueError("training dates are outside the supported XNYS calendar") from exc
-    minimum_train_signal_gap = LABEL_END_OFFSET_SESSIONS + LABEL_PURGE_SESSIONS
     if (
-        len(calendar) - 1 < minimum_train_signal_gap
+        len(calendar) - 1 < MIN_TRAIN_TO_VALIDATION_SIGNAL_INDEX_DISTANCE
         or isinstance(split["purge_sessions"], bool)
         or not isinstance(split["purge_sessions"], int)
         or split["purge_sessions"] != LABEL_PURGE_SESSIONS
@@ -176,7 +178,7 @@ def validate_training_job(job: Any) -> None:
         raise ValueError(
             "split must keep six XNYS sessions between the final training label and validation"
         )
-    if len(holdout_gap) - 1 < LABEL_END_OFFSET_SESSIONS + 1:
+    if len(holdout_gap) - 1 < MIN_VALIDATION_TO_NEXT_PARTITION_SIGNAL_INDEX_DISTANCE:
         raise ValueError("validation labels must finish before the untouched final holdout")
     if (
         isinstance(job["seed"], bool)

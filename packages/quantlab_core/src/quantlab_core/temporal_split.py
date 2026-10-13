@@ -10,6 +10,8 @@ from .calendar import xnys_sessions
 from .labels import LABEL_END_OFFSET_SESSIONS
 
 LABEL_PURGE_SESSIONS = 6
+MIN_TRAIN_TO_VALIDATION_SIGNAL_INDEX_DISTANCE = LABEL_END_OFFSET_SESSIONS + LABEL_PURGE_SESSIONS
+MIN_VALIDATION_TO_NEXT_PARTITION_SIGNAL_INDEX_DISTANCE = LABEL_END_OFFSET_SESSIONS + 1
 
 
 @dataclass(frozen=True)
@@ -100,13 +102,14 @@ def purged_temporal_split(
         for session in train_dates
         if validation_start is not None
         and validation_start - calendar_index[session]
-        >= LABEL_END_OFFSET_SESSIONS + LABEL_PURGE_SESSIONS
+        >= MIN_TRAIN_TO_VALIDATION_SIGNAL_INDEX_DISTANCE
     )
     kept_validation = tuple(
         session
         for session in validation_dates
         if test_start is not None
-        and test_start - calendar_index[session] >= LABEL_END_OFFSET_SESSIONS + 1
+        and test_start - calendar_index[session]
+        >= MIN_VALIDATION_TO_NEXT_PARTITION_SIGNAL_INDEX_DISTANCE
     )
     if not kept_train or not kept_validation or not test_dates:
         raise ValueError("not enough sessions for nonempty partitions after five-session purges")
@@ -170,7 +173,7 @@ def purged_walk_forward_splits(
         session
         for session in development_sessions
         if calendar_index[holdout_sessions[0]] - calendar_index[session]
-        >= LABEL_END_OFFSET_SESSIONS + 1
+        >= MIN_VALIDATION_TO_NEXT_PARTITION_SIGNAL_INDEX_DISTANCE
     )
     validation_size = max(1, len(safe_development_sessions) // 10)
     first_validation = len(safe_development_sessions) - 5 * validation_size
@@ -192,7 +195,7 @@ def purged_walk_forward_splits(
             session
             for session in candidate_train
             if validation_start - calendar_index[session]
-            >= LABEL_END_OFFSET_SESSIONS + LABEL_PURGE_SESSIONS
+            >= MIN_TRAIN_TO_VALIDATION_SIGNAL_INDEX_DISTANCE
         )
         if not train_sessions:
             raise ValueError("not enough sessions after purging walk-forward labels")

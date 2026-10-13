@@ -42,7 +42,7 @@ def rewrite(bundle: bytes, change) -> bytes:
 
 
 def training_job(model_config: dict) -> bytes:
-    purge = xnys_sessions(date(2024, 6, 28), date(2024, 7, 10))
+    purge = xnys_sessions(date(2024, 6, 28), date(2024, 7, 17))
     return make_training_job_bundle(
         {
             "format": "quantlab-training-job-v1",
@@ -70,7 +70,7 @@ def training_job(model_config: dict) -> bytes:
             "split": {
                 "train_start": "2024-01-02",
                 "train_end": purge[0].isoformat(),
-                "validation_start": purge[6].isoformat(),
+                "validation_start": purge[12].isoformat(),
                 "validation_end": "2024-12-20",
                 "purge_sessions": 6,
             },

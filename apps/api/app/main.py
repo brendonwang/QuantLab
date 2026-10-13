@@ -31,6 +31,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from quantlab_core import (
     FEATURE_COLUMNS,
     MAX_MODEL_BUNDLE_BYTES,
+    MIN_TRAIN_TO_VALIDATION_SIGNAL_INDEX_DISTANCE,
     BacktestArtifactStore,
     ExpectedReturns,
     ModelBundleStore,
@@ -696,7 +697,7 @@ class ExperimentCreate(BaseModel):
             raise ValueError("experiment dates are outside the supported XNYS calendar") from None
         if not valid_boundaries:
             raise ValueError("experiment boundaries must be XNYS sessions")
-        if len(purge_sessions) - 1 < 6:
+        if len(purge_sessions) - 1 < MIN_TRAIN_TO_VALIDATION_SIGNAL_INDEX_DISTANCE:
             raise ValueError("training labels must be purged six XNYS sessions before validation")
         _validate_model_settings(self.model, self.model_settings)
         for trial in self.trials:

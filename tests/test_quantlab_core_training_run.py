@@ -50,7 +50,7 @@ def _job(manifest: bytes) -> bytes:
             "split": {
                 "train_start": sessions[205].isoformat(),
                 "train_end": sessions[270].isoformat(),
-                "validation_start": sessions[276].isoformat(),
+                "validation_start": sessions[282].isoformat(),
                 "validation_end": sessions[330].isoformat(),
                 "purge_sessions": 6,
             },

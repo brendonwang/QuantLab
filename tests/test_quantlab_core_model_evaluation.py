@@ -98,7 +98,7 @@ class ModelEvaluationTests(unittest.TestCase):
 
         first_validation = fold.validation_sessions[0]
         calendar = xnys_sessions(self.frame["session"].min(), first_validation)
-        recent_training_session = calendar[-2]
+        recent_training_session = calendar[-12]
         train = pl.concat(
             [fold.train, self.frame.filter(pl.col("session") == recent_training_session)]
         )

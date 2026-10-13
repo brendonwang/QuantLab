@@ -73,7 +73,7 @@ def _valid_model_bundle(dataset_manifest_sha256: str = "a" * 64) -> bytes:
         orient="row",
     )
     model = RidgeRegressor(alpha=0.5).fit(features, np.full(features.height, 0.05))
-    purge = xnys_sessions(date(2024, 6, 28), date(2024, 7, 10))
+    purge = xnys_sessions(date(2024, 6, 28), date(2024, 7, 17))
     job = make_training_job_bundle(
         {
             "format": "quantlab-training-job-v1",
@@ -101,7 +101,7 @@ def _valid_model_bundle(dataset_manifest_sha256: str = "a" * 64) -> bytes:
             "split": {
                 "train_start": "2024-01-02",
                 "train_end": purge[0].isoformat(),
-                "validation_start": purge[6].isoformat(),
+                "validation_start": purge[12].isoformat(),
                 "validation_end": "2024-12-20",
                 "purge_sessions": 6,
             },
@@ -2908,8 +2908,8 @@ class ApiTest(unittest.TestCase):
             "target": "absolute_five_session_open_to_open_return",
             "train_start": "2024-01-02",
             "train_end": "2024-01-12",
-            "validation_start": "2024-01-23",
-            "validation_end": "2024-01-26",
+            "validation_start": "2024-01-31",
+            "validation_end": "2024-02-02",
             "seed": 42,
             "model_settings": {"alpha": 1.0},
             "trials": [{"settings": {"alpha": 1.0}, "validation_mse": 0.01}],
@@ -2947,6 +2947,7 @@ class ApiTest(unittest.TestCase):
     def test_experiment_validation_rejects_leakage_and_unapproved_fields(self):
         invalid_payloads = (
             self._experiment_payload(validation_start="2024-01-18"),
+            self._experiment_payload(validation_start="2024-01-30", validation_end="2024-02-02"),
             self._experiment_payload(validation_end="9999-01-01"),
             self._experiment_payload(final_holdout_mse=0.02),
             self._experiment_payload(model_settings={"api_key": "secret"}),

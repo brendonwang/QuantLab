@@ -10,7 +10,11 @@ import numpy as np
 import polars as pl
 
 from .calendar import xnys_sessions
-from .temporal_split import WalkForwardValidation
+from .temporal_split import (
+    MIN_TRAIN_TO_VALIDATION_SIGNAL_INDEX_DISTANCE,
+    MIN_VALIDATION_TO_NEXT_PARTITION_SIGNAL_INDEX_DISTANCE,
+    WalkForwardValidation,
+)
 
 _MODELS = {"momentum_baseline", "ridge", "lightgbm"}
 _TARGET = "absolute_five_session_open_to_open_return"
@@ -243,16 +247,24 @@ def compare_walk_forward_predictions(
         validation.folds, training_sessions, candidate_training_sessions
     ):
         validation_start = calendar_index[fold.validation_sessions[0]]
-        if any(validation_start - calendar_index[session] < 6 for session in train_sessions):
+        if any(
+            validation_start - calendar_index[session]
+            < MIN_TRAIN_TO_VALIDATION_SIGNAL_INDEX_DISTANCE
+            for session in train_sessions
+        ):
             raise ValueError("training labels must be purged before each validation fold")
         if any(
-            validation_start - calendar_index[session] >= 6
+            validation_start - calendar_index[session]
+            >= MIN_TRAIN_TO_VALIDATION_SIGNAL_INDEX_DISTANCE
             for session in fold.purged_train_sessions
         ):
             raise ValueError("purged training rows must fall inside the six-session label gap")
         if any(calendar_index[session] >= validation_start for session in candidate_train):
             raise ValueError("training windows must precede their validation folds")
-    if calendar_index[holdout_start] - calendar_index[prior_validation_end] < 7:
+    if (
+        calendar_index[holdout_start] - calendar_index[prior_validation_end]
+        < MIN_VALIDATION_TO_NEXT_PARTITION_SIGNAL_INDEX_DISTANCE
+    ):
         raise ValueError("validation labels must end before the untouched final holdout")
 
     summaries = []
