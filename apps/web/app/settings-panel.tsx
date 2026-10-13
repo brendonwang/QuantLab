@@ -36,6 +36,7 @@ export default function SettingsPanel() {
   const [logRefreshBusy, setLogRefreshBusy] = useState(false);
   const [logRefreshError, setLogRefreshError] = useState("");
   const [backupCommandStatus, setBackupCommandStatus] = useState("");
+  const [resetCommandStatus, setResetCommandStatus] = useState("");
   const [tiingoToken, setTiingoToken] = useState("");
   const [alpacaApiKey, setAlpacaApiKey] = useState("");
   const [alpacaSecretKey, setAlpacaSecretKey] = useState("");
@@ -119,6 +120,19 @@ export default function SettingsPanel() {
       setBackupCommandStatus(restore ? "Restore commands copied. Review the archive and destination before running them." : "Backup commands copied.");
     } catch {
       setBackupCommandStatus("Could not access the clipboard. Copy the commands shown below.");
+    }
+  }
+
+  async function copyResetCommands() {
+    if (!window.confirm("Copy commands to irreversibly delete all managed QuantLab database and data directories, including local paper accounts, orders, and fills? The commands must be run in Terminal after stopping QuantLab. The app installation, macOS Keychain credentials, and backups outside QUANTLAB_DATA_DIR are preserved.")) return;
+    const commands = `APP="$HOME/Library/Application Support/QuantLab/app/scripts/quantlab"
+"$APP" stop
+"$APP" reset-data`;
+    try {
+      await navigator.clipboard.writeText(commands);
+      setResetCommandStatus("Reset commands copied. Review the destructive effects above before running them in Terminal.");
+    } catch {
+      setResetCommandStatus("Could not access the clipboard. Copy the commands shown below.");
     }
   }
 
@@ -289,6 +303,15 @@ export default function SettingsPanel() {
 "$APP" restore "$HOME/QuantLab-backup.zip" "$HOME/Library/Application Support/QuantLab-restored"
 QUANTLAB_DATA_DIR="$HOME/Library/Application Support/QuantLab-restored" "$APP" start`}</pre>
         {backupCommandStatus && <p className="settings-state" role="status">{backupCommandStatus}</p>}
+      </section>
+      <section className="settings-box" aria-label="Reset local data">
+        <h3>Reset local data</h3>
+        <p className="settings-state">Run these commands in Terminal only after stopping QuantLab. At the prompt, type DELETE QUANTLAB DATA. Reset irreversibly removes all managed database and data directories, including local paper accounts, orders, and fills. It preserves the app installation, macOS Keychain credentials, and backups stored outside QUANTLAB_DATA_DIR. Colab/Drive artifacts are separate copies and are not removed.</p>
+        <button type="button" className="market-button secondary" onClick={() => void copyResetCommands()}>Copy reset commands…</button>
+        <pre className="settings-log">{`APP="$HOME/Library/Application Support/QuantLab/app/scripts/quantlab"
+"$APP" stop
+"$APP" reset-data`}</pre>
+        {resetCommandStatus && <p className="settings-state" role="status">{resetCommandStatus}</p>}
       </section>
       <section className="settings-box" aria-label="Recent service log">
         <h3>{diagnostics.log.name}<span>{bytes(diagnostics.log.size_bytes)} · latest 100 lines</span></h3>

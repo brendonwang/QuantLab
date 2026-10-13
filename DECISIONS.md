@@ -320,3 +320,10 @@ Strategy backtests may pin a registered bundle by its exact SHA. Validate the re
 **Decision:** Dataset manifests and model-comparison envelopes use v2 and require a human `cloud_processing_allowed` boolean attestation alongside the existing source-retention and derived-artifact permissions. Training and comparison fail closed unless all required permissions are affirmatively attested. The field records the operator's review only; it does not prove provider terms, plan eligibility, or legal permission, and it does not change provider or data-source policy.
 
 **Reason:** Cloud training must require an explicit review of cloud processing while keeping the limits of that attestation clear.
+
+## D-048 — Offline local-data reset
+
+**Status:** Accepted
+**Decision:** Provide `quantlab reset-data` as an offline-only operation. Reject a symlinked configured data root, open the canonical data root without following path-component symlinks, and refuse to cross mounted filesystem boundaries. Acquire the service-operation lock before the instance lock, validate only fixed managed database files and data directories, preview their file count and size, and require the exact phrase `DELETE QUANTLAB DATA` before removal. Recheck the root and managed snapshot after confirmation. Reset removes the managed SQLite database and all managed data areas, including local paper accounts, orders, and fills; it preserves the app installation, configuration/lock files, Keychain credentials, unmanaged files, and backup archives outside `QUANTLAB_DATA_DIR`. Colab/Drive artifacts and external backups remain separate copies. Keep backups required by provider terms out of QuantLab's active data directory and remove those copies separately when required.
+
+**Reason:** Offline locking prevents active workers from writing while the reset runs, while fixed-path validation and explicit confirmation make the irreversible scope reviewable.

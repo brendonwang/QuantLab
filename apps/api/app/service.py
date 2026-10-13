@@ -167,6 +167,7 @@ def main() -> None:
     restore_parser = commands.add_parser("restore", help="restore an archive to a new directory")
     restore_parser.add_argument("archive", type=Path)
     restore_parser.add_argument("destination", type=Path)
+    commands.add_parser("reset-data", help="remove all managed local data after confirmation")
     arguments = parser.parse_args()
     command = arguments.command
     settings = Settings.from_env()
@@ -184,11 +185,42 @@ def main() -> None:
 
             backup(settings, arguments.archive)
             print(f"backup created: {arguments.archive}")
-        else:
+        elif command == "restore":
             from app.backup import restore
 
             restore(arguments.archive, arguments.destination)
             print(f"restored to {arguments.destination}; set QUANTLAB_DATA_DIR to this directory")
+        else:
+            from app.backup import DATA_DIRS, ROOT_FILES, reset_data
+
+            def confirm_reset(preview) -> bool:
+                print(f"Data directory: {preview.data_directory}")
+                print("Will remove the managed database and data areas:")
+                print(f"  {', '.join(sorted(ROOT_FILES))}")
+                print(f"  {', '.join(DATA_DIRS)}")
+                print(f"Stored files: {preview.file_count} ({preview.byte_count:,} bytes)")
+                print("This also removes local paper accounts, orders, and fills.")
+                print(
+                    "The app installation, Keychain credentials, and backups outside this "
+                    "directory remain."
+                )
+                print('Type exactly "DELETE QUANTLAB DATA" to continue.')
+                try:
+                    return input("> ") == "DELETE QUANTLAB DATA"
+                except EOFError:
+                    return False
+
+            result = reset_data(settings, confirm_reset)
+            if result is None:
+                print("reset cancelled; no managed data was removed")
+            elif result.file_count == 0:
+                print("no managed data files found; nothing removed")
+            else:
+                print(
+                    f"removed {result.file_count} files ({result.byte_count:,} bytes) "
+                    "from managed storage"
+                )
+                print("External backups and macOS Keychain credentials were left intact.")
     except (RuntimeError, OSError, zipfile.BadZipFile) as error:
         parser.exit(1, f"{error}\n")
 

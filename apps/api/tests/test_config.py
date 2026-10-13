@@ -16,6 +16,20 @@ class SettingsTests(unittest.TestCase):
                 with patch.object(Path, "home", return_value=Path(home)):
                     settings = Settings.from_env()
             self.assertEqual(settings.data_dir, (Path(home) / "QuantLab-data").resolve())
+            self.assertEqual(settings.configured_data_dir, Path(home) / "QuantLab-data")
+
+    def test_configured_data_directory_keeps_lexical_path_for_safe_reset(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            target = root / "actual-data"
+            target.mkdir()
+            linked_path = root / "linked-data"
+            linked_path.symlink_to(target, target_is_directory=True)
+            with patch.dict(os.environ, {"QUANTLAB_DATA_DIR": str(linked_path)}, clear=True):
+                settings = Settings.from_env()
+
+            self.assertEqual(settings.data_dir, target.resolve())
+            self.assertEqual(settings.configured_data_dir, linked_path)
 
     def test_macos_default_uses_application_support(self):
         with tempfile.TemporaryDirectory() as home:

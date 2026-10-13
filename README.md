@@ -48,6 +48,10 @@ QUANTLAB_DATA_DIR="$HOME/Library/Application Support/QuantLab-restored" scripts/
 
 Keep the archive outside the active `QUANTLAB_DATA_DIR`. Create the restore destination's parent directory first; restore validates archive paths and SHA-256 checksums, and refuses to replace an existing destination.
 
+## Reset managed local data
+
+Stop QuantLab, then run `scripts/quantlab reset-data` from the checkout or use the command shown in Settings for an installed copy. The command previews the managed file count and size and proceeds only after you type `DELETE QUANTLAB DATA`. It removes the SQLite database and all managed data areas, including local paper accounts, orders, fills, market data, models, datasets, backtests, reports, imports, exports, and logs. The app installation, configuration and lock files, macOS Keychain credentials, unmanaged files, and backup archives outside `QUANTLAB_DATA_DIR` remain. This cannot be undone through QuantLab; create an offline backup first if you may need the data again. Colab/Drive artifacts and external backup archives are separate copies and must be removed separately when provider terms require it.
+
 ## Historical market data
 
 `quantlab_core.TiingoMarketDataProvider` retrieves daily OHLCV bars from Tiingo's EOD API using a token supplied by the caller. Tiingo's current [Terms of Use](https://app.tiingo.com/tos/) prohibit Starter and trial users from persistently storing both Tiingo data and derived products. QuantLab therefore blocks its persistent ingestion route by default. Set `TIINGO_PERSISTENT_STORAGE_AUTHORIZED=1` only when the active provider plan explicitly permits local retention; this setting is an operator attestation, not a plan check. Remove retained data if the plan expires, is canceled, or is downgraded where required by its terms. QuantLab does not store the token in source or market-data files.

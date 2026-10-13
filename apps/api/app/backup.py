@@ -7,11 +7,13 @@ import json
 import os
 import shutil
 import stat
+import sys
 import tempfile
 import zipfile
 from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Iterator
+from typing import Callable, Iterator
 
 from app.config import Settings
 from app.instance_lock import LockUnavailableError, advisory_lock
@@ -35,6 +37,13 @@ DATA_DIRS = (
 ROOT_FILES = {"quantlab.db", "quantlab.db-wal", "quantlab.db-shm"}
 
 
+@dataclass(frozen=True)
+class ResetPreview:
+    data_directory: Path
+    file_count: int
+    byte_count: int
+
+
 @contextmanager
 def _offline(settings: Settings) -> Iterator[None]:
     try:
@@ -42,7 +51,7 @@ def _offline(settings: Settings) -> Iterator[None]:
             with advisory_lock(settings.config_dir / "instance.lock", blocking=False):
                 yield
     except LockUnavailableError as error:
-        raise RuntimeError("QuantLab must be stopped and idle before backup") from error
+        raise RuntimeError("QuantLab must be stopped and idle before this operation") from error
 
 
 def _inside(path: Path, parent: Path) -> bool:
@@ -86,7 +95,32 @@ def _data_root(path: Path) -> Iterator[int]:
         os.close(directory_fd)
 
 
-def _source_entries(root_fd: int) -> tuple[list[str], list[str]]:
+def _filesystem_identity(descriptor: int) -> tuple[int, str | None]:
+    device = os.fstat(descriptor).st_dev
+    if not sys.platform.startswith("linux"):
+        return device, None
+    try:
+        details = Path(f"/proc/self/fdinfo/{descriptor}").read_text(encoding="ascii")
+    except OSError as error:
+        raise RuntimeError("cannot verify mounted data boundaries") from error
+    for line in details.splitlines():
+        if line.startswith("mnt_id:"):
+            return device, line.partition(":")[2].strip()
+    raise RuntimeError("cannot verify mounted data boundaries")
+
+
+def _require_same_filesystem(
+    root_identity: tuple[int, str | None], descriptor: int, name: str
+) -> None:
+    if _filesystem_identity(descriptor) != root_identity:
+        raise RuntimeError(f"managed data crosses a mounted filesystem: {name}")
+
+
+def _source_entries(
+    root_fd: int,
+    *,
+    mount_identity: tuple[int, str | None] | None = None,
+) -> tuple[list[str], list[str]]:
     files: list[str] = []
     directories: list[str] = []
     names: set[str] = set()
@@ -116,6 +150,8 @@ def _source_entries(root_fd: int) -> tuple[list[str], list[str]]:
                     opened = os.fstat(child_fd)
                     if (opened.st_dev, opened.st_ino) != (info.st_dev, info.st_ino):
                         raise RuntimeError(f"source changed during backup: {child_name}")
+                    if mount_identity is not None:
+                        _require_same_filesystem(mount_identity, child_fd, child_name)
                     directories.append(child_name)
                     walk(child_fd, child_name)
                 finally:
@@ -147,6 +183,8 @@ def _source_entries(root_fd: int) -> tuple[list[str], list[str]]:
             opened = os.fstat(directory_fd)
             if (opened.st_dev, opened.st_ino) != (info.st_dev, info.st_ino):
                 raise RuntimeError(f"source changed during backup: {name}")
+            if mount_identity is not None:
+                _require_same_filesystem(mount_identity, directory_fd, name)
             directories.append(name)
             walk(directory_fd, name)
         finally:
@@ -177,6 +215,196 @@ def _open_data_file(root_fd: int, name: str) -> int:
         return file_fd
     finally:
         os.close(directory_fd)
+
+
+def _open_data_directory(root_fd: int, name: str) -> int:
+    directory_fd = os.dup(root_fd)
+    try:
+        for part in name.split("/"):
+            next_fd = os.open(part, _directory_flags(), dir_fd=directory_fd)
+            os.close(directory_fd)
+            directory_fd = next_fd
+        result_fd = directory_fd
+        directory_fd = -1
+        return result_fd
+    finally:
+        if directory_fd >= 0:
+            os.close(directory_fd)
+
+
+def _snapshot_managed_entries(
+    root_fd: int, root_identity: tuple[int, str | None]
+) -> tuple[list[str], list[str], tuple[tuple[object, ...], ...]]:
+    files, directories = _source_entries(root_fd, mount_identity=root_identity)
+    snapshots: list[tuple[object, ...]] = []
+    for name in directories:
+        directory_fd = _open_data_directory(root_fd, name)
+        try:
+            info = os.fstat(directory_fd)
+            _require_same_filesystem(root_identity, directory_fd, name)
+            snapshots.append(("directory", name, info.st_dev, info.st_ino))
+        finally:
+            os.close(directory_fd)
+    for name in files:
+        file_fd = _open_data_file(root_fd, name)
+        try:
+            info = os.fstat(file_fd)
+            if info.st_nlink != 1:
+                raise RuntimeError(f"managed data file is hard-linked: {name}")
+            _require_same_filesystem(root_identity, file_fd, name)
+            snapshots.append(("file", name, info.st_dev, info.st_ino, info.st_size, info.st_nlink))
+        finally:
+            os.close(file_fd)
+    return files, directories, tuple(snapshots)
+
+
+def _assert_root_unchanged(path: Path, root_fd: int, root_identity: tuple[int, str | None]) -> None:
+    reopened_fd = _open_absolute_directory(path)
+    try:
+        original = os.fstat(root_fd)
+        reopened = os.fstat(reopened_fd)
+        if (original.st_dev, original.st_ino) != (
+            reopened.st_dev,
+            reopened.st_ino,
+        ) or _filesystem_identity(reopened_fd) != root_identity:
+            raise RuntimeError("managed data directory changed during reset confirmation")
+    finally:
+        os.close(reopened_fd)
+
+
+def _remove_directory_contents(
+    directory_fd: int, prefix: str, root_identity: tuple[int, str | None]
+) -> None:
+    nofollow = getattr(os, "O_NOFOLLOW", 0)
+    if not nofollow:
+        raise RuntimeError("safe data removal is unavailable on this platform")
+    for name in sorted(os.listdir(directory_fd)):
+        info = os.stat(name, dir_fd=directory_fd, follow_symlinks=False)
+        entry = f"{prefix}/{name}"
+        if stat.S_ISDIR(info.st_mode):
+            child_fd = os.open(name, _directory_flags(), dir_fd=directory_fd)
+            try:
+                opened = os.fstat(child_fd)
+                if (opened.st_dev, opened.st_ino) != (info.st_dev, info.st_ino):
+                    raise RuntimeError(f"managed data changed during reset: {entry}")
+                _require_same_filesystem(root_identity, child_fd, entry)
+                _remove_directory_contents(child_fd, entry, root_identity)
+            finally:
+                os.close(child_fd)
+            current = os.stat(name, dir_fd=directory_fd, follow_symlinks=False)
+            if (current.st_dev, current.st_ino) != (info.st_dev, info.st_ino):
+                raise RuntimeError(f"managed data changed during reset: {entry}")
+            os.rmdir(name, dir_fd=directory_fd)
+            continue
+
+        if not stat.S_ISREG(info.st_mode):
+            raise RuntimeError(f"managed data contains a non-regular file: {entry}")
+        file_fd = os.open(name, os.O_RDONLY | nofollow, dir_fd=directory_fd)
+        try:
+            opened = os.fstat(file_fd)
+            if (opened.st_dev, opened.st_ino) != (info.st_dev, info.st_ino) or opened.st_nlink != 1:
+                raise RuntimeError(f"managed data changed or is hard-linked: {entry}")
+            _require_same_filesystem(root_identity, file_fd, entry)
+        finally:
+            os.close(file_fd)
+        current = os.stat(name, dir_fd=directory_fd, follow_symlinks=False)
+        if (current.st_dev, current.st_ino) != (info.st_dev, info.st_ino) or current.st_nlink != 1:
+            raise RuntimeError(f"managed data changed or is hard-linked: {entry}")
+        os.unlink(name, dir_fd=directory_fd)
+
+
+def _remove_managed_directory(
+    root_fd: int, name: str, root_identity: tuple[int, str | None]
+) -> None:
+    try:
+        info = os.stat(name, dir_fd=root_fd, follow_symlinks=False)
+    except FileNotFoundError:
+        return
+    if not stat.S_ISDIR(info.st_mode):
+        raise RuntimeError(f"managed storage path is not a directory: {name}")
+    directory_fd = os.open(name, _directory_flags(), dir_fd=root_fd)
+    try:
+        opened = os.fstat(directory_fd)
+        if (opened.st_dev, opened.st_ino) != (info.st_dev, info.st_ino):
+            raise RuntimeError(f"managed data changed during reset: {name}")
+        _require_same_filesystem(root_identity, directory_fd, name)
+        _remove_directory_contents(directory_fd, name, root_identity)
+    finally:
+        os.close(directory_fd)
+    current = os.stat(name, dir_fd=root_fd, follow_symlinks=False)
+    if (current.st_dev, current.st_ino) != (info.st_dev, info.st_ino):
+        raise RuntimeError(f"managed data changed during reset: {name}")
+    os.rmdir(name, dir_fd=root_fd)
+
+
+def _remove_managed_file(root_fd: int, name: str, root_identity: tuple[int, str | None]) -> None:
+    try:
+        info = os.stat(name, dir_fd=root_fd, follow_symlinks=False)
+    except FileNotFoundError:
+        return
+    if not stat.S_ISREG(info.st_mode):
+        raise RuntimeError(f"managed database path is not a regular file: {name}")
+    nofollow = getattr(os, "O_NOFOLLOW", 0)
+    if not nofollow:
+        raise RuntimeError("safe data removal is unavailable on this platform")
+    file_fd = os.open(name, os.O_RDONLY | nofollow, dir_fd=root_fd)
+    try:
+        opened = os.fstat(file_fd)
+        if (opened.st_dev, opened.st_ino) != (info.st_dev, info.st_ino) or opened.st_nlink != 1:
+            raise RuntimeError(f"managed database file changed or is hard-linked: {name}")
+        _require_same_filesystem(root_identity, file_fd, name)
+    finally:
+        os.close(file_fd)
+    current = os.stat(name, dir_fd=root_fd, follow_symlinks=False)
+    if (current.st_dev, current.st_ino) != (info.st_dev, info.st_ino) or current.st_nlink != 1:
+        raise RuntimeError(f"managed database file changed or is hard-linked: {name}")
+    os.unlink(name, dir_fd=root_fd)
+
+
+def reset_data(settings: Settings, confirm: Callable[[ResetPreview], bool]) -> ResetPreview | None:
+    """Remove every app-managed data area after offline validation and explicit confirmation."""
+    configured_directory = settings.configured_data_dir or settings.data_dir
+    if configured_directory.is_symlink():
+        raise RuntimeError("configured data directory cannot be a symlink")
+    data_directory = settings.data_dir.resolve()
+    try:
+        root_fd = _open_absolute_directory(data_directory)
+    except FileNotFoundError:
+        return ResetPreview(data_directory, 0, 0)
+    except OSError as error:
+        if error.errno in {errno.ELOOP, errno.ENOTDIR}:
+            raise RuntimeError(
+                "configured data path contains a symlink or non-directory"
+            ) from error
+        raise
+    try:
+        root_identity = _filesystem_identity(root_fd)
+        with _offline(settings):
+            files, directories, snapshot = _snapshot_managed_entries(root_fd, root_identity)
+            total_bytes = 0
+            for entry in snapshot:
+                if entry[0] == "file":
+                    total_bytes += int(entry[4])
+            preview = ResetPreview(data_directory, len(files), total_bytes)
+            if not files or not confirm(preview):
+                return None if files else preview
+            _assert_root_unchanged(data_directory, root_fd, root_identity)
+            if _snapshot_managed_entries(root_fd, root_identity) != (
+                files,
+                directories,
+                snapshot,
+            ):
+                raise RuntimeError("managed data changed during reset confirmation")
+
+            for name in DATA_DIRS:
+                if name in directories:
+                    _remove_managed_directory(root_fd, name, root_identity)
+            for name in ("quantlab.db-wal", "quantlab.db-shm", "quantlab.db"):
+                if name in files:
+                    _remove_managed_file(root_fd, name, root_identity)
+            return preview
+    finally:
+        os.close(root_fd)
 
 
 def backup(settings: Settings, archive: Path) -> None:

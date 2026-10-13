@@ -13,6 +13,7 @@ class Settings:
     development_frontend_origin: str | None = None
     alpaca_paper_api_key: str | None = field(default=None, repr=False)
     alpaca_paper_secret_key: str | None = field(default=None, repr=False)
+    configured_data_dir: Path | None = field(default=None, repr=False, compare=False)
 
     @property
     def frontend_origins(self) -> tuple[str, ...]:
@@ -106,23 +107,33 @@ class Settings:
         alpaca_paper_api_key = get_credential("ALPACA_PAPER_API_KEY")
         alpaca_paper_secret_key = get_credential("ALPACA_PAPER_SECRET_KEY")
         if configured:
+            configured_data_dir = Path(configured).expanduser()
+            if not configured_data_dir.is_absolute():
+                configured_data_dir = Path.cwd() / configured_data_dir
             return cls(
-                Path(configured).expanduser().resolve(),
+                configured_data_dir.resolve(),
                 development_frontend_origin,
                 alpaca_paper_api_key,
                 alpaca_paper_secret_key,
+                configured_data_dir,
             )
         if sys.platform == "darwin":
+            configured_data_dir = Path.home() / "Library" / "Application Support" / "QuantLab"
             return cls(
-                (Path.home() / "Library" / "Application Support" / "QuantLab").resolve(),
+                configured_data_dir.resolve(),
                 development_frontend_origin,
                 alpaca_paper_api_key,
                 alpaca_paper_secret_key,
+                configured_data_dir,
             )
         base = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share"))
+        configured_data_dir = base.expanduser() / "QuantLab"
+        if not configured_data_dir.is_absolute():
+            configured_data_dir = Path.cwd() / configured_data_dir
         return cls(
-            (base.expanduser() / "QuantLab").resolve(),
+            configured_data_dir.resolve(),
             development_frontend_origin,
             alpaca_paper_api_key,
             alpaca_paper_secret_key,
+            configured_data_dir,
         )
