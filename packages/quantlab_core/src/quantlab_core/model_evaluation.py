@@ -61,7 +61,8 @@ def compare_walk_forward_predictions(
     """Compare models on identical rows from T056's five development folds.
 
     Prediction frames must contain exactly `session`, `symbol`, and `prediction`.
-    The final holdout is absent from WalkForwardValidation and is never evaluated.
+    Holdout rows are absent; holdout dates are carried only for boundary checks and
+    are never evaluated.
     Metrics are unverified prediction diagnostics, not evidence of profitability.
     """
     if not isinstance(validation, WalkForwardValidation) or len(validation.folds) != 5:

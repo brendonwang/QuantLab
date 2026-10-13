@@ -120,6 +120,29 @@ class PurgedTemporalSplitTests(unittest.TestCase):
                 2 * len(fold.validation_sessions),
             )
 
+    def test_manifest_holdout_uses_all_safe_development_sessions(self):
+        frame = self.frame()
+        sessions = tuple(sorted(frame["session"].unique().to_list()))
+        calendar = xnys_sessions(sessions[-1], sessions[-1] + timedelta(days=40))
+        holdout_sessions = tuple(calendar[1:6])
+
+        result = purged_walk_forward_splits(frame, holdout_sessions=holdout_sessions)
+
+        self.assertEqual(result.holdout_sessions, holdout_sessions)
+        self.assertEqual(result.folds[-1].validation_sessions[-1], sessions[-7])
+
+    def test_manifest_holdout_must_be_separate_and_ordered(self):
+        frame = self.frame()
+        sessions = tuple(sorted(frame["session"].unique().to_list()))
+        after_frame = tuple(xnys_sessions(sessions[-1], sessions[-1] + timedelta(days=30))[1:6])
+
+        with self.assertRaisesRegex(ValueError, "must precede"):
+            purged_walk_forward_splits(frame, holdout_sessions=(sessions[-1],))
+        with self.assertRaisesRegex(ValueError, "unique and ordered"):
+            purged_walk_forward_splits(
+                frame, holdout_sessions=(*after_frame[1:2], *after_frame[:1])
+            )
+
     def test_walk_forward_rejects_insufficient_dates(self):
         with self.assertRaisesRegex(ValueError, "not enough sessions"):
             purged_walk_forward_splits(self.frame(10))

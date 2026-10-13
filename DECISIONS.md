@@ -261,7 +261,7 @@ Strategy backtests may pin a registered bundle by its exact SHA. Validate the re
 ## D-039 — Matched walk-forward model comparison
 
 **Status:** Accepted
-**Decision:** Compare supported models, including the momentum baseline, only on the same session/symbol rows from all five purged development folds and the fixed absolute five-session open-to-open return target. Report per-fold MSE/MAE, sample-weighted pooled MSE/MAE, paired MSE deltas versus momentum, and best/median/worst fold MSE with its range. Never evaluate or include the final holdout. Mark caller-supplied predictions and their diagnostics unverified; do not describe the report as profitability, statistical significance, or automatic model-promotion evidence.
+**Decision:** Compare supported models, including the momentum baseline, only on the same session/symbol rows from all five purged development folds and the fixed absolute five-session open-to-open return target. For manifest-scoped training jobs, use every safe signal session in the declared development interval and use the manifest's actual holdout dates only as the embargo boundary; do not reserve a second percentage of development data. Report per-fold MSE/MAE, sample-weighted pooled MSE/MAE, paired MSE deltas versus momentum, and best/median/worst fold MSE with its range. Never evaluate or include the final holdout. Mark caller-supplied predictions and their diagnostics unverified; do not describe the report as profitability, statistical significance, or automatic model-promotion evidence.
 
 **Reason:** Matched chronological rows make relative prediction errors comparable while keeping the final holdout untouched and preserving the existing explicit model-activation rule.
 
@@ -333,3 +333,10 @@ Strategy backtests may pin a registered bundle by its exact SHA. Validate the re
 **Decision:** Provide `quantlab reset-data` as an offline-only operation. Reject a symlinked configured data root, open the canonical data root without following path-component symlinks, and refuse to cross mounted filesystem boundaries. Acquire the service-operation lock before the instance lock, validate only fixed managed database files and data directories, preview their file count and size, and require the exact phrase `DELETE QUANTLAB DATA` before removal. Recheck the root and managed snapshot after confirmation. Reset removes the managed SQLite database and all managed data areas, including local paper accounts, orders, and fills; it preserves the app installation, configuration/lock files, Keychain credentials, unmanaged files, and backup archives outside `QUANTLAB_DATA_DIR`. Colab/Drive artifacts and external backups remain separate copies. Keep backups required by provider terms out of QuantLab's active data directory and remove those copies separately when required.
 
 **Reason:** Offline locking prevents active workers from writing while the reset runs, while fixed-path validation and explicit confirmation make the irreversible scope reviewable.
+
+## D-049 — Manifest-scoped walk-forward holdout
+
+**Status:** Accepted
+**Decision:** When a training dataset manifest already separates development and final-holdout intervals, build T061's five expanding validation folds from all labeled development signal dates whose `open[t+6]` target ends before the manifest holdout. Pass the declared XNYS holdout dates to the shared splitter as a boundary only; never load or score holdout bars in the comparison. Keep the existing D-021 trailing-15% behavior for callers that do not provide a separate manifest holdout. Retain the six-session training-label purge and the seven-session validation-to-holdout signal gap.
+
+**Reason:** A separately declared final holdout already supplies the untouched evaluation boundary. Reserving another 15% of development would discard usable development history without increasing protection for the actual holdout.

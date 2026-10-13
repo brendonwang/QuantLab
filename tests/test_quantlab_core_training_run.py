@@ -166,10 +166,12 @@ class TrainingRunTests(unittest.TestCase):
         )
         self.assertEqual(len(folds), 5)
         self.assertTrue(all(isinstance(fold["validation_start"], str) for fold in folds))
-        declared_holdout_start = xnys_sessions(date(2022, 1, 3), date(2024, 12, 31))[338]
+        declared_sessions = xnys_sessions(date(2022, 1, 3), date(2024, 12, 31))
+        declared_holdout_start = declared_sessions[338]
         self.assertTrue(
             all(fold["validation_end"] < declared_holdout_start.isoformat() for fold in folds)
         )
+        self.assertEqual(folds[-1]["validation_end"], declared_sessions[330].isoformat())
 
     def test_colab_training_cell_validates_and_publishes_complete_output(self):
         notebook = json.loads(Path("colab/00_setup.ipynb").read_text())

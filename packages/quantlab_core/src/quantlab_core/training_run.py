@@ -255,6 +255,7 @@ def run_walk_forward_comparison(
     development_start = date.fromisoformat(data["development_start"])
     development_end = date.fromisoformat(data["development_end"])
     holdout_start = date.fromisoformat(data["holdout_start"])
+    holdout_end = date.fromisoformat(data["holdout_end"])
     if any(session >= holdout_start for session in sessions):
         raise ValueError("training inputs must not contain final-holdout observations")
     features = build_point_in_time_features(
@@ -265,7 +266,10 @@ def run_walk_forward_comparison(
     labeled = _labeled_development_features(bars, features, job).filter(
         pl.col("session").is_between(development_start, development_end)
     )
-    validation = purged_walk_forward_splits(labeled.select("session", "symbol", "target"))
+    validation = purged_walk_forward_splits(
+        labeled.select("session", "symbol", "target"),
+        holdout_sessions=tuple(xnys_sessions(holdout_start, holdout_end)),
+    )
     predictions: dict[str, list[pl.DataFrame]] = {
         "momentum_baseline": [],
         job["model"]["type"]: [],

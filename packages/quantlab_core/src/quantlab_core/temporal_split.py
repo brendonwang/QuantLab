@@ -41,7 +41,7 @@ class WalkForwardFold:
 
 @dataclass(frozen=True)
 class WalkForwardValidation:
-    """Five chronological folds and dates reserved for final holdout evaluation."""
+    """Five chronological folds and holdout dates used only as the final boundary."""
 
     folds: tuple[WalkForwardFold, ...]
     holdout_sessions: tuple[date, ...]
@@ -136,14 +136,20 @@ def purged_temporal_split(
 
 
 def purged_walk_forward_splits(
-    frame: pl.DataFrame, session_column: str = "session"
+    frame: pl.DataFrame,
+    session_column: str = "session",
+    *,
+    holdout_sessions: tuple[date, ...] | None = None,
 ) -> WalkForwardValidation:
-    """Build five expanding folds, leaving the final 15% of dates untouched.
+    """Build five expanding folds before either an explicit or trailing holdout.
 
-    Each validation block uses 10% of the safe pre-holdout dates. Training rows are
-    purged until their label ends six XNYS sessions before validation.
-    Pre-holdout signals whose labels could touch the holdout are also withheld.
-    Holdout rows are never returned to callers.
+    Without explicit holdout dates, the final 15% of input sessions are held out.
+    When the dataset already has a separately declared holdout, pass its XNYS
+    sessions so all input rows are treated as development candidates. Each
+    validation block uses 10% of the safe pre-holdout dates. Training rows are
+    purged until their label ends six XNYS sessions before validation. Development
+    signals whose labels could touch the holdout are withheld, and holdout rows are
+    never returned to callers.
     """
     if not isinstance(frame, pl.DataFrame):
         raise TypeError("frame must be a Polars DataFrame")
@@ -159,25 +165,37 @@ def purged_walk_forward_splits(
     sessions = tuple(sorted(frame[session_column].unique().to_list()))
     if not sessions:
         raise ValueError("not enough sessions for walk-forward validation")
-    calendar_sessions = xnys_sessions(sessions[0], sessions[-1])
-    calendar_index = {session: index for index, session in enumerate(calendar_sessions)}
-    if any(session not in calendar_index for session in sessions):
-        raise ValueError("session column must contain only XNYS sessions")
-
-    development_end = int(len(sessions) * 0.85)
-    development_sessions = sessions[:development_end]
-    holdout_sessions = sessions[development_end:]
-    if not holdout_sessions:
+    if holdout_sessions is None:
+        development_end = int(len(sessions) * 0.85)
+        development_sessions = sessions[:development_end]
+        final_holdout_sessions = sessions[development_end:]
+    else:
+        if not isinstance(holdout_sessions, tuple) or not holdout_sessions:
+            raise ValueError("holdout_sessions must be a nonempty tuple of XNYS dates")
+        if any(type(session) is not date for session in holdout_sessions):
+            raise TypeError("holdout_sessions must contain dates, not datetimes")
+        if tuple(sorted(set(holdout_sessions))) != holdout_sessions:
+            raise ValueError("holdout_sessions must be unique and ordered")
+        if sessions[-1] >= holdout_sessions[0]:
+            raise ValueError("development sessions must precede the explicit holdout")
+        development_sessions = sessions
+        final_holdout_sessions = holdout_sessions
+    if not final_holdout_sessions:
         raise ValueError("not enough sessions for five purged folds and a final holdout")
+
+    calendar_sessions = xnys_sessions(sessions[0], final_holdout_sessions[-1])
+    calendar_index = {session: index for index, session in enumerate(calendar_sessions)}
+    if any(session not in calendar_index for session in (*sessions, *final_holdout_sessions)):
+        raise ValueError("development and holdout sessions must contain only XNYS dates")
     safe_development_sessions = tuple(
         session
         for session in development_sessions
-        if calendar_index[holdout_sessions[0]] - calendar_index[session]
+        if calendar_index[final_holdout_sessions[0]] - calendar_index[session]
         >= MIN_VALIDATION_TO_NEXT_PARTITION_SIGNAL_INDEX_DISTANCE
     )
     validation_size = max(1, len(safe_development_sessions) // 10)
     first_validation = len(safe_development_sessions) - 5 * validation_size
-    if first_validation <= 0 or not holdout_sessions:
+    if first_validation <= 0:
         raise ValueError("not enough sessions for five purged folds and a final holdout")
 
     def rows_on(dates: tuple[date, ...]) -> pl.DataFrame:
@@ -212,4 +230,4 @@ def purged_walk_forward_splits(
                 purged_train_sessions=purged_train_sessions,
             )
         )
-    return WalkForwardValidation(tuple(folds), holdout_sessions)
+    return WalkForwardValidation(tuple(folds), final_holdout_sessions)
