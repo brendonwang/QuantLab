@@ -187,7 +187,7 @@ export default function SettingsPanel() {
   }, []);
 
   return <section id="settings" className="settings-section">
-    <SectionHeading index="07" title="Settings & diagnostics" />
+    <SectionHeading index="07" title="Settings & diagnostics" aside={<span className="count">LOCAL CONFIGURATION</span>} />
     {error && <div className="error-banner" role="alert">{error}</div>}
     {!diagnostics && !error ? <div className="settings-state">Loading local diagnostics…</div> : diagnostics && <>
       <dl className="settings-facts">
