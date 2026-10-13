@@ -48,6 +48,8 @@ The installer requires `rsync` on `PATH`, creates the locked private Python envi
 
 The stop launcher is also available at `~/Applications/QuantLab Stop.command`. The app serves the static frontend and FastAPI at `http://127.0.0.1:8765` and stores user data under `~/Library/Application Support/QuantLab`; app files are under its `app` subdirectory. The installed app uses its own environment and does not need uv or an active Colab session after installation. The package install may need network access once to fetch the Mac Python runtime and dependencies.
 
+Stopping waits for an active backtest or market-data ingestion to finish before releasing the local worker and its storage lock. The stop command waits up to 10 seconds; if it reports that the service did not stop, check `"$HOME/Library/Application Support/QuantLab/app/scripts/quantlab" status` and allow the running job to finish. Queued jobs remain persisted and are processed after the next start.
+
 For staged Mac release checks, use the export produced from the same committed source revision. `scripts/verify_macos_release.sh` accepts `QUANTLAB_STATIC_EXPORT=/path/to/apps/web/out`; set `QUANTLAB_REQUIRE_STATIC_EXPORT=1` as well to fail if no Colab export is supplied. Its startup, static-serving, and persistence checks do not replace the separate full browser walkthrough.
 
 ### Manual production acceptance walkthrough
