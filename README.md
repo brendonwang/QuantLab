@@ -25,7 +25,7 @@ Run the Python test suite, frontend typecheck/build, browser regression, Linux i
 
 The release workflow uses Colab to build the static frontend, then packages and runs the application on Apple Silicon. The Colab-built export must contain `quantlab-source-revision.txt` matching the committed source SHA. Copy the export to the Mac (for example, retain the `apps/web/out` directory with the Colab Drive artifact helper and download it from Drive); keep the source checkout on the same commit. The Mac packager validates the export and refuses a dirty tracked checkout, stale assets, non-ARM64 macOS, or a uv version other than 0.11.14.
 
-On Apple Silicon, install Homebrew `libomp` with `brew install libomp`. For packaging, ensure `uv --version` reports exactly 0.11.14; install or select that version if needed. From the clean source checkout run:
+On Apple Silicon, install Homebrew `libomp` with `brew install libomp`. For packaging, ensure `uv --version` reports exactly 0.11.14 and that `uv` is an ARM64 macOS executable; the packager checks its architecture and bundles that binary. Install or select that version if needed. From the clean source checkout run:
 
 ```sh
 python3 scripts/package_macos.py /path/to/apps/web/out
@@ -87,7 +87,17 @@ Settings can save the Tiingo token and Alpaca paper API key/secret to the macOS 
 
 The Paper Trading page can display a point-in-time Alpaca paper account snapshot. The snapshot reads account, positions, and order history; paper order routes remain subject to the existing risk and execution rules. Local simulated trading remains separate.
 
-The API accepts browser requests only from the production origin `http://127.0.0.1:8765`. For local Next.js development, set `QUANTLAB_DEV_FRONTEND_ORIGIN` to the exact loopback origin (for example `http://localhost:3000`) before starting the API. Non-loopback development origins are rejected.
+The API accepts browser requests only from the production origin `http://127.0.0.1:8765`. For local Next.js development, run the API and frontend in separate terminals from the repository root after installing workspace dependencies (`uv sync --all-packages` and `pnpm --dir apps/web install --frozen-lockfile`). Keep the API's allowed origin and the frontend's API URL aligned:
+
+```sh
+# Terminal 1: FastAPI at http://127.0.0.1:8765
+QUANTLAB_DATA_DIR="$HOME/Library/Application Support/QuantLab Development" QUANTLAB_DEV_FRONTEND_ORIGIN=http://localhost:3000 uv run --package quantlab-api uvicorn app.main:app --host 127.0.0.1 --port 8765
+
+# Terminal 2: Next.js at http://localhost:3000
+NEXT_PUBLIC_API_URL=http://127.0.0.1:8765 pnpm --dir apps/web dev -- --hostname localhost --port 3000
+```
+
+`NEXT_PUBLIC_API_URL` is required because the development frontend has no API proxy and otherwise sends requests to Next.js itself. `QUANTLAB_DEV_FRONTEND_ORIGIN` must match the browser page's exact origin; non-loopback development origins are rejected.
 
 ## Offline backup and restore
 
