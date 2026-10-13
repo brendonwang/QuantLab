@@ -85,6 +85,7 @@ export default function ResearchModelsPanel() {
     try {
       if (!datasetManifest) throw new Error("Select a dataset manifest JSON file.");
       const json = await makeTrainingJob(datasetManifest, jobFields);
+      await api.validateTrainingJob(json);
       const manifest = JSON.parse(await datasetManifest.text()) as TrainingDatasetManifest;
       const registered = await api.registerTrainingDatasetManifest(manifest);
       if (registered.sha256 !== JSON.parse(json).dataset.manifest_sha256) throw new Error("Registered manifest hash does not match the training job.");

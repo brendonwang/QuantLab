@@ -376,6 +376,31 @@ class ApiTest(unittest.TestCase):
             422,
         )
 
+    def test_training_job_validation_uses_shared_xnys_calendar(self):
+        _, metadata = load_model_bundle(_valid_model_bundle())
+        job = metadata["training_job"]
+        valid = self.client.post("/api/training-jobs/validate", json=job)
+        self.assertEqual(valid.status_code, 200, valid.text)
+        self.assertEqual(valid.json(), {"valid": True})
+
+        job["dataset"]["holdout_start"] = "2025-07-04"
+        job["dataset"]["holdout_end"] = "2025-07-10"
+        invalid = self.client.post("/api/training-jobs/validate", json=job)
+        self.assertEqual(invalid.status_code, 422)
+        self.assertEqual(invalid.json(), {"detail": "invalid training job"})
+
+    def test_training_job_validation_enforces_content_type_and_size(self):
+        wrong_type = self.client.post(
+            "/api/training-jobs/validate", content=b"{}", headers={"Content-Type": "text/plain"}
+        )
+        self.assertEqual(wrong_type.status_code, 415)
+        oversized = self.client.post(
+            "/api/training-jobs/validate",
+            content=b" " * (64 * 1024 + 1),
+            headers={"Content-Type": "application/json"},
+        )
+        self.assertEqual(oversized.status_code, 413)
+
     def _training_result_fixture(self):
         manifest = self._dataset_manifest()
         registered = self.client.post("/api/training-dataset-manifests", json=manifest).json()

@@ -58,6 +58,7 @@ from quantlab_core import (
     ingest_daily,
     input_bars_sha256,
     is_xnys_session,
+    load_training_job_bundle,
     model_feature_importance,
     momentum_baseline_predictions,
     next_xnys_session,
@@ -3431,6 +3432,23 @@ async def register_training_dataset_manifest(
     elif row.manifest_json != canonical:
         raise HTTPException(status_code=409, detail="manifest hash collision")
     return {"sha256": row.sha256, "created_at": row.created_at, "verification_status": "unverified"}
+
+
+@app.post("/api/training-jobs/validate")
+async def validate_training_job_bundle(request: Request):
+    content_type = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+    if content_type != "application/json":
+        raise HTTPException(status_code=415, detail="training job must use application/json")
+    body = bytearray()
+    async for chunk in request.stream():
+        if len(body) + len(chunk) > 64 * 1024:
+            raise HTTPException(status_code=413, detail="training job exceeds size limit")
+        body.extend(chunk)
+    try:
+        load_training_job_bundle(bytes(body))
+    except (RecursionError, TypeError, ValueError):
+        raise HTTPException(status_code=422, detail="invalid training job") from None
+    return {"valid": True}
 
 
 @app.post("/api/training-results/import", status_code=201)

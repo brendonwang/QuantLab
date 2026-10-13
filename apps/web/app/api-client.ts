@@ -106,6 +106,7 @@ export const api = {
   getMarketDataQuality: (symbol: string, start: string, end: string) =>
     request<MarketDataQuality>(`/api/market-data/${encodeURIComponent(symbol)}/quality?start=${start}&end=${end}`),
   listExperiments: () => request<Experiment[]>("/api/experiments"),
+  validateTrainingJob: (job: string) => request<{ valid: true }>("/api/training-jobs/validate", { method: "POST", body: job }),
   registerTrainingDatasetManifest: (manifest: TrainingDatasetManifest) => request<RegisteredTrainingDatasetManifest>("/api/training-dataset-manifests", { method: "POST", body: JSON.stringify(manifest) }),
   importTrainingResult: (result: ArrayBuffer) => request<ImportedTrainingResult>("/api/training-results/import", { method: "POST", body: result }),
   listTrainingResults: () => request<ImportedTrainingResult[]>("/api/training-results"),
