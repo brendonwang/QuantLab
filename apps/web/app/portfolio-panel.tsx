@@ -28,7 +28,7 @@ export default function PortfolioPanel({ refreshKey }: { refreshKey: number }) {
     return () => { cancelled = true; };
   }, [refreshKey]);
 
-  const manifest = artifact?.manifest as { events?: { signal_session?: string; execution_session?: string; weights?: Record<string, number>; cash_weight?: number }[]; parameters?: { allocation_method?: string } } | undefined;
+  const manifest = artifact?.manifest;
   const events = manifest?.events ?? [];
   const final = artifact?.result.daily.at(-1);
   const cashPercent = final && final.equity !== 0 ? final.cash / final.equity * 100 : undefined;
@@ -43,6 +43,7 @@ export default function PortfolioPanel({ refreshKey }: { refreshKey: number }) {
         <div><span>FINAL SIMULATED CASH</span><strong>{money(final?.cash)}{cashPercent == null ? " · Unavailable" : ` · ${cashPercent.toFixed(2)}% of equity`}</strong></div>
         <div><span>ALLOCATION METHOD</span><strong>{manifest?.parameters?.allocation_method ?? "Unavailable in artifact"}</strong></div>
       </div>
+      <p className="portfolio-muted">Recorded inputs: providers {manifest?.provider_labels?.join(", ") || "Unavailable"}; license labels {manifest?.license_labels?.join(", ") || "Unavailable"}. Input fingerprint <code title={manifest?.input_bars_sha256}>{manifest?.input_bars_sha256?.slice(0, 12) ?? "Unavailable"}</code>; code <code title={manifest?.code_revision}>{manifest?.code_revision?.slice(0, 12) ?? "Unavailable"}</code>; quantlab-core {manifest?.shared_core_version ?? "Unavailable"}. These labels and hashes record the artifact contents; they do not independently verify data rights or run provenance.</p>
       <div className="portfolio-columns">
         <section className="portfolio-detail" aria-label="Historical allocation history">
           <h3>Allocation history <span>Historical simulation</span></h3>

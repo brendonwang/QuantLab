@@ -8,6 +8,60 @@ SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "install-macos.sh"
 
 
 class MacOSInstallerTests(unittest.TestCase):
+    def test_invalid_static_export_fails_before_replacing_installed_app(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            repo = root / "repo"
+            (repo / "scripts").mkdir(parents=True)
+            export = repo / "apps/web/out"
+            export.mkdir(parents=True)
+            (export / "index.html").write_text(
+                '<script src="missing.js"></script>', encoding="utf-8"
+            )
+            (repo / "scripts/validate_static_export.py").write_text(
+                (SCRIPT.parents[0] / "validate_static_export.py").read_text(encoding="utf-8"),
+                encoding="utf-8",
+            )
+            (repo / "tools").mkdir()
+            uv = repo / "tools/uv"
+            uv.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+            uv.chmod(0o755)
+            script = repo / "scripts/install-macos.sh"
+            script.write_text(SCRIPT.read_text(encoding="utf-8"), encoding="utf-8")
+
+            bin_dir = root / "bin"
+            bin_dir.mkdir()
+            for name, body in {
+                "uname": '#!/bin/sh\ncase "$1" in -s) echo Darwin;; -m) echo arm64;; esac\n',
+                "brew": '#!/bin/sh\n[ "$1" = list ] && echo "libomp 1.0"\n',
+                "rsync": '#!/bin/sh\ntouch "$RSYNC_MARKER"\n',
+            }.items():
+                tool = bin_dir / name
+                tool.write_text(body, encoding="utf-8")
+                tool.chmod(0o755)
+
+            home = root / "home"
+            app = home / "Library/Application Support/QuantLab/app"
+            app.mkdir(parents=True)
+            sentinel = app / "keep.txt"
+            sentinel.write_text("existing install", encoding="utf-8")
+            marker = root / "rsync-called"
+            result = subprocess.run(
+                ["/bin/sh", script],
+                capture_output=True,
+                text=True,
+                env={
+                    **os.environ,
+                    "HOME": str(home),
+                    "PATH": f"{bin_dir}:/usr/bin:/bin",
+                    "RSYNC_MARKER": str(marker),
+                },
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("missing local asset missing.js", result.stderr)
+            self.assertFalse(marker.exists())
+            self.assertEqual(sentinel.read_text(encoding="utf-8"), "existing install")
+
     def test_missing_libomp_fails_before_installation(self):
         with tempfile.TemporaryDirectory() as directory:
             bin_dir = Path(directory)
@@ -39,6 +93,10 @@ class MacOSInstallerTests(unittest.TestCase):
             (repo / "scripts").mkdir(parents=True)
             (repo / "apps/web/out").mkdir(parents=True)
             (repo / "apps/web/out/index.html").write_text("fixture", encoding="utf-8")
+            (repo / "scripts/validate_static_export.py").write_text(
+                (SCRIPT.parents[0] / "validate_static_export.py").read_text(encoding="utf-8"),
+                encoding="utf-8",
+            )
             (repo / "tools").mkdir()
             uv = repo / "tools/uv"
             uv.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")

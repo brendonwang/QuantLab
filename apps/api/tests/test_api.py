@@ -2145,6 +2145,12 @@ class ApiTest(unittest.TestCase):
             422,
         )
         self.assertEqual(
+            self.client.get(
+                f"/api/market-data/{'x' * 17}?start=2024-01-01&end=2024-01-03"
+            ).status_code,
+            422,
+        )
+        self.assertEqual(
             self.client.get("/api/market-data/SPY?start=2024-02-01&end=2024-01-01").status_code,
             422,
         )

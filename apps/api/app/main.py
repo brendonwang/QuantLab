@@ -1926,8 +1926,11 @@ def search_market_data_instruments(q: str = Query(min_length=1, max_length=16)):
 def get_market_data(symbol: str, start: date, end: date):
     settings = Settings.from_env()
     try:
+        ticker = _symbol(symbol)
+        if len(ticker) > 16:
+            raise ValueError("symbol must be at most 16 characters")
         with ParquetMarketDataStore(settings.market_data_dir / "market.duckdb") as store:
-            return [_bar_payload(bar) for bar in store.get_daily(symbol, start, end)]
+            return [_bar_payload(bar) for bar in store.get_daily(ticker, start, end)]
     except ValueError as error:
         raise HTTPException(status_code=422, detail=str(error)) from None
 
