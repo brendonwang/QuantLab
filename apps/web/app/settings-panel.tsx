@@ -95,6 +95,7 @@ export default function SettingsPanel() {
     setLogClearStatus("");
     try {
       setDiagnostics(await api.diagnostics());
+      setError("");
     } catch (err) {
       setLogRefreshError(err instanceof Error ? err.message : "Could not refresh diagnostics and the service log.");
     } finally {
@@ -189,7 +190,15 @@ export default function SettingsPanel() {
   return <section id="settings" className="settings-section">
     <SectionHeading index="07" title="Settings & diagnostics" aside={<span className="count">LOCAL CONFIGURATION</span>} />
     {error && <div className="error-banner" role="alert">{error}</div>}
-    {!diagnostics && !error ? <div className="settings-state">Loading local diagnostics…</div> : diagnostics && <>
+    {!diagnostics && (error
+      ? <div className="settings-state">
+          <button type="button" className="market-button secondary" onClick={() => void refreshDiagnostics()} disabled={logRefreshBusy}>
+            {logRefreshBusy ? "Retrying…" : "Retry diagnostics"}
+          </button>
+          {logRefreshError && <p className="error-banner" role="alert">{logRefreshError}</p>}
+        </div>
+      : <div className="settings-state">Loading local diagnostics…</div>)}
+    {diagnostics && <>
       <dl className="settings-facts">
         <div><dt>APPLICATION</dt><dd>{diagnostics.status}</dd></div>
         <div><dt>VERSION</dt><dd>{diagnostics.app_version}</dd></div>
