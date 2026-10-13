@@ -91,13 +91,13 @@ The API accepts browser requests only from the production origin `http://127.0.0
 
 ```sh
 # Terminal 1: FastAPI at http://127.0.0.1:8765
-QUANTLAB_DATA_DIR="$HOME/Library/Application Support/QuantLab Development" QUANTLAB_DEV_FRONTEND_ORIGIN=http://localhost:3000 uv run --package quantlab-api uvicorn app.main:app --host 127.0.0.1 --port 8765
+QUANTLAB_DATA_DIR="$HOME/Library/Application Support/QuantLab Development" QUANTLAB_DEV_FRONTEND_ORIGIN=http://127.0.0.1:3000 uv run --package quantlab-api uvicorn app.main:app --host 127.0.0.1 --port 8765
 
-# Terminal 2: Next.js at http://localhost:3000
-NEXT_PUBLIC_API_URL=http://127.0.0.1:8765 pnpm --dir apps/web dev -- --hostname localhost --port 3000
+# Terminal 2: Next.js at http://127.0.0.1:3000
+NEXT_PUBLIC_API_URL=http://127.0.0.1:8765 pnpm --dir apps/web dev --hostname 127.0.0.1 --port 3000
 ```
 
-`NEXT_PUBLIC_API_URL` is required because the development frontend has no API proxy and otherwise sends requests to Next.js itself. `QUANTLAB_DEV_FRONTEND_ORIGIN` must match the browser page's exact origin; non-loopback development origins are rejected.
+`NEXT_PUBLIC_API_URL` is required because the development frontend has no API proxy and otherwise sends requests to Next.js itself. `QUANTLAB_DEV_FRONTEND_ORIGIN` must match the browser page's exact origin (`http://127.0.0.1:3000` in this example); non-loopback development origins are rejected.
 
 ## Offline backup and restore
 
