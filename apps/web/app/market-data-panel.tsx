@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useState } from "react";
+import { FormEvent, useRef, useState } from "react";
 import { api, DailyBar, MarketDataQuality, StoredInstrument, Strategy } from "./api-client";
 import SectionHeading from "./section-heading";
 
@@ -72,9 +72,11 @@ export default function MarketDataPanel({ onDemoCreated }: { onDemoCreated: (str
   const [storedInstruments, setStoredInstruments] = useState<StoredInstrument[]>([]);
   const [searchError, setSearchError] = useState("");
   const [didSearch, setDidSearch] = useState(false);
+  const storedSearchId = useRef(0);
 
   async function searchStored(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    const searchId = ++storedSearchId.current;
     if (!instrumentQuery.trim() || instrumentQuery.trim().length > 16) {
       setSearchError("Enter a search of 1–16 characters.");
       return;
@@ -82,10 +84,13 @@ export default function MarketDataPanel({ onDemoCreated }: { onDemoCreated: (str
     setSearchError("");
     setDidSearch(true);
     try {
-      setStoredInstruments(await api.searchStoredInstruments(instrumentQuery.trim()));
+      const results = await api.searchStoredInstruments(instrumentQuery.trim());
+      if (searchId === storedSearchId.current) setStoredInstruments(results);
     } catch (err) {
-      setStoredInstruments([]);
-      setSearchError(err instanceof Error ? err.message : "Could not search stored instruments.");
+      if (searchId === storedSearchId.current) {
+        setStoredInstruments([]);
+        setSearchError(err instanceof Error ? err.message : "Could not search stored instruments.");
+      }
     }
   }
 
