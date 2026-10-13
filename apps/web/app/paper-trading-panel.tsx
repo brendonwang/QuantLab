@@ -1,7 +1,7 @@
 "use client";
 
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api, AlpacaPaperSnapshot, AlpacaPaperSnapshotResponse, PaperOrderReconciliation, PaperTradingAccount, PaperTradingAccountDetail, PaperTradingOrder } from "./api-client";
+import { api, AlpacaPaperSnapshot, AlpacaPaperSnapshotResponse, PaperOrderActionResult, PaperOrderReconciliation, PaperTradingAccount, PaperTradingAccountDetail, PaperTradingOrder } from "./api-client";
 import { EquityChart } from "./backtesting-panel";
 import SectionHeading from "./section-heading";
 
@@ -9,6 +9,7 @@ const money = (value: number | null | undefined) => value == null || !Number.isF
 const quantity = (value: number) => value.toLocaleString(undefined, { maximumFractionDigits: 6 });
 const terminal = new Set(["filled", "canceled", "rejected"]);
 const reconciliationMessage = (result: PaperOrderReconciliation) => `Reconciliation · ${result.updated_order_ids.length} updated · ${result.canceled_order_ids.length} canceled${result.discrepancies.length ? ` · discrepancies: ${result.discrepancies.join(", ")}` : " · no discrepancies"}${result.failures.length ? ` · failures: ${result.failures.map(failure => `${failure.order_id}: ${failure.code}`).join(", ")}` : ""}`;
+const emergencyStopMessage = (result: PaperOrderActionResult) => `Emergency stop active · ${result.canceled_order_ids.length} orders canceled${result.failures.length ? ` · cancellation failures: ${result.failures.map(failure => `${failure.order_id}: ${failure.code}`).join(", ")}` : ""}`;
 
 export default function PaperTradingPanel() {
   const [accounts, setAccounts] = useState<PaperTradingAccount[]>([]);
@@ -80,7 +81,7 @@ export default function PaperTradingPanel() {
   async function stopAlpacaAccount(accountId: string) {
     if (alpacaBusy) return;
     setAlpacaBusy(true); setError(""); setNotice("");
-    try { await api.stopAlpacaPaperAccount(accountId); await refreshAlpaca(); setNotice(`Emergency stop active for Alpaca paper account ${accountId}.`); }
+    try { const result = await api.stopAlpacaPaperAccount(accountId); await refreshAlpaca(); setNotice(`Alpaca paper account ${accountId} · ${emergencyStopMessage(result)}`); }
     catch (e) { setError(e instanceof Error ? e.message : "Alpaca emergency stop failed."); await refreshAlpaca(); }
     finally { setAlpacaBusy(false); }
   }
@@ -178,7 +179,7 @@ export default function PaperTradingPanel() {
       <div className="paper-controls"><button className="market-button secondary" disabled={!accountId || busy} onClick={() => void run(() => api.processPaperTradingOrders(accountId), "Due orders processed.")}>Process due orders</button><button className="market-button secondary" disabled={!accountId || busy} onClick={() => void run(() => api.reconcilePaperTradingAccount(accountId), reconciliationMessage)}>Reconcile</button></div>
     </div>
     {detail && <>
-      <div className="paper-state"><strong className={detail.emergency_stop ? "stopped" : "running"}>{detail.emergency_stop ? "EMERGENCY STOP ACTIVE" : "ORDERS ENABLED"}</strong><span>Session · {sessionStatus}</span><span>Data · {detail.data_status === "available" ? `replayed bars${detail.data_session ? ` · ${detail.data_session}` : ""}` : "unavailable"}</span><span>Active strategy · manual orders</span><span>Risk check · {riskStatus}</span><div className="paper-stop-actions"><button className="market-button stop-button" disabled={busy || detail.emergency_stop} onClick={() => void run(() => api.stopPaperTradingAccount(accountId), "Emergency stop active; new orders are blocked.")}>Emergency stop</button><button className="market-button secondary" disabled={busy || !detail.emergency_stop} onClick={() => void run(() => api.clearPaperTradingStop(accountId), "Emergency stop cleared after server checks.")}>Clear stop</button></div></div>
+      <div className="paper-state"><strong className={detail.emergency_stop ? "stopped" : "running"}>{detail.emergency_stop ? "EMERGENCY STOP ACTIVE" : "ORDERS ENABLED"}</strong><span>Session · {sessionStatus}</span><span>Data · {detail.data_status === "available" ? `replayed bars${detail.data_session ? ` · ${detail.data_session}` : ""}` : "unavailable"}</span><span>Active strategy · manual orders</span><span>Risk check · {riskStatus}</span><div className="paper-stop-actions"><button className="market-button stop-button" disabled={busy || detail.emergency_stop} onClick={() => void run(() => api.stopPaperTradingAccount(accountId), emergencyStopMessage)}>Emergency stop</button><button className="market-button secondary" disabled={busy || !detail.emergency_stop} onClick={() => void run(() => api.clearPaperTradingStop(accountId), "Emergency stop cleared after server checks.")}>Clear stop</button></div></div>
       <div className="paper-metrics"><div><span>CASH</span><strong>{money(detail.account.cash_usd)}</strong></div><div><span>EQUITY</span><strong>{money(detail.account.equity_usd)}</strong></div><div><span>POSITIONS</span><strong>{detail.account.positions.length}</strong></div><div><span>MODE</span><strong>LOCAL SIMULATED</strong></div></div>
       <p className="paper-assumptions">Execution assumptions · {detail.execution_assumptions.commission_bps} bps commission · {detail.execution_assumptions.slippage_bps} bps slippage · {detail.execution_assumptions.participation_rate * 100}% daily volume participation cap</p>
       <section className="paper-box paper-orders"><h3>Simulated equity history</h3><EquityChart portfolio={detail.equity_curve.map(({ session, equity_usd }) => ({ session, equity: equity_usd }))} benchmark={[]} /></section>
