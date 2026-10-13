@@ -25,5 +25,6 @@
 .research-models-section{margin-top:42px;scroll-margin-top:20px}.research-models-section>.bt-results+.bt-results{margin-top:14px}
 .paper-section-heading{display:flex;align-items:center;justify-content:space-between;gap:12px}.paper-section-heading h3{margin:0}.paper-subheading{margin:16px 0 8px;color:#c2ccca;font-size:11px;font-weight:500}
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+.skip-link{position:fixed;z-index:10;top:-48px;left:12px;padding:9px 12px;background:#a1d4af;color:#101712;font-size:12px;text-decoration:none}.skip-link:focus{top:8px}
 @media(max-width:600px){.portfolio-detail dl{grid-template-columns:repeat(3,minmax(0,1fr))}.portfolio-detail dl>div{min-width:0}.portfolio-detail dt,.portfolio-detail dd{overflow-wrap:anywhere}}
 .error-banner,.bt-error{overflow-wrap:anywhere}

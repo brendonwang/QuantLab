@@ -76,6 +76,16 @@ class ColabNotebookSetupTests(unittest.TestCase):
         self.assertIn('"https://github.com/{REPO}.git"', sync)
         self.assertNotIn("token", git_runner)
 
+    def test_source_sync_clears_stale_revision_before_any_failure(self):
+        notebook = json.loads(NOTEBOOK.read_text(encoding="utf-8"))
+        sync = "".join(notebook["cells"][1].get("source", []))
+
+        clear_revision = 'globals().pop("SOURCE_REVISION", None)'
+        clear_environment = 'os.environ.pop("QUANTLAB_SOURCE_REVISION", None)'
+        self.assertLess(sync.index(clear_revision), sync.index("token = None"))
+        self.assertLess(sync.index(clear_environment), sync.index("userdata.get("))
+        self.assertLess(sync.index(clear_revision), sync.index("DEST = Path("))
+
     def test_persistence_cell_rejects_symlinks_and_existing_outputs(self):
         notebook = json.loads(NOTEBOOK.read_text(encoding="utf-8"))
         persist = next(

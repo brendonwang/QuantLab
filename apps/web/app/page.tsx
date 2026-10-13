@@ -139,6 +139,7 @@ export default function Home() {
 
   return (
     <main className="shell">
+      <a className="skip-link" href="#main-content">Skip to main content</a>
       <aside className="sidebar">
         <a className="brand" href="#overview"><span className="brand-mark">T</span><span>TRADE<span className="muted">/LAB</span></span></a>
         <div className="nav-label">WORKSPACE</div>
@@ -158,7 +159,7 @@ export default function Home() {
       <section className="main-pane" id="overview">
         <header className="topbar"><div className="mobile-brand">TRADE<span>/LAB</span></div><nav className="mobile-nav" aria-label="Mobile navigation"><a className={activeSection === "overview" ? "active" : ""} aria-current={activeSection === "overview" ? "location" : undefined} href="#overview">Overview</a><a className={activeSection === "strategies" ? "active" : ""} aria-current={activeSection === "strategies" ? "location" : undefined} href="#strategies">Strategies</a><a className={activeSection === "market-data" ? "active" : ""} aria-current={activeSection === "market-data" ? "location" : undefined} href="#market-data">Market</a><a className={activeSection === "backtesting" ? "active" : ""} aria-current={activeSection === "backtesting" ? "location" : undefined} href="#backtesting">Backtest</a><a className={activeSection === "portfolio" ? "active" : ""} aria-current={activeSection === "portfolio" ? "location" : undefined} href="#portfolio">Portfolio</a><a className={activeSection === "paper-trading" ? "active" : ""} aria-current={activeSection === "paper-trading" ? "location" : undefined} href="#paper-trading">Paper</a><a className={activeSection === "research-models" ? "active" : ""} aria-current={activeSection === "research-models" ? "location" : undefined} href="#research-models">Models</a><a className={activeSection === "settings" ? "active" : ""} aria-current={activeSection === "settings" ? "location" : undefined} href="#settings">Settings</a></nav><div className="breadcrumb">Workspace <b>/</b> {sectionLabels[activeSection]}</div><div className="top-status"><i className={health === "online" ? "dot good" : health === "offline" ? "dot bad" : "dot"} />{health === "online" ? "Connected" : health === "offline" ? "API unavailable" : "Connecting"}</div></header>
         <div className="content">
-          <div className="heading-row"><div><div className="eyebrow">RESEARCH WORKSPACE</div><h1>Overview</h1><p className="subtitle">Portfolio performance and research activity.</p></div><div className="date-chip">LOCAL <span>·</span> RESEARCH</div></div>
+          <div className="heading-row"><div><div className="eyebrow">RESEARCH WORKSPACE</div><h1 id="main-content" tabIndex={-1}>Overview</h1><p className="subtitle">Portfolio performance and research activity.</p></div><div className="date-chip">LOCAL <span>·</span> RESEARCH</div></div>
 
           <BacktestOverview refreshKey={backtestRefreshKey} />
 
