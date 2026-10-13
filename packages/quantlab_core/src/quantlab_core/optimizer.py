@@ -209,16 +209,13 @@ def optimize_portfolio(
         raise ValueError("constraints and expected returns must use the same signal session")
 
     symbols = tuple(expected_returns.values)
-    if (
-        constraints is not None
-        and max_weight > 0.20
-        and (
-            constraints.symbol_max_weights is None
-            or set(constraints.symbol_max_weights) != set(symbols)
-        )
+    if max_weight > 0.20 and (
+        constraints is None
+        or constraints.symbol_max_weights is None
+        or set(constraints.symbol_max_weights) != set(symbols)
     ):
         raise ValueError(
-            "max_weight exceeds D-004's 20% cap; supply per-symbol caps for the full universe"
+            "max_weight exceeds the 20% cap; supply per-symbol caps for the full universe"
         )
     mu = np.array([expected_returns.values[symbol] for symbol in symbols])
     sigma = np.array(covariance.values)

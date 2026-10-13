@@ -256,4 +256,7 @@ def test_t065_preserves_global_twenty_percent_cap_without_symbol_override():
     expected, covariance = one_asset_inputs()
 
     with pytest.raises(ValueError, match="20% cap"):
+        optimize_portfolio(expected, covariance, 1, 0.21)
+
+    with pytest.raises(ValueError, match="20% cap"):
         optimize_portfolio(expected, covariance, 1, 0.21, constraints=constrained())
