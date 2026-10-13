@@ -75,6 +75,22 @@ class BackupTests(unittest.TestCase):
                 backup(settings, archive)
             self.assertFalse(archive.exists())
 
+    def test_backup_rejects_managed_directory_on_different_mount(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            settings = Settings(root / "data")
+            settings.ensure_directories()
+            archive = root / "backup.zip"
+
+            with patch(
+                "app.backup._filesystem_identity",
+                side_effect=[(1, "root-mount"), (1, "other-mount")],
+            ):
+                with self.assertRaisesRegex(RuntimeError, "crosses a mounted filesystem"):
+                    backup(settings, archive)
+
+            self.assertFalse(archive.exists())
+
     def test_backup_rejects_file_hard_linked_outside_data_dir(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
