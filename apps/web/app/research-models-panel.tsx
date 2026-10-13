@@ -1,6 +1,6 @@
 "use client";
 
-import { ChangeEvent, useCallback, useEffect, useState } from "react";
+import { ChangeEvent, useCallback, useEffect, useRef, useState } from "react";
 import { ActiveModel, api, Experiment, ImportedModel, ImportedModelComparison, ImportedTrainingResult, ModelImportance, ModelInference, RegisteredModel, TrainingDatasetManifest } from "./api-client";
 import SectionHeading from "./section-heading";
 
@@ -68,6 +68,7 @@ export default function ResearchModelsPanel() {
   const [imported, setImported] = useState<ImportedModel | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
+  const refreshId = useRef(0);
   const [busy, setBusy] = useState(false);
   const [datasetManifest, setDatasetManifest] = useState<File | null>(null);
   const [inferenceArtifactId, setInferenceArtifactId] = useState("");
@@ -97,15 +98,17 @@ export default function ResearchModelsPanel() {
   }
 
   const refresh = useCallback(async () => {
+    const requestId = ++refreshId.current;
     setLoading(true);
     setError("");
     try {
       const [runs, registered, activated, comparisons, importedResults] = await Promise.all([api.listExperiments(), api.listModels(), api.listActiveModels(), api.listModelComparisons(), api.listTrainingResults()]);
+      if (requestId !== refreshId.current) return;
       setExperiments(runs); setModels(registered); setActive(activated); setComparisonReports(comparisons.reports); setTrainingResults(importedResults);
-    } catch (err) { setError(err instanceof Error ? err.message : "Could not load research models."); }
-    finally { setLoading(false); }
+    } catch (err) { if (requestId === refreshId.current) setError(err instanceof Error ? err.message : "Could not load research models."); }
+    finally { if (requestId === refreshId.current) setLoading(false); }
   }, []);
-  useEffect(() => { void refresh(); }, [refresh]);
+  useEffect(() => { void refresh(); return () => { refreshId.current++; }; }, [refresh]);
 
   async function importBundle(event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0];
