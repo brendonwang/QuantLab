@@ -207,8 +207,8 @@ export default function SettingsPanel() {
         <form onSubmit={event => { event.preventDefault(); void saveCredentials({ provider: "tiingo", token: tiingoToken }); }}>
           <label htmlFor="tiingo-token">Tiingo API token</label>
           <input id="tiingo-token" type="password" autoComplete="new-password" value={tiingoToken} onChange={event => setTiingoToken(event.target.value)} required />
-          <button type="submit" className="market-button secondary" disabled={credentialBusy || logRefreshBusy || logClearBusy}>{credentialBusy ? "Saving…" : "Save Tiingo token"}</button>
-          <button type="button" className="market-button secondary" onClick={() => void clearCredentials("tiingo")} disabled={credentialBusy || logRefreshBusy || logClearBusy}>Clear saved token</button>
+          <button type="submit" className="market-button secondary" disabled={credentialBusy || logRefreshBusy || logClearBusy || riskBusy}>{credentialBusy ? "Saving…" : "Save Tiingo token"}</button>
+          <button type="button" className="market-button secondary" onClick={() => void clearCredentials("tiingo")} disabled={credentialBusy || logRefreshBusy || logClearBusy || riskBusy}>Clear saved token</button>
         </form>
         {credentialError && <p className="error-banner" role="alert">{credentialError}</p>}
         {credentialMessage && <p className="settings-state" role="status">{credentialMessage}</p>}
@@ -249,7 +249,7 @@ export default function SettingsPanel() {
             value={riskWeight ?? (diagnostics.risk_limits.local_paper_max_symbol_weight * 100).toFixed(1)}
             onChange={event => { setRiskWeight(event.target.value); setRiskSaved(false); }} />
           <p className="settings-state">The service enforces a hard 20% ceiling. A 0% limit blocks new buys. Lowering this limit does not liquidate holdings or cancel accepted orders.</p>
-          <button type="submit" className="market-button secondary" disabled={riskBusy || logRefreshBusy || logClearBusy}>{riskBusy ? "Saving…" : "Save risk limit"}</button>
+          <button type="submit" className="market-button secondary" disabled={riskBusy || credentialBusy || logRefreshBusy || logClearBusy}>{riskBusy ? "Saving…" : "Save risk limit"}</button>
           {riskError && <p className="error-banner" role="alert">{riskError}</p>}
           {riskSaved && <p className="settings-state" role="status">Risk limit saved.</p>}
         </form>
@@ -274,8 +274,8 @@ export default function SettingsPanel() {
           <input id="alpaca-api-key" type="password" autoComplete="new-password" value={alpacaApiKey} onChange={event => setAlpacaApiKey(event.target.value)} required />
           <label htmlFor="alpaca-secret-key">Alpaca paper secret key</label>
           <input id="alpaca-secret-key" type="password" autoComplete="new-password" value={alpacaSecretKey} onChange={event => setAlpacaSecretKey(event.target.value)} required />
-          <button type="submit" className="market-button secondary" disabled={credentialBusy || logRefreshBusy || logClearBusy}>{credentialBusy ? "Saving…" : "Save Alpaca paper credentials"}</button>
-          <button type="button" className="market-button secondary" onClick={() => void clearCredentials("alpaca")} disabled={credentialBusy || logRefreshBusy || logClearBusy}>Clear saved credentials</button>
+          <button type="submit" className="market-button secondary" disabled={credentialBusy || logRefreshBusy || logClearBusy || riskBusy}>{credentialBusy ? "Saving…" : "Save Alpaca paper credentials"}</button>
+          <button type="button" className="market-button secondary" onClick={() => void clearCredentials("alpaca")} disabled={credentialBusy || logRefreshBusy || logClearBusy || riskBusy}>Clear saved credentials</button>
         </form>
         <p className="settings-state"><a href="#paper-trading">Open paper trading and read-only broker snapshot</a></p>
       </section>
