@@ -408,6 +408,9 @@ def reset_data(settings: Settings, confirm: Callable[[ResetPreview], bool]) -> R
 
 
 def backup(settings: Settings, archive: Path) -> None:
+    configured_data_dir = settings.configured_data_dir or settings.data_dir
+    if configured_data_dir.is_symlink():
+        raise RuntimeError("configured data directory cannot be a symlink")
     archive = archive.expanduser().resolve()
     data_dir = settings.data_dir.resolve()
     if _inside(archive, data_dir):

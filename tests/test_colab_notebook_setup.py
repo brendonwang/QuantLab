@@ -27,9 +27,7 @@ class ColabNotebookSetupTests(unittest.TestCase):
         self.assertIn("!uv sync --locked --all-packages --all-groups --python 3.12.10", setup)
         self.assertLess(cd_index, setup_index)
         self.assertLess(setup.index(export), setup.index(install))
-        self.assertIn(
-            "--output-file /content/QuantLab/.colab-kernel-requirements.txt", setup
-        )
+        self.assertIn("--output-file /content/QuantLab/.colab-kernel-requirements.txt", setup)
         self.assertIn(">/dev/null", setup)
         self.assertTrue(
             any(
@@ -37,6 +35,25 @@ class ColabNotebookSetupTests(unittest.TestCase):
                 for cell in cells[setup_index + 1 :]
             )
         )
+
+    def test_colab_toolchains_and_browser_install_remain_pinned(self):
+        notebook = json.loads(NOTEBOOK.read_text(encoding="utf-8"))
+        cells = ["".join(cell.get("source", [])) for cell in notebook["cells"]]
+        setup = next(cell for cell in cells if "uv sync --locked" in cell)
+        browser = next(cell for cell in cells if "playwright install --with-deps" in cell)
+
+        for requirement in (
+            "%pip -q install uv==0.11.14",
+            "uv python install 3.12.10",
+            "--python 3.12.10",
+            "nodeenv==1.9.1 nodeenv --node=22.14.0",
+            "pnpm@11.1.2",
+            'subprocess.run(["pnpm", "install", "--frozen-lockfile"], check=True)',
+        ):
+            self.assertIn(requirement, setup)
+        self.assertIn("playwright==1.63.0", browser)
+        self.assertIn("install --with-deps chromium", browser)
+        self.assertLess(cells.index(setup), cells.index(browser))
 
 
 if __name__ == "__main__":

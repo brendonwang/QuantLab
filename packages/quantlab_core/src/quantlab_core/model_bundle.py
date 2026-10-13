@@ -146,6 +146,12 @@ def load_model_bundle(bundle: bytes) -> tuple[RidgeRegressor | LightGBMRegressor
                 or not isinstance(manifest["created_at"], str)
             ):
                 raise ValueError("bundle model metadata is invalid")
+            try:
+                created_at = datetime.fromisoformat(manifest["created_at"])
+            except ValueError as exc:
+                raise ValueError("bundle model metadata is invalid") from exc
+            if created_at.utcoffset() is None:
+                raise ValueError("bundle model metadata is invalid")
             software = manifest["software"]
             if (
                 not isinstance(software, dict)

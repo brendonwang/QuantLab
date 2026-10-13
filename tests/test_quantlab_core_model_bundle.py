@@ -231,6 +231,35 @@ class ModelBundleTests(unittest.TestCase):
             with self.subTest(message=message), self.assertRaisesRegex(ValueError, message):
                 load_model_bundle(malformed)
 
+    def test_rejects_invalid_or_timezone_naive_creation_timestamp(self) -> None:
+        model = RidgeRegressor().fit(features(), np.linspace(0, 0.1, 12))
+        bundle = export_model_bundle(
+            model,
+            features().tail(2),
+            training_job=training_job({"type": "ridge", "alpha": 1.0}),
+            validation_mse=0.0,
+        )
+        for value in ("not-a-timestamp", "2026-10-13T12:00:00"):
+            with (
+                self.subTest(value=value),
+                self.assertRaisesRegex(ValueError, "bundle model metadata is invalid"),
+            ):
+                load_model_bundle(
+                    rewrite(
+                        bundle,
+                        lambda members: members.update(
+                            {
+                                "manifest.json": json.dumps(
+                                    dict(
+                                        json.loads(members["manifest.json"]),
+                                        created_at=value,
+                                    )
+                                ).encode()
+                            }
+                        ),
+                    )
+                )
+
     def test_export_requires_matching_training_config_and_validation_score(self) -> None:
         model = RidgeRegressor(alpha=0.5).fit(
             features(), np.linspace(-0.02, 0.03, features().height)

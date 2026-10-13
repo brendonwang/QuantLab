@@ -31,9 +31,7 @@ def test_parquet_store_round_trips_metadata_and_rejects_provenance_conflicts(tmp
         store.put([bar])
         assert store.get_daily("SPY", date(2024, 1, 1), date(2024, 1, 3)) == (bar,)
         with pytest.raises(ValueError, match="conflicts"):
-            store.put(
-                [DailyOHLCV("SPY", bar.session, 100, 103, 99, 101, 50, "provider", "other")]
-            )
+            store.put([DailyOHLCV("SPY", bar.session, 100, 103, 99, 101, 50, "provider", "other")])
     parquet = database.with_suffix(".parquet")
     assert parquet.exists()
     database.unlink()
@@ -123,6 +121,20 @@ def test_existing_catalog_refreshes_its_parquet_snapshot(tmp_path):
     database.unlink()
     with ParquetMarketDataStore(database) as store:
         assert len(store.get_daily("SPY", date(2024, 1, 2), date(2024, 1, 2))) == 1
+
+
+def test_empty_catalog_recovers_nonempty_parquet_snapshot(tmp_path):
+    database = tmp_path / "market.duckdb"
+    bar = DailyOHLCV("SPY", date(2024, 1, 2), 100, 102, 99, 101, 50, "p", "l")
+    with ParquetMarketDataStore(database) as store:
+        store.put([bar])
+
+    connection = duckdb.connect(str(database))
+    connection.execute("DELETE FROM daily_bars")
+    connection.close()
+
+    with ParquetMarketDataStore(database) as store:
+        assert store.get_daily("SPY", bar.session, bar.session) == (bar,)
 
 
 def test_failed_parquet_recovery_preserves_snapshot_for_retry(tmp_path):

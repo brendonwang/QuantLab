@@ -61,6 +61,23 @@ class BackupTests(unittest.TestCase):
                     backup(settings, archive)
             self.assertFalse(archive.exists())
 
+    def test_backup_rejects_symlinked_configured_data_root(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            data = root / "data"
+            data.mkdir()
+            (data / "models").mkdir()
+            (data / "models/model.bin").write_bytes(b"model")
+            link = root / "linked-data"
+            link.symlink_to(data, target_is_directory=True)
+            settings = Settings(data, configured_data_dir=link)
+            archive = root / "backup.zip"
+
+            with self.assertRaisesRegex(RuntimeError, "cannot be a symlink"):
+                backup(settings, archive)
+
+            self.assertFalse(archive.exists())
+
     def test_backup_rejects_source_symlink_outside_data_dir(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

@@ -25,6 +25,10 @@ class ParquetMarketDataStore:
             had_table = self._connection.execute(
                 "SELECT count(*) FROM information_schema.tables WHERE table_name = 'daily_bars'"
             ).fetchone()[0]
+            empty_table = (
+                had_table
+                and not self._connection.execute("SELECT 1 FROM daily_bars LIMIT 1").fetchone()
+            )
             self._connection.execute(
                 """CREATE TABLE IF NOT EXISTS daily_bars (
                     symbol VARCHAR NOT NULL, session DATE NOT NULL,
@@ -55,7 +59,7 @@ class ParquetMarketDataStore:
                     self._connection.execute(
                         f"ALTER TABLE daily_bars ADD COLUMN {name} {kind} {default}"
                     )
-            if not had_table and self._parquet_path.exists():
+            if (not had_table or empty_table) and self._parquet_path.exists():
                 recovered_snapshot = True
                 parquet = str(self._parquet_path).replace("'", "''")
                 snapshot_columns = {
