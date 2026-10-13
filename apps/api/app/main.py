@@ -2059,7 +2059,9 @@ def ingest_market_data(symbol: str, start: date, end: date):
         raise HTTPException(status_code=422, detail="start must be on or before end")
     try:
         # Validate the symbol before checking credentials or opening storage.
-        _symbol(symbol)
+        ticker = _symbol(symbol)
+        if len(ticker) > 16:
+            raise ValueError("symbol must be at most 16 characters")
     except ValueError as error:
         raise HTTPException(status_code=422, detail=str(error)) from None
     if os.environ.get("TIINGO_PERSISTENT_STORAGE_AUTHORIZED") != "1":
@@ -2070,7 +2072,6 @@ def ingest_market_data(symbol: str, start: date, end: date):
     token = get_credential("TIINGO_API_TOKEN")
     if not token or not token.strip():
         raise HTTPException(status_code=503, detail="market-data provider is not configured")
-    ticker = _symbol(symbol)
     with Session(_ensure_database(Settings.from_env())) as session:
         job = MarketDataIngestionJob(
             status="queued", symbol=ticker, start=start, end=end,

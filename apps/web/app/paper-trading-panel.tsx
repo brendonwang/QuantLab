@@ -1,13 +1,14 @@
 "use client";
 
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api, AlpacaPaperSnapshot, AlpacaPaperSnapshotResponse, PaperTradingAccount, PaperTradingAccountDetail, PaperTradingOrder } from "./api-client";
+import { api, AlpacaPaperSnapshot, AlpacaPaperSnapshotResponse, PaperOrderReconciliation, PaperTradingAccount, PaperTradingAccountDetail, PaperTradingOrder } from "./api-client";
 import { EquityChart } from "./backtesting-panel";
 import SectionHeading from "./section-heading";
 
 const money = (value: number | null | undefined) => value == null || !Number.isFinite(value) ? "Unavailable" : `$${value.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const quantity = (value: number) => value.toLocaleString(undefined, { maximumFractionDigits: 6 });
 const terminal = new Set(["filled", "canceled", "rejected"]);
+const reconciliationMessage = (result: PaperOrderReconciliation) => `Reconciliation · ${result.updated_order_ids.length} updated · ${result.canceled_order_ids.length} canceled${result.discrepancies.length ? ` · discrepancies: ${result.discrepancies.join(", ")}` : " · no discrepancies"}${result.failures.length ? ` · failures: ${result.failures.map(failure => `${failure.order_id}: ${failure.code}`).join(", ")}` : ""}`;
 
 export default function PaperTradingPanel() {
   const [accounts, setAccounts] = useState<PaperTradingAccount[]>([]);
@@ -67,11 +68,11 @@ export default function PaperTradingPanel() {
     }
   }, []);
 
-  async function runAlpaca(action: () => Promise<unknown>, message: string) {
+  async function runAlpaca<T>(action: () => Promise<T>, message: string | ((result: T) => string)) {
     const accountId = alpacaSnapshot?.account.account_id;
     if (!accountId || alpacaBusy || alpacaStatus !== "connected") return;
     setAlpacaBusy(true); setError(""); setNotice("");
-    try { await action(); await refreshAlpaca(); setNotice(message); }
+    try { const result = await action(); await refreshAlpaca(); setNotice(typeof message === "function" ? message(result) : message); }
     catch (e) { setError(e instanceof Error ? e.message : "Alpaca paper request failed."); await refreshAlpaca(); }
     finally { setAlpacaBusy(false); }
   }
@@ -104,10 +105,10 @@ export default function PaperTradingPanel() {
   useEffect(() => { refresh("").catch(e => setError(e instanceof Error ? e.message : "Could not load paper accounts.")).finally(() => setLoading(false)); }, [refresh]);
   useEffect(() => { void refreshAlpaca(); }, [refreshAlpaca]);
 
-  async function run(action: () => Promise<unknown>, message: string) {
+  async function run<T>(action: () => Promise<T>, message: string | ((result: T) => string)) {
     if (!accountId || busy) return;
     setBusy(true); setError(""); setNotice("");
-    try { await action(); await refresh(accountId); setNotice(message); }
+    try { const result = await action(); await refresh(accountId); setNotice(typeof message === "function" ? message(result) : message); }
     catch (e) {
       await refresh(accountId).catch(() => undefined);
       setError(e instanceof Error ? e.message : "Paper trading request failed.");
@@ -165,7 +166,7 @@ export default function PaperTradingPanel() {
         <p className="paper-muted" role="status">Emergency stop · {alpacaStoppedAccounts.length ? `active for ${alpacaStoppedAccounts.join(", ")}` : "not active for any Alpaca paper account"}</p>
       </>
       {alpacaStatus === "connected" && alpacaSnapshot && <>
-        <div className="paper-controls"><button className="market-button secondary" disabled={alpacaBusy} onClick={() => void runAlpaca(() => api.reconcileAlpacaPaperAccount(alpacaSnapshot.account.account_id), "Alpaca reconciliation completed.")}>Reconcile Alpaca account</button><button className="market-button secondary" disabled={alpacaBusy || !alpacaStoppedAccounts.includes(alpacaSnapshot.account.account_id)} onClick={() => void runAlpaca(() => api.clearAlpacaPaperStop(alpacaSnapshot.account.account_id), "Alpaca emergency stop cleared after server checks.")}>Clear stop</button></div>
+        <div className="paper-controls"><button className="market-button secondary" disabled={alpacaBusy} onClick={() => void runAlpaca(() => api.reconcileAlpacaPaperAccount(alpacaSnapshot.account.account_id), reconciliationMessage)}>Reconcile Alpaca account</button><button className="market-button secondary" disabled={alpacaBusy || !alpacaStoppedAccounts.includes(alpacaSnapshot.account.account_id)} onClick={() => void runAlpaca(() => api.clearAlpacaPaperStop(alpacaSnapshot.account.account_id), "Alpaca emergency stop cleared after server checks.")}>Clear stop</button></div>
         <section className="paper-box"><h3>Submit Alpaca paper market-on-open order</h3><p>Whole shares only. Orders target the next eligible opening auction. Close-based risk checks do not guarantee broker acceptance or a fill.</p><form className="paper-order-form" onSubmit={submitAlpacaOrder}><label htmlFor="alpaca-paper-symbol">SYMBOL<input id="alpaca-paper-symbol" value={alpacaSymbol} onChange={e => setAlpacaSymbol(e.target.value)} maxLength={20} required placeholder="AAPL"/></label><label htmlFor="alpaca-paper-side">SIDE<select id="alpaca-paper-side" value={alpacaSide} onChange={e => setAlpacaSide(e.target.value as "buy" | "sell")}><option value="buy">Buy</option><option value="sell">Sell</option></select></label><label htmlFor="alpaca-paper-shares">WHOLE SHARES<input id="alpaca-paper-shares" type="number" min="1" step="1" value={alpacaShares} onChange={e => setAlpacaShares(e.target.value)} required/></label><label htmlFor="alpaca-paper-session">SIGNAL SESSION<input id="alpaca-paper-session" type="date" value={alpacaSignalSession} onChange={e => setAlpacaSignalSession(e.target.value)} required/></label><button className="market-button" disabled={alpacaBusy || alpacaStoppedAccounts.includes(alpacaSnapshot.account.account_id)}>Submit Alpaca paper order</button></form></section>
       </>}
       {alpacaAccountIds.length > 0 && <div className="paper-controls" aria-label="Alpaca paper account emergency stops">{alpacaAccountIds.map(id => <button key={id} className="market-button stop-button" disabled={alpacaBusy || alpacaStoppedAccounts.includes(id)} onClick={() => void stopAlpacaAccount(id)}>Emergency stop · {id}</button>)}</div>}
@@ -174,7 +175,7 @@ export default function PaperTradingPanel() {
     <div className="paper-toolbar">
       <label>ACCOUNT<select value={accountId} onChange={e => { setAccountId(e.target.value); setDetail(null); void loadDetail(e.target.value).catch(() => undefined); }} disabled={loading || busy}><option value="">Select account</option>{accounts.map(row => <option key={row.id} value={row.id}>{row.id} · {money(row.equity_usd)}</option>)}</select></label>
       <form className="paper-create" onSubmit={createAccount}><label htmlFor="paper-initial-cash">INITIAL CASH USD</label><input id="paper-initial-cash" type="number" min="0.01" step="0.01" value={cash} onChange={e => setCash(e.target.value)} required/><button className="market-button secondary" disabled={loading || busy}>Create account</button></form>
-      <div className="paper-controls"><button className="market-button secondary" disabled={!accountId || busy} onClick={() => void run(() => api.processPaperTradingOrders(accountId), "Due orders processed.")}>Process due orders</button><button className="market-button secondary" disabled={!accountId || busy} onClick={() => void run(() => api.reconcilePaperTradingAccount(accountId), "Reconciliation completed.")}>Reconcile</button></div>
+      <div className="paper-controls"><button className="market-button secondary" disabled={!accountId || busy} onClick={() => void run(() => api.processPaperTradingOrders(accountId), "Due orders processed.")}>Process due orders</button><button className="market-button secondary" disabled={!accountId || busy} onClick={() => void run(() => api.reconcilePaperTradingAccount(accountId), reconciliationMessage)}>Reconcile</button></div>
     </div>
     {detail && <>
       <div className="paper-state"><strong className={detail.emergency_stop ? "stopped" : "running"}>{detail.emergency_stop ? "EMERGENCY STOP ACTIVE" : "ORDERS ENABLED"}</strong><span>Session · {sessionStatus}</span><span>Data · {detail.data_status === "available" ? `replayed bars${detail.data_session ? ` · ${detail.data_session}` : ""}` : "unavailable"}</span><span>Active strategy · manual orders</span><span>Risk check · {riskStatus}</span><div className="paper-stop-actions"><button className="market-button stop-button" disabled={busy || detail.emergency_stop} onClick={() => void run(() => api.stopPaperTradingAccount(accountId), "Emergency stop active; new orders are blocked.")}>Emergency stop</button><button className="market-button secondary" disabled={busy || !detail.emergency_stop} onClick={() => void run(() => api.clearPaperTradingStop(accountId), "Emergency stop cleared after server checks.")}>Clear stop</button></div></div>

@@ -2192,6 +2192,10 @@ class ApiTest(unittest.TestCase):
         with patch.dict(os.environ, {"TIINGO_API_TOKEN": token}):
             os.environ.pop("TIINGO_PERSISTENT_STORAGE_AUTHORIZED", None)
             with patch("app.main.TiingoMarketDataProvider") as blocked_provider:
+                invalid_symbol = self.client.post(
+                    f"/api/market-data/{'x' * 17}/ingest?start=2024-01-01&end=2024-01-03"
+                )
+                self.assertEqual(invalid_symbol.status_code, 422)
                 blocked = self.client.post(
                     "/api/market-data/SPY/ingest?start=2024-01-01&end=2024-01-03"
                 )
