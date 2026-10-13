@@ -515,11 +515,41 @@ def main() -> None:
                             raise RuntimeError(
                                 "Restore command copy did not target a new data directory."
                             )
+
+                        reset_button = page.get_by_role(
+                            "button", name="Copy reset commands…"
+                        )
+                        dialog_messages = []
+
+                        def dismiss_reset_confirmation(dialog) -> None:
+                            dialog_messages.append(dialog.message)
+                            dialog.dismiss()
+
+                        page.once("dialog", dismiss_reset_confirmation)
+                        reset_button.click()
+                        if (
+                            not dialog_messages
+                            or "irreversibly delete" not in dialog_messages[0]
+                            or page.evaluate("window.quantlabClipboard") != restore_commands
+                        ):
+                            raise RuntimeError(
+                                "Dismissing reset confirmation changed the clipboard."
+                            )
+
+                        page.once("dialog", lambda dialog: dialog.accept())
+                        reset_button.click()
+                        reset_commands = "\n".join(
+                            (app_command, '"$APP" stop', '"$APP" reset-data')
+                        )
+                        if page.evaluate("window.quantlabClipboard") != reset_commands:
+                            raise RuntimeError(
+                                "Reset command copy did not match the CLI sequence."
+                            )
                         print(
                             "Colab browser smoke passed: health, synthetic demo, two completed "
                             "backtests, descriptive comparison table, historical allocation "
                             "rows, local simulated paper fill, persisted export, isolated "
-                            "Settings data directory, and backup/restore command copying."
+                            "Settings data directory, and backup/restore/reset command copying."
                         )
                     finally:
                         browser.close()
