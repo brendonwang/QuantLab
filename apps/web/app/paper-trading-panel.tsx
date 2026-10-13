@@ -10,6 +10,26 @@ const quantity = (value: number) => value.toLocaleString(undefined, { maximumFra
 const terminal = new Set(["filled", "canceled", "rejected"]);
 const reconciliationMessage = (result: PaperOrderReconciliation) => `Reconciliation · ${result.updated_order_ids.length} updated · ${result.canceled_order_ids.length} canceled${result.discrepancies.length ? ` · discrepancies: ${result.discrepancies.join(", ")}` : " · no discrepancies"}${result.failures.length ? ` · failures: ${result.failures.map(failure => `${failure.order_id}: ${failure.code}`).join(", ")}` : ""}`;
 const emergencyStopMessage = (result: PaperOrderActionResult) => `Emergency stop active · ${result.canceled_order_ids.length} orders canceled${result.failures.length ? ` · cancellation failures: ${result.failures.map(failure => `${failure.order_id}: ${failure.code}`).join(", ")}` : ""}`;
+const pendingOrderStoragePrefix = "quantlab:paper-order-retry:v1:";
+const clientOrderIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+function pendingClientOrderId(fingerprint: string) {
+  const storageKey = `${pendingOrderStoragePrefix}${encodeURIComponent(fingerprint)}`;
+  const stored = localStorage.getItem(storageKey);
+  if (stored) {
+    try {
+      const entry = JSON.parse(stored);
+      if (entry?.version === 1 && entry.fingerprint === fingerprint && typeof entry.client_order_id === "string" && clientOrderIdPattern.test(entry.client_order_id)) {
+        return { storageKey, clientOrderId: entry.client_order_id as string };
+      }
+    } catch { /* Replace malformed entries before submitting. */ }
+  }
+  const clientOrderId = crypto.randomUUID();
+  localStorage.setItem(storageKey, JSON.stringify({ version: 1, fingerprint, client_order_id: clientOrderId }));
+  return { storageKey, clientOrderId };
+}
+function clearPendingClientOrderId(storageKey: string) {
+  try { localStorage.removeItem(storageKey); } catch { /* Keep the ID if browser storage cannot be updated. */ }
+}
 
 export default function PaperTradingPanel() {
   const [accounts, setAccounts] = useState<PaperTradingAccount[]>([]);
@@ -33,6 +53,7 @@ export default function PaperTradingPanel() {
   const [alpacaShares, setAlpacaShares] = useState("1");
   const [alpacaSignalSession, setAlpacaSignalSession] = useState("");
   const [alpacaBusy, setAlpacaBusy] = useState(true);
+  const [accountCreateUnconfirmed, setAccountCreateUnconfirmed] = useState(false);
   const detailRequestId = useRef(0);
   const alpacaRequestId = useRef(0);
 
@@ -55,15 +76,17 @@ export default function PaperTradingPanel() {
     setAlpacaSnapshot(null);
     try {
       const result = await api.getAlpacaPaperSnapshot();
-      if (requestId !== alpacaRequestId.current) return;
+      if (requestId !== alpacaRequestId.current) return true;
       setAlpacaStatus(result.status);
       setAlpacaSnapshot(result.snapshot);
       setAlpacaIntents(result.intents);
       setAlpacaStoppedAccounts(result.emergency_stopped_account_ids);
+      return true;
     } catch {
-      if (requestId !== alpacaRequestId.current) return;
+      if (requestId !== alpacaRequestId.current) return true;
       setAlpacaStatus("unavailable");
       setAlpacaSnapshot(null);
+      return false;
     } finally {
       if (requestId === alpacaRequestId.current) setAlpacaBusy(false);
     }
@@ -73,7 +96,12 @@ export default function PaperTradingPanel() {
     const accountId = alpacaSnapshot?.account.account_id;
     if (!accountId || alpacaBusy || alpacaStatus !== "connected") return;
     setAlpacaBusy(true); setError(""); setNotice("");
-    try { const result = await action(); await refreshAlpaca(); setNotice(typeof message === "function" ? message(result) : message); }
+    try {
+      const result = await action();
+      const refreshed = await refreshAlpaca();
+      const success = typeof message === "function" ? message(result) : message;
+      setNotice(refreshed ? success : `${success} The snapshot refresh failed; the latest order state could not be verified.`);
+    }
     catch (e) { setError(e instanceof Error ? e.message : "Alpaca paper request failed."); await refreshAlpaca(); }
     finally { setAlpacaBusy(false); }
   }
@@ -91,11 +119,19 @@ export default function PaperTradingPanel() {
     const amount = Number(alpacaShares), ticker = alpacaSymbol.trim().toUpperCase();
     const accountId = alpacaSnapshot?.account.account_id;
     if (!accountId || !ticker || !Number.isSafeInteger(amount) || amount < 1 || !alpacaSignalSession || alpacaBusy) return;
-    await runAlpaca(() => api.submitAlpacaPaperOrder(accountId, { client_order_id: crypto.randomUUID(), symbol: ticker, side: alpacaSide, quantity: amount, signal_session: alpacaSignalSession }), "Alpaca paper order submitted.");
+    let pending: ReturnType<typeof pendingClientOrderId>;
+    try { pending = pendingClientOrderId(JSON.stringify(["alpaca", accountId, ticker, alpacaSide, amount, alpacaSignalSession])); }
+    catch { setError("Could not save a retry-safe order ID in browser storage; no order was submitted."); return; }
+    await runAlpaca(async () => {
+      const order = await api.submitAlpacaPaperOrder(accountId, { client_order_id: pending.clientOrderId, symbol: ticker, side: alpacaSide, quantity: amount, signal_session: alpacaSignalSession });
+      clearPendingClientOrderId(pending.storageKey);
+      return order;
+    }, "Alpaca paper order submitted.");
   }
 
   const refresh = useCallback(async (preferredId: string) => {
     setError("");
+    setDetail(null);
     const rows = await api.listPaperTradingAccounts();
     setAccounts(rows);
     const selected = rows.find(row => row.id === preferredId) ?? rows[0];
@@ -109,7 +145,12 @@ export default function PaperTradingPanel() {
   async function run<T>(action: () => Promise<T>, message: string | ((result: T) => string)) {
     if (!accountId || busy) return;
     setBusy(true); setError(""); setNotice("");
-    try { const result = await action(); await refresh(accountId); setNotice(typeof message === "function" ? message(result) : message); }
+    try {
+      const result = await action();
+      const success = typeof message === "function" ? message(result) : message;
+      try { await refresh(accountId); setNotice(success); }
+      catch { setError(""); setNotice(`${success} The account view could not refresh; reload to verify its latest state.`); }
+    }
     catch (e) {
       await refresh(accountId).catch(() => undefined);
       setError(e instanceof Error ? e.message : "Paper trading request failed.");
@@ -122,11 +163,21 @@ export default function PaperTradingPanel() {
     const amount = Number(cash);
     if (!Number.isFinite(amount) || amount <= 0 || loading || busy) return;
     setBusy(true); setError(""); setNotice("");
-    try { const created = await api.createPaperTradingAccount(amount); await refresh(created.id); setNotice("Local simulated paper account created."); }
+    let created: PaperTradingAccount;
+    try { created = await api.createPaperTradingAccount(amount); }
     catch (e) {
       await refresh(accountId).catch(() => undefined);
       setError(e instanceof Error ? e.message : "Could not create paper account.");
+      setAccountCreateUnconfirmed(true);
+      setNotice("Account creation could not be confirmed. Reload before retrying to avoid creating a duplicate account.");
+      setBusy(false);
+      return;
     }
+    setAccounts(current => current.some(row => row.id === created.id) ? current : [...current, created]);
+    setAccountId(created.id);
+    setDetail(null);
+    try { await refresh(created.id); setNotice("Local simulated paper account created."); }
+    catch { setError(""); setNotice("Local simulated paper account created, but its current view could not refresh. Reload to load the account."); }
     finally { setBusy(false); }
   }
 
@@ -134,7 +185,14 @@ export default function PaperTradingPanel() {
     event.preventDefault();
     const amount = Number(shares), ticker = symbol.trim().toUpperCase();
     if (!accountId || !ticker || !Number.isFinite(amount) || amount <= 0 || !signalSession || busy) return;
-    await run(() => api.submitPaperTradingOrder(accountId, { client_order_id: crypto.randomUUID(), symbol: ticker, side, quantity: amount, signal_session: signalSession }), "Order submitted for next-session processing.");
+    let pending: ReturnType<typeof pendingClientOrderId>;
+    try { pending = pendingClientOrderId(JSON.stringify(["local", accountId, ticker, side, amount, signalSession])); }
+    catch { setError("Could not save a retry-safe order ID in browser storage; no order was submitted."); return; }
+    await run(async () => {
+      const order = await api.submitPaperTradingOrder(accountId, { client_order_id: pending.clientOrderId, symbol: ticker, side, quantity: amount, signal_session: signalSession });
+      clearPendingClientOrderId(pending.storageKey);
+      return order;
+    }, "Order submitted for next-session processing.");
   }
 
   const orders = detail?.orders ?? [];
@@ -175,7 +233,7 @@ export default function PaperTradingPanel() {
     {error && <div className="bt-error" role="alert">{error}</div>}{notice && <p className="paper-notice" role="status">{notice}</p>}
     <div className="paper-toolbar">
       <label>ACCOUNT<select value={accountId} onChange={e => { setAccountId(e.target.value); setDetail(null); void loadDetail(e.target.value).catch(() => undefined); }} disabled={loading || busy}><option value="">Select account</option>{accounts.map(row => <option key={row.id} value={row.id}>{row.id} · {money(row.equity_usd)}</option>)}</select></label>
-      <form className="paper-create" onSubmit={createAccount}><label htmlFor="paper-initial-cash">INITIAL CASH USD</label><input id="paper-initial-cash" type="number" min="0.01" step="0.01" value={cash} onChange={e => setCash(e.target.value)} required/><button className="market-button secondary" disabled={loading || busy}>Create account</button></form>
+      <form className="paper-create" onSubmit={createAccount}><label htmlFor="paper-initial-cash">INITIAL CASH USD</label><input id="paper-initial-cash" type="number" min="0.01" step="0.01" value={cash} onChange={e => setCash(e.target.value)} required/><button className="market-button secondary" disabled={loading || busy || accountCreateUnconfirmed}>Create account</button>{accountCreateUnconfirmed && <span role="status">Reload before retrying account creation.</span>}</form>
       <div className="paper-controls"><button className="market-button secondary" disabled={!accountId || busy} onClick={() => void run(() => api.processPaperTradingOrders(accountId), "Due orders processed.")}>Process due orders</button><button className="market-button secondary" disabled={!accountId || busy} onClick={() => void run(() => api.reconcilePaperTradingAccount(accountId), reconciliationMessage)}>Reconcile</button></div>
     </div>
     {detail && <>
@@ -190,6 +248,6 @@ export default function PaperTradingPanel() {
       <section className="paper-box paper-orders"><h3>Orders and history</h3>{orders.length ? <div className="table-scroll"><table><thead><tr><th>CLIENT ID</th><th>SYMBOL</th><th>SIDE</th><th>REQUESTED</th><th>STATUS</th><th>ELIGIBLE</th><th>ACTION</th></tr></thead><tbody>{orders.map(order => <tr key={order.client_order_id}><td>{order.client_order_id}</td><td>{order.symbol}</td><td>{order.side}</td><td>{quantity(order.quantity)}</td><td>{order.status}{order.rejection_reason ? ` · ${order.rejection_reason}` : ""}</td><td>{order.eligible_session}</td><td>{!terminal.has(order.status) ? <button className="paper-link" disabled={busy} onClick={() => void run(() => api.cancelPaperTradingOrder(accountId, order.client_order_id), "Cancellation requested.")}>Cancel</button> : "—"}</td></tr>)}</tbody></table></div> : <p className="paper-muted">No order history.</p>}</section>
       <section className="paper-box paper-orders"><h3>Recorded fills</h3><p className="paper-muted">Aggregate fill summaries from order snapshots; no per-execution records are exposed by this API.</p>{fills.length ? <div className="table-scroll"><table><thead><tr><th>SYMBOL</th><th>SIDE</th><th>ELIGIBLE SESSION</th><th>FILLED QUANTITY</th><th>AVERAGE PRICE</th></tr></thead><tbody>{fills.map(order => <tr key={order.client_order_id}><td>{order.symbol}</td><td>{order.side}</td><td>{order.eligible_session}</td><td>{quantity(order.filled_quantity)}</td><td>{money(order.average_fill_price_usd)}</td></tr>)}</tbody></table></div> : <p className="paper-muted">No fills recorded.</p>}</section>
     </>}
-    {!detail && !loading && <div className="paper-empty">Create a local simulated account to begin paper trading.</div>}
+    {!detail && !loading && <div className="paper-empty">{accountId ? "Account details are unavailable. Reload to try again." : "Create a local simulated account to begin paper trading."}</div>}
   </section>;
 }
