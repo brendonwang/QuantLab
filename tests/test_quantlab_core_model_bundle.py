@@ -95,6 +95,16 @@ def training_job(model_config: dict) -> bytes:
 
 
 class ModelBundleTests(unittest.TestCase):
+    def test_export_rejects_empty_reference_sample(self) -> None:
+        model = RidgeRegressor().fit(features(), np.linspace(-0.02, 0.03, 12))
+        with self.assertRaisesRegex(ValueError, "features must contain at least one row"):
+            export_model_bundle(
+                model,
+                features(0),
+                training_job=training_job({"type": "ridge", "alpha": 1.0}),
+                validation_mse=0.0025,
+            )
+
     def test_ridge_round_trip_includes_train_only_preprocessing_and_metadata(self) -> None:
         x = features()
         model = RidgeRegressor(alpha=0.5).fit(x, np.linspace(-0.02, 0.03, x.height))
