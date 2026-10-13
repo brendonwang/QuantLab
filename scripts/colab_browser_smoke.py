@@ -163,6 +163,10 @@ def main() -> None:
 
                         page.get_by_role("link", name="Backtesting").click()
                         page.get_by_role("heading", name="Backtesting").wait_for()
+                        if page.locator("#bt-strategy").input_value() != str(demo_strategy["id"]):
+                            raise RuntimeError(
+                                "Synthetic demo did not select its strategy for backtesting."
+                            )
                         date_inputs = page.locator('.bt-fields input[type="date"]')
                         date_inputs.nth(0).fill("2024-01-02")
                         date_inputs.nth(1).fill("2024-02-02")
