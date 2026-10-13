@@ -22,7 +22,7 @@ if [ "$(uname -s)" != Darwin ] || [ "$(uname -m)" != arm64 ]; then
   exit 1
 fi
 
-for tool in curl file git lsof python3 rsync tar uv; do
+for tool in brew curl file git lsof python3 rsync tar uv; do
   if ! command -v "$tool" >/dev/null 2>&1; then
     echo "Missing required command: $tool" >&2
     exit 1
@@ -117,7 +117,16 @@ if [ -z "${UV_PYTHON_INSTALL_DIR:-}" ]; then
   UV_PYTHON_INSTALL_DIR=$("$SOURCE/tools/uv" python dir)
   export UV_PYTHON_INSTALL_DIR
 fi
-UV_PYTHON=$("$SOURCE/tools/uv" python find --no-project --managed-python 3.12)
+SYSTEM_BIN_PATH="$(brew --prefix)/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+UV_PYTHON=$(cd "$TEST_HOME" && env -u UV_PROJECT_ENVIRONMENT \
+  PATH="$SYSTEM_BIN_PATH" "$SOURCE/tools/uv" python find --no-project --system 3.12)
+case "$UV_PYTHON" in
+  "$ROOT"/.venv/*)
+    echo "Release acceptance selected the development checkout's virtual environment." >&2
+    exit 1
+    ;;
+esac
+"$UV_PYTHON" -c 'import platform, sys; assert sys.version_info[:2] == (3, 12); assert platform.machine() == "arm64"'
 export UV_PYTHON
 export HOME="$TEST_HOME"
 export QUANTLAB_DATA_DIR="$TEST_ROOT/data"
