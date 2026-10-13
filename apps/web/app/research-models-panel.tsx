@@ -205,6 +205,7 @@ export default function ResearchModelsPanel() {
         {record.report.report.models.map(summary => <div key={summary.model}>
           <h4>{summary.model === record.report.report.baseline_model ? "Baseline" : "Candidate"}: {summary.model}</h4>
           <span>Samples: {summary.sample_count} · pooled MSE: {summary.pooled_mse} · pooled MAE: {summary.pooled_mae}</span>
+          <span>Fold MSE · best: {summary.best_fold_mse} · median: {summary.median_fold_mse} · worst: {summary.worst_fold_mse} · range: {summary.fold_mse_range}</span>
           {summary.model !== record.report.report.baseline_model && <span>Paired pooled MSE delta vs {record.report.report.baseline_model}: {summary.pooled_mse_delta_vs_momentum_baseline}</span>}
           <div className="table-scroll"><table><thead><tr><th>FOLD</th><th>VALIDATION</th><th>SAMPLES</th><th>MSE</th><th>MAE</th><th>PAIRED MSE DELTA VS BASELINE</th></tr></thead><tbody>{summary.folds.map(fold => <tr key={fold.fold}><td>{fold.fold}</td><td>{fold.validation_start} – {fold.validation_end}</td><td>{fold.sample_count}</td><td>{fold.mse}</td><td>{fold.mae}</td><td>{summary.model === record.report.report.baseline_model ? "Baseline" : fold.mse_delta_vs_momentum_baseline}</td></tr>)}</tbody></table></div>
         </div>)}
