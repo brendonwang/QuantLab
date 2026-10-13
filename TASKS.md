@@ -30,6 +30,7 @@ Implement the following 92 tasks, splitting individual tasks further when approp
 - [ ] **T008:** Create reproducible synthetic datasets and test fixtures.
   - Allocation: Source, dependency, notebook, and Git work is done locally. Colab runs installs, meaningful setup checks, and Linux verification; macOS ARM64 checks cover platform compatibility.
   - Progress: A deterministic shared-core daily-bar generator and local tests are implemented; Colab/Linux verification remains pending.
+  - Follow-up: Reviewed the generator and fixtures; outputs are seed-sensitive, canonically ordered, validated, and labeled synthetic. Two focused tests and targeted Ruff passed locally; Colab/Linux reproducibility verification remains pending.
 - [x] **T009:** Create task, decision, and handoff tracking.
   - Allocation: Source, dependency, notebook, and Git work is done locally. Colab runs installs, meaningful setup checks, and Linux verification; macOS ARM64 checks cover platform compatibility.
 - [ ] **T010:** Verify the complete setup from a fresh Colab runtime.
