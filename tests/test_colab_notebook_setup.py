@@ -55,6 +55,37 @@ class ColabNotebookSetupTests(unittest.TestCase):
         self.assertIn("install --with-deps chromium", browser)
         self.assertLess(cells.index(setup), cells.index(browser))
 
+    def test_private_source_sync_keeps_secret_out_of_git_diagnostics(self):
+        notebook = json.loads(NOTEBOOK.read_text(encoding="utf-8"))
+        sync = "".join(notebook["cells"][1].get("source", []))
+
+        self.assertIn('f"https://github.com/{REPO}.git"', sync)
+        self.assertIn('"GITHUB_TOKEN": token', sync)
+        self.assertIn('"GIT_ASKPASS": str(askpass)', sync)
+        self.assertIn("capture_output=True", sync)
+        self.assertIn("diagnostics were suppressed", sync)
+        self.assertIn("askpass.unlink(missing_ok=True)", sync)
+        self.assertIn('env.pop("GITHUB_TOKEN", None)', sync)
+        git_runner = sync.split("def run_git_safely(", 1)[1].split(
+            "require_fresh_destination(DEST)", 1
+        )[0]
+        self.assertIn("subprocess.run(\n            args,\n            env=env if authenticated else None,", git_runner)
+        self.assertIn('"https://github.com/{REPO}.git"', sync)
+        self.assertNotIn("token", git_runner)
+
+    def test_persistence_cell_rejects_symlinks_and_existing_outputs(self):
+        notebook = json.loads(NOTEBOOK.read_text(encoding="utf-8"))
+        persist = next(
+            "".join(cell.get("source", []))
+            for cell in notebook["cells"]
+            if "def persist_artifact(source):" in "".join(cell.get("source", []))
+        )
+
+        self.assertIn("reject_symlinks(source)", persist)
+        self.assertIn("os.O_NOFOLLOW", persist)
+        self.assertIn("destination.open(\"xb\")", persist)
+        self.assertIn("staged.rename(destination)", persist)
+
 
 if __name__ == "__main__":
     unittest.main()
