@@ -36,6 +36,12 @@ class FeatureStandardizerTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "null, NaN, or infinite"):
             FeatureStandardizer().fit(frame([[float("nan")] + [1.0] * (len(FEATURE_COLUMNS) - 1)]))
 
+    def test_rejects_finite_values_that_overflow_preprocessing_statistics(self):
+        rows = [[1.0] * len(FEATURE_COLUMNS), [1.0] * len(FEATURE_COLUMNS)]
+        rows[0][0] = rows[1][0] = 1e308
+        with self.assertRaisesRegex(ValueError, "non-finite preprocessing statistics"):
+            FeatureStandardizer().fit(frame(rows))
+
 
 if __name__ == "__main__":
     unittest.main()

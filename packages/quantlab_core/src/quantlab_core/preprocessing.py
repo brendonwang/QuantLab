@@ -31,8 +31,11 @@ class FeatureStandardizer:
     def fit(self, training_features: pl.DataFrame) -> "FeatureStandardizer":
         """Learn population means and scales from the training partition only."""
         values = self._values(training_features)
-        mean = values.mean(axis=0)
-        scale = values.std(axis=0)
+        with np.errstate(over="ignore", invalid="ignore"):
+            mean = values.mean(axis=0)
+            scale = values.std(axis=0)
+        if not np.isfinite(mean).all() or not np.isfinite(scale).all():
+            raise ValueError("training features produce non-finite preprocessing statistics")
         scale[scale == 0] = 1.0
         self._mean, self._scale = mean, scale
         return self
