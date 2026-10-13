@@ -7,6 +7,8 @@ from quantlab_core import (
     purged_walk_forward_splits,
     xnys_sessions,
 )
+from quantlab_core.labels import LABEL_END_OFFSET_SESSIONS
+from quantlab_core.temporal_split import LABEL_PURGE_SESSIONS
 
 
 class PurgedTemporalSplitTests(unittest.TestCase):
@@ -22,11 +24,11 @@ class PurgedTemporalSplitTests(unittest.TestCase):
 
     def test_splits_whole_sorted_dates_and_reports_purges(self):
         split = purged_temporal_split(self.frame())
-        self.assertEqual(len(split.train_sessions), 65)
-        self.assertEqual(len(split.validation_sessions), 10)
+        self.assertEqual(len(split.train_sessions), 59)
+        self.assertEqual(len(split.validation_sessions), 9)
         self.assertEqual(len(split.test_sessions), 15)
-        self.assertEqual(len(split.purged_train_sessions), 5)
-        self.assertEqual(len(split.purged_validation_sessions), 5)
+        self.assertEqual(len(split.purged_train_sessions), 11)
+        self.assertEqual(len(split.purged_validation_sessions), 6)
         for partition, sessions in (
             (split.train, split.train_sessions),
             (split.validation, split.validation_sessions),
@@ -65,9 +67,17 @@ class PurgedTemporalSplitTests(unittest.TestCase):
         calendar = xnys_sessions(frame["session"].min(), frame["session"].max())
         positions = {session: index for index, session in enumerate(calendar)}
         self.assertGreaterEqual(
-            positions[first_validation] - positions[split.train_sessions[-1]], 6
+            positions[first_validation]
+            - positions[split.train_sessions[-1]]
+            - LABEL_END_OFFSET_SESSIONS,
+            LABEL_PURGE_SESSIONS,
         )
-        self.assertGreaterEqual(positions[first_test] - positions[split.validation_sessions[-1]], 6)
+        self.assertGreaterEqual(
+            positions[first_test]
+            - positions[split.validation_sessions[-1]]
+            - LABEL_END_OFFSET_SESSIONS,
+            1,
+        )
         self.assertNotIn(omitted, split.purged_train_sessions)
 
     def test_walk_forward_expands_training_and_never_returns_final_holdout(self):
@@ -90,10 +100,16 @@ class PurgedTemporalSplitTests(unittest.TestCase):
         for fold in result.folds:
             self.assertLess(fold.train_sessions[-1], fold.validation_sessions[0])
             self.assertGreaterEqual(
-                positions[fold.validation_sessions[0]] - positions[fold.train_sessions[-1]], 6
+                positions[fold.validation_sessions[0]]
+                - positions[fold.train_sessions[-1]]
+                - LABEL_END_OFFSET_SESSIONS,
+                LABEL_PURGE_SESSIONS,
             )
             self.assertGreaterEqual(
-                positions[result.holdout_sessions[0]] - positions[fold.validation_sessions[-1]], 7
+                positions[result.holdout_sessions[0]]
+                - positions[fold.validation_sessions[-1]]
+                - LABEL_END_OFFSET_SESSIONS,
+                1,
             )
             self.assertEqual(
                 fold.train.height,

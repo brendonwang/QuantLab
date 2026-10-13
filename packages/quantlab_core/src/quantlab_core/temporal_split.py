@@ -7,6 +7,9 @@ from numbers import Real
 import polars as pl
 
 from .calendar import xnys_sessions
+from .labels import LABEL_END_OFFSET_SESSIONS
+
+LABEL_PURGE_SESSIONS = 6
 
 
 @dataclass(frozen=True)
@@ -48,10 +51,12 @@ def purged_temporal_split(
     validation_fraction: float = 0.15,
     session_column: str = "session",
 ) -> PurgedTemporalSplit:
-    """Split labeled rows by date and purge five sessions before each boundary.
+    """Split labeled rows by date without overlapping forward-return labels.
 
     Fractions define the unpurged train and validation date ranges; test receives
-    the remainder. All rows on a retained session stay in the same partition.
+    the remainder. Training label endpoints stay six XNYS sessions before
+    validation, and validation labels finish before test. All rows on a retained
+    session stay in the same partition.
     """
     if not isinstance(frame, pl.DataFrame):
         raise TypeError("frame must be a Polars DataFrame")
@@ -93,12 +98,15 @@ def purged_temporal_split(
     kept_train = tuple(
         session
         for session in train_dates
-        if validation_start is not None and validation_start - calendar_index[session] >= 6
+        if validation_start is not None
+        and validation_start - calendar_index[session]
+        >= LABEL_END_OFFSET_SESSIONS + LABEL_PURGE_SESSIONS
     )
     kept_validation = tuple(
         session
         for session in validation_dates
-        if test_start is not None and test_start - calendar_index[session] >= 6
+        if test_start is not None
+        and test_start - calendar_index[session] >= LABEL_END_OFFSET_SESSIONS + 1
     )
     if not kept_train or not kept_validation or not test_dates:
         raise ValueError("not enough sessions for nonempty partitions after five-session purges")
@@ -129,8 +137,8 @@ def purged_walk_forward_splits(
 ) -> WalkForwardValidation:
     """Build five expanding folds, leaving the final 15% of dates untouched.
 
-    Each validation block uses 10% of the safe pre-holdout dates. Training rows whose
-    five-session labels could overlap validation are purged by XNYS distance.
+    Each validation block uses 10% of the safe pre-holdout dates. Training rows are
+    purged until their label ends six XNYS sessions before validation.
     Pre-holdout signals whose labels could touch the holdout are also withheld.
     Holdout rows are never returned to callers.
     """
@@ -161,7 +169,8 @@ def purged_walk_forward_splits(
     safe_development_sessions = tuple(
         session
         for session in development_sessions
-        if calendar_index[holdout_sessions[0]] - calendar_index[session] >= 7
+        if calendar_index[holdout_sessions[0]] - calendar_index[session]
+        >= LABEL_END_OFFSET_SESSIONS + 1
     )
     validation_size = max(1, len(safe_development_sessions) // 10)
     first_validation = len(safe_development_sessions) - 5 * validation_size
@@ -182,7 +191,8 @@ def purged_walk_forward_splits(
         train_sessions = tuple(
             session
             for session in candidate_train
-            if validation_start - calendar_index[session] >= 6
+            if validation_start - calendar_index[session]
+            >= LABEL_END_OFFSET_SESSIONS + LABEL_PURGE_SESSIONS
         )
         if not train_sessions:
             raise ValueError("not enough sessions after purging walk-forward labels")

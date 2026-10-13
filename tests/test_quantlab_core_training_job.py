@@ -6,7 +6,7 @@ from quantlab_core.calendar import xnys_sessions
 
 
 def sample_job():
-    purge = xnys_sessions(date(2024, 6, 28), date(2024, 7, 10))
+    purge = xnys_sessions(date(2024, 6, 28), date(2024, 8, 31))
     return {
         "format": "quantlab-training-job-v1",
         "job_id": "daily-ridge-001",
@@ -33,7 +33,7 @@ def sample_job():
         "split": {
             "train_start": "2024-01-02",
             "train_end": purge[0].isoformat(),
-            "validation_start": purge[6].isoformat(),
+            "validation_start": purge[12].isoformat(),
             "validation_end": "2024-12-20",
             "purge_sessions": 6,
         },
@@ -76,10 +76,16 @@ class TrainingJobBundleTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             make_training_job_bundle(job)
         job = sample_job()
-        job["split"]["validation_start"] = xnys_sessions(date(2024, 6, 28), date(2024, 7, 10))[
-            5
+        job["split"]["validation_start"] = xnys_sessions(date(2024, 6, 28), date(2024, 8, 31))[
+            11
         ].isoformat()
         with self.assertRaises(ValueError):
+            make_training_job_bundle(job)
+
+    def test_rejects_non_integer_purge_session_count(self):
+        job = sample_job()
+        job["split"]["purge_sessions"] = 6.0
+        with self.assertRaisesRegex(ValueError, "six XNYS sessions"):
             make_training_job_bundle(job)
 
     def test_rejects_validation_outside_development_and_holdout_overlap(self):
