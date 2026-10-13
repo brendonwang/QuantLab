@@ -119,7 +119,7 @@ def main() -> None:
                             raise RuntimeError("Research / Models has no safe QuantLab Colab link.")
 
                         page.get_by_role("link", name="Market Data").click()
-                        page.get_by_role("heading", name="Market Data").wait_for()
+                        page.get_by_role("heading", name="Market Data", exact=True).wait_for()
                         page.get_by_label("Instrument symbol").fill("QLSMOKE")
                         page.get_by_label("Start date").fill("2024-01-02")
                         page.get_by_label("End date").fill("2024-02-02")
