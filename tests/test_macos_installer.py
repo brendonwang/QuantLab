@@ -5,9 +5,20 @@ import unittest
 from pathlib import Path
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "install-macos.sh"
+RELEASE_SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "verify_macos_release.sh"
 
 
 class MacOSInstallerTests(unittest.TestCase):
+    def test_production_acceptance_requires_a_colab_static_export(self):
+        environment = os.environ.copy()
+        environment.pop("QUANTLAB_STATIC_EXPORT", None)
+        environment["QUANTLAB_REQUIRE_STATIC_EXPORT"] = "1"
+        result = subprocess.run(
+            ["/bin/sh", RELEASE_SCRIPT], capture_output=True, text=True, env=environment
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Set QUANTLAB_STATIC_EXPORT to the current Colab build", result.stderr)
+
     def test_invalid_static_export_fails_before_replacing_installed_app(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

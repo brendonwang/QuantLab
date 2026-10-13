@@ -82,6 +82,8 @@ def make_training_dataset_manifest(
     root = _data_directory(dataset_directory)
     if not isinstance(provider, str) or not provider.strip() or len(provider) > 64:
         raise ValueError("provider must be a short nonempty string")
+    if provider.strip().casefold() != "tiingo":
+        raise ValueError("training dataset manifests are Tiingo-only")
     _short_description(provider_plan, "provider_plan")
     _short_description(eligibility_source, "eligibility_source")
     if not isinstance(reviewed_on, date):
@@ -324,6 +326,8 @@ def _load_training_inputs(
     job_bundle: bytes, job_manifest: bytes, dataset_directory: str | Path
 ) -> tuple[dict[str, Any], dict[str, Any], tuple[DailyOHLCV, ...], dict[date, tuple[str, ...]]]:
     job = load_training_job_bundle(job_bundle)
+    if job["dataset"]["provider"] != "tiingo":
+        raise ValueError("synthetic smoke jobs cannot be used for training execution")
     manifest = _load_dataset_manifest(job_manifest, job)
     root = _data_directory(dataset_directory)
     bars_bytes = _read_hashed_file(root / "bars.parquet", manifest["files"]["bars.parquet"])
@@ -435,6 +439,8 @@ def _dates_to_iso(value: Any) -> Any:
 def _load_dataset_manifest(data: bytes, job: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(data, bytes) or not data or len(data) > 64 * 1024:
         raise ValueError("dataset manifest must be nonempty bytes under 64 KiB")
+    if job["dataset"]["provider"] != "tiingo":
+        raise ValueError("dataset manifests and training results require Tiingo source review")
     if hashlib.sha256(data).hexdigest() != job["dataset"]["manifest_sha256"]:
         raise ValueError("dataset manifest does not match the training job")
     try:

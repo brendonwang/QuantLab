@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import hashlib
+import json
 import os
 import platform
 import re
@@ -8,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from datetime import date
 from pathlib import Path
 from urllib.error import URLError
 from urllib.request import urlopen
@@ -18,6 +21,10 @@ ROOT = Path(__file__).resolve().parents[1]
 HOST = "127.0.0.1"
 PORT = 8765
 BASE_URL = f"http://{HOST}:{PORT}"
+SMOKE_HOLDOUT_START = date(2023, 1, 20)
+SMOKE_HOLDOUT_END = date(2024, 12, 31)
+SMOKE_BACKTEST_START = date(2024, 1, 2)
+SMOKE_BACKTEST_END = date(2024, 2, 2)
 
 
 def wait_for_completed_status(page, job_id: int) -> None:
@@ -37,6 +44,137 @@ def wait_for_completed_status(page, job_id: int) -> None:
 def wait_for_completed_run(page, job_id: int) -> None:
     wait_for_completed_status(page, job_id)
     page.get_by_role("heading", name="Performance").wait_for(timeout=30000)
+
+
+def synthetic_model_bundle() -> bytes:
+    core_source = str(ROOT / "packages" / "quantlab_core" / "src")
+    if core_source not in sys.path:
+        sys.path.insert(0, core_source)
+    import numpy as np
+    import polars as pl
+    from quantlab_core import (
+        FEATURE_COLUMNS,
+        RidgeRegressor,
+        export_model_bundle,
+        make_training_job_bundle,
+        xnys_sessions,
+    )
+    from quantlab_core.training_job import SYNTHETIC_RETRIEVAL
+
+    train_sessions = xnys_sessions(date(2020, 1, 2), date(2022, 12, 30))
+    training_row_sessions = train_sessions[:12]
+    train_end = training_row_sessions[-1]
+    validation_start = xnys_sessions(train_end, date(2022, 12, 30))[12]
+    validation_row_sessions = xnys_sessions(
+        validation_start, date(2022, 12, 30)
+    )[:3]
+    validation_end = validation_row_sessions[-1]
+    if not (
+        SMOKE_HOLDOUT_START
+        <= SMOKE_BACKTEST_START
+        <= SMOKE_BACKTEST_END
+        <= SMOKE_HOLDOUT_END
+    ):
+        raise ValueError("synthetic smoke backtest must stay inside its declared model holdout")
+    feature_rows = [
+        [float((row + 1) * (column + 2) % 17) for column in range(len(FEATURE_COLUMNS))]
+        for row in range(12)
+    ]
+    target_values = [0.05] * len(feature_rows)
+    validation_feature_rows = [
+        [float((row + 1) * (column + 2) % 17) for column in range(len(FEATURE_COLUMNS))]
+        for row in range(12, 15)
+    ]
+    validation_target_values = [0.05] * len(validation_feature_rows)
+    synthetic_manifest = json.dumps(
+        {
+            "format": "quantlab-synthetic-smoke-inputs-v1",
+            "generator": "integer feature grid modulo 17; constant return target 0.05",
+            "feature_columns": list(FEATURE_COLUMNS),
+            "train": {
+                "sessions": [session.isoformat() for session in training_row_sessions],
+                "features": feature_rows,
+                "targets": target_values,
+            },
+            "validation": {
+                "sessions": [session.isoformat() for session in validation_row_sessions],
+                "features": validation_feature_rows,
+                "targets": validation_target_values,
+            },
+            "seed": 42,
+        },
+        sort_keys=True,
+        separators=(",", ":"),
+        allow_nan=False,
+    ).encode("utf-8")
+    dataset_manifest_sha256 = hashlib.sha256(synthetic_manifest).hexdigest()
+    job = make_training_job_bundle(
+        {
+            "format": "quantlab-training-job-v1",
+            "job_id": "colab-browser-smoke-synthetic",
+            "strategy": {"name": "momentum_baseline", "market_symbol": "SPY"},
+            "features": list(FEATURE_COLUMNS),
+            "target": {
+                "name": "absolute_five_session_open_to_open_return",
+                "horizon_sessions": 5,
+                "entry": "next_open",
+                "exit": "open_after_five_sessions",
+            },
+            "dataset": {
+                "provider": "synthetic",
+                "manifest_sha256": dataset_manifest_sha256,
+                "retrieval": SYNTHETIC_RETRIEVAL,
+                "development_start": training_row_sessions[0].isoformat(),
+                "development_end": validation_end.isoformat(),
+                "holdout_start": SMOKE_HOLDOUT_START.isoformat(),
+                "holdout_end": SMOKE_HOLDOUT_END.isoformat(),
+            },
+            "split": {
+                "train_start": training_row_sessions[0].isoformat(),
+                "train_end": train_end.isoformat(),
+                "validation_start": validation_start.isoformat(),
+                "validation_end": validation_end.isoformat(),
+                "purge_sessions": 6,
+            },
+            "seed": 42,
+            "model": {"type": "ridge", "alpha": 0.5},
+            "output_schema": {
+                "format": "quantlab-training-result-v1",
+                "required": [
+                    "job_id",
+                    "model_type",
+                    "settings",
+                    "train_rows",
+                    "validation_rows",
+                    "validation_mse",
+                    "model_bundle_sha256",
+                    "dataset_manifest_sha256",
+                    "input_files_sha256",
+                ],
+            },
+        }
+    )
+    features = pl.DataFrame(
+        feature_rows,
+        schema=FEATURE_COLUMNS,
+        orient="row",
+    )
+    model = RidgeRegressor(alpha=0.5).fit(features, np.asarray(target_values))
+    validation_features = pl.DataFrame(
+        validation_feature_rows,
+        schema=FEATURE_COLUMNS,
+        orient="row",
+    )
+    validation_predictions = model.predict(validation_features)
+    validation_mse = float(
+        np.mean((validation_predictions - np.asarray(validation_target_values)) ** 2)
+    )
+    return export_model_bundle(
+        model,
+        features.tail(3),
+        training_job=job,
+        validation_mse=validation_mse,
+    )
 
 
 def main() -> None:
@@ -125,8 +263,8 @@ def main() -> None:
                         page.get_by_role("link", name="Market Data").click()
                         page.get_by_role("heading", name="Market Data", exact=True).wait_for()
                         page.get_by_label("Instrument symbol").fill("QLSMOKE")
-                        page.get_by_label("Start date").fill("2024-01-02")
-                        page.get_by_label("End date").fill("2024-02-02")
+                        page.get_by_label("Start date").fill("2019-10-01")
+                        page.get_by_label("End date").fill(SMOKE_BACKTEST_END.isoformat())
                         with page.expect_response(
                             lambda response: response.url.endswith("/api/market-data/demo")
                             and response.request.method == "POST",
@@ -147,7 +285,7 @@ def main() -> None:
                             timeout=30000
                         )
                         page.get_by_text(
-                            "Synthetic momentum demo QLSMOKE 2024-01-02 to 2024-02-02"
+                            "Synthetic momentum demo QLSMOKE 2019-10-01 to 2024-02-02"
                         ).wait_for(
                             timeout=30000
                         )
@@ -378,6 +516,211 @@ def main() -> None:
                                     "Comparison table did not show each strategy setting."
                                 )
 
+                        page.get_by_role("link", name="Research / Models").click()
+                        page.get_by_role("heading", name="Research / Models").wait_for()
+                        with tempfile.TemporaryDirectory(
+                            prefix="quantlab-model-bundle-"
+                        ) as model_temporary:
+                            model_path = Path(model_temporary) / "synthetic-smoke.qmodel"
+                            model_path.write_bytes(synthetic_model_bundle())
+                            page.locator("#model-bundle").set_input_files(str(model_path))
+                            page.get_by_text(
+                                "Content integrity validated · provenance unverified",
+                                exact=True,
+                            ).wait_for(timeout=30000)
+                            imported_model = page.locator(
+                                '[aria-label="Model bundle import"]'
+                            )
+                            model_id_text = imported_model.locator("code").inner_text()
+                            if not re.fullmatch(r"[0-9a-f]{64}", model_id_text):
+                                raise RuntimeError("Synthetic model import returned an invalid ID.")
+                            with page.expect_response(
+                                lambda response: response.url.endswith(
+                                    f"/api/models/{model_id_text}/register"
+                                )
+                                and response.request.method == "POST",
+                                timeout=30000,
+                            ) as registration_response:
+                                imported_model.get_by_role(
+                                    "button", name="Register this artifact"
+                                ).click()
+                            if registration_response.value.status != 201:
+                                raise RuntimeError(
+                                    "Synthetic model registration failed: "
+                                    f"HTTP {registration_response.value.status}."
+                                )
+                            registry_model = page.locator(
+                                '[aria-label="Registered models"]'
+                            ).filter(has_text=model_id_text)
+                            registry_model.get_by_role(
+                                "button", name="Activate explicitly"
+                            ).click()
+                            active_model = page.locator(
+                                '[aria-label="Active models"]'
+                            ).filter(has_text=model_id_text)
+                            active_model.wait_for(timeout=30000)
+                            inference = page.locator(
+                                '[aria-label="Local model inference"]'
+                            )
+                            inference.locator("#inference-model").select_option(model_id_text)
+                            inference.locator("#inference-date").fill(
+                                SMOKE_BACKTEST_START.isoformat()
+                            )
+                            inference.locator("#inference-symbols").fill("QLSMOKE")
+                            inference.locator("#eligibility-source").fill(
+                                "synthetic browser smoke"
+                            )
+                            with page.expect_response(
+                                lambda response: response.url.endswith(
+                                    f"/api/models/{model_id_text}/predict"
+                                )
+                                and response.request.method == "POST",
+                                timeout=30000,
+                            ) as inference_response:
+                                inference.get_by_role(
+                                    "button", name="Run local forecast"
+                                ).click()
+                            if inference_response.value.status != 200:
+                                raise RuntimeError(
+                                    "Synthetic local inference failed: "
+                                    f"HTTP {inference_response.value.status}."
+                                )
+                            predictions = inference_response.value.json()["predictions"]
+                            if not predictions or predictions[0]["symbol"] != "QLSMOKE":
+                                raise RuntimeError(
+                                    "Synthetic inference did not return the eligible symbol."
+                                )
+
+                            strategy_config = dict(demo_strategy["config"])
+                            strategy_config.update(
+                                {
+                                    "threshold": -1.0,
+                                    "allocation_method": "mean_variance",
+                                    "risk_aversion": 1.0,
+                                    "turnover_penalty": 0.0,
+                                    "min_cash_weight": 0.25,
+                                    "symbol_max_weights": {"QLSMOKE": 0.1},
+                                }
+                            )
+                            strategy_response = page.request.post(
+                                f"{BASE_URL}/api/strategies",
+                                data={
+                                    "name": "Synthetic model optimized smoke",
+                                    "description": "Generated inputs; not a performance claim.",
+                                    "config": strategy_config,
+                                },
+                                timeout=30000,
+                            )
+                            if strategy_response.status != 201:
+                                raise RuntimeError(
+                                    "Synthetic optimized strategy creation failed: "
+                                    f"HTTP {strategy_response.status}."
+                                )
+                            strategy = strategy_response.json()
+                            page.reload(wait_until="domcontentloaded", timeout=30000)
+                            page.get_by_text("Connected", exact=True).wait_for(timeout=10000)
+                            page.get_by_role("link", name="Strategies").click()
+                            strategy_row = page.locator(".strategy-list li").filter(
+                                has_text=strategy["name"]
+                            )
+                            strategy_row.get_by_role("button", name="Edit").click()
+                            page.locator("#strategy-model").select_option(model_id_text)
+                            with page.expect_response(
+                                lambda response: response.url.endswith(
+                                    f"/api/strategies/{strategy['id']}"
+                                )
+                                and response.request.method == "PATCH",
+                                timeout=30000,
+                            ) as strategy_update_response:
+                                page.get_by_role("button", name="Save changes").click()
+                            saved_config = (
+                                strategy_update_response.value.json().get("config", {})
+                            )
+                            if (
+                                strategy_update_response.value.status != 200
+                                or saved_config.get("model_artifact_id") != model_id_text
+                                or saved_config.get("allocation_method") != "mean_variance"
+                                or saved_config.get("risk_aversion") != 1.0
+                                or saved_config.get("turnover_penalty") != 0.0
+                                or saved_config.get("min_cash_weight") != 0.25
+                                or saved_config.get("symbol_max_weights") != {"QLSMOKE": 0.1}
+                            ):
+                                raise RuntimeError(
+                                    "UI model strategy selection failed: "
+                                    f"HTTP {strategy_update_response.value.status}."
+                                )
+                            page.get_by_role("link", name="Backtesting").click()
+                            page.get_by_role("heading", name="Backtesting").wait_for()
+                            page.locator("#bt-strategy").select_option(str(strategy["id"]))
+                            date_inputs = page.locator('.bt-fields input[type="date"]')
+                            date_inputs.nth(0).fill(SMOKE_BACKTEST_START.isoformat())
+                            date_inputs.nth(1).fill(SMOKE_BACKTEST_END.isoformat())
+                            with page.expect_response(
+                                lambda response: response.url.endswith("/api/backtests")
+                                and response.request.method == "POST",
+                                timeout=30000,
+                            ) as optimized_backtest_response:
+                                page.get_by_role("button", name="Run backtest").click()
+                            if optimized_backtest_response.value.status != 202:
+                                raise RuntimeError(
+                                    "Model-backed optimized backtest submission failed: "
+                                    f"HTTP {optimized_backtest_response.value.status}."
+                                )
+                            optimized_job_id = optimized_backtest_response.value.json()["id"]
+                            wait_for_completed_run(page, optimized_job_id)
+                            optimized_export = page.request.get(
+                                f"{BASE_URL}/api/backtests/{optimized_job_id}/export",
+                                timeout=30000,
+                            )
+                            if optimized_export.status != 200:
+                                raise RuntimeError(
+                                    "Model-backed optimized backtest export failed: "
+                                    f"HTTP {optimized_export.status}."
+                                )
+                            optimized_artifact = optimized_export.json()
+                            optimized_manifest = optimized_artifact.get("manifest", {})
+                            target_rows = optimized_manifest.get("events", [])
+                            if (
+                                optimized_manifest.get("parameters", {}).get(
+                                    "allocation_method"
+                                )
+                                != "mean_variance"
+                                or optimized_manifest.get("parameters", {}).get(
+                                    "model_artifact_id"
+                                )
+                                != model_id_text
+                                or not target_rows
+                            ):
+                                raise RuntimeError(
+                                    "Optimized backtest did not persist its model and allocation."
+                                )
+                            for target in target_rows:
+                                weights = target.get("weights")
+                                cash_weight = target.get("cash_weight")
+                                if (
+                                    not isinstance(weights, dict)
+                                    or any(
+                                        not isinstance(weight, (int, float))
+                                        or not 0 <= weight <= 0.1 + 1e-7
+                                        for weight in weights.values()
+                                    )
+                                    or not isinstance(cash_weight, (int, float))
+                                    or cash_weight + 1e-7 < 0.25
+                                    or abs(sum(weights.values()) + cash_weight - 1.0) > 1e-6
+                                ):
+                                    raise RuntimeError(
+                                        "Persisted optimizer targets violate the configured "
+                                        "symbol cap, cash floor, or full-investment accounting."
+                                    )
+                            if not any(
+                                target["weights"].get("QLSMOKE", 0.0) > 0
+                                for target in target_rows
+                            ):
+                                raise RuntimeError(
+                                    "Optimized backtest did not persist a positive target "
+                                    "weight for its selected synthetic symbol."
+                                )
+
                         page.get_by_role("link", name="Portfolio").click()
                         page.get_by_role("heading", name="Portfolio").wait_for(timeout=30000)
                         page.get_by_role("heading", name="Allocation history").wait_for(
@@ -581,9 +924,11 @@ def main() -> None:
                                 "Reset command copy did not match the CLI sequence."
                             )
                         print(
-                            "Colab browser smoke passed: health, synthetic demo, two completed "
-                            "backtests, descriptive comparison table, historical allocation "
-                            "rows, local simulated paper fill, persisted export, isolated "
+                            "Colab browser smoke passed: health, synthetic demo, model bundle "
+                            "import/register/activation/inference, model-selected mean-variance "
+                            "backtest, three completed backtests, descriptive comparison table, "
+                            "historical allocation rows, local simulated paper fill, persisted "
+                            "export, isolated "
                             "Settings data directory, and backup/restore/reset command copying."
                         )
                     finally:

@@ -19,6 +19,7 @@ from quantlab_core import (
     synthetic_daily_bars,
     xnys_sessions,
 )
+from quantlab_core.training_job import SYNTHETIC_RETRIEVAL
 
 
 def _job(manifest: bytes) -> bytes:
@@ -106,6 +107,20 @@ class TrainingRunTests(unittest.TestCase):
     def tearDown(self):
         self.temporary.cleanup()
 
+    def test_dataset_manifest_creation_rejects_synthetic_provider(self):
+        with self.assertRaisesRegex(ValueError, "Tiingo-only"):
+            make_training_dataset_manifest(
+                self.directory,
+                provider="synthetic",
+                provider_plan="none",
+                eligibility_source="generated test data",
+                terms_url="https://example.com/terms",
+                reviewed_on=date.today(),
+                source_retention_allowed=False,
+                derived_artifacts_allowed=False,
+                cloud_processing_allowed=False,
+            )
+
     def test_trains_exports_only_train_validation_and_hashes_result(self):
         bundle, result_bytes = run_training_job(_job(self.manifest), self.manifest, self.directory)
         result = json.loads(result_bytes)
@@ -127,6 +142,14 @@ class TrainingRunTests(unittest.TestCase):
         self.assertEqual(metadata["training_job"]["job_id"], "training-run-test")
         self.assertEqual(metadata["validation_mse"], result["validation_mse"])
         self.assertGreater(len(model._coefficients), 0)
+
+    def test_synthetic_smoke_job_cannot_run_through_training_pipeline(self):
+        job = json.loads(_job(self.manifest))
+        job["dataset"]["provider"] = "synthetic"
+        job["dataset"]["retrieval"] = SYNTHETIC_RETRIEVAL
+        job_bundle = make_training_job_bundle(job)
+        with self.assertRaisesRegex(ValueError, "cannot be used for training execution"):
+            run_training_job(job_bundle, self.manifest, self.directory)
 
     def test_hyperparameter_search_returns_unverified_provenance(self):
         payload = run_hyperparameter_search(

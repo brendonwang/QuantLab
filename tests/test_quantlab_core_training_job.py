@@ -3,6 +3,7 @@ from datetime import date
 
 from quantlab_core import FEATURE_COLUMNS, load_training_job_bundle, make_training_job_bundle
 from quantlab_core.calendar import xnys_sessions
+from quantlab_core.training_job import SYNTHETIC_RETRIEVAL
 
 
 def sample_job():
@@ -61,6 +62,17 @@ class TrainingJobBundleTests(unittest.TestCase):
         encoded = make_training_job_bundle(sample_job())
         self.assertEqual(load_training_job_bundle(encoded), sample_job())
         self.assertEqual(make_training_job_bundle(load_training_job_bundle(encoded)), encoded)
+
+    def test_synthetic_source_requires_its_exact_nonlicensed_description(self):
+        job = sample_job()
+        job["dataset"]["provider"] = "synthetic"
+        job["dataset"]["retrieval"] = SYNTHETIC_RETRIEVAL
+        encoded = make_training_job_bundle(job)
+        self.assertEqual(load_training_job_bundle(encoded)["dataset"], job["dataset"])
+
+        job["dataset"]["retrieval"] = "Generated market data licensed for Colab use."
+        with self.assertRaisesRegex(ValueError, "retrieval method"):
+            make_training_job_bundle(job)
 
     def test_rejects_unknown_sensitive_and_bar_fields(self):
         for key in ("api_key", "path", "bars"):

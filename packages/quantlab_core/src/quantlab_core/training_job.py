@@ -22,6 +22,10 @@ _RETRIEVAL = (
     "Tiingo adjusted daily OHLCV from immutable Parquet inputs; "
     "no live retrieval or provider credential."
 )
+SYNTHETIC_RETRIEVAL = (
+    "Generated synthetic feature rows and targets for an ephemeral smoke artifact; "
+    "no external data provider, market-data license, or provider credential."
+)
 _HEX = re.compile(r"^[0-9a-f]{64}$")
 _JOB_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 _FIELDS = {
@@ -107,12 +111,15 @@ def validate_training_job(job: Any) -> None:
     }:
         raise ValueError("dataset manifest fields are invalid")
     if (
-        dataset["provider"] != "tiingo"
+        dataset["provider"] not in ("tiingo", "synthetic")
         or not isinstance(dataset["manifest_sha256"], str)
         or not _HEX.fullmatch(dataset["manifest_sha256"])
     ):
         raise ValueError("dataset manifest is invalid")
-    if dataset["retrieval"] != _RETRIEVAL:
+    expected_retrieval = (
+        _RETRIEVAL if dataset["provider"] == "tiingo" else SYNTHETIC_RETRIEVAL
+    )
+    if dataset["retrieval"] != expected_retrieval:
         raise ValueError("dataset retrieval method is unsupported")
     manifest_dates = {}
     try:

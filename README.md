@@ -48,6 +48,8 @@ The installer requires `rsync` on `PATH`, creates the locked private Python envi
 
 The stop launcher is also available at `~/Applications/QuantLab Stop.command`. The app serves the static frontend and FastAPI at `http://127.0.0.1:8765` and stores user data under `~/Library/Application Support/QuantLab`; app files are under its `app` subdirectory. The installed app uses its own environment and does not need uv or an active Colab session after installation. The package install may need network access once to fetch the Mac Python runtime and dependencies.
 
+For staged Mac release checks, use the export produced from the same committed source revision. `scripts/verify_macos_release.sh` accepts `QUANTLAB_STATIC_EXPORT=/path/to/apps/web/out`; set `QUANTLAB_REQUIRE_STATIC_EXPORT=1` as well to fail if no Colab export is supplied. Its startup, static-serving, and persistence checks do not replace the separate full browser walkthrough.
+
 The notebook's source-sync Secret was exposed during setup. Before any further Colab source sync, revoke the old GitHub token, create a replacement with access only to `QuantLab` and `Contents: Read-only`, and replace the Colab Secret `QUANTLAB_GITHUB_TOKEN`. Never put its value in the notebook, source, or chat. See [`colab/README.md`](colab/README.md#private-source-sync-and-secret-rotation).
 
 ## Alpaca paper snapshot

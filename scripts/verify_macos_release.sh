@@ -4,6 +4,19 @@ set -eu
 # Keep interpreter discovery isolated from an activated development environment.
 unset VIRTUAL_ENV
 
+REQUIRE_STATIC_EXPORT=${QUANTLAB_REQUIRE_STATIC_EXPORT:-0}
+case "$REQUIRE_STATIC_EXPORT" in
+  0|1) ;;
+  *)
+    echo "QUANTLAB_REQUIRE_STATIC_EXPORT must be 0 or 1." >&2
+    exit 1
+    ;;
+esac
+if [ "$REQUIRE_STATIC_EXPORT" = 1 ] && [ -z "${QUANTLAB_STATIC_EXPORT:-}" ]; then
+  echo "Set QUANTLAB_STATIC_EXPORT to the current Colab build before production acceptance." >&2
+  exit 1
+fi
+
 if [ "$(uname -s)" != Darwin ] || [ "$(uname -m)" != arm64 ]; then
   echo "QuantLab release acceptance requires macOS on Apple Silicon (ARM64)." >&2
   exit 1
@@ -150,4 +163,10 @@ if "$APP/scripts/quantlab" status >/dev/null 2>&1; then
   echo "QuantLab still reports running after stop." >&2
   exit 1
 fi
-echo "macOS staged installer acceptance passed."
+if [ "$REQUIRE_STATIC_EXPORT" = 1 ]; then
+  echo "macOS release smoke passed with the required Colab static export; full browser acceptance is separate."
+elif [ -n "${QUANTLAB_STATIC_EXPORT:-}" ]; then
+  echo "macOS staged installer smoke passed with a supplied Colab static export; full browser acceptance is separate."
+else
+  echo "macOS staged installer smoke passed with fixture HTML; this is not production acceptance."
+fi
