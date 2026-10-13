@@ -22,6 +22,7 @@ ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 TEST_ROOT=$(mktemp -d "${TMPDIR:-/tmp}/quantlab-release.XXXXXX")
 TEST_HOME="$TEST_ROOT/home"
 PACKAGE="$TEST_ROOT/QuantLab-macos-arm64.tar.gz"
+REPEAT_PACKAGE="$TEST_ROOT/QuantLab-macos-arm64-repeat.tar.gz"
 SOURCE="$TEST_ROOT/package/QuantLab"
 APP="$TEST_HOME/Library/Application Support/QuantLab/app"
 cleanup() {
@@ -64,6 +65,11 @@ HTML
   git -C "$ROOT" rev-parse HEAD > "$STATIC_EXPORT/quantlab-source-revision.txt"
 fi
 python3 "$ROOT/scripts/package_macos.py" "$STATIC_EXPORT" "$PACKAGE"
+python3 "$ROOT/scripts/package_macos.py" "$STATIC_EXPORT" "$REPEAT_PACKAGE"
+if ! cmp -s "$PACKAGE" "$REPEAT_PACKAGE"; then
+  echo "Repeated package builds differ; release packaging is not reproducible." >&2
+  exit 1
+fi
 mkdir -p "$TEST_ROOT/package"
 tar -xzf "$PACKAGE" -C "$TEST_ROOT/package"
 test -x "$SOURCE/tools/uv"

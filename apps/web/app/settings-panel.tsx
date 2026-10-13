@@ -249,7 +249,7 @@ export default function SettingsPanel() {
             value={riskWeight ?? (diagnostics.risk_limits.local_paper_max_symbol_weight * 100).toFixed(1)}
             onChange={event => { setRiskWeight(event.target.value); setRiskSaved(false); }} />
           <p className="settings-state">The service enforces a hard 20% ceiling. A 0% limit blocks new buys. Lowering this limit does not liquidate holdings or cancel accepted orders.</p>
-          <button type="submit" className="market-button secondary" disabled={riskBusy || logRefreshBusy}>{riskBusy ? "Saving…" : "Save risk limit"}</button>
+          <button type="submit" className="market-button secondary" disabled={riskBusy || logRefreshBusy || logClearBusy}>{riskBusy ? "Saving…" : "Save risk limit"}</button>
           {riskError && <p className="error-banner" role="alert">{riskError}</p>}
           {riskSaved && <p className="settings-state" role="status">Risk limit saved.</p>}
         </form>
@@ -317,7 +317,7 @@ QUANTLAB_DATA_DIR="$HOME/Library/Application Support/QuantLab-restored" "$APP" s
         <h3>{diagnostics.log.name}<span>{bytes(diagnostics.log.size_bytes)} · latest 100 lines</span></h3>
         <p className="settings-state">Clearing removes the current service log; new entries may appear while QuantLab is running.</p>
         <button type="button" className="market-button secondary" onClick={() => void refreshDiagnostics()} disabled={logClearBusy || logRefreshBusy || credentialBusy || riskBusy}>{logRefreshBusy ? "Refreshing…" : "Refresh diagnostics and log"}</button>
-        <button type="button" className="market-button secondary" onClick={() => void clearServiceLog()} disabled={logClearBusy || logRefreshBusy || credentialBusy}>{logClearBusy ? "Clearing…" : "Clear service log"}</button>
+        <button type="button" className="market-button secondary" onClick={() => void clearServiceLog()} disabled={logClearBusy || logRefreshBusy || credentialBusy || riskBusy}>{logClearBusy ? "Clearing…" : "Clear service log"}</button>
         {logRefreshError && <p className="error-banner" role="alert">{logRefreshError}</p>}
         {logClearError && <p className="error-banner" role="alert">{logClearError}</p>}
         {logClearStatus && <p className="settings-state" role="status">{logClearStatus}</p>}
