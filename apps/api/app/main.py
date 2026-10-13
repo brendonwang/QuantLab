@@ -650,12 +650,20 @@ def _validate_model_settings(model: str, settings: dict[str, Any]) -> None:
             raise ValueError("num_boost_round must be an integer from 1 to 1000")
 
 
+ExperimentStatus = Literal["completed", "failed"]
+ExperimentModel = Literal["momentum_baseline", "ridge", "lightgbm"]
+ExperimentTarget = Literal["absolute_five_session_open_to_open_return"]
+ExperimentFailureCode = Literal[
+    "data_unavailable", "insufficient_samples", "training_error", "validation_error"
+]
+
+
 class ExperimentCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    status: Literal["completed", "failed"]
-    model: Literal["momentum_baseline", "ridge", "lightgbm"]
-    target: Literal["absolute_five_session_open_to_open_return"]
+    status: ExperimentStatus
+    model: ExperimentModel
+    target: ExperimentTarget
     train_start: date
     train_end: date
     validation_start: date
@@ -671,15 +679,7 @@ class ExperimentCreate(BaseModel):
         pattern=r"^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$", max_length=32
     )
     artifact_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
-    failure_code: (
-        Literal[
-            "data_unavailable",
-            "insufficient_samples",
-            "training_error",
-            "validation_error",
-        ]
-        | None
-    ) = None
+    failure_code: ExperimentFailureCode | None = None
 
     @model_validator(mode="after")
     def validate_experiment(self):
@@ -730,9 +730,9 @@ class ExperimentOut(BaseModel):
 
     verification_status: Literal["unverified"] = "unverified"
     id: int
-    status: str
-    model: str
-    target: str
+    status: ExperimentStatus
+    model: ExperimentModel
+    target: ExperimentTarget
     train_start: date
     train_end: date
     validation_start: date
@@ -744,7 +744,7 @@ class ExperimentOut(BaseModel):
     code_revision: str
     shared_core_version: str
     artifact_id: str | None
-    failure_code: str | None
+    failure_code: ExperimentFailureCode | None
     created_at: datetime
 
 

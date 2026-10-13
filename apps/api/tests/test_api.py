@@ -6,6 +6,7 @@ import time
 import unittest
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
@@ -24,6 +25,7 @@ from app.main import (
     BacktestJob,
     BrokerEmergencyStop,
     BrokerOrderIntent,
+    ExperimentOut,
     LocalPaperRiskSettings,
     MarketDataIngestionJob,
     ModelActivation,
@@ -2953,6 +2955,30 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(second.json()["target"], "absolute_five_session_open_to_open_return")
         self.assertNotIn("path", str(first.json()).lower())
         self.assertNotIn("traceback", str(history.json()).lower())
+
+    def test_experiment_response_rejects_impossible_persisted_status(self):
+        row = SimpleNamespace(
+            id=1,
+            verification_status="unverified",
+            status="pending",
+            model="ridge",
+            target="absolute_five_session_open_to_open_return",
+            train_start=date(2024, 1, 2),
+            train_end=date(2024, 1, 12),
+            validation_start=date(2024, 1, 31),
+            validation_end=date(2024, 2, 2),
+            seed=42,
+            model_settings={"alpha": 1.0},
+            trials=[],
+            selected_validation_mse=None,
+            code_revision="a" * 40,
+            shared_core_version="0.1.0",
+            artifact_id=None,
+            failure_code="training_error",
+            created_at=datetime.now(timezone.utc),
+        )
+        with self.assertRaises(ValidationError):
+            ExperimentOut.model_validate(row)
 
     def test_experiment_validation_rejects_leakage_and_unapproved_fields(self):
         invalid_payloads = (
