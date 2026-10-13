@@ -1298,6 +1298,7 @@ def _local_paper_max_symbol_weight(session: Session) -> float | None:
 async def lifespan(_: FastAPI):
     global _worker, _worker_stop
     settings = Settings.from_env()
+    settings.ensure_directories()
     try:
         with advisory_lock(settings.config_dir / "instance.lock", blocking=False):
             _ensure_database(settings)

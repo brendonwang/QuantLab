@@ -62,7 +62,11 @@ class ServiceTests(unittest.TestCase):
             tempfile.TemporaryDirectory() as data_dir,
             patch.dict(os.environ, {"QUANTLAB_DATA_DIR": data_dir}),
         ):
+            data_path = Path(data_dir)
+            data_path.chmod(0o755)
             with TestClient(app):
+                self.assertEqual(data_path.stat().st_mode & 0o777, 0o700)
+                self.assertEqual((data_path / "config").stat().st_mode & 0o777, 0o700)
                 with self.assertRaisesRegex(RuntimeError, "another QuantLab API process"):
                     with TestClient(app):
                         pass

@@ -107,6 +107,7 @@ def main() -> None:
         env["PYTHONPATH"] = os.pathsep.join(
             [str(ROOT / "apps" / "api"), str(ROOT / "packages" / "quantlab_core" / "src")]
         )
+        Path(data_dir).chmod(0o755)
         process = subprocess.Popen(
             [
                 sys.executable,
@@ -138,6 +139,11 @@ def main() -> None:
                     if time.monotonic() >= deadline:
                         raise RuntimeError("API server did not become healthy within 15 seconds.")
                     time.sleep(0.1)
+
+            root_mode = Path(data_dir).stat().st_mode & 0o777
+            config_mode = (Path(data_dir) / "config").stat().st_mode & 0o777
+            assert root_mode == 0o700, f"data root mode is {root_mode:o}"
+            assert config_mode == 0o700, f"config directory mode is {config_mode:o}"
 
             with urlopen(f"{base_url}/", timeout=3) as response:
                 assert "QuantLab" in response.read().decode()
