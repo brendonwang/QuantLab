@@ -69,7 +69,10 @@ class ColabNotebookSetupTests(unittest.TestCase):
         git_runner = sync.split("def run_git_safely(", 1)[1].split(
             "require_fresh_destination(DEST)", 1
         )[0]
-        self.assertIn("subprocess.run(\n            args,\n            env=env if authenticated else None,", git_runner)
+        self.assertIn(
+            "subprocess.run(\n            args,\n            env=env if authenticated else None,",
+            git_runner,
+        )
         self.assertIn('"https://github.com/{REPO}.git"', sync)
         self.assertNotIn("token", git_runner)
 
@@ -83,8 +86,15 @@ class ColabNotebookSetupTests(unittest.TestCase):
 
         self.assertIn("reject_symlinks(source)", persist)
         self.assertIn("os.O_NOFOLLOW", persist)
-        self.assertIn("destination.open(\"xb\")", persist)
-        self.assertIn("staged.rename(destination)", persist)
+        self.assertIn("os.O_NONBLOCK", persist)
+        self.assertIn("os.fstat(source_file.fileno())", persist)
+        self.assertIn("stat.S_ISREG(opened_stat.st_mode)", persist)
+        self.assertIn('getattr(libc, "renameat2", None)', persist)
+        self.assertIn("ctypes.c_uint", persist)
+        self.assertIn("rename_without_overwrite(staged, destination)", persist)
+        self.assertNotIn("staged.rename(destination)", persist)
+        self.assertIn("create_collision_before_publish", persist)
+        self.assertIn("os.mkfifo(fifo)", persist)
 
 
 if __name__ == "__main__":
