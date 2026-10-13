@@ -32,6 +32,66 @@ class HistoricalBacktestResult:
     events: tuple[RebalanceEvent, ...] = ()
 
 
+def _scaled_buy_fill(fill: SimulatedOrderFill, scale: float) -> SimulatedOrderFill:
+    quantity = fill.filled_quantity * scale
+    return SimulatedOrderFill(
+        fill.order_id,
+        fill.symbol,
+        fill.session,
+        fill.side,
+        fill.requested_quantity,
+        quantity,
+        fill.requested_quantity - quantity,
+        fill.fill_price if quantity else None,
+    )
+
+
+def _scaled_buys_are_affordable(
+    fills: list[SimulatedOrderFill], cash: float, cost_model: TransactionCostModel, scale: float
+) -> bool:
+    for fill in fills:
+        scaled_fill = _scaled_buy_fill(fill, scale)
+        fee = cost_model.estimate(scaled_fill).total
+        if scaled_fill.filled_quantity:
+            assert scaled_fill.fill_price is not None
+            notional = scaled_fill.filled_quantity * scaled_fill.fill_price
+            cash += -(notional + fee)
+            if cash < 0:
+                return False
+    return True
+
+
+def _affordable_buy_scale(
+    fills: list[SimulatedOrderFill], cash: float, cost_model: TransactionCostModel
+) -> float:
+    required = sum(
+        fill.filled_quantity * fill.fill_price + cost_model.estimate(fill).total
+        for fill in fills
+        if fill.filled_quantity
+    )
+    if not isfinite(required):
+        raise ValueError("aggregate buy cost must be finite")
+    scale = 1.0
+    if required > cash:
+        scale = max(0.0, nextafter(cash / required, 0.0))
+    if _scaled_buys_are_affordable(fills, cash, cost_model, scale):
+        return scale
+
+    # Aggregate sums and sequential ledger cash updates can round in opposite
+    # directions. Search down from the proportional clip until the exact
+    # per-fill arithmetic used by PortfolioLedger remains nonnegative.
+    lower, upper = 0.0, scale
+    for _ in range(64):
+        candidate = lower + (upper - lower) / 2
+        if candidate == lower or candidate == upper:
+            break
+        if _scaled_buys_are_affordable(fills, cash, cost_model, candidate):
+            lower = candidate
+        else:
+            upper = candidate
+    return lower
+
+
 TargetAllocator = Callable[
     [RebalanceEvent, Mapping[str, float], Mapping[str, DailyOHLCV], float], RebalanceEvent
 ]
@@ -180,28 +240,9 @@ def run_historical_backtest(
                 ledger = ledger.apply_fill(fill, cost_model.estimate(fill).total)
 
             buy_fills = [fill for _, _, fill in buys]
-            required = sum(
-                fill.filled_quantity * fill.fill_price + cost_model.estimate(fill).total
-                for fill in buy_fills
-                if fill.filled_quantity
-            )
-            if not isfinite(required):
-                raise ValueError("aggregate buy cost must be finite")
-            scale = 1.0
-            if required > ledger.cash:
-                scale = max(0.0, nextafter(ledger.cash / required, 0.0))
-            for _, _, fill in buys:
-                quantity = fill.filled_quantity * scale
-                scaled_fill = SimulatedOrderFill(
-                    fill.order_id,
-                    fill.symbol,
-                    fill.session,
-                    fill.side,
-                    fill.requested_quantity,
-                    quantity,
-                    fill.requested_quantity - quantity,
-                    fill.fill_price if quantity else None,
-                )
+            scale = _affordable_buy_scale(buy_fills, ledger.cash, cost_model)
+            for fill in buy_fills:
+                scaled_fill = _scaled_buy_fill(fill, scale)
                 ledger = ledger.apply_fill(scaled_fill, cost_model.estimate(scaled_fill).total)
 
         marks = {}

@@ -127,6 +127,46 @@ class HistoricalBacktestTests(unittest.TestCase):
         self.assertGreaterEqual(result.final_ledger.cash, 0)
         self.assertAlmostEqual(result.final_ledger.cash, 0, places=10)
 
+    def test_cash_scaling_accounts_for_sequential_float_rounding(self):
+        signal, execution = date(2024, 4, 1), date(2024, 4, 2)
+        initial_cash = 8868.760964607623
+        requested = (
+            (6207.783203004045, 545.6717191937959),
+            (2897.7181377011375, 356.5913180680512),
+            (6370.2341765719175, 253.00654633562647),
+            (393.11092076308677, 264.289222458808),
+        )
+        total_shares = sum(quantity for quantity, _ in requested)
+        signal_close = initial_cash / total_shares
+        weights = {
+            f"Q{index}": quantity / total_shares for index, (quantity, _) in enumerate(requested)
+        }
+        bars = []
+        for index, (_, open_price) in enumerate(requested):
+            symbol = f"Q{index}"
+            bars.extend(
+                (
+                    bar(symbol, signal, signal_close, signal_close, volume=1_000_000_000),
+                    bar(symbol, execution, open_price, open_price, volume=1_000_000_000),
+                )
+            )
+
+        result = run_historical_backtest(
+            bars,
+            [RebalanceEvent(signal, execution, (), weights, 1 - sum(weights.values()))],
+            initial_cash,
+            TransactionCostModel(10, 10),
+        )
+
+        self.assertGreaterEqual(result.final_ledger.cash, 0)
+        self.assertAlmostEqual(result.final_ledger.cash, 0, places=8)
+        scales = [
+            entry.fill.filled_quantity / entry.fill.requested_quantity
+            for entry in result.final_ledger.entries
+        ]
+        for scale in scales[1:]:
+            self.assertAlmostEqual(scale, scales[0], places=14)
+
     def test_target_allocator_receives_causal_holdings_and_records_effective_events(self):
         first, first_execution, second, second_execution = (
             date(2024, 4, 1),
