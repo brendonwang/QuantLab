@@ -50,6 +50,33 @@ The stop launcher is also available at `~/Applications/QuantLab Stop.command`. T
 
 For staged Mac release checks, use the export produced from the same committed source revision. `scripts/verify_macos_release.sh` accepts `QUANTLAB_STATIC_EXPORT=/path/to/apps/web/out`; set `QUANTLAB_REQUIRE_STATIC_EXPORT=1` as well to fail if no Colab export is supplied. Its startup, static-serving, and persistence checks do not replace the separate full browser walkthrough.
 
+### Manual production acceptance walkthrough
+
+Run this only after installing a package built from the current commit with its matching Colab export. The walkthrough is local and uses synthetic bars; it does not establish market performance or verify a licensed data source.
+
+1. Start the installed app, check its status, and open the local site:
+
+   ```sh
+   APP="$HOME/Library/Application Support/QuantLab/app/scripts/quantlab"
+   "$APP" start
+   "$APP" status
+   open http://127.0.0.1:8765
+   ```
+
+   Confirm the Overview loads and the service indicator reports connected.
+
+2. In **Market Data**, enter a demo-only symbol and a range containing multiple XNYS sessions, then choose **Create synthetic demo**. Confirm bars load, the page labels them synthetic/test, stored-symbol search finds the symbol, and the quality report is visible. This must not call a licensed provider.
+
+3. Open **Strategies** and confirm the generated baseline strategy is listed. Open **Backtesting**, confirm the strategy and date range are preselected, submit the backtest, and wait for a completed status. Inspect the equity/drawdown charts and fills, then export the result JSON. If you compare runs, use only completed runs with matching data and execution assumptions.
+
+4. Open **Portfolio** and confirm its values correspond to the latest completed run and use the displayed run-period and unit labels. In **Research / Models**, verify the empty state if no rights-approved model is installed. If a permitted model is available, import/register it, run forecast-only local inference, and confirm that inference creates no orders.
+
+5. Open **Paper Trading**, create a local simulated account with sufficient cash, submit one small order for the demo symbol using a signal session before the demo range ends, and process due orders. Confirm the fill and position appear. Restart the app with `"$APP" stop` then `"$APP" start`; verify the backtest and simulated account still appear. Alpaca checks are separate and must use paper credentials only.
+
+6. Open **Settings**, confirm the app version, data path, available storage, and bounded diagnostics. Finish with `"$APP" stop` and confirm `"$APP" status` reports stopped.
+
+Record the package source SHA, export SHA, app status, and any failed step. Keep T090 open until this walkthrough passes against the current-revision Colab export; a fixture-based release smoke or synthetic browser run alone is not production acceptance.
+
 The notebook's source-sync Secret was exposed during setup. Before any further Colab source sync, revoke the old GitHub token, create a replacement with access only to `QuantLab` and `Contents: Read-only`, and replace the Colab Secret `QUANTLAB_GITHUB_TOKEN`. Never put its value in the notebook, source, or chat. See [`colab/README.md`](colab/README.md#private-source-sync-and-secret-rotation).
 
 ## Alpaca paper snapshot
