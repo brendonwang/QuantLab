@@ -9,6 +9,15 @@ from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 
+def _finite_number(value: object) -> bool:
+    if isinstance(value, bool):
+        return False
+    try:
+        return isfinite(value)
+    except (OverflowError, TypeError, ValueError):
+        return False
+
+
 def _symbol(value: str) -> str:
     if (
         not value
@@ -71,32 +80,32 @@ class DailyOHLCV:
         if not isinstance(self.session, date) or isinstance(self.session, datetime):
             raise ValueError("session must be a date")
         prices = (self.open, self.high, self.low, self.close)
-        if not all(isfinite(value) and value > 0 for value in prices):
+        if not all(_finite_number(value) and value > 0 for value in prices):
             raise ValueError("OHLC prices must be finite and positive")
         if self.high < max(self.open, self.low, self.close) or self.low > min(
             self.open, self.high, self.close
         ):
             raise ValueError("OHLC values are inconsistent")
-        if not isfinite(self.volume) or self.volume < 0:
+        if not _finite_number(self.volume) or self.volume < 0:
             raise ValueError("volume must be finite and nonnegative")
         adjusted = (self.adjusted_open, self.adjusted_high, self.adjusted_low, self.adjusted_close)
         if any(value is None for value in adjusted) != all(value is None for value in adjusted):
             raise ValueError("adjusted OHLC prices must be all present or all absent")
         if all(value is not None for value in adjusted):
             prices = adjusted
-            if not all(isfinite(value) and value > 0 for value in prices):
+            if not all(_finite_number(value) and value > 0 for value in prices):
                 raise ValueError("adjusted OHLC prices must be finite and positive")
             if prices[1] < max(prices[0], prices[2], prices[3]) or prices[2] > min(
                 prices[0], prices[1], prices[3]
             ):
                 raise ValueError("adjusted OHLC values are inconsistent")
         if self.adjusted_volume is not None and (
-            not isfinite(self.adjusted_volume) or self.adjusted_volume < 0
+            not _finite_number(self.adjusted_volume) or self.adjusted_volume < 0
         ):
             raise ValueError("adjusted volume must be finite and nonnegative")
-        if not isfinite(self.dividend_cash) or self.dividend_cash < 0:
+        if not _finite_number(self.dividend_cash) or self.dividend_cash < 0:
             raise ValueError("dividend cash must be finite and nonnegative")
-        if not isfinite(self.split_factor) or self.split_factor <= 0:
+        if not _finite_number(self.split_factor) or self.split_factor <= 0:
             raise ValueError("split factor must be finite and positive")
 
 

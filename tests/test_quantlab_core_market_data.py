@@ -40,6 +40,13 @@ class MarketDataTests(unittest.TestCase):
             {"adjusted_open": 99, "adjusted_high": 98, "adjusted_low": 97, "adjusted_close": 99},
             {"dividend_cash": -1},
             {"split_factor": 0},
+            {"open": True},
+            {"high": "102"},
+            {"volume": True},
+            {"adjusted_volume": False},
+            {"dividend_cash": True},
+            {"split_factor": True},
+            {"close": 10**1000},
         ):
             values = dict(
                 symbol="SPY",
