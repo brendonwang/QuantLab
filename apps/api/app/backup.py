@@ -411,7 +411,10 @@ def backup(settings: Settings, archive: Path) -> None:
     configured_data_dir = settings.configured_data_dir or settings.data_dir
     if configured_data_dir.is_symlink():
         raise RuntimeError("configured data directory cannot be a symlink")
-    archive = archive.expanduser().resolve()
+    archive = archive.expanduser().absolute()
+    if archive.is_symlink():
+        raise RuntimeError("backup archive cannot be a symlink")
+    archive = archive.parent.resolve() / archive.name
     data_dir = settings.data_dir.resolve()
     if _inside(archive, data_dir):
         raise RuntimeError("backup archive cannot be inside QUANTLAB_DATA_DIR")

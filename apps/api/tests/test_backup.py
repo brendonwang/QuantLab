@@ -148,6 +148,21 @@ class BackupTests(unittest.TestCase):
                 backup(settings, settings.data_dir / "backup.zip")
             self.assertEqual(existing.read_bytes(), b"keep")
 
+    def test_backup_refuses_symlink_archive_path(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            settings = Settings(root / "data")
+            settings.ensure_directories()
+            target = root / "outside.zip"
+            archive = root / "backup.zip"
+            archive.symlink_to(target)
+
+            with self.assertRaisesRegex(RuntimeError, "cannot be a symlink"):
+                backup(settings, archive)
+
+            self.assertFalse(target.exists())
+            self.assertTrue(archive.is_symlink())
+
     def test_backup_stops_at_archive_member_limit(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
