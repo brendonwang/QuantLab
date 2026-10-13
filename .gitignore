@@ -4,6 +4,7 @@
 apps/web/out/
 .turbo/
 node_modules/
+*.tsbuildinfo
 coverage/
 .pytest_cache/
 .ruff_cache/

@@ -20,19 +20,23 @@ PORT = 8765
 BASE_URL = f"http://{HOST}:{PORT}"
 
 
-def wait_for_completed_run(page, job_id: int) -> None:
+def wait_for_completed_status(page, job_id: int) -> None:
     status = page.locator(".bt-status strong")
     status.wait_for(timeout=30000)
     deadline = time.monotonic() + 120
     while time.monotonic() < deadline:
         status_text = status.inner_text(timeout=10000)
         if status_text == f"Run #{job_id} · completed":
-            page.get_by_role("heading", name="Performance").wait_for(timeout=30000)
             return
         if status_text == f"Run #{job_id} · failed":
             raise RuntimeError(f"Synthetic backtest #{job_id} failed in the UI.")
         time.sleep(1)
     raise RuntimeError(f"Synthetic backtest #{job_id} did not complete in 120 seconds.")
+
+
+def wait_for_completed_run(page, job_id: int) -> None:
+    wait_for_completed_status(page, job_id)
+    page.get_by_role("heading", name="Performance").wait_for(timeout=30000)
 
 
 def main() -> None:
@@ -178,7 +182,36 @@ def main() -> None:
                             )
                         job = backtest_response.value.json()
                         job_id = job["id"]
-                        wait_for_completed_run(page, job_id)
+                        result_route = f"**/api/backtests/{job_id}/result"
+                        result_requests = 0
+
+                        def fail_first_result_read(route) -> None:
+                            nonlocal result_requests
+                            result_requests += 1
+                            if result_requests == 1:
+                                route.fulfill(
+                                    status=503,
+                                    content_type="application/json",
+                                    body='{"detail":"Temporary result read failure."}',
+                                )
+                            else:
+                                route.continue_()
+
+                        page.route(result_route, fail_first_result_read)
+                        wait_for_completed_status(page, job_id)
+                        result_error = page.locator(".bt-results").get_by_role("alert").filter(
+                            has_text="Temporary result read failure."
+                        )
+                        result_error.wait_for(timeout=30000)
+                        page.get_by_role("button", name="Refresh", exact=True).click()
+                        result_error.wait_for(timeout=10000)
+                        page.get_by_role("button", name="Retry result", exact=True).click()
+                        page.get_by_role("heading", name="Performance").wait_for(timeout=30000)
+                        if result_requests != 2:
+                            raise RuntimeError(
+                                "A completed result fetch was not retried exactly once by the UI."
+                            )
+                        page.unroute(result_route, fail_first_result_read)
                         export_link = page.get_by_role("link", name="Download JSON")
                         export_path = export_link.get_attribute("href")
                         if export_path is None or not export_path.endswith(

@@ -119,10 +119,21 @@ def test_average_daily_dollar_volume_rejects_missing_bar():
         average_daily_dollar_volume(bars, ("AAA",), signal_session)
 
 
+def test_average_daily_dollar_volume_rejects_duplicate_bar():
+    signal_session = date(2024, 12, 31)
+    sessions = xnys_sessions(signal_session - timedelta(days=40), signal_session)[-20:]
+    bars = [DailyOHLCV("AAA", day, 1.0, 1.0, 1.0, 1.0, 10.0) for day in sessions]
+    bars.append(DailyOHLCV("AAA", sessions[0], 2.0, 2.0, 2.0, 2.0, 10.0))
+
+    with pytest.raises(ValueError, match="duplicate symbol/session"):
+        average_daily_dollar_volume(bars, ("AAA",), signal_session)
+
+
 def test_average_daily_dollar_volume_rejects_insufficient_sessions():
     signal_session = date(2024, 12, 31)
     sessions = xnys_sessions(signal_session - timedelta(days=40), signal_session)[-20:]
-    with patch(
-        "quantlab_core.portfolio_inputs.xnys_sessions", return_value=sessions[-19:]
-    ), pytest.raises(ValueError, match="insufficient sessions"):
+    with (
+        patch("quantlab_core.portfolio_inputs.xnys_sessions", return_value=sessions[-19:]),
+        pytest.raises(ValueError, match="insufficient sessions"),
+    ):
         average_daily_dollar_volume((), ("AAA",), signal_session)

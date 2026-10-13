@@ -22,7 +22,18 @@ def average_daily_dollar_volume(
     sessions = xnys_sessions(signal_session - timedelta(days=40), signal_session)[-20:]
     if len(sessions) != 20:
         raise ValueError("insufficient sessions for liquidity estimates")
-    by_key = {(bar.symbol, bar.session): bar for bar in bars}
+    try:
+        rows = iter(bars)
+    except TypeError as exc:
+        raise ValueError("bars must be an iterable of DailyOHLCV") from exc
+    by_key = {}
+    for bar in rows:
+        if not isinstance(bar, DailyOHLCV):
+            raise ValueError("bars must contain only DailyOHLCV")
+        key = (bar.symbol, bar.session)
+        if key in by_key:
+            raise ValueError("bars contain duplicate symbol/session rows")
+        by_key[key] = bar
     missing = {
         (symbol, session)
         for symbol in symbols
