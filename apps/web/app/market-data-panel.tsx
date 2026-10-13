@@ -78,6 +78,8 @@ export default function MarketDataPanel({ onDemoCreated }: { onDemoCreated: (str
     event.preventDefault();
     const searchId = ++storedSearchId.current;
     if (!instrumentQuery.trim() || instrumentQuery.trim().length > 16) {
+      setStoredInstruments([]);
+      setDidSearch(false);
       setSearchError("Enter a search of 1–16 characters.");
       return;
     }
@@ -178,7 +180,7 @@ export default function MarketDataPanel({ onDemoCreated }: { onDemoCreated: (str
         <button className="market-button secondary" type="button" disabled={!!busy} onClick={() => void loadDemo()}>{busy === "demo" ? "Generating…" : "Create synthetic demo"}</button>
       </form>
       <form className="market-controls" onSubmit={searchStored}>
-        <label>SEARCH STORED SYMBOLS<input aria-label="Search stored symbols" value={instrumentQuery} onChange={(event) => setInstrumentQuery(event.target.value)} maxLength={16} placeholder="SP" /></label>
+        <label>SEARCH STORED SYMBOLS<input aria-label="Search stored symbols" value={instrumentQuery} onChange={(event) => { storedSearchId.current += 1; setInstrumentQuery(event.target.value); setStoredInstruments([]); setDidSearch(false); setSearchError(""); }} maxLength={16} placeholder="SP" /></label>
         <button className="market-button secondary" type="submit">Search locally stored</button>
       </form>
       <p className="market-help">Search covers symbols with locally persisted bars only (up to 20 prefix matches); unimported assets are not listed.</p>

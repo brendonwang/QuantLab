@@ -17,6 +17,7 @@ export default function PortfolioPanel({ refreshKey }: { refreshKey: number }) {
     let cancelled = false;
     setLoading(true);
     setError("");
+    setArtifact(null);
     api.listBacktests("completed").then(async (jobs: BacktestJob[]) => {
       const latest = jobs.find(job => job.status === "completed");
       if (!latest) return;
