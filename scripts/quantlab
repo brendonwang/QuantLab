@@ -2,7 +2,7 @@
 set -eu
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
-PYTHONPATH="$ROOT/apps/api:$ROOT/packages/quantlab_core/src${PYTHONPATH:+:$PYTHONPATH}"
+PYTHONPATH="$ROOT/apps/api:$ROOT/packages/quantlab_core/src"
 export PYTHONPATH
 PYTHON="$ROOT/.venv/bin/python"
 if [ ! -x "$PYTHON" ]; then

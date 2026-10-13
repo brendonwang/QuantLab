@@ -5,10 +5,37 @@ import unittest
 from pathlib import Path
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "install-macos.sh"
+LAUNCHER = Path(__file__).resolve().parents[1] / "scripts" / "quantlab"
 RELEASE_SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "verify_macos_release.sh"
 
 
 class MacOSInstallerTests(unittest.TestCase):
+    def test_launcher_ignores_external_pythonpath(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            launcher = root / "scripts/quantlab"
+            launcher.parent.mkdir()
+            launcher.write_text(LAUNCHER.read_text(encoding="utf-8"), encoding="utf-8")
+            launcher.chmod(0o755)
+            python = root / ".venv/bin/python"
+            python.parent.mkdir(parents=True)
+            python.write_text('#!/bin/sh\nprintf "%s\\n" "$PYTHONPATH"\n', encoding="utf-8")
+            python.chmod(0o755)
+            (root / "apps/api").mkdir(parents=True)
+            (root / "packages/quantlab_core/src").mkdir(parents=True)
+
+            result = subprocess.run(
+                [launcher, "status"],
+                capture_output=True,
+                text=True,
+                env={**os.environ, "PYTHONPATH": "/unrelated/modules"},
+            )
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            result.stdout.strip(), f"{root}/apps/api:{root}/packages/quantlab_core/src"
+        )
+
     def test_production_acceptance_requires_a_colab_static_export(self):
         environment = os.environ.copy()
         environment.pop("QUANTLAB_STATIC_EXPORT", None)
