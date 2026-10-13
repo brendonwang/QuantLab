@@ -353,3 +353,17 @@ Strategy backtests may pin a registered bundle by its exact SHA. Validate the re
 **Decision:** Create QuantLab's managed data root and managed subdirectories with owner-only permissions (`0700`). On startup, tighten an existing managed data root to `0700` so SQLite, market data, model artifacts, and local paper-trading records are not traversable by other local accounts. This applies to the configured QuantLab data root, including an explicit `QUANTLAB_DATA_DIR`; it does not change permissions outside that root.
 
 **Reason:** QuantLab stores account and strategy data locally, so the managed application data should default to the current macOS user's access only.
+
+## D-051 — MarketParquet provider assessment
+
+**Status:** Assessment; provider not selected
+**Decision:** Do not select MarketParquet's free sample for T021. Its published offer is one year of EOD history free and a $79 one-time archive through 2000. Stock/ETF OHLCV is split-adjusted with adjusted volume; dividends are not embedded. Public documentation does not establish complete structured corporate-action factors sufficient to reconstruct raw executable bars, including spin-offs and stock dividends. The license describes private-cloud/local storage and derived model rights for archive owners, while stating the license is granted on payment for an archive; free-sample rights remain unclear, and Colab is not named as a processor. Evaluate the paid archive only after explicit purchase authorization, written Colab-processing permission, and confirmation of raw-bar/action completeness. This records a provider assessment, not a legal conclusion. See [pricing](https://marketparquet.com/pricing), [documentation](https://marketparquet.com/documentation), [data quality](https://marketparquet.com/data-quality), and [data license](https://marketparquet.com/license).
+
+**Reason:** The product needs reproducible raw execution-price history, documented corporate actions, and confirmed rights for its local and Colab workflows before adopting a source.
+
+## D-052 — Additional historical-data source assessment
+
+**Status:** Assessment; providers not selected
+**Decision:** Do not select Yahoo Finance, FMP, or DataCedar for T021 on the public evidence reviewed. Yahoo Finance requires Gold for offline CSV downloads, and Yahoo's US terms prohibit using data to create a competing database, archive, or feed. FMP lists daily history on its current plan, but its published terms do not clearly establish durable-cache, derived-dataset, or Colab-processing rights. DataCedar documents raw/adjusted bars and split/dividend factors, but no public terms were located establishing durable-retention or model/Colab rights. This is a cautious product-compatibility assessment, not a legal conclusion. See [Yahoo CSV help](https://help.yahoo.com/kb/finance-for-web/SLN2311.html), [Yahoo US terms](https://legal.yahoo.com/us/en/yahoo/terms/otos/index.html), [FMP pricing](https://site.financialmodelingprep.com/developer/docs/pricing), [FMP terms](https://site.financialmodelingprep.com/terms-of-service), and [DataCedar documentation](https://datacedar.com/docs).
+
+**Reason:** Published feature availability alone does not establish compatibility with QuantLab's historical-data retention, derived-data, and Colab workflow requirements.
