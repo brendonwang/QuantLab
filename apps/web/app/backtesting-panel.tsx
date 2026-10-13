@@ -45,7 +45,7 @@ export default function BacktestingPanel({ strategies, demoBacktest, onCompleted
   const [jobs, setJobs] = useState<BacktestJob[]>([]), [selected, setSelected] = useState<number | null>(null), [artifact, setArtifact] = useState<BacktestArtifact | null>(null);
   const [artifactError, setArtifactError] = useState<{ jobId: number; message: string } | null>(null), [artifactRetry, setArtifactRetry] = useState(0);
   const artifactErrorRef = useRef(artifactError);
-  artifactErrorRef.current = artifactError;
+  const updateArtifactError = useCallback((value: typeof artifactError) => { artifactErrorRef.current = value; setArtifactError(value); }, []);
   const [compareIds, setCompareIds] = useState<number[]>([]), [comparison, setComparison] = useState<Awaited<ReturnType<typeof api.compareBacktests>> | null>(null);
   const [loading, setLoading] = useState(true), [busy, setBusy] = useState(false), [error, setError] = useState("");
   const [strategyId, setStrategyId] = useState(""), [start, setStart] = useState("2024-01-01"), [end, setEnd] = useState("2024-12-31");
@@ -58,7 +58,7 @@ export default function BacktestingPanel({ strategies, demoBacktest, onCompleted
   useEffect(() => { if (!active) return; const timer = window.setInterval(() => { void refresh(); }, 1500); return () => window.clearInterval(timer); }, [active, refresh]);
   const job = jobs.find(j => j.id === selected) ?? null;
   useEffect(() => { if (jobs.some(item => item.id === submittedJobId.current && item.status === "completed")) { submittedJobId.current = null; onCompleted(); } }, [jobs, onCompleted]);
-  useEffect(() => { let cancelled = false; setArtifact(null); if (!job || job.status !== "completed") { setArtifactError(null); return; } setArtifactError(current => current?.jobId === job.id ? current : null); api.getBacktestResult(job.id).then(value => { if (!cancelled) { setArtifact(value); setArtifactError(null); } }).catch(e => { if (!cancelled) setArtifactError({ jobId: job.id, message: safeMessage(e instanceof Error ? e.message : "") }); }); return () => { cancelled = true; }; }, [job?.id, job?.status, artifactRetry]);
+  useEffect(() => { let cancelled = false; setArtifact(null); if (!job || job.status !== "completed") { updateArtifactError(null); return; } if (artifactErrorRef.current?.jobId !== job.id) updateArtifactError(null); api.getBacktestResult(job.id).then(value => { if (!cancelled) { setArtifact(value); updateArtifactError(null); } }).catch(e => { if (!cancelled) updateArtifactError({ jobId: job.id, message: safeMessage(e instanceof Error ? e.message : "") }); }); return () => { cancelled = true; }; }, [job?.id, job?.status, artifactRetry, updateArtifactError]);
   async function submit(event: FormEvent) {
     event.preventDefault(); setError(""); setBusy(true);
     try { const created = await api.submitBacktest({ strategy_id: Number(strategyId), start, end, initial_cash: Number(cash), participation_rate: Number(participation), commission_bps: Number(commission), slippage_bps: Number(slippage) }); submittedJobId.current = created.id; setSelected(created.id); await refresh(); }
