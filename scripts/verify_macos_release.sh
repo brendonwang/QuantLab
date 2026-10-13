@@ -117,7 +117,7 @@ if [ -z "${UV_PYTHON_INSTALL_DIR:-}" ]; then
   UV_PYTHON_INSTALL_DIR=$("$SOURCE/tools/uv" python dir)
   export UV_PYTHON_INSTALL_DIR
 fi
-UV_PYTHON=$("$SOURCE/tools/uv" python find 3.12)
+UV_PYTHON=$("$SOURCE/tools/uv" python find --no-project --managed-python 3.12)
 export UV_PYTHON
 export HOME="$TEST_HOME"
 export QUANTLAB_DATA_DIR="$TEST_ROOT/data"
