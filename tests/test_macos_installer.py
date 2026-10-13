@@ -63,7 +63,7 @@ class MacOSInstallerTests(unittest.TestCase):
             rsync.write_text('#!/bin/sh\ntouch "$RSYNC_MARKER"\n', encoding="utf-8")
             rsync.chmod(0o755)
 
-            for symlink_component in ("app", "QuantLab"):
+            for symlink_component in ("app", "QuantLab", "Applications"):
                 home = root / f"home-{symlink_component}"
                 support = home / "Library/Application Support"
                 support.mkdir(parents=True)
@@ -75,8 +75,10 @@ class MacOSInstallerTests(unittest.TestCase):
                 if symlink_component == "app":
                     app_parent.mkdir()
                     (app_parent / "app").symlink_to(target, target_is_directory=True)
-                else:
+                elif symlink_component == "QuantLab":
                     app_parent.symlink_to(target, target_is_directory=True)
+                else:
+                    (home / "Applications").symlink_to(target, target_is_directory=True)
                 rsync_marker = root / f"rsync-called-{symlink_component}"
 
                 result = subprocess.run(

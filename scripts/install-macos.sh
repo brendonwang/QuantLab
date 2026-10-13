@@ -32,7 +32,7 @@ fi
 APP_PARENT="$HOME/Library/Application Support/QuantLab"
 APP_DIR="$APP_PARENT/app"
 APPLICATIONS_DIR="$HOME/Applications"
-for path in "$HOME/Library" "$HOME/Library/Application Support" "$APP_PARENT" "$APP_DIR"; do
+for path in "$HOME/Library" "$HOME/Library/Application Support" "$APP_PARENT" "$APP_DIR" "$HOME/Applications"; do
   if [ -L "$path" ]; then
     echo "Refusing unsafe app destination: $path" >&2
     exit 1
