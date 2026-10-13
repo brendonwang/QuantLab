@@ -274,6 +274,80 @@ def main() -> None:
                         ):
                             raise RuntimeError("Research / Models has no safe QuantLab Colab link.")
 
+                        manifest = {
+                            "format": "quantlab-training-dataset-v2",
+                            "provider": "tiingo",
+                            "eligibility_source": "synthetic browser smoke fixture",
+                            "files": {"bars.parquet": "a" * 64, "eligibility.parquet": "b" * 64},
+                            "license_review": {
+                                "provider_plan": "smoke fixture",
+                                "terms_url": "https://example.com/terms",
+                                "reviewed_on": "2024-01-02",
+                                "source_retention_allowed": True,
+                                "derived_artifacts_allowed": True,
+                                "cloud_processing_allowed": True,
+                            },
+                        }
+                        page.get_by_label("DATASET MANIFEST (.json)").set_input_files(
+                            {
+                                "name": "smoke-manifest.json",
+                                "mimeType": "application/json",
+                                "buffer": json.dumps(manifest).encode(),
+                            }
+                        )
+                        for label, value in (
+                            ("Development start", "2024-01-02"),
+                            ("Development end", "2024-06-28"),
+                            ("Final holdout start", "2024-07-01"),
+                            ("Final holdout end", "2024-08-30"),
+                            ("Train start", "2024-01-02"),
+                            ("Train end", "2024-03-29"),
+                            ("Validation start", "2024-04-08"),
+                            ("Validation end", "2024-06-28"),
+                        ):
+                            page.get_by_label(label).fill(value)
+
+                        validation_requests = []
+                        manifest_registration_requests = []
+                        page.on(
+                            "request",
+                            lambda request: manifest_registration_requests.append(request)
+                            if request.url.endswith("/api/training-dataset-manifests")
+                            else None,
+                        )
+
+                        def reject_holiday_contract(route) -> None:
+                            job = route.request.post_data_json
+                            if not isinstance(job, dict):
+                                raise RuntimeError("Training-job validation did not send JSON.")
+                            job["dataset"]["development_start"] = "2024-01-15"
+                            validation_requests.append(job)
+                            route.continue_(post_data=json.dumps(job))
+
+                        page.route("**/api/training-jobs/validate", reject_holiday_contract)
+                        with page.expect_response(
+                            lambda response: response.url.endswith("/api/training-jobs/validate")
+                            and response.request.method == "POST",
+                            timeout=30000,
+                        ) as validation_response:
+                            page.get_by_role("button", name="Download training job JSON").click()
+                        if validation_response.value.status != 422 or not validation_requests:
+                            raise RuntimeError(
+                                "Training-job validation did not reject the injected XNYS holiday."
+                            )
+                        if (
+                            validation_requests[0]["dataset"]["development_start"]
+                            != "2024-01-15"
+                        ):
+                            raise RuntimeError("Browser smoke did not submit the injected holiday.")
+                        page.get_by_role("alert").get_by_text("invalid training job").wait_for()
+                        if manifest_registration_requests:
+                            raise RuntimeError(
+                                "Invalid training-job validation unexpectedly registered "
+                                "a manifest."
+                            )
+                        page.unroute("**/api/training-jobs/validate", reject_holiday_contract)
+
                         page.get_by_role("link", name="Market Data").click()
                         page.get_by_role("heading", name="Market Data", exact=True).wait_for()
                         page.get_by_label("Instrument symbol").fill("QLSMOKE")
