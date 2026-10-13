@@ -1,0 +1,63 @@
+import importlib.util
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "colab_browser_smoke.py"
+SPEC = importlib.util.spec_from_file_location("colab_browser_smoke", SCRIPT)
+assert SPEC is not None and SPEC.loader is not None
+SMOKE = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(SMOKE)
+
+
+class FakeStatus:
+    def __init__(self, texts):
+        self.texts = iter(texts)
+
+    def wait_for(self, *, timeout):
+        self.wait_timeout = timeout
+
+    def inner_text(self, *, timeout):
+        return next(self.texts)
+
+
+class FakePage:
+    def __init__(self, texts):
+        self.status = FakeStatus(texts)
+
+    def locator(self, selector):
+        if selector != ".bt-status strong":
+            raise AssertionError(f"Unexpected status selector: {selector}")
+        return self.status
+
+
+class ColabBrowserSmokeTests(unittest.TestCase):
+    def test_waits_until_the_requested_run_completes(self):
+        page = FakePage(("Run #17 · queued", "Run #17 · completed"))
+        with patch.object(SMOKE.time, "monotonic", side_effect=(0, 0, 0)), patch.object(
+            SMOKE.time, "sleep"
+        ) as sleep:
+            SMOKE.wait_for_completed_status(page, 17)
+
+        self.assertEqual(page.status.wait_timeout, 30000)
+        sleep.assert_called_once_with(1)
+
+    def test_fails_immediately_when_the_requested_run_fails(self):
+        page = FakePage(("Run #23 · failed",))
+        with patch.object(SMOKE.time, "monotonic", side_effect=(0, 0)):
+            with self.assertRaisesRegex(RuntimeError, "backtest #23 failed"):
+                SMOKE.wait_for_completed_status(page, 23)
+
+    def test_reports_timeout_when_the_run_stays_queued(self):
+        page = FakePage(("Run #31 · queued", "Run #31 · queued"))
+        with patch.object(SMOKE.time, "monotonic", side_effect=(0, 0, 119, 120)), patch.object(
+            SMOKE.time, "sleep"
+        ) as sleep:
+            with self.assertRaisesRegex(RuntimeError, "did not complete in 120 seconds"):
+                SMOKE.wait_for_completed_status(page, 31)
+
+        self.assertEqual(sleep.call_count, 2)
+
+
+if __name__ == "__main__":
+    unittest.main()

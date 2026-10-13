@@ -15,8 +15,6 @@ from pathlib import Path
 from urllib.error import URLError
 from urllib.request import urlopen
 
-from playwright.sync_api import sync_playwright
-
 ROOT = Path(__file__).resolve().parents[1]
 HOST = "127.0.0.1"
 PORT = 8765
@@ -183,6 +181,8 @@ def main() -> None:
             "This browser smoke is restricted to Linux/Colab; "
             "refusing to inspect local credentials."
         )
+
+    from playwright.sync_api import sync_playwright
 
     static_dir = ROOT / "apps" / "web" / "out"
     if not (static_dir / "index.html").is_file():
