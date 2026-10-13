@@ -317,7 +317,7 @@ QUANTLAB_DATA_DIR="$HOME/Library/Application Support/QuantLab-restored" "$APP" s
         <h3>{diagnostics.log.name}<span>{bytes(diagnostics.log.size_bytes)} · latest 100 lines</span></h3>
         <p className="settings-state">Clearing removes the current service log; new entries may appear while QuantLab is running.</p>
         <button type="button" className="market-button secondary" onClick={() => void refreshDiagnostics()} disabled={logClearBusy || logRefreshBusy || credentialBusy || riskBusy}>{logRefreshBusy ? "Refreshing…" : "Refresh diagnostics and log"}</button>
-        <button type="button" className="market-button secondary" onClick={() => void clearServiceLog()} disabled={logClearBusy || logRefreshBusy || credentialBusy || riskBusy}>{logClearBusy ? "Clearing…" : "Clear service log"}</button>
+        <button type="button" className="market-button secondary" onClick={() => void clearServiceLog()} disabled={logClearBusy || logRefreshBusy || credentialBusy || riskBusy || storageBusy}>{logClearBusy ? "Clearing…" : "Clear service log"}</button>
         {logRefreshError && <p className="error-banner" role="alert">{logRefreshError}</p>}
         {logClearError && <p className="error-banner" role="alert">{logClearError}</p>}
         {logClearStatus && <p className="settings-state" role="status">{logClearStatus}</p>}
