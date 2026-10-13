@@ -32,6 +32,7 @@ export default function PaperTradingPanel() {
   const [alpacaSignalSession, setAlpacaSignalSession] = useState("");
   const [alpacaBusy, setAlpacaBusy] = useState(true);
   const detailRequestId = useRef(0);
+  const alpacaRequestId = useRef(0);
 
   const loadDetail = useCallback(async (id: string) => {
     const requestId = ++detailRequestId.current;
@@ -46,20 +47,23 @@ export default function PaperTradingPanel() {
   }, []);
 
   const refreshAlpaca = useCallback(async () => {
+    const requestId = ++alpacaRequestId.current;
     setAlpacaBusy(true);
     setAlpacaStatus("loading");
     setAlpacaSnapshot(null);
     try {
       const result = await api.getAlpacaPaperSnapshot();
+      if (requestId !== alpacaRequestId.current) return;
       setAlpacaStatus(result.status);
       setAlpacaSnapshot(result.snapshot);
       setAlpacaIntents(result.intents);
       setAlpacaStoppedAccounts(result.emergency_stopped_account_ids);
     } catch {
+      if (requestId !== alpacaRequestId.current) return;
       setAlpacaStatus("unavailable");
       setAlpacaSnapshot(null);
     } finally {
-      setAlpacaBusy(false);
+      if (requestId === alpacaRequestId.current) setAlpacaBusy(false);
     }
   }, []);
 
