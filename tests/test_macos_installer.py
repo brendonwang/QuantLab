@@ -25,9 +25,12 @@ class MacOSInstallerTests(unittest.TestCase):
             repo = root / "repo"
             (repo / "scripts").mkdir(parents=True)
             export = repo / "apps/web/out"
-            export.mkdir(parents=True)
+            (export / "_next/static").mkdir(parents=True)
+            (export / "_next/static/app.css").write_text(
+                'body { background-image: url("./missing.svg"); }', encoding="utf-8"
+            )
             (export / "index.html").write_text(
-                '<script src="missing.js"></script>', encoding="utf-8"
+                '<link rel="stylesheet" href="/_next/static/app.css">', encoding="utf-8"
             )
             (repo / "scripts/validate_static_export.py").write_text(
                 (SCRIPT.parents[0] / "validate_static_export.py").read_text(encoding="utf-8"),
@@ -69,7 +72,7 @@ class MacOSInstallerTests(unittest.TestCase):
                 },
             )
             self.assertNotEqual(result.returncode, 0)
-            self.assertIn("missing local asset missing.js", result.stderr)
+            self.assertIn("missing local asset ./missing.svg", result.stderr)
             self.assertFalse(marker.exists())
             self.assertEqual(sentinel.read_text(encoding="utf-8"), "existing install")
 

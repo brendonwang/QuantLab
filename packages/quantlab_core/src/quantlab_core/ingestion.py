@@ -19,7 +19,11 @@ def ingest_daily(
     start: date,
     end: date,
 ) -> tuple[DailyOHLCV, ...]:
-    """Fetch missing XNYS sessions and overlap the latest stored session."""
+    """Fetch missing XNYS sessions; callers must verify storage rights first.
+
+    This low-level helper does not enforce provider terms or require a rights
+    attestation before writing fetched bars to the supplied store.
+    """
     existing = store.get_daily(symbol, start, end)
     ticker = _symbol(symbol)
     latest = existing[-1].session if existing else None
