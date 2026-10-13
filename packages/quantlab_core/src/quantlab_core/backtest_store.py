@@ -228,6 +228,31 @@ def _event_data(event: RebalanceEvent) -> dict[str, object]:
     }
 
 
+def _canonical_event_rows(events: Iterable[RebalanceEvent]) -> list[dict[str, object]]:
+    rows = []
+    signal_sessions = set()
+    execution_sessions = set()
+    for event in events:
+        if not isinstance(event, RebalanceEvent):
+            raise TypeError("events must contain RebalanceEvent records")
+        if (
+            not isinstance(event.signal_session, date)
+            or isinstance(event.signal_session, datetime)
+            or not is_xnys_session(event.signal_session)
+            or not isinstance(event.execution_session, date)
+            or isinstance(event.execution_session, datetime)
+            or event.execution_session != next_xnys_session(event.signal_session)
+        ):
+            raise ValueError("events must use next-session XNYS dates")
+        if event.signal_session in signal_sessions or event.execution_session in execution_sessions:
+            raise ValueError("events must have unique signal and execution sessions")
+        signal_sessions.add(event.signal_session)
+        execution_sessions.add(event.execution_session)
+        rows.append(_event_data(event))
+    rows.sort(key=lambda row: (row["signal_session"], row["execution_session"]))
+    return rows
+
+
 def _result_data(result: HistoricalBacktestResult) -> dict[str, object]:
     ledger = result.final_ledger
     for entry in ledger.entries:
@@ -351,37 +376,17 @@ class BacktestArtifactStore:
         ):
             raise ValueError("benchmark metrics do not match SPY bars")
 
-        event_rows = []
-        signal_sessions = set()
-        execution_sessions = set()
-        for event in events:
-            if not isinstance(event, RebalanceEvent):
-                raise TypeError("events must contain RebalanceEvent records")
-            if (
-                not isinstance(event.signal_session, date)
-                or isinstance(event.signal_session, datetime)
-                or not is_xnys_session(event.signal_session)
-                or not isinstance(event.execution_session, date)
-                or isinstance(event.execution_session, datetime)
-                or event.execution_session != next_xnys_session(event.signal_session)
-            ):
-                raise ValueError("events must use next-session XNYS dates")
-            if (
-                event.signal_session in signal_sessions
-                or event.execution_session in execution_sessions
-            ):
-                raise ValueError("events must have unique signal and execution sessions")
-            signal_sessions.add(event.signal_session)
-            execution_sessions.add(event.execution_session)
-            event_rows.append(_event_data(event))
-        event_rows.sort(key=lambda row: (row["signal_session"], row["execution_session"]))
+        event_rows = _canonical_event_rows(events)
+        result_event_rows = _canonical_event_rows(result.events)
+        if event_rows != result_event_rows:
+            raise ValueError("events must match the effective events in the backtest result")
         provider_labels = sorted({_safe_label(bar.provider, "bar provider") for bar in bars})
         license_labels = sorted({_safe_label(bar.license, "bar license") for bar in bars})
         manifest = {
             "code_revision": code_revision.lower(),
             "shared_core_version": version("quantlab-core"),
             "parameters": parameters,
-            "events": event_rows,
+            "events": result_event_rows,
             "input_bars_sha256": fingerprint,
             "provider_labels": provider_labels,
             "license_labels": license_labels,

@@ -45,10 +45,11 @@ def bar(
     )
 
 
-def result(equity=1000):
+def result(equity=1000, events=()):
     return HistoricalBacktestResult(
         (DailyBacktestSnapshot(date(2024, 4, 1), equity, equity, {}),),
         PortfolioLedger(equity),
+        tuple(events),
     )
 
 
@@ -299,23 +300,25 @@ class BacktestArtifactStoreTests(unittest.TestCase):
                 bars=[bar()],
             )
             events = [event(date(2024, 4, 2)), event(date(2024, 4, 1))]
-            first_id = store.write(result(), performance(), events=events, **kwargs)
+            first_id = store.write(result(events=events), performance(), events=events, **kwargs)
             self.assertEqual(
                 first_id,
-                store.write(result(), performance(), events=reversed(events), **kwargs),
+                store.write(
+                    result(events=events), performance(), events=reversed(events), **kwargs
+                ),
             )
             duplicate = [event(date(2024, 4, 1)), event(date(2024, 4, 1))]
             with self.assertRaisesRegex(ValueError, "unique signal"):
                 store.write(result(), performance(), events=duplicate, **kwargs)
             with self.assertRaisesRegex(ValueError, "strategy metrics"):
-                store.write(result(), performance(0.5), events=events, **kwargs)
+                store.write(result(events=events), performance(0.5), events=events, **kwargs)
             bad_alignment = BacktestPerformance(
                 PerformanceMetrics(0, None, None, None, 0),
                 PerformanceMetrics(0, None, None, None, 0),
                 (EquityPoint(date(2024, 4, 2), 100),),
             )
             with self.assertRaisesRegex(ValueError, "exactly match"):
-                store.write(result(), bad_alignment, events=events, **kwargs)
+                store.write(result(events=events), bad_alignment, events=events, **kwargs)
 
     def test_signal_order_is_canonical(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -333,11 +336,27 @@ class BacktestArtifactStoreTests(unittest.TestCase):
                 parameters=PARAMETERS,
                 bars=[bar()],
             )
-            first_id = store.write(result(), performance(), events=[first], **kwargs)
+            first_id = store.write(result(events=[first]), performance(), events=[first], **kwargs)
             self.assertEqual(
                 first_id,
-                store.write(result(), performance(), events=[reordered], **kwargs),
+                store.write(result(events=[first]), performance(), events=[reordered], **kwargs),
             )
+
+    def test_manifest_events_must_match_effective_backtest_events(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            store = BacktestArtifactStore(temporary)
+            spy = SymbolSignal("SPY", 0.04, 0.01, 0.03)
+            actual = RebalanceEvent(date(2024, 4, 1), date(2024, 4, 2), (spy,), {"SPY": 0.5}, 0.5)
+            claimed = RebalanceEvent(date(2024, 4, 1), date(2024, 4, 2), (spy,), {"QQQ": 0.5}, 0.5)
+            with self.assertRaisesRegex(ValueError, "effective events"):
+                store.write(
+                    result(events=[actual]),
+                    performance(),
+                    code_revision=REVISION,
+                    parameters=PARAMETERS,
+                    events=[claimed],
+                    bars=[bar()],
+                )
 
 
 if __name__ == "__main__":

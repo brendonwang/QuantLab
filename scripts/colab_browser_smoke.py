@@ -840,6 +840,74 @@ def main() -> None:
                         order_box.locator("select").select_option("buy")
                         order_inputs.nth(1).fill("1")
                         order_inputs.nth(2).fill("2024-01-02")
+                        account_url = f"{BASE_URL}/api/paper-trading/accounts/{account_id}"
+                        emergency_stop_url = f"{account_url}/emergency-stop"
+                        stop_response = page.request.post(emergency_stop_url)
+                        if stop_response.status != 200:
+                            raise RuntimeError("Could not activate the local paper emergency stop.")
+                        with page.expect_response(
+                            lambda response: response.url.endswith(
+                                f"/api/paper-trading/accounts/{account_id}/orders"
+                            )
+                            and response.request.method == "POST",
+                            timeout=30000,
+                        ) as rejected_response:
+                            order_box.get_by_role("button", name="Submit order").click()
+                        if rejected_response.value.status != 409:
+                            raise RuntimeError(
+                                "The emergency-stop order attempt was not rejected as expected."
+                            )
+                        rejected_order_id = rejected_response.value.request.post_data_json[
+                            "client_order_id"
+                        ]
+                        rejected_detail_response = page.request.get(account_url)
+                        if rejected_detail_response.status != 200:
+                            raise RuntimeError(
+                                "Could not verify the rejected order in account history."
+                            )
+                        rejected_detail = rejected_detail_response.json()
+                        rejected_order = next(
+                            (
+                                order
+                                for order in rejected_detail["orders"]
+                                if order["client_order_id"] == rejected_order_id
+                            ),
+                            None,
+                        )
+                        rejected_request = rejected_response.value.request.post_data_json
+                        if (
+                            rejected_order is None
+                            or rejected_order["status"] != "rejected"
+                            or rejected_order["rejection_reason"] != "emergency_stop"
+                            or rejected_order["symbol"] != rejected_request["symbol"]
+                            or rejected_order["side"] != rejected_request["side"]
+                            or rejected_order["quantity"] != rejected_request["quantity"]
+                            or rejected_order["signal_session"]
+                            != rejected_request["signal_session"]
+                        ):
+                            raise RuntimeError(
+                                "Emergency-stop rejection was not persisted in account history."
+                            )
+                        clear_stop_response = page.request.delete(emergency_stop_url)
+                        if clear_stop_response.status != 200:
+                            raise RuntimeError("Could not clear the local paper emergency stop.")
+                        with page.expect_response(
+                            lambda response: response.url.endswith(
+                                f"/api/paper-trading/accounts/{account_id}"
+                            )
+                            and response.request.method == "GET",
+                            timeout=30000,
+                        ) as refresh_response:
+                            page.locator("#paper-trading .paper-controls").get_by_role(
+                                "button", name="Refresh account"
+                            ).click()
+                        if (
+                            refresh_response.value.status != 200
+                            or refresh_response.value.json()["emergency_stop"]
+                        ):
+                            raise RuntimeError(
+                                "The local account refresh did not clear the displayed stop."
+                            )
                         with page.expect_response(
                             lambda response: response.url.endswith(
                                 f"/api/paper-trading/accounts/{account_id}/orders"
@@ -854,6 +922,11 @@ def main() -> None:
                                 f"HTTP {order_response.value.status}."
                             )
                         submitted_order = order_response.value.json()
+                        if submitted_order["client_order_id"] == rejected_order_id:
+                            raise RuntimeError(
+                                "Retry after a confirmed persisted rejection reused the old order "
+                                "ID."
+                            )
                         if (
                             submitted_order["status"] != "accepted"
                             or submitted_order["eligible_session"] != "2024-01-03"

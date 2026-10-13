@@ -123,9 +123,39 @@ export default function PaperTradingPanel() {
     try { pending = pendingClientOrderId(JSON.stringify(["alpaca", accountId, ticker, alpacaSide, amount, alpacaSignalSession])); }
     catch { setError("Could not save a retry-safe order ID in browser storage; no order was submitted."); return; }
     await runAlpaca(async () => {
-      const order = await api.submitAlpacaPaperOrder(accountId, { client_order_id: pending.clientOrderId, symbol: ticker, side: alpacaSide, quantity: amount, signal_session: alpacaSignalSession });
-      clearPendingClientOrderId(pending.storageKey);
-      return order;
+      const request = {
+        client_order_id: pending.clientOrderId,
+        symbol: ticker,
+        side: alpacaSide,
+        quantity: amount,
+        signal_session: alpacaSignalSession,
+      };
+      try {
+        const order = await api.submitAlpacaPaperOrder(accountId, request);
+        clearPendingClientOrderId(pending.storageKey);
+        return order;
+      } catch (error) {
+        try {
+          const snapshot = await api.getAlpacaPaperSnapshot();
+          const intent = snapshot.intents.find(
+            row => row.broker_account_id === accountId && row.client_order_id === pending.clientOrderId,
+          );
+          if (
+            intent?.status === "rejected" &&
+            intent.request.client_order_id === request.client_order_id &&
+            intent.request.symbol === request.symbol &&
+            intent.request.side === request.side &&
+            intent.request.quantity === request.quantity &&
+            intent.request.signal_session === request.signal_session &&
+            intent.snapshot?.mode === "alpaca_paper" &&
+            intent.snapshot.client_order_id === pending.clientOrderId &&
+            intent.snapshot.status === "rejected"
+          ) {
+            clearPendingClientOrderId(pending.storageKey);
+          }
+        } catch { /* Keep the ID unless a fresh persisted rejection is confirmed. */ }
+        throw error;
+      }
     }, "Alpaca paper order submitted.");
   }
 
@@ -189,9 +219,36 @@ export default function PaperTradingPanel() {
     try { pending = pendingClientOrderId(JSON.stringify(["local", accountId, ticker, side, amount, signalSession])); }
     catch { setError("Could not save a retry-safe order ID in browser storage; no order was submitted."); return; }
     await run(async () => {
-      const order = await api.submitPaperTradingOrder(accountId, { client_order_id: pending.clientOrderId, symbol: ticker, side, quantity: amount, signal_session: signalSession });
-      clearPendingClientOrderId(pending.storageKey);
-      return order;
+      const request = {
+        client_order_id: pending.clientOrderId,
+        symbol: ticker,
+        side,
+        quantity: amount,
+        signal_session: signalSession,
+      };
+      try {
+        const order = await api.submitPaperTradingOrder(accountId, request);
+        clearPendingClientOrderId(pending.storageKey);
+        return order;
+      } catch (error) {
+        try {
+          const detail = await api.getPaperTradingAccount(accountId);
+          if (
+            detail.orders.some(
+              order =>
+                order.client_order_id === pending.clientOrderId &&
+                order.symbol === request.symbol &&
+                order.side === request.side &&
+                order.quantity === request.quantity &&
+                order.signal_session === request.signal_session &&
+                order.status === "rejected",
+            )
+          ) {
+            clearPendingClientOrderId(pending.storageKey);
+          }
+        } catch { /* Keep the ID unless a fresh persisted rejection is confirmed. */ }
+        throw error;
+      }
     }, "Order submitted for next-session processing.");
   }
 
@@ -234,7 +291,7 @@ export default function PaperTradingPanel() {
     <div className="paper-toolbar">
       <label>ACCOUNT<select value={accountId} onChange={e => { setAccountId(e.target.value); setDetail(null); void loadDetail(e.target.value).catch(() => undefined); }} disabled={loading || busy}><option value="">Select account</option>{accounts.map(row => <option key={row.id} value={row.id}>{row.id} · {money(row.equity_usd)}</option>)}</select></label>
       <form className="paper-create" onSubmit={createAccount}><label htmlFor="paper-initial-cash">INITIAL CASH USD</label><input id="paper-initial-cash" type="number" min="0.01" step="0.01" value={cash} onChange={e => setCash(e.target.value)} required/><button className="market-button secondary" disabled={loading || busy || accountCreateUnconfirmed}>Create account</button>{accountCreateUnconfirmed && <span role="status">Reload before retrying account creation.</span>}</form>
-      <div className="paper-controls"><button className="market-button secondary" disabled={!accountId || busy} onClick={() => void run(() => api.processPaperTradingOrders(accountId), "Due orders processed.")}>Process due orders</button><button className="market-button secondary" disabled={!accountId || busy} onClick={() => void run(() => api.reconcilePaperTradingAccount(accountId), reconciliationMessage)}>Reconcile</button></div>
+      <div className="paper-controls"><button className="market-button secondary" disabled={!accountId || busy} onClick={() => void refresh(accountId).catch(e => setError(e instanceof Error ? e.message : "Could not refresh paper account."))}>Refresh account</button><button className="market-button secondary" disabled={!accountId || busy} onClick={() => void run(() => api.processPaperTradingOrders(accountId), "Due orders processed.")}>Process due orders</button><button className="market-button secondary" disabled={!accountId || busy} onClick={() => void run(() => api.reconcilePaperTradingAccount(accountId), reconciliationMessage)}>Reconcile</button></div>
     </div>
     {detail && <>
       <div className="paper-state"><strong className={detail.emergency_stop ? "stopped" : "running"}>{detail.emergency_stop ? "EMERGENCY STOP ACTIVE" : "ORDERS ENABLED"}</strong><span>Session · {sessionStatus}</span><span>Data · {detail.data_status === "available" ? `replayed bars${detail.data_session ? ` · ${detail.data_session}` : ""}` : "unavailable"}</span><span>Active strategy · manual orders</span><span>Risk check · {riskStatus}</span><div className="paper-stop-actions"><button className="market-button stop-button" disabled={busy || detail.emergency_stop} onClick={() => void run(() => api.stopPaperTradingAccount(accountId), emergencyStopMessage)}>Emergency stop</button><button className="market-button secondary" disabled={busy || !detail.emergency_stop} onClick={() => void run(() => api.clearPaperTradingStop(accountId), "Emergency stop cleared after server checks.")}>Clear stop</button></div></div>
