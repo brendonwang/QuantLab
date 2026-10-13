@@ -602,42 +602,37 @@ def main() -> None:
                                     "symbol_max_weights": {"QLSMOKE": 0.1},
                                 }
                             )
-                            strategy_response = page.request.post(
-                                f"{BASE_URL}/api/strategies",
-                                data={
-                                    "name": "Synthetic model optimized smoke",
-                                    "description": "Generated inputs; not a performance claim.",
-                                    "config": strategy_config,
-                                },
-                                timeout=30000,
-                            )
-                            if strategy_response.status != 201:
-                                raise RuntimeError(
-                                    "Synthetic optimized strategy creation failed: "
-                                    f"HTTP {strategy_response.status}."
-                                )
-                            strategy = strategy_response.json()
-                            page.reload(wait_until="domcontentloaded", timeout=30000)
-                            page.get_by_text("Connected", exact=True).wait_for(timeout=10000)
                             page.get_by_role("link", name="Strategies").click()
-                            strategy_row = page.locator(".strategy-list li").filter(
-                                has_text=strategy["name"]
+                            page.get_by_role("heading", name="Strategies").wait_for()
+                            page.get_by_label("NAME", exact=False).fill(
+                                "Synthetic model optimized smoke"
                             )
-                            strategy_row.get_by_role("button", name="Edit").click()
+                            page.get_by_label("DESCRIPTION", exact=False).fill(
+                                "Generated inputs; not a performance claim."
+                            )
+                            page.locator("#strategy-config").fill(
+                                json.dumps(strategy_config, sort_keys=True)
+                            )
+                            page.locator("#strategy-model").locator(
+                                f'option[value="{model_id_text}"]'
+                            ).wait_for(timeout=30000)
                             page.locator("#strategy-model").select_option(model_id_text)
                             with page.expect_response(
                                 lambda response: response.url.endswith(
-                                    f"/api/strategies/{strategy['id']}"
+                                    "/api/strategies"
                                 )
-                                and response.request.method == "PATCH",
+                                and response.request.method == "POST",
                                 timeout=30000,
                             ) as strategy_update_response:
-                                page.get_by_role("button", name="Save changes").click()
+                                page.get_by_role("button", name="Create strategy").click()
+                            strategy_response = strategy_update_response.value
+                            strategy = strategy_response.json()
                             saved_config = (
-                                strategy_update_response.value.json().get("config", {})
+                                strategy.get("config", {})
                             )
                             if (
-                                strategy_update_response.value.status != 200
+                                strategy_response.status != 201
+                                or strategy.get("name") != "Synthetic model optimized smoke"
                                 or saved_config.get("model_artifact_id") != model_id_text
                                 or saved_config.get("allocation_method") != "mean_variance"
                                 or saved_config.get("risk_aversion") != 1.0
