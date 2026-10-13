@@ -35,7 +35,7 @@ export default function PortfolioPanel({ refreshKey }: { refreshKey: number }) {
   const cashPercent = final && final.equity !== 0 ? final.cash / final.equity * 100 : undefined;
 
   return <section className="portfolio-section" id="portfolio" aria-labelledby="portfolio-title">
-    <SectionHeading index="05" title="Portfolio" titleId="portfolio-title" aside={<span className="count">HISTORICAL SIMULATION</span>} />
+    <SectionHeading index="06" title="Portfolio" titleId="portfolio-title" aside={<span className="count">HISTORICAL SIMULATION</span>} />
     <p className="portfolio-disclaimer">Historical simulation data from the latest completed backtest. These are not live holdings or current portfolio weights.</p>
     {loading ? <div className="state">Loading persisted backtest…</div> : error ? <div className="state empty" role="alert">{error}</div> : !artifact ? <div className="state empty">No completed backtest results yet.</div> : <>
       <div className="portfolio-facts">

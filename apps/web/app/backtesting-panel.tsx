@@ -77,7 +77,7 @@ export default function BacktestingPanel({ strategies, demoBacktest, onCompleted
   const drawdown = daily.map(point => { peak = Math.max(peak, point.equity); return peak ? point.equity / peak - 1 : 0; });
   const fills = currentArtifact?.result.final_ledger.fills ?? [];
   return <section className="backtesting-section" id="backtesting" aria-labelledby="backtesting-title">
-    <SectionHeading index="04" title="Backtesting" titleId="backtesting-title" aside={<span className="count">PERSISTED JOBS</span>} />
+    <SectionHeading index="05" title="Backtesting" titleId="backtesting-title" aside={<span className="count">PERSISTED JOBS</span>} />
     <div className="bt-layout">
       <section className="bt-form" aria-label="Configure backtest"><h3>New run</h3><p>Runs use the strategy version saved when the job is submitted.</p>
         <form onSubmit={submit}>

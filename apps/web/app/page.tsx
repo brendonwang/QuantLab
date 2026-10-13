@@ -196,11 +196,11 @@ export default function Home() {
               <div className="form-foot">Strategies are saved to your research API.</div>
             </section>
           </div>
-          <BacktestingPanel strategies={strategies} demoBacktest={demoBacktest} onCompleted={() => setBacktestRefreshKey(value => value + 1)} />
           <MarketDataPanel onDemoCreated={(strategy, start, end) => {
             setStrategies(current => [...current.filter(item => item.id !== strategy.id), strategy]);
             setDemoBacktest({ strategyId: strategy.id, start, end });
           }} />
+          <BacktestingPanel strategies={strategies} demoBacktest={demoBacktest} onCompleted={() => setBacktestRefreshKey(value => value + 1)} />
           <PortfolioPanel refreshKey={backtestRefreshKey} />
           <PaperTradingPanel />
           <ResearchModelsPanel />

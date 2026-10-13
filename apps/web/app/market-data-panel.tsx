@@ -169,7 +169,7 @@ export default function MarketDataPanel({ onDemoCreated }: { onDemoCreated: (str
   const coverage = bars?.length ? `${bars[0].session} – ${bars[bars.length - 1].session} · ${bars.length} returned sessions` : bars ? "No records returned" : "Not loaded";
 
   return <section id="market-data" className="market-data-section">
-    <SectionHeading index="02" title="Market Data" aside={<span className="count">PERSISTED DAILY BARS</span>} />
+    <SectionHeading index="04" title="Market Data" aside={<span className="count">PERSISTED DAILY BARS</span>} />
     <section className="market-panel" aria-label="Market data lookup">
       <form className="market-controls" onSubmit={submit}>
         <label>INSTRUMENT SYMBOL<input aria-label="Instrument symbol" value={symbol} onChange={(event) => setSymbol(event.target.value)} maxLength={16} autoCapitalize="characters" placeholder="SPY" required /></label>
