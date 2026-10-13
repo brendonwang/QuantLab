@@ -1,6 +1,9 @@
 #!/bin/sh
 set -eu
 
+# Keep interpreter discovery isolated from an activated development environment.
+unset VIRTUAL_ENV
+
 if [ "$(uname -s)" != Darwin ] || [ "$(uname -m)" != arm64 ]; then
   echo "QuantLab release acceptance requires macOS on Apple Silicon (ARM64)." >&2
   exit 1
