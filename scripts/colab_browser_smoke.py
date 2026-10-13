@@ -204,8 +204,6 @@ def main() -> None:
                         )
                         result_error.wait_for(timeout=30000)
                         page.get_by_role("button", name="Refresh", exact=True).click()
-                        result_error.wait_for(timeout=10000)
-                        page.get_by_role("button", name="Retry result", exact=True).click()
                         page.get_by_role("heading", name="Performance").wait_for(timeout=30000)
                         if result_requests != 2:
                             raise RuntimeError(
