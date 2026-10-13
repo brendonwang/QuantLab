@@ -1,5 +1,6 @@
 import os
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -65,7 +66,14 @@ class MacOSInstallerTests(unittest.TestCase):
             )
             (repo / "tools").mkdir()
             uv = repo / "tools/uv"
-            uv.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+            uv.write_text(
+                f"#!{sys.executable}\n"
+                "import subprocess, sys\n"
+                "assert sys.argv[1:5] == ['run', '--no-project', '--python', '3.12']\n"
+                "assert sys.argv[5] == 'python'\n"
+                "raise SystemExit(subprocess.call([sys.executable, *sys.argv[6:]]))\n",
+                encoding="utf-8",
+            )
             uv.chmod(0o755)
             script = repo / "scripts/install-macos.sh"
             script.write_text(SCRIPT.read_text(encoding="utf-8"), encoding="utf-8")
@@ -76,6 +84,7 @@ class MacOSInstallerTests(unittest.TestCase):
                 "uname": '#!/bin/sh\ncase "$1" in -s) echo Darwin;; -m) echo arm64;; esac\n',
                 "brew": '#!/bin/sh\n[ "$1" = list ] && echo "libomp 1.0"\n',
                 "rsync": '#!/bin/sh\ntouch "$RSYNC_MARKER"\n',
+                "python3": '#!/bin/sh\necho system python3 must not run >&2\nexit 97\n',
             }.items():
                 tool = bin_dir / name
                 tool.write_text(body, encoding="utf-8")
@@ -140,7 +149,12 @@ class MacOSInstallerTests(unittest.TestCase):
             )
             (repo / "tools").mkdir()
             uv = repo / "tools/uv"
-            uv.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+            uv.write_text(
+                f"#!{sys.executable}\n"
+                "import subprocess, sys\n"
+                "raise SystemExit(subprocess.call([sys.executable, *sys.argv[6:]]))\n",
+                encoding="utf-8",
+            )
             uv.chmod(0o755)
             script = repo / "scripts/install-macos.sh"
             script.write_text(SCRIPT.read_text(encoding="utf-8"), encoding="utf-8")

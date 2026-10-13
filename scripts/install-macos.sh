@@ -29,7 +29,7 @@ if [ ! -f "$ROOT/apps/web/out/index.html" ]; then
   echo "Missing apps/web/out/index.html; build and sync the static frontend from Colab first." >&2
   exit 1
 fi
-python3 "$ROOT/scripts/validate_static_export.py" "$ROOT/apps/web/out"
+"$UV_BIN" run --no-project --python 3.12 python "$ROOT/scripts/validate_static_export.py" "$ROOT/apps/web/out"
 APP_PARENT="$HOME/Library/Application Support/QuantLab"
 APP_DIR="$APP_PARENT/app"
 APPLICATIONS_DIR="$HOME/Applications"
