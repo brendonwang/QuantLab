@@ -83,6 +83,14 @@ class ColabBrowserSmokeTests(unittest.TestCase):
 
         self.assertEqual(source.count('.wait_for(state="attached", timeout=30000)'), 2)
 
+    def test_descriptive_backtest_runs_share_execution_parameters(self):
+        source = SCRIPT.read_text(encoding="utf-8")
+
+        self.assertEqual(
+            source.count('enumerate(("100000", "0.01", "1", "5"))'),
+            2,
+        )
+
     def test_market_demo_date_fields_use_unique_aria_selectors(self):
         page = FakeDatePage()
 

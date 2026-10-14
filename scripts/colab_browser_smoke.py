@@ -521,7 +521,7 @@ def main() -> None:
                         date_inputs.nth(0).fill("2024-01-02")
                         date_inputs.nth(1).fill("2024-02-02")
                         number_inputs = page.locator('.bt-fields input[type="number"]')
-                        for index, value in enumerate(("200000", "0.01", "1", "5")):
+                        for index, value in enumerate(("100000", "0.01", "1", "5")):
                             number_inputs.nth(index).fill(value)
                         with page.expect_response(
                             lambda response: response.url.endswith("/api/backtests")
