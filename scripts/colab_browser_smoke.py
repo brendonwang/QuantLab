@@ -1013,7 +1013,14 @@ def main() -> None:
 
                         page.get_by_role("link", name="Settings").click()
                         page.get_by_role("heading", name="Settings").wait_for()
-                        page.get_by_text("temporary diagnostics failure").wait_for(timeout=15000)
+                        diagnostics_error = page.get_by_role("alert").filter(
+                            has_text="temporary diagnostics failure"
+                        )
+                        diagnostics_error.wait_for(timeout=15000)
+                        if diagnostics_requests["count"] != 1:
+                            raise RuntimeError(
+                                "Settings smoke did not intercept the initial diagnostics request."
+                            )
                         page.get_by_role("button", name="Retry diagnostics").click()
                         page.get_by_text(str(data_dir), exact=True).wait_for(timeout=15000)
                         page.get_by_text("API TOKEN", exact=True).wait_for()

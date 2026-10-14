@@ -70,6 +70,13 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         self.assertIn('result_error.wait_for(state="hidden", timeout=30000)', source)
         self.assertNotIn("result_requests != 2", source)
 
+    def test_settings_retry_smoke_requires_the_intercepted_failure_alert(self):
+        source = SCRIPT.read_text(encoding="utf-8")
+
+        self.assertIn('page.get_by_role("alert").filter(', source)
+        self.assertIn('has_text="temporary diagnostics failure"', source)
+        self.assertIn('diagnostics_requests["count"] != 1', source)
+
     def test_synthetic_demo_strategy_assertion_is_scoped_to_strategies_list(self):
         source = SCRIPT.read_text(encoding="utf-8")
 
