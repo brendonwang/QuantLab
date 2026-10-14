@@ -1,6 +1,6 @@
 import unittest
 from datetime import date
-from math import sqrt
+from math import nextafter, sqrt
 from statistics import stdev
 
 from quantlab_core import (
@@ -202,6 +202,55 @@ class BacktestPerformanceTests(unittest.TestCase):
             DailyBacktestSnapshot(SESSIONS[0], 100, 80, {"SPY": 2}),
             DailyBacktestSnapshot(SESSIONS[1], 102, 91, {"SPY": 1}),
             DailyBacktestSnapshot(SESSIONS[2], 103, 103, {}),
+        )
+        analysis = analyze_backtest(
+            HistoricalBacktestResult(snapshots, ledger),
+            [spy(session, 100) for session in SESSIONS],
+        )
+        self.assertEqual(analysis.strategy.win_rate, 1)
+
+    def test_fifo_reconciles_fractional_lot_residuals_without_allowing_oversells(self):
+        ledger = PortfolioLedger(100)
+        for order_id in ("buy-one", "buy-two"):
+            ledger = ledger.apply_fill(
+                SimulatedOrderFill(order_id, "SPY", SESSIONS[0], "buy", 0.1, 0.1, 0, 10)
+            )
+        ledger = ledger.apply_fill(
+            SimulatedOrderFill("partial-sale", "SPY", SESSIONS[1], "sell", 0.05, 0.05, 0, 11)
+        )
+        remaining = ledger.positions["SPY"]
+        oversell = nextafter(remaining, float("inf"))
+        with self.assertRaisesRegex(ValueError, "short position"):
+            ledger.apply_fill(
+                SimulatedOrderFill(
+                    "oversell",
+                    "SPY",
+                    SESSIONS[2],
+                    "sell",
+                    oversell,
+                    oversell,
+                    0,
+                    12,
+                )
+            )
+
+        ledger = ledger.apply_fill(
+            SimulatedOrderFill(
+                "close-position",
+                "SPY",
+                SESSIONS[2],
+                "sell",
+                remaining,
+                remaining,
+                0,
+                12,
+            )
+        )
+        self.assertEqual(ledger.positions, {})
+        snapshots = (
+            DailyBacktestSnapshot(SESSIONS[0], 100, 98, {"SPY": 0.2}),
+            DailyBacktestSnapshot(SESSIONS[1], 100.2, 98.55, {"SPY": remaining}),
+            DailyBacktestSnapshot(SESSIONS[2], ledger.cash, ledger.cash, {}),
         )
         analysis = analyze_backtest(
             HistoricalBacktestResult(snapshots, ledger),

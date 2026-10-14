@@ -138,6 +138,7 @@ def _ledger_stats(
     turnover = notional / mean_equity
     # FIFO lots carry purchase basis and dividends until shares are sold.
     lots: dict[str, list[list[float]]] = {}
+    positions: dict[str, float] = {}
     events = [(entry.fill.session, 1, entry) for entry in ledger.entries]
     events += [(action.session, 0, action) for action in ledger.corporate_actions]
     sell_count = wins = 0
@@ -151,6 +152,10 @@ def _ledger_stats(
                 rows[-1][0] = action.shares_after - fsum(lot[0] for lot in rows[:-1])
             for lot in rows:
                 lot[2] += lot[0] * action.dividend_cash
+            if action.shares_after:
+                positions[action.symbol] = action.shares_after
+            else:
+                positions.pop(action.symbol, None)
             continue
         entry = item
         fill = entry.fill
@@ -160,16 +165,26 @@ def _ledger_stats(
         rows = lots.setdefault(fill.symbol, [])
         if fill.side == "buy":
             rows.append([quantity, quantity * fill.fill_price + entry.fee, 0.0])
+            positions[fill.symbol] = positions.get(fill.symbol, 0.0) + quantity
             continue
         sell_count += 1
+        held = positions.get(fill.symbol, 0.0)
+        if quantity > held:
+            raise ValueError("ledger sell fills exceed FIFO buy lots")
+        position_after = held - quantity
+        if rows:
+            rows[-1][0] = held - fsum(lot[0] for lot in rows[:-1])
+            if rows[-1][0] <= 0:
+                raise ValueError("ledger sell fills exceed FIFO buy lots")
         qty_left = quantity
         realized = 0.0
         while qty_left > 0:
             if not rows:
                 raise ValueError("ledger sell fills exceed FIFO buy lots")
             lot = rows[0]
-            matched = min(qty_left, lot[0])
-            fully_matched = matched == lot[0]
+            closes_position = position_after == 0 and len(rows) == 1
+            matched = qty_left if closes_position else min(qty_left, lot[0])
+            fully_matched = closes_position or matched == lot[0]
             share = matched / lot[0]
             basis = lot[1] * share
             dividend = lot[2] * share
@@ -182,6 +197,15 @@ def _ledger_stats(
                 lot[0] -= matched
                 lot[1] -= basis
                 lot[2] -= dividend
+        if position_after:
+            if not rows:
+                raise ValueError("ledger sell fills exceed FIFO buy lots")
+            rows[-1][0] = position_after - fsum(lot[0] for lot in rows[:-1])
+            if rows[-1][0] <= 0:
+                raise ValueError("ledger sell fills exceed FIFO buy lots")
+            positions[fill.symbol] = position_after
+        else:
+            positions.pop(fill.symbol, None)
         if realized > 0:
             wins += 1
     return turnover, (wins / sell_count if sell_count else None)
