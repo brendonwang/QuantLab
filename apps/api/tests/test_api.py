@@ -2132,6 +2132,42 @@ class ApiTest(unittest.TestCase):
                 clear_emergency_stop(session, broker, "account-1")
             self.assertIsNotNone(session.get(BrokerEmergencyStop, ("alpaca_paper", "account-1")))
 
+    def test_reconciliation_rejects_additional_fills_after_terminal_cancel(self):
+        self.client.get("/api/health")
+        engine = _engines[str((Path(self.temp_dir.name) / "quantlab.db").resolve())]
+        request = MarketOrderRequest(
+            client_order_id="reconcile-terminal-cancel-fill",
+            symbol="AAPL",
+            side="buy",
+            quantity=2,
+            signal_session=date(2024, 4, 1),
+        )
+        broker = FakeBroker()
+        with Session(engine) as session:
+            submit_idempotent_order(session, broker, "account-1", request, _risk_context(request))
+        canceled = _order_snapshot(request).model_copy(
+            update={
+                "status": "canceled",
+                "filled_quantity": 1,
+                "average_fill_price_usd": 100,
+            }
+        )
+        broker.orders = [canceled]
+        with Session(engine) as session:
+            first = reconcile_broker_orders(session, broker, "account-1")
+            self.assertEqual(first["discrepancies"], [])
+
+        changed_terminal = canceled.model_copy(
+            update={"filled_quantity": 1.5, "average_fill_price_usd": 101}
+        )
+        broker.orders = [changed_terminal]
+        with Session(engine) as session:
+            result = reconcile_broker_orders(session, broker, "account-1")
+            intent = session.scalar(select(BrokerOrderIntent))
+            self.assertEqual(result["discrepancies"], ["remote_order_mismatch"])
+            self.assertEqual(OrderSnapshot.model_validate(intent.snapshot), canceled)
+            self.assertIsNotNone(session.get(BrokerEmergencyStop, ("alpaca_paper", "account-1")))
+
     def test_emergency_stop_rejects_cancel_response_with_fill_regression(self):
         self.client.get("/api/health")
         engine = _engines[str((Path(self.temp_dir.name) / "quantlab.db").resolve())]

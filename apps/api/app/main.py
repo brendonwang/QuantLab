@@ -1036,6 +1036,8 @@ def _order_snapshot_progresses(previous: OrderSnapshot, current: OrderSnapshot) 
     if previous.status in {"filled", "canceled", "rejected"}:
         return (
             current.status == previous.status
+            and current.filled_quantity == previous.filled_quantity
+            and current.average_fill_price_usd == previous.average_fill_price_usd
             and current.rejection_reason == previous.rejection_reason
         )
     allowed_next_statuses = {
