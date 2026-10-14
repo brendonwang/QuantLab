@@ -27,9 +27,10 @@ class ColabNotebookSetupTests(unittest.TestCase):
             "--format requirements-txt"
         )
         install = "%pip -q install -r /content/QuantLab/.colab-kernel-requirements.txt"
+        normalized_setup = setup.replace(" \\\n    ", " ")
         self.assertIn("!uv sync --locked --all-packages --all-groups --python 3.12.10", setup)
         self.assertLess(cd_index, setup_index)
-        self.assertLess(setup.index(export), setup.index(install))
+        self.assertLess(normalized_setup.index(export), normalized_setup.index(install))
         self.assertIn("--output-file /content/QuantLab/.colab-kernel-requirements.txt", setup)
         self.assertIn(">/dev/null", setup)
         self.assertIn(
