@@ -1,6 +1,7 @@
 import hashlib
 import io
 import json
+import lzma
 import tempfile
 import unittest
 import zipfile
@@ -71,6 +72,28 @@ def corrupt_deflate_stream(bundle: bytes, member_name: str) -> bytes:
         extra_length = int.from_bytes(raw[offset + 28 : offset + 30], "little")
         compressed_data = offset + 30 + name_length + extra_length
         raw[compressed_data] = 0x06
+    return bytes(raw)
+
+
+def corrupt_lzma_stream(bundle: bytes, member_name: str) -> bytes:
+    with zipfile.ZipFile(io.BytesIO(bundle)) as source:
+        members = {name: source.read(name) for name in source.namelist()}
+    output = io.BytesIO()
+    with zipfile.ZipFile(output, "w") as target:
+        for name, data in members.items():
+            target.writestr(
+                name,
+                data,
+                compress_type=zipfile.ZIP_LZMA if name == member_name else zipfile.ZIP_DEFLATED,
+            )
+    raw = bytearray(output.getvalue())
+    with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+        member = archive.getinfo(member_name)
+        offset = member.header_offset
+        name_length = int.from_bytes(raw[offset + 26 : offset + 28], "little")
+        extra_length = int.from_bytes(raw[offset + 28 : offset + 30], "little")
+        compressed_data = offset + 30 + name_length + extra_length
+        raw[compressed_data + 9] = 0xFF
     return bytes(raw)
 
 
@@ -151,6 +174,19 @@ class ModelBundleTests(unittest.TestCase):
         malformed = corrupt_deflate_stream(bundle, "manifest.json")
         with self.assertRaisesRegex(ValueError, "invalid model bundle"):
             load_model_bundle(malformed)
+
+    def test_corrupt_lzma_stream_is_reported_as_invalid_bundle(self) -> None:
+        model = RidgeRegressor().fit(features(), np.linspace(-0.02, 0.03, 12))
+        bundle = export_model_bundle(
+            model,
+            features().tail(2),
+            training_job=training_job({"type": "ridge", "alpha": 1.0}),
+            validation_mse=0.0,
+        )
+        malformed = corrupt_lzma_stream(bundle, "manifest.json")
+        with self.assertRaisesRegex(ValueError, "invalid model bundle") as raised:
+            load_model_bundle(malformed)
+        self.assertIsInstance(raised.exception.__cause__, lzma.LZMAError)
 
     def test_export_rejects_empty_reference_sample(self) -> None:
         model = RidgeRegressor().fit(features(), np.linspace(-0.02, 0.03, 12))
