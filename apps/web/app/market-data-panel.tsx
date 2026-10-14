@@ -68,6 +68,7 @@ export default function MarketDataPanel({ onDemoCreated }: { onDemoCreated: (str
   const [qualityError, setQualityError] = useState("");
   const [busy, setBusy] = useState<"read" | "ingest" | "demo" | "">("");
   const [ingestionStatus, setIngestionStatus] = useState("");
+  const [refreshExisting, setRefreshExisting] = useState(false);
   const [instrumentQuery, setInstrumentQuery] = useState("");
   const [storedInstruments, setStoredInstruments] = useState<StoredInstrument[]>([]);
   const [searchError, setSearchError] = useState("");
@@ -109,7 +110,7 @@ export default function MarketDataPanel({ onDemoCreated }: { onDemoCreated: (str
     setQuality(null);
     try {
       if (ingest) {
-        const submitted = await api.ingestMarketData(symbol.trim(), start, end);
+        const submitted = await api.ingestMarketData(symbol.trim(), start, end, refreshExisting);
         let job = await api.getMarketDataIngestion(submitted.id);
         while (job.status === "queued" || job.status === "running") {
           setIngestionStatus(`Download ${job.status}…`);
@@ -178,6 +179,7 @@ export default function MarketDataPanel({ onDemoCreated }: { onDemoCreated: (str
         <button className="market-button secondary" type="submit" disabled={!!busy}>{busy === "read" ? "Loading…" : "Retrieve history"}</button>
         <button className="market-button" type="button" disabled={!!busy} onClick={() => void load(true)}>{busy === "ingest" ? "Updating…" : "Download / update"}</button>
         <button className="market-button secondary" type="button" disabled={!!busy} onClick={() => void loadDemo()}>{busy === "demo" ? "Generating…" : "Create synthetic demo"}</button>
+        <label className="market-refresh-option"><input type="checkbox" aria-label="Refresh the full selected date range" checked={refreshExisting} disabled={!!busy} onChange={(event) => setRefreshExisting(event.target.checked)} />Re-fetch the full selected range to check for older bar or action corrections; slower.</label>
       </form>
       <form className="market-controls" onSubmit={searchStored}>
         <label>SEARCH STORED SYMBOLS<input aria-label="Search stored symbols" value={instrumentQuery} onChange={(event) => { storedSearchId.current += 1; setInstrumentQuery(event.target.value); setStoredInstruments([]); setDidSearch(false); setSearchError(""); }} maxLength={16} placeholder="SP" /></label>
@@ -187,7 +189,7 @@ export default function MarketDataPanel({ onDemoCreated }: { onDemoCreated: (str
       {searchError && <div className="error-banner" role="alert">{searchError}</div>}
       {didSearch && !searchError && <p className="market-help" role="status">{storedInstruments.length ? `${storedInstruments.length} locally stored symbols matched.` : "No locally stored symbols matched this search."}</p>}
       {storedInstruments.length > 0 && <div className="table-scroll"><table><thead><tr><th>SYMBOL</th><th>FIRST SESSION</th><th>LAST SESSION</th><th>STORED BARS</th><th></th></tr></thead><tbody>{storedInstruments.map((instrument) => <tr key={instrument.symbol}><td>{instrument.symbol}</td><td>{instrument.first_session}</td><td>{instrument.last_session}</td><td>{instrument.bar_count}</td><td><button className="market-button secondary" type="button" onClick={() => setSymbol(instrument.symbol)}>Use symbol</button></td></tr>)}</tbody></table></div>}
-      <p className="market-help">Enter a ticker symbol and date range. Retrieval reads locally persisted records; download/update requests the configured Tiingo provider only when pressed. Create synthetic demo generates clearly labeled local-only bars and a baseline momentum strategy.</p>
+      <p className="market-help">Enter a ticker symbol and date range. Retrieval reads locally persisted records; download/update requests the configured Tiingo provider only when pressed. By default it fetches missing sessions and overlaps the latest one; enable full-range refresh to check older bars and actions for provider corrections. Create synthetic demo generates clearly labeled local-only bars and a baseline momentum strategy.</p>
       {error && <div className="error-banner" role="alert">{error}</div>}
       {ingestionStatus && <div className="market-help" role="status">{ingestionStatus} The persisted history and quality report will refresh when it finishes.</div>}
       <div className="market-facts">

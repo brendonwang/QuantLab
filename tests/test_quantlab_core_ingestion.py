@@ -115,9 +115,46 @@ def test_ingestion_refreshes_corrected_provider_rows(tmp_path):
     provider = RecordingProvider([revised])
     with ParquetMarketDataStore(tmp_path / "market.duckdb") as store:
         store.put([existing])
-        assert ingest_daily(
-            provider, store, "SPY", existing.session, existing.session
-        ) == (revised,)
+        assert ingest_daily(provider, store, "SPY", existing.session, existing.session) == (
+            revised,
+        )
+
+
+def test_explicit_refresh_reconciles_old_bars_and_actions(tmp_path):
+    first = bar("2024-01-02")
+    old_action = DailyOHLCV("SPY", date(2024, 1, 3), 100, 102, 99, 101, 10, dividend_cash=0.25)
+    last = bar("2024-01-04", 104)
+    refreshed_first = bar("2024-01-02", 102)
+    revised_action = DailyOHLCV("SPY", date(2024, 1, 3), 100, 102, 99, 101, 10, dividend_cash=0.5)
+    refreshed_last = bar("2024-01-04", 105)
+    provider = RecordingProvider([refreshed_first, revised_action, refreshed_last])
+
+    with ParquetMarketDataStore(tmp_path / "market.duckdb") as store:
+        store.put([first, old_action, last])
+        actual = ingest_daily(
+            provider,
+            store,
+            "SPY",
+            first.session,
+            last.session,
+            refresh_existing=True,
+        )
+
+    assert actual == (refreshed_first, revised_action, refreshed_last)
+    assert provider.calls == [("SPY", first.session, last.session)]
+
+
+def test_ingestion_rejects_non_boolean_refresh_flag(tmp_path):
+    with ParquetMarketDataStore(tmp_path / "market.duckdb") as store:
+        with pytest.raises(ValueError, match="must be a boolean"):
+            ingest_daily(
+                RecordingProvider([]),
+                store,
+                "SPY",
+                date(2024, 1, 2),
+                date(2024, 1, 3),
+                refresh_existing=1,
+            )
 
 
 def test_new_action_refetches_full_range_once_and_stored_overlap_does_not(tmp_path):
@@ -136,17 +173,19 @@ def test_new_action_refetches_full_range_once_and_stored_overlap_does_not(tmp_pa
         adjusted_low=98,
         adjusted_close=100,
     )
-    provider = RecordingProvider([first, action])
+    last = bar("2024-01-04", 104)
+    provider = RecordingProvider([first, action, last])
     with ParquetMarketDataStore(tmp_path / "market.duckdb") as store:
-        store.put([first])
-        assert ingest_daily(provider, store, "SPY", first.session, action.session) == (
+        store.put([first, last])
+        assert ingest_daily(provider, store, "SPY", first.session, last.session) == (
             first,
             action,
+            last,
         )
         assert provider.calls == [
-            ("SPY", first.session, action.session),
-            ("SPY", first.session, action.session),
+            ("SPY", action.session, last.session),
+            ("SPY", first.session, last.session),
         ]
-        ingest_daily(provider, store, "SPY", first.session, action.session)
-        assert provider.calls[-1] == ("SPY", action.session, action.session)
+        ingest_daily(provider, store, "SPY", first.session, last.session)
+        assert provider.calls[-1] == ("SPY", last.session, last.session)
         assert len(provider.calls) == 3

@@ -37,10 +37,11 @@ export type StoredInstrument = { symbol: string; first_session: string; last_ses
 export type SyntheticDemo = { strategy: Strategy; symbol: string; start: string; end: string; row_count: number; provider: "synthetic"; license: "generated" };
 export type MarketDataIngestion = {
   id: number; status: BackgroundJobStatus; symbol: string;
-  start: string; end: string; created_at: string; started_at: string | null;
+  start: string; end: string; refresh_existing: boolean;
+  created_at: string; started_at: string | null;
   finished_at: string | null; error: string | null; row_count: number | null;
 };
-export type MarketDataIngestionRequest = Pick<MarketDataIngestion, "id" | "symbol" | "start" | "end"> & { status: "queued" };
+export type MarketDataIngestionRequest = Pick<MarketDataIngestion, "id" | "symbol" | "start" | "end" | "refresh_existing"> & { status: "queued" };
 export type Experiment = { verification_status: "unverified"; id: number; status: "completed" | "failed"; model: "momentum_baseline" | "ridge" | "lightgbm"; target: "absolute_five_session_open_to_open_return"; train_start: string; train_end: string; validation_start: string; validation_end: string; seed: number; model_settings: Record<string, unknown>; trials: { settings: Record<string, unknown>; validation_mse: number }[]; selected_validation_mse: number | null; code_revision: string; shared_core_version: string; artifact_id: string | null; failure_code: "data_unavailable" | "insufficient_samples" | "training_error" | "validation_error" | null; created_at: string };
 export type RegisteredTrainingDatasetManifest = { verification_status: "unverified"; sha256: string; created_at: string };
 export type ImportedTrainingResult = { verification_status: "unverified"; artifact_id: string; job_id: string; target: string; model_type: string; model_settings: Record<string, unknown>; seed: number; train_start: string; train_end: string; validation_start: string; validation_end: string; train_rows: number; validation_rows: number; validation_mse: number; shared_core_version: string; source_revision?: string | null; dataset_manifest_sha256: string; input_files_sha256: Record<string, string>; result_sha256: string; imported_at: string };
@@ -119,8 +120,8 @@ export const api = {
   listModelComparisons: () => request<{ reports: ImportedModelComparison[] }>("/api/model-comparisons"),
   importModelComparison: (bytes: ArrayBuffer) => request<ImportedModelComparison>("/api/model-comparisons/import", { method: "POST", headers: { "Content-Type": "application/json" }, body: bytes }),
   listActiveModels: () => request<ActiveModel[]>("/api/models/active"),
-  ingestMarketData: (symbol: string, start: string, end: string) =>
-    request<MarketDataIngestionRequest>(`/api/market-data/${encodeURIComponent(symbol)}/ingest?start=${start}&end=${end}`, { method: "POST" }),
+  ingestMarketData: (symbol: string, start: string, end: string, refreshExisting = false) =>
+    request<MarketDataIngestionRequest>(`/api/market-data/${encodeURIComponent(symbol)}/ingest?start=${start}&end=${end}&refresh_existing=${refreshExisting}`, { method: "POST" }),
   getMarketDataIngestion: (id: number) => request<MarketDataIngestion>(`/api/market-data/ingestions/${id}`),
   listBacktests: (status?: BackgroundJobStatus) => request<BacktestJob[]>(`/api/backtests${status ? `?status=${status}` : ""}`),
   submitBacktest: (payload: { strategy_id: number; start: string; end: string; initial_cash: number; participation_rate: number; commission_bps: number; slippage_bps: number }) => request<{ id: number; status: "queued" }>("/api/backtests", { method: "POST", body: JSON.stringify(payload) }),

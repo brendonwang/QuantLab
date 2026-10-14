@@ -18,12 +18,16 @@ def ingest_daily(
     symbol: str,
     start: date,
     end: date,
+    *,
+    refresh_existing: bool = False,
 ) -> tuple[DailyOHLCV, ...]:
-    """Fetch missing XNYS sessions; callers must verify storage rights first.
+    """Fetch missing sessions or explicitly refresh the full requested range.
 
     This low-level helper does not enforce provider terms or require a rights
     attestation before writing fetched bars to the supplied store.
     """
+    if not isinstance(refresh_existing, bool):
+        raise ValueError("refresh_existing must be a boolean")
     existing = store.get_daily(symbol, start, end)
     ticker = _symbol(symbol)
     latest = existing[-1].session if existing else None
@@ -32,7 +36,10 @@ def ingest_daily(
     fetch_starts = list(missing)
     if latest is not None:
         fetch_starts.append(latest)
-    fetch_start = min(fetch_starts) if fetch_starts else start
+    if refresh_existing:
+        fetch_start = start
+    else:
+        fetch_start = min(fetch_starts) if fetch_starts else start
 
     def fetch(first: date) -> tuple[DailyOHLCV, ...]:
         bars = tuple(provider.get_daily(symbol, first, end))
@@ -63,7 +70,7 @@ def ingest_daily(
             revised_actions |= (
                 bar_has_action or stored.dividend_cash != 0 or stored.split_factor != 1
             )
-    if latest is not None and revised_actions:
+    if latest is not None and revised_actions and fetch_start > start:
         bars = fetch(start)
     store.put(bars)
     return store.get_daily(symbol, start, end)

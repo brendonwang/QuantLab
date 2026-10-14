@@ -156,6 +156,7 @@ class MarketDataIngestionJob(Base):
     symbol: Mapped[str] = mapped_column(String(16), nullable=False)
     start: Mapped[date] = mapped_column(Date, nullable=False)
     end: Mapped[date] = mapped_column(Date, nullable=False)
+    refresh_existing: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -1853,7 +1854,12 @@ def _backtest_worker(stop: Event) -> None:
                 ingestion.status, ingestion.started_at = "running", datetime.now(timezone.utc)
                 session.commit()
                 job_kind, job_id = "ingestion", ingestion.id
-                snapshot = (ingestion.symbol, ingestion.start, ingestion.end)
+                snapshot = (
+                    ingestion.symbol,
+                    ingestion.start,
+                    ingestion.end,
+                    ingestion.refresh_existing,
+                )
             else:
                 job_kind = job_id = None
         if job_id is None:
@@ -1885,9 +1891,16 @@ def _backtest_worker(stop: Event) -> None:
                 or not token.strip()
             ):
                 raise ValueError("provider unavailable")
-            symbol, start, end = snapshot
+            symbol, start, end, refresh_existing = snapshot
             with ParquetMarketDataStore(settings.market_data_dir / "market.duckdb") as store:
-                bars = ingest_daily(TiingoMarketDataProvider(token), store, symbol, start, end)
+                bars = ingest_daily(
+                    TiingoMarketDataProvider(token),
+                    store,
+                    symbol,
+                    start,
+                    end,
+                    refresh_existing=refresh_existing,
+                )
             status, error, row_count = "completed", None, len(bars)
         except Exception:
             status, error, row_count = "failed", "market-data ingestion failed", None
@@ -2065,7 +2078,7 @@ def get_market_data_quality(symbol: str, start: date, end: date):
 
 
 @app.post("/api/market-data/{symbol}/ingest")
-def ingest_market_data(symbol: str, start: date, end: date):
+def ingest_market_data(symbol: str, start: date, end: date, refresh_existing: bool = False):
     if start > end:
         raise HTTPException(status_code=422, detail="start must be on or before end")
     try:
@@ -2085,7 +2098,11 @@ def ingest_market_data(symbol: str, start: date, end: date):
         raise HTTPException(status_code=503, detail="market-data provider is not configured")
     with Session(_ensure_database(Settings.from_env())) as session:
         job = MarketDataIngestionJob(
-            status="queued", symbol=ticker, start=start, end=end,
+            status="queued",
+            symbol=ticker,
+            start=start,
+            end=end,
+            refresh_existing=refresh_existing,
             created_at=datetime.now(timezone.utc),
         )
         session.add(job)
@@ -2099,10 +2116,17 @@ def ingest_market_data(symbol: str, start: date, end: date):
 
 def _ingestion_job_payload(job: MarketDataIngestionJob) -> dict[str, Any]:
     return {
-        "id": job.id, "status": job.status, "symbol": job.symbol,
-        "start": job.start, "end": job.end, "created_at": job.created_at,
-        "started_at": job.started_at, "finished_at": job.finished_at,
-        "error": job.error, "row_count": job.row_count,
+        "id": job.id,
+        "status": job.status,
+        "symbol": job.symbol,
+        "start": job.start,
+        "end": job.end,
+        "refresh_existing": job.refresh_existing,
+        "created_at": job.created_at,
+        "started_at": job.started_at,
+        "finished_at": job.finished_at,
+        "error": job.error,
+        "row_count": job.row_count,
     }
 
 

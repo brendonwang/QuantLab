@@ -395,3 +395,10 @@ Strategy backtests may pin a registered bundle by its exact SHA. Validate the re
 **Decision:** Include a SHA-256 digest of the canonical serialized `result` and `performance` payloads in each backtest manifest before deriving the run ID. On read, verify the manifest/run-ID relationship and recompute the payload digest; reject artifacts whose payload is changed or whose manifest lacks this digest. Existing artifacts without the digest are not readable by the new verifier and require regeneration from their source inputs.
 
 **Reason:** A manifest-only run ID did not bind the persisted equity, fills, or performance values to the artifact identity. Hashing the payload digest through the manifest preserves D-019's manifest-derived run ID while detecting payload edits.
+
+## D-057 — Explicit historical-data refresh
+
+**Status:** Accepted
+**Decision:** Keep incremental ingestion as the default: fetch missing XNYS sessions and overlap the latest stored session. Provide an explicit full-selected-range refresh that re-fetches and upserts every requested session, so users can reconcile older raw-bar or corporate-action corrections that the latest-session overlap cannot observe. Persist this choice on the queued ingestion job and show the slower full-range behavior in the Market Data UI. Do not change provider-rights attestations or make historical refresh automatic.
+
+**Reason:** An incremental overlap cannot discover a correction to an already stored session outside that overlap. Re-fetching the chosen interval makes that correction observable while leaving normal updates incremental and allowing the operator to control larger provider requests.

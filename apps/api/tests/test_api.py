@@ -1257,7 +1257,7 @@ class ApiTest(unittest.TestCase):
             revision = connection.execute(
                 text("SELECT version_num FROM alembic_version")
             ).scalar_one()
-        self.assertEqual(revision, "0010_local_paper_risk_settings")
+        self.assertEqual(revision, "0011_ingestion_refresh_existing")
         archived = self.client.post(f"/api/strategies/{strategy['id']}/archive")
         self.assertTrue(archived.json()["archived"])
         self.assertEqual(self.client.post("/api/strategies/999/archive").status_code, 404)
@@ -2264,6 +2264,7 @@ class ApiTest(unittest.TestCase):
                 payload = response.json()
                 self.assertEqual(payload["status"], "queued")
                 self.assertEqual(payload["symbol"], "SPY")
+                self.assertFalse(payload["refresh_existing"])
                 self.assertNotIn(token, response.text)
                 deadline = time.monotonic() + 5
                 while time.monotonic() < deadline:
@@ -2274,6 +2275,7 @@ class ApiTest(unittest.TestCase):
                 self.assertEqual(completed.status_code, 200)
                 self.assertEqual(completed.json()["status"], "completed", completed.text)
                 self.assertEqual(completed.json()["row_count"], 1)
+                self.assertFalse(completed.json()["refresh_existing"])
                 self.assertNotIn(token, completed.text)
         provider_type.assert_called_once_with(token)
 
@@ -2285,6 +2287,36 @@ class ApiTest(unittest.TestCase):
             )
         self.assertEqual(missing.status_code, 503)
         self.assertNotIn(token, missing.text)
+
+    def test_market_data_full_refresh_flag_is_persisted_and_passed_to_core(self):
+        token = "private-test-token"
+        bar = DailyOHLCV("SPY", date(2024, 1, 2), 10, 12, 9, 11, 100, "Mock", "local")
+        with (
+            patch.dict(
+                os.environ,
+                {
+                    "TIINGO_API_TOKEN": token,
+                    "TIINGO_PERSISTENT_STORAGE_AUTHORIZED": "1",
+                },
+            ),
+            patch("app.main.ingest_daily", return_value=(bar,)) as ingest,
+        ):
+            response = self.client.post(
+                "/api/market-data/SPY/ingest?start=2024-01-01&end=2024-01-03&refresh_existing=true"
+            )
+            self.assertEqual(response.status_code, 202, response.text)
+            queued = response.json()
+            self.assertTrue(queued["refresh_existing"])
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                completed = self.client.get(f"/api/market-data/ingestions/{queued['id']}")
+                if completed.json()["status"] in {"completed", "failed"}:
+                    break
+                time.sleep(0.02)
+        self.assertEqual(completed.json()["status"], "completed", completed.text)
+        self.assertTrue(completed.json()["refresh_existing"])
+        self.assertTrue(ingest.call_args.kwargs["refresh_existing"])
+        self.assertNotIn(token, response.text + completed.text)
 
     def test_market_data_ingestion_failure_is_generic_and_status_route_is_safe(self):
         token = "secret-token-that-must-not-leak"

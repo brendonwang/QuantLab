@@ -97,6 +97,8 @@ Implement the following 92 tasks, splitting individual tasks further when approp
 - [ ] **T023:** Implement incremental market-data ingestion.
   - Allocation: Implement schemas and adapters locally. Run ingestion, preprocessing, larger fixtures, and integration checks in Colab; retain ARM64 dependency checks.
   - Progress: Ingestion backfills missing XNYS sessions, overlaps the latest stored session, refreshes the requested range when corporate actions change, and validates provider rows. Focused Mac tests and Ruff pass; Colab/Linux verification remains pending.
+  - Follow-up (2026-10-13): Added an explicit full-selected-range refresh option so operators can reconcile provider corrections to older raw bars and corporate actions outside the latest-session overlap. Incremental remains the default. The choice is persisted on queued ingestion jobs and exposed in Market Data. Twelve focused shared-core ingestion cases, two API ingestion cases, a migration/API lifecycle case, Ruff, formatting, diff checks, and frontend typecheck pass locally; Colab/Linux verification is pending.
+  - Mac browser control smoke (2026-10-13): Started the local API and Next.js app with isolated temporary data on macOS ARM64. Chrome showed the API online and confirmed the full-range refresh checkbox is interactive and defaults off. No provider request or ingestion was started; Colab/Linux integration remains pending. Both temporary servers were stopped cleanly.
 - [ ] **T024:** Implement data-quality checks.
   - Allocation: Implement schemas and adapters locally. Run ingestion, preprocessing, larger fixtures, and integration checks in Colab; retain ARM64 dependency checks.
   - Progress: Missing, duplicate, and unexpected sessions are checked against caller-supplied expected sessions; Colab verification remains pending.
@@ -104,6 +106,7 @@ Implement the following 92 tasks, splitting individual tasks further when approp
 - [ ] **T025:** Implement corporate-action handling.
   - Allocation: Implement schemas and adapters locally. Run ingestion, preprocessing, larger fixtures, and integration checks in Colab; retain ARM64 dependency checks.
   - Progress: Local Tiingo mapping and DuckDB/Parquet persistence preserve raw and adjusted OHLCV plus ex-date dividend/split fields; new or revised actions trigger a requested-range refresh. The shared-core ledger applies split and dividend cashflows from raw bars before session fills without using adjusted prices. Colab verification remains pending.
+  - Follow-up (2026-10-13): An explicit full-range refresh now fetches the selected history in one pass, allowing older action revisions to replace persisted rows without relying on a latest-session overlap. Colab/Linux verification remains pending.
 - [ ] **T026:** Implement provider provenance and data-licensing metadata.
   - Allocation: Implement schemas and adapters locally. Run ingestion, preprocessing, larger fixtures, and integration checks in Colab; retain ARM64 dependency checks.
   - Progress: Provider/license metadata persists and conflicting provenance is rejected. D-040 blocks default Tiingo persistence on Starter/trial terms; eligible retention or a compliant free source remains unresolved. Colab/Linux verification remains pending.
