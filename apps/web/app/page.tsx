@@ -14,6 +14,7 @@ import SectionHeading from "./section-heading";
 export default function Home() {
   const [health, setHealth] = useState<"loading" | "online" | "offline">("loading");
   const [strategies, setStrategies] = useState<Strategy[]>([]);
+  const [strategiesLoaded, setStrategiesLoaded] = useState(false);
   const [models, setModels] = useState<RegisteredModel[] | null>(null);
   const [demoBacktest, setDemoBacktest] = useState<{ strategyId: number; start: string; end: string } | null>(null);
   const [backtestRefreshKey, setBacktestRefreshKey] = useState(0);
@@ -42,6 +43,7 @@ export default function Home() {
     setError("");
     try {
       setStrategies(await api.listStrategies());
+      setStrategiesLoaded(true);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not load strategies.");
     } finally {
@@ -211,7 +213,7 @@ export default function Home() {
             setStrategies(current => [...current.filter(item => item.id !== strategy.id), strategy]);
             setDemoBacktest({ strategyId: strategy.id, start, end });
           }} />
-          <BacktestingPanel strategies={strategies} demoBacktest={demoBacktest} onCompleted={() => setBacktestRefreshKey(value => value + 1)} />
+          <BacktestingPanel strategies={strategies} strategiesLoaded={strategiesLoaded} demoBacktest={demoBacktest} onCompleted={() => setBacktestRefreshKey(value => value + 1)} />
           <PortfolioPanel refreshKey={backtestRefreshKey} />
           <PaperTradingPanel />
           <ResearchModelsPanel />

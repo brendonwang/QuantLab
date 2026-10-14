@@ -41,7 +41,7 @@ function MetricGrid({ values }: { values: Record<string, number | null> }) {
   return <dl className="bt-metrics">{Object.entries(values).map(([key,value]) => typeof value === "number" && Number.isFinite(value) ? <div key={key}><dt>{metricNames[key] ?? key.replaceAll("_", " ")}</dt><dd>{key === "benchmark_relative_return" ? `${(value * 100).toFixed(2)} pp` : percentMetrics.has(key) ? `${(value * 100).toFixed(2)}%` : key === "turnover" ? `${value.toFixed(3)}× mean NAV` : key === "profit_loss" ? `$${value.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : value.toFixed(3)}</dd></div> : null)}</dl>;
 }
 
-export default function BacktestingPanel({ strategies, demoBacktest, onCompleted }: { strategies: Strategy[]; demoBacktest?: { strategyId: number; start: string; end: string } | null; onCompleted: () => void }) {
+export default function BacktestingPanel({ strategies, strategiesLoaded, demoBacktest, onCompleted }: { strategies: Strategy[]; strategiesLoaded: boolean; demoBacktest?: { strategyId: number; start: string; end: string } | null; onCompleted: () => void }) {
   const [jobs, setJobs] = useState<BacktestJob[]>([]), [selected, setSelected] = useState<number | null>(null), [artifact, setArtifact] = useState<{ jobId: number; value: BacktestArtifact } | null>(null);
   const [artifactError, setArtifactError] = useState<{ jobId: number; message: string } | null>(null), [artifactRetry, setArtifactRetry] = useState(0);
   const artifactErrorRef = useRef(artifactError);
@@ -80,6 +80,7 @@ export default function BacktestingPanel({ strategies, demoBacktest, onCompleted
     <SectionHeading index="05" title="Backtesting" titleId="backtesting-title" aside={<span className="count">PERSISTED JOBS</span>} />
     <div className="bt-layout">
       <section className="bt-form" aria-label="Configure backtest"><h3>New run</h3><p>Runs use the strategy version saved when the job is submitted.</p>
+        {strategiesLoaded && !strategies.some(s => !s.archived) && <p className="state empty">Create a saved strategy before running a backtest. <a href="#strategies">Go to Strategies</a></p>}
         <form onSubmit={submit}>
           <label htmlFor="bt-strategy">STRATEGY</label><select id="bt-strategy" value={strategyId} onChange={e => setStrategyId(e.target.value)} required><option value="">Choose a saved strategy</option>{strategies.filter(s => !s.archived).map(s => <option key={s.id} value={s.id}>{s.name}</option>)}</select>
           <div className="bt-fields"><label>START DATE<input type="date" value={start} onChange={e => setStart(e.target.value)} required /></label><label>END DATE<input type="date" value={end} onChange={e => setEnd(e.target.value)} required /></label>

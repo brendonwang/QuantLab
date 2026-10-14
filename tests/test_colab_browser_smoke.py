@@ -88,6 +88,17 @@ class ColabBrowserSmokeTests(unittest.TestCase):
             source,
         )
 
+    def test_backtesting_empty_state_links_to_strategy_creation(self):
+        app = SCRIPT.parents[1] / "apps" / "web" / "app"
+        source = (app / "backtesting-panel.tsx").read_text(encoding="utf-8")
+        page = (app / "page.tsx").read_text(encoding="utf-8")
+
+        self.assertIn("Create a saved strategy before running a backtest.", source)
+        self.assertIn('<a href="#strategies">Go to Strategies</a>', source)
+        self.assertIn("strategiesLoaded && !strategies.some(s => !s.archived)", source)
+        self.assertIn("setStrategiesLoaded(true)", page)
+        self.assertIn("strategiesLoaded={strategiesLoaded}", page)
+
     def test_local_paper_refresh_smoke_checks_the_delayed_loading_state(self):
         source = SCRIPT.read_text(encoding="utf-8")
 
