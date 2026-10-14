@@ -22,13 +22,14 @@ class ColabNotebookSetupTests(unittest.TestCase):
             for index, cell in enumerate(cells)
             if "%cd /content/QuantLab" in "".join(cell.get("source", []))
         )
-        export = "!uv export --locked --all-packages --all-groups --format requirements-txt"
+        export = "!uv export --locked --all-packages --all-groups --no-emit-workspace --format requirements-txt"
         install = "%pip -q install -r /content/QuantLab/.colab-kernel-requirements.txt"
         self.assertIn("!uv sync --locked --all-packages --all-groups --python 3.12.10", setup)
         self.assertLess(cd_index, setup_index)
         self.assertLess(setup.index(export), setup.index(install))
         self.assertIn("--output-file /content/QuantLab/.colab-kernel-requirements.txt", setup)
         self.assertIn(">/dev/null", setup)
+        self.assertIn('sys.path.insert(0, "/content/QuantLab/packages/quantlab_core/src")', setup)
         self.assertTrue(
             any(
                 "from quantlab_core import" in "".join(cell.get("source", []))
