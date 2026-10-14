@@ -38,9 +38,10 @@ def wait_for_completed_status(page, job_id: int) -> None:
     deadline = time.monotonic() + 120
     while time.monotonic() < deadline:
         status_text = status.inner_text(timeout=10000)
-        if status_text == f"Run #{job_id} · completed":
+        normalized_status = status_text.casefold()
+        if normalized_status == f"run #{job_id} · completed":
             return
-        if status_text == f"Run #{job_id} · failed":
+        if normalized_status == f"run #{job_id} · failed":
             raise RuntimeError(f"Synthetic backtest #{job_id} failed in the UI.")
         time.sleep(1)
     api_status = "unavailable"

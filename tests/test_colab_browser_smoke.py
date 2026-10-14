@@ -101,7 +101,7 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         )
 
     def test_waits_until_the_requested_run_completes(self):
-        page = FakePage(("Run #17 · queued", "Run #17 · completed"))
+        page = FakePage(("Run #17 · Queued", "Run #17 · Completed"))
         with patch.object(SMOKE.time, "monotonic", side_effect=(0, 0, 0)), patch.object(
             SMOKE.time, "sleep"
         ) as sleep:
@@ -111,13 +111,13 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         sleep.assert_called_once_with(1)
 
     def test_fails_immediately_when_the_requested_run_fails(self):
-        page = FakePage(("Run #23 · failed",))
+        page = FakePage(("Run #23 · Failed",))
         with patch.object(SMOKE.time, "monotonic", side_effect=(0, 0)):
             with self.assertRaisesRegex(RuntimeError, "backtest #23 failed"):
                 SMOKE.wait_for_completed_status(page, 23)
 
     def test_reports_timeout_when_the_run_stays_queued(self):
-        page = FakePage(("Run #31 · queued", "Run #31 · queued"))
+        page = FakePage(("Run #31 · Queued", "Run #31 · Queued"))
         with patch.object(SMOKE.time, "monotonic", side_effect=(0, 0, 119, 120)), patch.object(
             SMOKE.time, "sleep"
         ) as sleep:
