@@ -78,6 +78,11 @@ class ColabBrowserSmokeTests(unittest.TestCase):
             source,
         )
 
+    def test_select_option_readiness_waits_for_dom_attachment(self):
+        source = SCRIPT.read_text(encoding="utf-8")
+
+        self.assertEqual(source.count('.wait_for(state="attached", timeout=30000)'), 2)
+
     def test_market_demo_date_fields_use_unique_aria_selectors(self):
         page = FakeDatePage()
 

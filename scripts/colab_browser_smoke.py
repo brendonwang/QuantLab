@@ -515,7 +515,7 @@ def main() -> None:
                         page.get_by_role("heading", name="Backtesting").wait_for()
                         page.locator("#bt-strategy").locator(
                             f'option[value="{second_strategy["id"]}"]'
-                        ).wait_for(timeout=30000)
+                        ).wait_for(state="attached", timeout=30000)
                         page.locator("#bt-strategy").select_option(str(second_strategy["id"]))
                         date_inputs = page.locator('.bt-fields input[type="date"]')
                         date_inputs.nth(0).fill("2024-01-02")
@@ -725,7 +725,7 @@ def main() -> None:
                             )
                             page.locator("#strategy-model").locator(
                                 f'option[value="{model_id_text}"]'
-                            ).wait_for(timeout=30000)
+                            ).wait_for(state="attached", timeout=30000)
                             page.locator("#strategy-model").select_option(model_id_text)
                             with page.expect_response(
                                 lambda response: response.url.endswith(
