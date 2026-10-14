@@ -66,11 +66,15 @@ def _owns_service(pid: int) -> bool:
         arguments = shlex.split(command)
     except ValueError:
         return False
-    return (
-        len(arguments) >= 8
-        and Path(" ".join(arguments[:-7])).name.lower().startswith("python")
-        and arguments[-7:] == ["-m", "uvicorn", "app.main:app", "--host", HOST, "--port", str(PORT)]
-    )
+    launcher_arguments = ["-m", "uvicorn", "app.main:app", "--host", HOST, "--port", str(PORT)]
+    if (
+        len(arguments) <= len(launcher_arguments)
+        or arguments[-len(launcher_arguments) :] != launcher_arguments
+    ):
+        return False
+    # macOS ps can leave spaces in argv[0] unquoted; the fixed suffix lets us recover it.
+    executable = " ".join(arguments[: -len(launcher_arguments)])
+    return Path(executable).name.lower().startswith("python")
 
 
 def start(settings: Settings) -> bool:

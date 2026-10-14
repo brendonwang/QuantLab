@@ -49,6 +49,17 @@ class ServiceTests(unittest.TestCase):
         ):
             self.assertFalse(service._owns_service(123))
 
+        with patch.object(
+            service.subprocess,
+            "run",
+            return_value=service.subprocess.CompletedProcess(
+                [],
+                0,
+                "/usr/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 8765 --reload\n",
+            ),
+        ):
+            self.assertFalse(service._owns_service(123))
+
     def test_advisory_lock_excludes_a_second_process_handle(self):
         with tempfile.TemporaryDirectory() as data_dir:
             lock_path = Path(data_dir) / "instance.lock"
