@@ -5,6 +5,7 @@ from unittest.mock import patch
 import quantlab_core.calendar as calendar
 from quantlab_core import (
     DailyOHLCV,
+    PortfolioLedger,
     RebalanceEvent,
     TransactionCostModel,
     run_historical_backtest,
@@ -90,6 +91,34 @@ class HistoricalBacktestTests(unittest.TestCase):
         self.assertEqual(result.final_ledger.entries[0].fill.requested_quantity, 20)
         self.assertEqual(result.final_ledger.equity({"QQQ": 100}), 2000)
         self.assertEqual(len(result.final_ledger.corporate_actions), 1)
+
+    def test_multiple_rebalances_match_sequential_ledger_accounting(self):
+        first, second, third, fourth = (
+            date(2024, 4, 1),
+            date(2024, 4, 2),
+            date(2024, 4, 3),
+            date(2024, 4, 4),
+        )
+        events = (
+            RebalanceEvent(first, second, (), {"SPY": 0.5, "QQQ": 0.5}, 0),
+            RebalanceEvent(second, third, (), {"SPY": 0.25, "QQQ": 0.75}, 0),
+            RebalanceEvent(third, fourth, (), {"SPY": 0.75, "QQQ": 0.25}, 0),
+        )
+        bars = [
+            bar(symbol, session, volume=1_000_000)
+            for session in (first, second, third, fourth)
+            for symbol in ("SPY", "QQQ")
+        ]
+
+        result = run_historical_backtest(bars, events, 1000, TransactionCostModel(0, 0))
+        sequential = PortfolioLedger(1000)
+        for entry in result.final_ledger.entries:
+            sequential = sequential.apply_fill(entry.fill, entry.fee)
+
+        self.assertEqual(len(result.final_ledger.entries), 6)
+        self.assertEqual(result.final_ledger.entries, sequential.entries)
+        self.assertEqual(result.final_ledger.cash, sequential.cash)
+        self.assertEqual(result.final_ledger.positions, sequential.positions)
 
     def test_fails_closed_when_signal_target_bar_is_missing(self):
         session = date(2024, 4, 1)

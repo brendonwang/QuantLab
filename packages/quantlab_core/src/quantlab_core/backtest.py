@@ -252,14 +252,18 @@ def run_historical_backtest(
 
             sells = [item for item in orders if item[0].side == "sell"]
             buys = [item for item in orders if item[0].side == "buy"]
-            for _, _, fill in sells:
-                ledger = ledger.apply_fill(fill, cost_model.estimate(fill).total)
+            ledger = ledger._apply_backtest_fills(
+                tuple((fill, cost_model.estimate(fill).total) for _, _, fill in sells)
+            )
 
             buy_fills = [fill for _, _, fill in buys]
             scale = _affordable_buy_scale(buy_fills, ledger.cash, cost_model)
-            for fill in buy_fills:
-                scaled_fill = _scaled_buy_fill(fill, scale)
-                ledger = ledger.apply_fill(scaled_fill, cost_model.estimate(scaled_fill).total)
+            scaled_buy_fills = tuple(_scaled_buy_fill(fill, scale) for fill in buy_fills)
+            ledger = ledger._apply_backtest_fills(
+                tuple(
+                    (fill, cost_model.estimate(fill).total) for fill in scaled_buy_fills
+                )
+            )
 
         marks = {}
         for symbol in ledger.positions:
