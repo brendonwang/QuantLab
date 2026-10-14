@@ -1,7 +1,7 @@
 import unittest
 from datetime import date
 from math import sqrt
-from statistics import stdev
+from statistics import mean, stdev
 
 import polars as pl
 from quantlab_core import DailyOHLCV, build_point_in_time_features, xnys_sessions
@@ -115,6 +115,55 @@ class PointInTimeFeaturesTests(unittest.TestCase):
         )
         spy_ma = sum(200 + i for i in range(len(self.sessions) - 200, len(self.sessions))) / 200
         self.assertAlmostEqual(row["spy_ma_200_distance"][0], 419 / spy_ma - 1)
+
+    def test_rolling_means_match_statistics_mean(self):
+        bars = []
+        for symbol, base in (("SPY", 200), ("AAA", 100)):
+            for i, session in enumerate(self.sessions):
+                close = base + i / 7
+                bars.append(
+                    DailyOHLCV(
+                        symbol,
+                        session,
+                        close,
+                        close + (i % 5 + 1) / 10,
+                        close - (i % 3 + 1) / 10,
+                        close,
+                        1000 + (i % 17),
+                    )
+                )
+        result = build_point_in_time_features(
+            bars, {session: ("AAA",) for session in self.sessions}
+        )
+        row = result.filter(
+            (pl.col("session") == self.sessions[-1]) & (pl.col("symbol") == "AAA")
+        )
+        closes = [100 + i / 7 for i in range(len(self.sessions))]
+        volumes = [1000 + i % 17 for i in range(len(self.sessions))]
+        true_ranges = [(0 % 5 + 1) / 10 + (0 % 3 + 1) / 10]
+        true_ranges.extend(
+            max(
+                (i % 5 + 1) / 10 + (i % 3 + 1) / 10,
+                abs(closes[i] + (i % 5 + 1) / 10 - closes[i - 1]),
+                abs(closes[i] - (i % 3 + 1) / 10 - closes[i - 1]),
+            )
+            for i in range(1, len(self.sessions))
+        )
+        self.assertAlmostEqual(
+            row["moving_average_distance_20"][0],
+            closes[-1] / mean(closes[-20:]) - 1,
+            places=15,
+        )
+        self.assertAlmostEqual(
+            row["relative_volume_20"][0], volumes[-1] / mean(volumes[-21:-1]), places=15
+        )
+        self.assertAlmostEqual(
+            row["atr_14"][0], mean(true_ranges[-14:]) / closes[-1], places=15
+        )
+        daily_returns = [closes[i] / closes[i - 1] - 1 for i in range(1, len(closes))]
+        self.assertAlmostEqual(
+            row["volatility_20"][0], stdev(daily_returns[-20:]) * sqrt(252), places=15
+        )
 
     def test_empty_result_has_stable_columns(self):
         short_sessions = self.sessions[:100]

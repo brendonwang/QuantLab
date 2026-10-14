@@ -1,8 +1,8 @@
 """Causal daily features for point-in-time research."""
 
 from datetime import date
-from math import isfinite, sqrt
-from statistics import mean, stdev
+from math import fsum, isfinite, sqrt
+from statistics import fmean
 from typing import Iterable, Mapping
 
 import polars as pl
@@ -36,6 +36,11 @@ _OUTPUT_SCHEMA = {
     "symbol": pl.String,
     **{name: pl.Float64 for name in FEATURE_COLUMNS},
 }
+
+
+def _sample_stdev(values: list[float]) -> float:
+    average = fmean(values)
+    return sqrt(fsum((value - average) ** 2 for value in values) / (len(values) - 1))
 
 
 def build_point_in_time_features(
@@ -123,15 +128,17 @@ def build_point_in_time_features(
                 vals[f"momentum_{n}"] = close[i] / close[i - n] - 1 if i >= n else float("nan")
             vals["short_term_reversal"] = -daily_returns[i]
             vals["volatility_20"] = (
-                stdev(daily_returns[i - 19 : i + 1]) * sqrt(252) if i >= 20 else float("nan")
+                _sample_stdev(daily_returns[i - 19 : i + 1]) * sqrt(252)
+                if i >= 20
+                else float("nan")
             )
             vals["atr_14"] = (
-                mean(true_ranges[i - 13 : i + 1]) / close[i] if i >= 13 else float("nan")
+                fmean(true_ranges[i - 13 : i + 1]) / close[i] if i >= 13 else float("nan")
             )
             vals["moving_average_distance_20"] = (
-                close[i] / mean(close[i - 19 : i + 1]) - 1 if i >= 19 else float("nan")
+                close[i] / fmean(close[i - 19 : i + 1]) - 1 if i >= 19 else float("nan")
             )
-            prior_volume = mean(volume[i - 20 : i]) if i >= 20 else 0
+            prior_volume = fmean(volume[i - 20 : i]) if i >= 20 else 0
             vals["relative_volume_20"] = volume[i] / prior_volume if prior_volume else float("nan")
             vals["market_relative_strength_20"] = float("nan")
             features_by_session[session][symbol] = vals
