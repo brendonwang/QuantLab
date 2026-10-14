@@ -560,6 +560,23 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(response.status_code, 422)
         self.assertEqual(self.client.get("/api/model-comparisons").json(), {"reports": []})
 
+    def test_model_comparison_import_rejects_overlapping_or_reversed_folds(self):
+        for fold_windows in (
+            (("2024-01-02", "2024-01-03"), ("2024-01-03", "2024-01-04")),
+            (("2024-01-03", "2024-01-03"), ("2024-01-02", "2024-01-02")),
+        ):
+            with self.subTest(fold_windows=fold_windows):
+                payload = _model_comparison_payload()
+                for model in payload["report"]["models"]:
+                    first, second = model["folds"][:2]
+                    first["validation_start"], first["validation_end"] = fold_windows[0]
+                    second["validation_start"], second["validation_end"] = fold_windows[1]
+                response = self.client.post("/api/model-comparisons/import", json=payload)
+                self.assertEqual(response.status_code, 422)
+                self.assertEqual(
+                    self.client.get("/api/model-comparisons").json(), {"reports": []}
+                )
+
     def test_settings_diagnostics_report_local_storage_and_bounded_log_tail(self):
         settings = Settings(Path(self.temp_dir.name))
         log_path = settings.logs_dir / "service.log"

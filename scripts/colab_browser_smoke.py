@@ -265,6 +265,24 @@ def main() -> None:
                     browser = playwright.chromium.launch(headless=True)
                     try:
                         page = browser.new_page()
+                        page.add_init_script("""
+                            (() => {
+                              const gate = { target: null, holdNext: false, started: false, release: null };
+                              Object.defineProperty(window, "__quantlabPaperDetailGate", { value: gate });
+                              const nativeFetch = window.fetch.bind(window);
+                              window.fetch = async (...args) => {
+                                const [input, init] = args;
+                                const url = typeof input === "string" ? input : input.url;
+                                const method = (init?.method ?? input?.method ?? "GET").toUpperCase();
+                                if (gate.holdNext && method === "GET" && new URL(url, location.href).pathname === gate.target) {
+                                  gate.holdNext = false;
+                                  gate.started = true;
+                                  await new Promise(resolve => { gate.release = resolve; });
+                                }
+                                return nativeFetch(...args);
+                              };
+                            })();
+                        """)
                         diagnostics_requests = {"count": 0}
                         diagnostics_retry_allowed = {"value": False}
 
@@ -916,6 +934,19 @@ def main() -> None:
                         clear_stop_response = page.request.delete(emergency_stop_url)
                         if clear_stop_response.status != 200:
                             raise RuntimeError("Could not clear the local paper emergency stop.")
+                        page.get_by_text("EMERGENCY STOP ACTIVE", exact=True).wait_for(
+                            timeout=30000
+                        )
+                        page.evaluate(
+                            """accountPath => {
+                              const gate = window.__quantlabPaperDetailGate;
+                              gate.target = accountPath;
+                              gate.started = false;
+                              gate.release = null;
+                              gate.holdNext = true;
+                            }""",
+                            f"/api/paper-trading/accounts/{account_id}",
+                        )
                         with page.expect_response(
                             lambda response: response.url.endswith(
                                 f"/api/paper-trading/accounts/{account_id}"
@@ -926,6 +957,21 @@ def main() -> None:
                             page.locator("#paper-trading .paper-controls").get_by_role(
                                 "button", name="Refresh account"
                             ).click()
+                            page.wait_for_function(
+                                "window.__quantlabPaperDetailGate.started", timeout=10000
+                            )
+                            page.get_by_text("Loading account details…", exact=True).wait_for(
+                                timeout=10000
+                            )
+                            if page.get_by_text(
+                                "Account details are unavailable. Reload to try again.",
+                                exact=True,
+                            ).is_visible():
+                                raise RuntimeError(
+                                    "Paper-account refresh showed unavailable while the detail "
+                                    "request was still pending."
+                                )
+                            page.evaluate("window.__quantlabPaperDetailGate.release()")
                         if (
                             refresh_response.value.status != 200
                             or refresh_response.value.json()["emergency_stop"]
@@ -933,6 +979,9 @@ def main() -> None:
                             raise RuntimeError(
                                 "The local account refresh did not clear the displayed stop."
                             )
+                        page.get_by_text("ORDERS ENABLED", exact=True).wait_for(
+                            timeout=30000
+                        )
                         with page.expect_response(
                             lambda response: response.url.endswith(
                                 f"/api/paper-trading/accounts/{account_id}/orders"

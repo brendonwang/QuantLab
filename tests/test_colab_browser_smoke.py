@@ -88,6 +88,20 @@ class ColabBrowserSmokeTests(unittest.TestCase):
             source,
         )
 
+    def test_local_paper_refresh_smoke_checks_the_delayed_loading_state(self):
+        source = SCRIPT.read_text(encoding="utf-8")
+
+        self.assertIn('gate.holdNext = true', source)
+        self.assertIn('window.__quantlabPaperDetailGate.started', source)
+        self.assertIn('"Loading account details…"', source)
+        self.assertIn('"Account details are unavailable. Reload to try again."', source)
+        self.assertIn('page.evaluate("window.__quantlabPaperDetailGate.release()")', source)
+        self.assertIn('page.get_by_text("ORDERS ENABLED", exact=True).wait_for(', source)
+        self.assertLess(
+            source.index('"Loading account details…"'),
+            source.index('page.evaluate("window.__quantlabPaperDetailGate.release()")'),
+        )
+
     def test_select_option_readiness_waits_for_dom_attachment(self):
         source = SCRIPT.read_text(encoding="utf-8")
 

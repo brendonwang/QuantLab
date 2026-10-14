@@ -41,6 +41,7 @@ export default function PaperTradingPanel() {
   const [shares, setShares] = useState("1");
   const [signalSession, setSignalSession] = useState("");
   const [loading, setLoading] = useState(true);
+  const [detailLoading, setDetailLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -55,17 +56,21 @@ export default function PaperTradingPanel() {
   const [alpacaBusy, setAlpacaBusy] = useState(true);
   const [accountCreateUnconfirmed, setAccountCreateUnconfirmed] = useState(false);
   const detailRequestId = useRef(0);
+  const accountRefreshId = useRef(0);
   const alpacaRequestId = useRef(0);
 
   const loadDetail = useCallback(async (id: string) => {
     const requestId = ++detailRequestId.current;
-    if (!id) { setDetail(null); return; }
+    setDetailLoading(true);
+    if (!id) { setDetail(null); setDetailLoading(false); return; }
     try {
       const value = await api.getPaperTradingAccount(id);
       if (requestId === detailRequestId.current) setDetail(value);
     } catch (e) {
       if (requestId === detailRequestId.current) setError(e instanceof Error ? e.message : "Could not load paper account.");
       throw e;
+    } finally {
+      if (requestId === detailRequestId.current) setDetailLoading(false);
     }
   }, []);
 
@@ -160,9 +165,19 @@ export default function PaperTradingPanel() {
   }
 
   const refresh = useCallback(async (preferredId: string) => {
+    const requestId = ++accountRefreshId.current;
+    ++detailRequestId.current;
     setError("");
     setDetail(null);
-    const rows = await api.listPaperTradingAccounts();
+    setDetailLoading(true);
+    let rows: PaperTradingAccount[];
+    try {
+      rows = await api.listPaperTradingAccounts();
+    } catch (error) {
+      if (requestId === accountRefreshId.current) setDetailLoading(false);
+      throw error;
+    }
+    if (requestId !== accountRefreshId.current) return;
     setAccounts(rows);
     const selected = rows.find(row => row.id === preferredId) ?? rows[0];
     setAccountId(selected?.id ?? "");
@@ -289,7 +304,7 @@ export default function PaperTradingPanel() {
     </section>
     {error && <div className="bt-error" role="alert">{error}</div>}{notice && <p className="paper-notice" role="status">{notice}</p>}
     <div className="paper-toolbar">
-      <label>ACCOUNT<select value={accountId} onChange={e => { setAccountId(e.target.value); setDetail(null); void loadDetail(e.target.value).catch(() => undefined); }} disabled={loading || busy}><option value="">Select account</option>{accounts.map(row => <option key={row.id} value={row.id}>{row.id} · {money(row.equity_usd)}</option>)}</select></label>
+      <label>ACCOUNT<select value={accountId} onChange={e => { accountRefreshId.current += 1; setAccountId(e.target.value); setDetail(null); void loadDetail(e.target.value).catch(() => undefined); }} disabled={loading || busy}><option value="">Select account</option>{accounts.map(row => <option key={row.id} value={row.id}>{row.id} · {money(row.equity_usd)}</option>)}</select></label>
       <form className="paper-create" onSubmit={createAccount}><label htmlFor="paper-initial-cash">INITIAL CASH USD</label><input id="paper-initial-cash" type="number" min="0.01" step="0.01" value={cash} onChange={e => setCash(e.target.value)} required/><button className="market-button secondary" disabled={loading || busy || accountCreateUnconfirmed}>Create account</button>{accountCreateUnconfirmed && <span role="status">Reload before retrying account creation.</span>}</form>
       <div className="paper-controls"><button className="market-button secondary" disabled={!accountId || busy} onClick={() => void refresh(accountId).catch(e => setError(e instanceof Error ? e.message : "Could not refresh paper account."))}>Refresh account</button><button className="market-button secondary" disabled={!accountId || busy} onClick={() => void run(() => api.processPaperTradingOrders(accountId), "Due orders processed.")}>Process due orders</button><button className="market-button secondary" disabled={!accountId || busy} onClick={() => void run(() => api.reconcilePaperTradingAccount(accountId), reconciliationMessage)}>Reconcile</button></div>
     </div>
@@ -305,6 +320,6 @@ export default function PaperTradingPanel() {
       <section className="paper-box paper-orders"><h3>Orders and history</h3>{orders.length ? <div className="table-scroll"><table><thead><tr><th>CLIENT ID</th><th>SYMBOL</th><th>SIDE</th><th>REQUESTED</th><th>STATUS</th><th>ELIGIBLE</th><th>ACTION</th></tr></thead><tbody>{orders.map(order => <tr key={order.client_order_id}><td>{order.client_order_id}</td><td>{order.symbol}</td><td>{order.side}</td><td>{quantity(order.quantity)}</td><td>{order.status}{order.rejection_reason ? ` · ${order.rejection_reason}` : ""}</td><td>{order.eligible_session}</td><td>{!terminal.has(order.status) ? <button className="paper-link" disabled={busy} onClick={() => void run(() => api.cancelPaperTradingOrder(accountId, order.client_order_id), "Cancellation requested.")}>Cancel</button> : "—"}</td></tr>)}</tbody></table></div> : <p className="paper-muted">No order history.</p>}</section>
       <section className="paper-box paper-orders"><h3>Recorded fills</h3><p className="paper-muted">Aggregate fill summaries from order snapshots; no per-execution records are exposed by this API.</p>{fills.length ? <div className="table-scroll"><table><thead><tr><th>SYMBOL</th><th>SIDE</th><th>ELIGIBLE SESSION</th><th>FILLED QUANTITY</th><th>AVERAGE PRICE</th></tr></thead><tbody>{fills.map(order => <tr key={order.client_order_id}><td>{order.symbol}</td><td>{order.side}</td><td>{order.eligible_session}</td><td>{quantity(order.filled_quantity)}</td><td>{money(order.average_fill_price_usd)}</td></tr>)}</tbody></table></div> : <p className="paper-muted">No fills recorded.</p>}</section>
     </>}
-    {!detail && !loading && <div className="paper-empty">{accountId ? "Account details are unavailable. Reload to try again." : "Create a local simulated account to begin paper trading."}</div>}
+    {!detail && !loading && <div className="paper-empty" role={detailLoading && accountId ? "status" : undefined}>{accountId ? detailLoading ? "Loading account details…" : "Account details are unavailable. Reload to try again." : "Create a local simulated account to begin paper trading."}</div>}
   </section>;
 }

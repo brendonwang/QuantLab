@@ -451,6 +451,11 @@ class ModelComparisonSummary(BaseModel):
     def validate_folds(self):
         if [fold.fold for fold in self.folds] != [1, 2, 3, 4, 5]:
             raise ValueError("folds must be ordered from 1 through 5")
+        if any(
+            previous.validation_end >= following.validation_start
+            for previous, following in zip(self.folds, self.folds[1:])
+        ):
+            raise ValueError("validation folds must be chronological and non-overlapping")
         if sum(fold.sample_count for fold in self.folds) != self.sample_count:
             raise ValueError("summary sample_count must equal the fold total")
         fold_mses = [fold.mse for fold in self.folds]
