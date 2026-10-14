@@ -604,9 +604,10 @@ class ApiTest(unittest.TestCase):
 
         response = self.client.get("/api/settings/diagnostics")
 
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json()["log"]["lines"], [])
-        self.assertEqual(response.json()["log"]["size_bytes"], 0)
+        self.assertEqual(
+            (response.status_code, response.json()["detail"]),
+            (409, "managed_data_path_unsafe"),
+        )
 
     def test_local_paper_risk_limit_is_persisted_and_bounded(self):
         self.assertEqual(

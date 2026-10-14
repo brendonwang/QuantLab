@@ -1301,7 +1301,12 @@ def _ensure_database(settings: Settings):
 
 
 def get_session():
-    engine = _ensure_database(Settings.from_env())
+    try:
+        engine = _ensure_database(Settings.from_env())
+    except RuntimeError as error:
+        if not str(error).startswith("refusing symlinked data directory:"):
+            raise
+        raise HTTPException(409, "managed_data_path_unsafe") from None
     with Session(engine) as session:
         yield session
 
