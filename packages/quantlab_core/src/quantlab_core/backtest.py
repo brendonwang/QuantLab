@@ -165,16 +165,33 @@ def run_historical_backtest(
     ):
         raise ValueError("participation_rate must be finite and between 0 and 1")
 
+    raw_bars = tuple(bars)
+    calendar_bars = []
+    for bar in raw_bars:
+        if not isinstance(bar, DailyOHLCV):
+            break
+        calendar_bars.append(bar)
+    if calendar_bars:
+        sessions = xnys_sessions(
+            min(bar.session for bar in calendar_bars),
+            max(bar.session for bar in calendar_bars),
+        )
+        valid_sessions = set(sessions)
+    else:
+        sessions = ()
+        valid_sessions = set()
+
     by_session: dict[date, dict[str, DailyOHLCV]] = {}
-    for bar in bars:
+    for bar in raw_bars:
         if not isinstance(bar, DailyOHLCV):
             raise TypeError("bars must contain DailyOHLCV records")
-        if not is_xnys_session(bar.session):
+        if bar.session not in valid_sessions:
             raise ValueError("bar sessions must be XNYS sessions")
         session_bars = by_session.setdefault(bar.session, {})
         if bar.symbol in session_bars:
             raise ValueError("bars must have unique symbol/session pairs")
         session_bars[bar.symbol] = bar
+    del raw_bars
     if not by_session:
         raise ValueError("bars must not be empty")
 
@@ -195,7 +212,6 @@ def run_historical_backtest(
     pending: dict[str, tuple[date, float]] = {}
     daily = []
     effective_events: dict[date, RebalanceEvent] = {}
-    sessions = xnys_sessions(min(by_session), max(by_session))
     for session in sessions:
         session_bars = by_session.get(session, {})
 

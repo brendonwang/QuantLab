@@ -1,6 +1,8 @@
 import unittest
 from datetime import date
+from unittest.mock import patch
 
+import quantlab_core.calendar as calendar
 from quantlab_core import (
     DailyOHLCV,
     RebalanceEvent,
@@ -31,6 +33,29 @@ def event(signal, targets):
 
 
 class HistoricalBacktestTests(unittest.TestCase):
+    def test_validates_bar_sessions_with_one_calendar_range(self):
+        original_calendar = calendar._calendar
+        with patch("quantlab_core.calendar._calendar", wraps=original_calendar) as mocked_calendar:
+            result = run_historical_backtest(
+                [bar("SPY", date(2024, 4, 1)), bar("SPY", date(2024, 4, 2))],
+                [],
+                1000,
+                TransactionCostModel(0, 0),
+            )
+
+        self.assertEqual(len(result.daily), 2)
+        self.assertEqual(mocked_calendar.call_count, 1)
+
+    def test_invalid_bar_session_precedes_duplicate_bar_error(self):
+        saturday = date(2024, 4, 6)
+        with self.assertRaisesRegex(ValueError, "bar sessions must be XNYS sessions"):
+            run_historical_backtest(
+                [bar("SPY", saturday), bar("SPY", saturday)],
+                [],
+                1000,
+                TransactionCostModel(0, 0),
+            )
+
     def test_sizes_from_signal_close_and_scales_buys_for_open_gap_and_cost(self):
         signal, execution = date(2024, 4, 1), date(2024, 4, 2)
         result = run_historical_backtest(
