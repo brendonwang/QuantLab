@@ -69,7 +69,9 @@ from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 
-def _valid_model_bundle(dataset_manifest_sha256: str = "a" * 64) -> bytes:
+def _valid_model_bundle(
+    dataset_manifest_sha256: str = "a" * 64, *, source_revision: str | None = None
+) -> bytes:
     features = pl.DataFrame(
         [[float(row + column) for column in range(len(FEATURE_COLUMNS))] for row in range(12)],
         schema=FEATURE_COLUMNS,
@@ -126,7 +128,13 @@ def _valid_model_bundle(dataset_manifest_sha256: str = "a" * 64) -> bytes:
             },
         }
     )
-    return export_model_bundle(model, features.tail(3), training_job=job, validation_mse=0.0025)
+    return export_model_bundle(
+        model,
+        features.tail(3),
+        training_job=job,
+        validation_mse=0.0025,
+        source_revision=source_revision,
+    )
 
 
 def _model_comparison_payload():
@@ -402,10 +410,10 @@ class ApiTest(unittest.TestCase):
         )
         self.assertEqual(oversized.status_code, 413)
 
-    def _training_result_fixture(self):
+    def _training_result_fixture(self, source_revision: str | None = None):
         manifest = self._dataset_manifest()
         registered = self.client.post("/api/training-dataset-manifests", json=manifest).json()
-        bundle = _valid_model_bundle(registered["sha256"])
+        bundle = _valid_model_bundle(registered["sha256"], source_revision=source_revision)
         _, metadata = load_model_bundle(bundle)
         job = metadata["training_job"]
         result = {
@@ -459,6 +467,21 @@ class ApiTest(unittest.TestCase):
         )
         self.assertEqual(conflicting.status_code, 409)
         self.assertEqual(self.client.get("/api/training-results").json(), [first.json()])
+
+    def test_training_result_import_records_revision_from_hashed_model_bundle(self):
+        source_revision = "c" * 40
+        _, bundle, result = self._training_result_fixture(source_revision)
+        imported_bundle = self.client.post(
+            "/api/models/import",
+            content=bundle,
+            headers={"Content-Type": "application/octet-stream"},
+        )
+        self.assertEqual(imported_bundle.status_code, 201, imported_bundle.text)
+
+        imported_result = self.client.post("/api/training-results/import", json=result)
+        self.assertEqual(imported_result.status_code, 201, imported_result.text)
+        self.assertEqual(imported_result.json()["source_revision"], source_revision)
+        self.assertEqual(imported_result.json()["verification_status"], "unverified")
 
     def test_training_result_import_rejects_hash_and_bundle_metadata_mismatches(self):
         manifest, bundle, result = self._training_result_fixture()

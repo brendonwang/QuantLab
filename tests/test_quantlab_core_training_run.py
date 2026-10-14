@@ -122,7 +122,13 @@ class TrainingRunTests(unittest.TestCase):
             )
 
     def test_trains_exports_only_train_validation_and_hashes_result(self):
-        bundle, result_bytes = run_training_job(_job(self.manifest), self.manifest, self.directory)
+        source_revision = "b" * 40
+        bundle, result_bytes = run_training_job(
+            _job(self.manifest),
+            self.manifest,
+            self.directory,
+            source_revision=source_revision,
+        )
         result = json.loads(result_bytes)
         self.assertEqual(result["model_type"], "ridge")
         self.assertGreater(result["train_rows"], 0)
@@ -141,7 +147,17 @@ class TrainingRunTests(unittest.TestCase):
         model, metadata = load_model_bundle(bundle)
         self.assertEqual(metadata["training_job"]["job_id"], "training-run-test")
         self.assertEqual(metadata["validation_mse"], result["validation_mse"])
+        self.assertEqual(metadata["source_revision"], source_revision)
         self.assertGreater(len(model._coefficients), 0)
+
+    def test_training_rejects_a_non_full_source_revision_before_reading_data(self):
+        with self.assertRaisesRegex(ValueError, "full lowercase Git SHA"):
+            run_training_job(
+                _job(self.manifest),
+                self.manifest,
+                self.directory / "missing-data",
+                source_revision="short",
+            )
 
     def test_synthetic_smoke_job_cannot_run_through_training_pipeline(self):
         job = json.loads(_job(self.manifest))

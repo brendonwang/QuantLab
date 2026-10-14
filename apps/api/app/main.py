@@ -3541,6 +3541,7 @@ async def import_training_result(
         "validation_rows": result.validation_rows,
         "validation_mse": result.validation_mse,
         "shared_core_version": bundle["software"]["quantlab-core"],
+        "source_revision": bundle.get("source_revision"),
         "dataset_manifest_sha256": result.dataset_manifest_sha256,
         "input_files_sha256": result.input_files_sha256,
         "result_sha256": hashlib.sha256(

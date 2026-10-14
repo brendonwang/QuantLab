@@ -23,7 +23,7 @@ from .features import FEATURE_COLUMNS, build_point_in_time_features
 from .labels import five_session_forward_return
 from .lightgbm_regression import LightGBMRegressor
 from .market_data import DailyOHLCV, _symbol
-from .model_bundle import export_model_bundle
+from .model_bundle import export_model_bundle, validate_source_revision
 from .model_evaluation import compare_walk_forward_predictions
 from .model_search import bounded_hyperparameter_search
 from .ridge import RidgeRegressor
@@ -118,8 +118,11 @@ def run_training_job(
     job_bundle: bytes,
     dataset_manifest: bytes,
     dataset_directory: str | Path,
+    *,
+    source_revision: str | None = None,
 ) -> tuple[bytes, bytes]:
     """Train on development data only and return a model bundle and result JSON."""
+    source_revision = validate_source_revision(source_revision)
     job, manifest, bars, eligible_by_session = _load_training_inputs(
         job_bundle, dataset_manifest, dataset_directory
     )
@@ -141,6 +144,7 @@ def run_training_job(
         training_job=job_bundle,
         validation_mse=validation_mse,
         model_version=job["job_id"],
+        source_revision=source_revision,
     )
     result = {
         "job_id": job["job_id"],

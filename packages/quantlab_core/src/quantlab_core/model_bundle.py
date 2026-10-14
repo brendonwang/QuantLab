@@ -7,6 +7,7 @@ import importlib.metadata
 import io
 import json
 import math
+import re
 import zipfile
 from datetime import UTC, datetime
 from typing import Any
@@ -28,6 +29,16 @@ _TARGET = "absolute_five_session_open_to_open_return"
 _MANIFEST = "manifest.json"
 _REFERENCES = "references.json"
 _TRAINING = "training.json"
+_SOURCE_REVISION = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
+
+
+def validate_source_revision(source_revision: str | None) -> str | None:
+    """Validate an optional full Git object ID supplied by the execution wrapper."""
+    if source_revision is None:
+        return None
+    if not isinstance(source_revision, str) or not _SOURCE_REVISION.fullmatch(source_revision):
+        raise ValueError("source_revision must be a full lowercase Git SHA")
+    return source_revision
 
 
 def export_model_bundle(
@@ -37,6 +48,7 @@ def export_model_bundle(
     training_job: bytes,
     validation_mse: float,
     model_version: str = "1",
+    source_revision: str | None = None,
 ) -> bytes:
     """Serialize a fitted model and a small prediction-parity sample."""
     if not isinstance(model, (RidgeRegressor, LightGBMRegressor)):
@@ -55,6 +67,7 @@ def export_model_bundle(
         raise ValueError(f"reference rows must not exceed {_MAX_REFERENCES}")
     if not isinstance(model_version, str) or not model_version.strip() or len(model_version) > 128:
         raise ValueError("model_version must be a non-empty string of at most 128 characters")
+    source_revision = validate_source_revision(source_revision)
     predictions = model.predict(reference_features)
     members: dict[str, bytes] = {
         _REFERENCES: _json_bytes({"rows": values.tolist(), "predictions": predictions.tolist()}),
@@ -91,6 +104,8 @@ def export_model_bundle(
         },
         "checksums": {name: hashlib.sha256(data).hexdigest() for name, data in members.items()},
     }
+    if source_revision is not None:
+        manifest["source_revision"] = source_revision
     members[_MANIFEST] = _json_bytes(manifest)
     output = io.BytesIO()
     with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED) as archive:
@@ -128,7 +143,7 @@ def load_model_bundle(bundle: bytes) -> tuple[RidgeRegressor | LightGBMRegressor
                 or manifest.get("format") != "quantlab-model-bundle-v1"
             ):
                 raise ValueError("unsupported model bundle format")
-            if set(manifest) != {
+            required_manifest_fields = {
                 "format",
                 "model_type",
                 "model_version",
@@ -137,8 +152,17 @@ def load_model_bundle(bundle: bytes) -> tuple[RidgeRegressor | LightGBMRegressor
                 "target",
                 "software",
                 "checksums",
-            }:
+            }
+            if set(manifest) not in (
+                required_manifest_fields,
+                required_manifest_fields | {"source_revision"},
+            ):
                 raise ValueError("bundle metadata fields are invalid")
+            if "source_revision" in manifest and (
+                not isinstance(manifest["source_revision"], str)
+                or not _SOURCE_REVISION.fullmatch(manifest["source_revision"])
+            ):
+                raise ValueError("bundle source revision is invalid")
             if (
                 not isinstance(manifest["model_version"], str)
                 or not manifest["model_version"].strip()

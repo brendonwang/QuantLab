@@ -106,6 +106,18 @@ class ColabNotebookSetupTests(unittest.TestCase):
         self.assertIn("create_collision_before_publish", persist)
         self.assertIn("os.mkfifo(fifo)", persist)
 
+    def test_training_bundle_records_the_synced_source_revision(self):
+        notebook = json.loads(NOTEBOOK.read_text(encoding="utf-8"))
+        training = next(
+            "".join(cell.get("source", []))
+            for cell in notebook["cells"]
+            if "result_json = run_training_job(" in "".join(cell.get("source", []))
+        )
+
+        self.assertIn("source_revision=SOURCE_REVISION", training)
+        self.assertIn('model_metadata.get("source_revision") != SOURCE_REVISION', training)
+        self.assertIn('"source-revision.txt"', training)
+
 
 if __name__ == "__main__":
     unittest.main()

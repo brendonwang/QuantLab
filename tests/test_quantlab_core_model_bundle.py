@@ -129,6 +129,43 @@ class ModelBundleTests(unittest.TestCase):
         self.assertEqual(manifest["training_job"]["job_id"], "bundle-test")
         np.testing.assert_array_equal(restored._standardizer._mean, model._standardizer._mean)
 
+    def test_source_revision_is_validated_and_embedded_in_bundle(self) -> None:
+        x = features()
+        model = RidgeRegressor(alpha=0.5).fit(x, np.linspace(-0.02, 0.03, x.height))
+        job = training_job({"type": "ridge", "alpha": 0.5})
+        for revision in ("a" * 40, "b" * 64):
+            with self.subTest(length=len(revision)):
+                bundle = export_model_bundle(
+                    model,
+                    x.tail(2),
+                    training_job=job,
+                    validation_mse=0.0025,
+                    source_revision=revision,
+                )
+                _, metadata = load_model_bundle(bundle)
+                self.assertEqual(metadata["source_revision"], revision)
+
+        for invalid in ("a" * 39, "A" * 40, "z" * 40, "", 123):
+            with (
+                self.subTest(invalid=invalid),
+                self.assertRaisesRegex(ValueError, "full lowercase Git SHA"),
+            ):
+                export_model_bundle(
+                    model,
+                    x.tail(2),
+                    training_job=job,
+                    validation_mse=0.0025,
+                    source_revision=invalid,
+                )
+
+        def corrupt_revision(members):
+            manifest = json.loads(members["manifest.json"])
+            manifest["source_revision"] = "not-a-full-sha"
+            members["manifest.json"] = json.dumps(manifest).encode()
+
+        with self.assertRaisesRegex(ValueError, "bundle source revision is invalid"):
+            load_model_bundle(rewrite(bundle, corrupt_revision))
+
     def test_model_store_imports_atomically_and_revalidates_content_address(self) -> None:
         x = features()
         model = RidgeRegressor().fit(x, np.linspace(-0.02, 0.03, x.height))
