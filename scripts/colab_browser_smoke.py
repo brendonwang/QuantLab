@@ -386,11 +386,9 @@ def main() -> None:
                         page.get_by_text("Synthetic / test data", exact=True).wait_for(
                             timeout=30000
                         )
-                        page.get_by_text(
+                        page.get_by_role("region", name="Strategies list").get_by_text(
                             "Synthetic momentum demo QLSMOKE 2019-10-01 to 2024-02-02"
-                        ).wait_for(
-                            timeout=30000
-                        )
+                        ).wait_for(timeout=30000)
                         page.get_by_label("Search stored symbols").fill("QL")
                         page.get_by_role("button", name="Search locally stored").click()
                         stored_symbol = page.get_by_role("row").filter(has_text="QLSMOKE")

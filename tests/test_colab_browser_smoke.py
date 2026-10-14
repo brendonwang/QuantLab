@@ -76,6 +76,14 @@ class ColabBrowserSmokeTests(unittest.TestCase):
             source,
         )
 
+    def test_synthetic_demo_strategy_assertion_is_scoped_to_strategies_list(self):
+        source = SCRIPT.read_text(encoding="utf-8")
+
+        self.assertIn(
+            'page.get_by_role("region", name="Strategies list").get_by_text(',
+            source,
+        )
+
     def test_market_demo_date_fields_use_unique_aria_selectors(self):
         page = FakeDatePage()
 
