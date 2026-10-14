@@ -839,7 +839,9 @@ def main() -> None:
                                 "Portfolio allocation history did not render any rebalance rows."
                             )
 
-                        page.get_by_role("link", name="Paper Trading").click()
+                        page.get_by_role("navigation", name="Main navigation").get_by_role(
+                            "link", name="Paper Trading"
+                        ).click()
                         page.get_by_role("heading", name="Paper Trading").wait_for(timeout=30000)
                         page.locator("#paper-initial-cash").fill("10000")
                         with page.expect_response(

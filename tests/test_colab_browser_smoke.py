@@ -105,6 +105,16 @@ class ColabBrowserSmokeTests(unittest.TestCase):
             source,
         )
 
+    def test_paper_trading_navigation_uses_the_primary_navigation_landmark(self):
+        source = SCRIPT.read_text(encoding="utf-8")
+
+        self.assertIn(
+            'page.get_by_role("navigation", name="Main navigation").get_by_role(\n'
+            '                            "link", name="Paper Trading"\n'
+            "                        ).click()",
+            source,
+        )
+
     def test_market_demo_date_fields_use_unique_aria_selectors(self):
         page = FakeDatePage()
 
