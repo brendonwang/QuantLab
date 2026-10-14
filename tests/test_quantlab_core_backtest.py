@@ -34,7 +34,9 @@ def event(signal, targets):
 
 
 class HistoricalBacktestTests(unittest.TestCase):
-    def test_validates_bar_sessions_with_one_calendar_range(self):
+    def test_validates_bar_sessions_with_one_range_and_cached_lookup(self):
+        calendar._is_xnys_session.cache_clear()
+        calendar._year_calendar.cache_clear()
         original_calendar = calendar._calendar
         with patch("quantlab_core.calendar._calendar", wraps=original_calendar) as mocked_calendar:
             result = run_historical_backtest(
@@ -45,7 +47,7 @@ class HistoricalBacktestTests(unittest.TestCase):
             )
 
         self.assertEqual(len(result.daily), 2)
-        self.assertEqual(mocked_calendar.call_count, 1)
+        self.assertEqual(mocked_calendar.call_count, 2)
 
     def test_invalid_bar_session_precedes_duplicate_bar_error(self):
         saturday = date(2024, 4, 6)

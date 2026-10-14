@@ -24,6 +24,14 @@ def _calendar(start: pd.Timestamp, end: pd.Timestamp):
     return xcals.get_calendar("XNYS", start=start - _PADDING, end=end + _PADDING)
 
 
+@lru_cache(maxsize=256)
+def _year_calendar(year: int):
+    return _calendar(
+        pd.Timestamp(year=year, month=1, day=1),
+        pd.Timestamp(year=year, month=12, day=31),
+    )
+
+
 def xnys_sessions(start: date | datetime, end: date | datetime) -> tuple[date, ...]:
     """Return XNYS session dates in the inclusive New York calendar-date range."""
     first, last = _session_label(start), _session_label(end)
@@ -36,7 +44,7 @@ def xnys_sessions(start: date | datetime, end: date | datetime) -> tuple[date, .
 
 @lru_cache(maxsize=8192)
 def _is_xnys_session(label: pd.Timestamp) -> bool:
-    return bool(_calendar(label, label).is_session(label))
+    return bool(_year_calendar(label.year).is_session(label))
 
 
 def is_xnys_session(value: date | datetime) -> bool:
@@ -47,7 +55,7 @@ def is_xnys_session(value: date | datetime) -> bool:
 def next_xnys_session(value: date | datetime) -> date:
     """Return the first XNYS session strictly after the given date/time."""
     label = _session_label(value)
-    sessions = _calendar(label, label).sessions
+    sessions = _year_calendar(label.year).sessions
     position = sessions.searchsorted(label, side="right")
     if position == len(sessions):
         raise ValueError("no later XNYS session in calendar range")
@@ -57,7 +65,7 @@ def next_xnys_session(value: date | datetime) -> date:
 def previous_xnys_session(value: date | datetime) -> date:
     """Return the last XNYS session strictly before the given date/time."""
     label = _session_label(value)
-    sessions = _calendar(label, label).sessions
+    sessions = _year_calendar(label.year).sessions
     position = sessions.searchsorted(label, side="left") - 1
     if position < 0:
         raise ValueError("no earlier XNYS session in calendar range")

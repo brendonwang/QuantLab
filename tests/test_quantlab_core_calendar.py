@@ -1,7 +1,9 @@
 import unittest
 from datetime import date, datetime, timezone
+from unittest.mock import patch
 
 import pandas as pd
+import quantlab_core.calendar as calendar
 from quantlab_core import (
     is_xnys_session,
     next_xnys_session,
@@ -11,6 +13,10 @@ from quantlab_core import (
 
 
 class XNYSCalendarTests(unittest.TestCase):
+    def setUp(self):
+        calendar._is_xnys_session.cache_clear()
+        calendar._year_calendar.cache_clear()
+
     def test_inclusive_sessions_skip_weekends_and_holidays(self):
         self.assertEqual(
             xnys_sessions(date(2024, 11, 28), date(2024, 12, 2)),
@@ -43,6 +49,25 @@ class XNYSCalendarTests(unittest.TestCase):
         self.assertFalse(is_xnys_session(date(2001, 9, 11)))
         self.assertEqual(next_xnys_session(date(2001, 9, 10)), date(2001, 9, 17))
         self.assertEqual(previous_xnys_session(date(2001, 9, 17)), date(2001, 9, 10))
+
+    def test_lookup_reuses_calendar_for_one_year(self):
+        original_calendar = calendar._calendar
+        with patch("quantlab_core.calendar._calendar", wraps=original_calendar) as mocked_calendar:
+            self.assertTrue(is_xnys_session(date(2024, 4, 1)))
+            self.assertEqual(next_xnys_session(date(2024, 4, 1)), date(2024, 4, 2))
+            self.assertEqual(previous_xnys_session(date(2024, 4, 2)), date(2024, 4, 1))
+
+        self.assertEqual(mocked_calendar.call_count, 1)
+
+    def test_lookup_year_boundaries_keep_strict_neighbors(self):
+        original_calendar = calendar._calendar
+        with patch("quantlab_core.calendar._calendar", wraps=original_calendar) as mocked_calendar:
+            self.assertEqual(next_xnys_session(date(2023, 12, 29)), date(2024, 1, 2))
+            self.assertEqual(next_xnys_session(date(2023, 12, 30)), date(2024, 1, 2))
+            self.assertEqual(previous_xnys_session(date(2024, 1, 2)), date(2023, 12, 29))
+            self.assertEqual(previous_xnys_session(date(2024, 1, 1)), date(2023, 12, 29))
+
+        self.assertEqual(mocked_calendar.call_count, 2)
 
 
 if __name__ == "__main__":
