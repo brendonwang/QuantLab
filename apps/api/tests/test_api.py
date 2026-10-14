@@ -1383,6 +1383,23 @@ class ApiTest(unittest.TestCase):
             self.client.post(f"/api/paper-trading/accounts/{account['id']}/process").status_code,
             409,
         )
+        rejected_order = self.client.post(
+            f"/api/paper-trading/accounts/{account['id']}/orders",
+            json={
+                "client_order_id": "stopped-paper-order",
+                "symbol": "AAPL",
+                "side": "buy",
+                "quantity": 1,
+                "signal_session": "2024-01-02",
+            },
+        )
+        self.assertEqual(rejected_order.status_code, 409)
+        self.assertEqual(rejected_order.json()["detail"], "emergency_stop")
+        history = self.client.get(f"/api/paper-trading/accounts/{account['id']}").json()
+        self.assertEqual(
+            [order["status"] for order in history["orders"]],
+            ["rejected"],
+        )
         cleared = self.client.delete(f"/api/paper-trading/accounts/{account['id']}/emergency-stop")
         self.assertEqual(cleared.status_code, 200)
         self.assertFalse(
@@ -1958,6 +1975,28 @@ class ApiTest(unittest.TestCase):
             self.assertIsNotNone(session.get(BrokerEmergencyStop, ("alpaca_paper", "account-1")))
         self.assertEqual(replay, rejected)
         self.assertEqual(broker.submits, 0)
+
+    def test_rejected_alpaca_order_still_prevents_clearing_emergency_stop(self):
+        self.client.get("/api/health")
+        engine = _engines[str((Path(self.temp_dir.name) / "quantlab.db").resolve())]
+        broker = FakeBroker()
+        request = MarketOrderRequest(
+            client_order_id="alpaca-rejected-stop-clear",
+            symbol="AAPL",
+            side="buy",
+            quantity=2,
+            signal_session=date(2024, 4, 1),
+        )
+        with Session(engine) as session:
+            emergency_stop(session, broker, "account-1")
+            rejected = submit_idempotent_order(
+                session, broker, "account-1", request, _risk_context(request)
+            )
+            self.assertEqual(rejected.rejection_reason, "emergency_stop")
+            broker.orders = [rejected]
+            with self.assertRaisesRegex(ValueError, "order discrepancies"):
+                clear_emergency_stop(session, broker, "account-1")
+            self.assertIsNotNone(session.get(BrokerEmergencyStop, ("alpaca_paper", "account-1")))
 
     def test_emergency_stop_reports_sanitized_cancel_failures(self):
         self.client.get("/api/health")

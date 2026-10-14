@@ -1242,7 +1242,10 @@ def clear_emergency_stop(session: Session, broker: Broker, account_id: str) -> N
                 continue
             intent = matches[0]
             if (
-                intent.status == "rejected"
+                (
+                    intent.status == "rejected"
+                    and broker.mode is not ExecutionMode.LOCAL_SIMULATED
+                )
                 or not _snapshot_matches_request(
                     order, MarketOrderRequest.model_validate(intent.request), broker.mode
                 )
