@@ -600,8 +600,8 @@ def main() -> None:
                                 "Comparison table did not render both selected runs."
                             )
                         expected_thresholds = {
-                            job_id: "0.0",
-                            second_job_id: "0.0001",
+                            job_id: 0.0,
+                            second_job_id: 0.0001,
                         }
                         for row in comparison_rows.all():
                             row_text = row.inner_text()
@@ -618,10 +618,8 @@ def main() -> None:
                                     "Comparison table is missing a selected run row."
                                 )
                             row.locator("summary").click()
-                            if (
-                                "threshold" not in row.inner_text()
-                                or expected_thresholds[matched_id] not in row.inner_text()
-                            ):
+                            settings = json.loads(row.locator("code").inner_text())
+                            if settings.get("threshold") != expected_thresholds[matched_id]:
                                 raise RuntimeError(
                                     "Comparison table did not show each strategy setting."
                                 )

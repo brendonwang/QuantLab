@@ -91,6 +91,12 @@ class ColabBrowserSmokeTests(unittest.TestCase):
             2,
         )
 
+    def test_comparison_settings_are_checked_as_numeric_json(self):
+        source = SCRIPT.read_text(encoding="utf-8")
+
+        self.assertIn('json.loads(row.locator("code").inner_text())', source)
+        self.assertIn('settings.get("threshold") != expected_thresholds[matched_id]', source)
+
     def test_market_demo_date_fields_use_unique_aria_selectors(self):
         page = FakeDatePage()
 
