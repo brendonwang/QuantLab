@@ -13,6 +13,7 @@ import time
 from datetime import date
 from pathlib import Path
 from urllib.error import URLError
+from urllib.parse import urlsplit
 from urllib.request import urlopen
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -23,6 +24,10 @@ SMOKE_HOLDOUT_START = date(2023, 1, 20)
 SMOKE_HOLDOUT_END = date(2024, 12, 31)
 SMOKE_BACKTEST_START = date(2024, 1, 2)
 SMOKE_BACKTEST_END = date(2024, 2, 2)
+
+
+def response_matches(response, path: str, method: str) -> bool:
+    return urlsplit(response.url).path == path and response.request.method == method
 
 
 def wait_for_completed_status(page, job_id: int) -> None:
@@ -362,8 +367,9 @@ def main() -> None:
                             SMOKE_BACKTEST_END.isoformat(),
                         )
                         with page.expect_response(
-                            lambda response: response.url.endswith("/api/market-data/demo")
-                            and response.request.method == "POST",
+                            lambda response: response_matches(
+                                response, "/api/market-data/demo", "POST"
+                            ),
                             timeout=30000,
                         ) as demo_response:
                             page.get_by_role("button", name="Create synthetic demo").click()

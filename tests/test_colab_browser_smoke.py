@@ -1,6 +1,7 @@
 import importlib.util
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "colab_browser_smoke.py"
@@ -49,6 +50,16 @@ class FakeDatePage:
 
 
 class ColabBrowserSmokeTests(unittest.TestCase):
+    def test_demo_response_matches_path_with_query_string(self):
+        response = SimpleNamespace(
+            url="http://127.0.0.1:8765/api/market-data/demo?start=2019-10-01&end=2024-02-02",
+            request=SimpleNamespace(method="POST"),
+        )
+
+        self.assertTrue(
+            SMOKE.response_matches(response, "/api/market-data/demo", "POST")
+        )
+
     def test_backtest_retry_refresh_is_scoped_to_run_history(self):
         source = SCRIPT.read_text(encoding="utf-8")
 
