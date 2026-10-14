@@ -37,6 +37,10 @@ class ColabNotebookSetupTests(unittest.TestCase):
             "%pip -q install --no-deps -e /content/QuantLab/packages/quantlab_core",
             setup,
         )
+        self.assertIn(
+            'sys.path.insert(0, "/content/QuantLab/packages/quantlab_core/src")',
+            setup,
+        )
         self.assertTrue(
             any(
                 "from quantlab_core import" in "".join(cell.get("source", []))
