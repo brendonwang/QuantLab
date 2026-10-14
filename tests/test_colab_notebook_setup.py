@@ -29,7 +29,10 @@ class ColabNotebookSetupTests(unittest.TestCase):
         self.assertLess(setup.index(export), setup.index(install))
         self.assertIn("--output-file /content/QuantLab/.colab-kernel-requirements.txt", setup)
         self.assertIn(">/dev/null", setup)
-        self.assertIn('sys.path.insert(0, "/content/QuantLab/packages/quantlab_core/src")', setup)
+        self.assertIn(
+            "%pip -q install --no-deps -e /content/QuantLab/packages/quantlab_core",
+            setup,
+        )
         self.assertTrue(
             any(
                 "from quantlab_core import" in "".join(cell.get("source", []))
