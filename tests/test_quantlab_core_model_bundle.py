@@ -41,6 +41,39 @@ def rewrite(bundle: bytes, change) -> bytes:
     return output.getvalue()
 
 
+def unsupported_compression(bundle: bytes, member_name: str) -> bytes:
+    raw = bytearray(bundle)
+    with zipfile.ZipFile(io.BytesIO(bundle)) as archive:
+        member = archive.getinfo(member_name)
+        raw[member.header_offset + 8 : member.header_offset + 10] = (99).to_bytes(2, "little")
+        offset = archive.start_dir
+        while raw[offset : offset + 4] == b"PK\x01\x02":
+            name_length = int.from_bytes(raw[offset + 28 : offset + 30], "little")
+            extra_length = int.from_bytes(raw[offset + 30 : offset + 32], "little")
+            comment_length = int.from_bytes(raw[offset + 32 : offset + 34], "little")
+            name_start = offset + 46
+            name = bytes(raw[name_start : name_start + name_length]).decode()
+            if name == member_name:
+                raw[offset + 10 : offset + 12] = (99).to_bytes(2, "little")
+                return bytes(raw)
+            offset = name_start + name_length + extra_length + comment_length
+    raise AssertionError(f"missing ZIP member: {member_name}")
+
+
+def corrupt_deflate_stream(bundle: bytes, member_name: str) -> bytes:
+    raw = bytearray(bundle)
+    with zipfile.ZipFile(io.BytesIO(bundle)) as archive:
+        member = archive.getinfo(member_name)
+        if member.compress_type != zipfile.ZIP_DEFLATED:
+            raise AssertionError(f"ZIP member is not DEFLATED: {member_name}")
+        offset = member.header_offset
+        name_length = int.from_bytes(raw[offset + 26 : offset + 28], "little")
+        extra_length = int.from_bytes(raw[offset + 28 : offset + 30], "little")
+        compressed_data = offset + 30 + name_length + extra_length
+        raw[compressed_data] = 0x06
+    return bytes(raw)
+
+
 def training_job(model_config: dict) -> bytes:
     purge = xnys_sessions(date(2024, 6, 28), date(2024, 7, 17))
     return make_training_job_bundle(
@@ -95,6 +128,30 @@ def training_job(model_config: dict) -> bytes:
 
 
 class ModelBundleTests(unittest.TestCase):
+    def test_unsupported_zip_compression_is_reported_as_invalid_bundle(self) -> None:
+        model = RidgeRegressor().fit(features(), np.linspace(-0.02, 0.03, 12))
+        bundle = export_model_bundle(
+            model,
+            features().tail(2),
+            training_job=training_job({"type": "ridge", "alpha": 1.0}),
+            validation_mse=0.0,
+        )
+        malformed = unsupported_compression(bundle, "manifest.json")
+        with self.assertRaisesRegex(ValueError, "invalid model bundle"):
+            load_model_bundle(malformed)
+
+    def test_corrupt_deflate_stream_is_reported_as_invalid_bundle(self) -> None:
+        model = RidgeRegressor().fit(features(), np.linspace(-0.02, 0.03, 12))
+        bundle = export_model_bundle(
+            model,
+            features().tail(2),
+            training_job=training_job({"type": "ridge", "alpha": 1.0}),
+            validation_mse=0.0,
+        )
+        malformed = corrupt_deflate_stream(bundle, "manifest.json")
+        with self.assertRaisesRegex(ValueError, "invalid model bundle"):
+            load_model_bundle(malformed)
+
     def test_export_rejects_empty_reference_sample(self) -> None:
         model = RidgeRegressor().fit(features(), np.linspace(-0.02, 0.03, 12))
         with self.assertRaisesRegex(ValueError, "features must contain at least one row"):

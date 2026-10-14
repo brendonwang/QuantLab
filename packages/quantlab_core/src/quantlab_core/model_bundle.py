@@ -6,9 +6,11 @@ import hashlib
 import importlib.metadata
 import io
 import json
+import lzma
 import math
 import re
 import zipfile
+import zlib
 from datetime import UTC, datetime
 from typing import Any
 
@@ -199,7 +201,15 @@ def load_model_bundle(bundle: bytes) -> tuple[RidgeRegressor | LightGBMRegressor
             for name, data in payload.items():
                 if checksums[name] != hashlib.sha256(data).hexdigest():
                     raise ValueError(f"bundle checksum mismatch: {name}")
-    except (zipfile.BadZipFile, KeyError, OSError, RuntimeError) as exc:
+    except (
+        EOFError,
+        KeyError,
+        OSError,
+        RuntimeError,
+        lzma.LZMAError,
+        zlib.error,
+        zipfile.BadZipFile,
+    ) as exc:
         raise ValueError("invalid model bundle") from exc
 
     if model_type == "ridge":

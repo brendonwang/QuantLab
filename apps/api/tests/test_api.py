@@ -1,9 +1,11 @@
 import hashlib
+import io
 import json
 import os
 import tempfile
 import time
 import unittest
+import zipfile
 from dataclasses import replace
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -135,6 +137,17 @@ def _valid_model_bundle(
         validation_mse=0.0025,
         source_revision=source_revision,
     )
+
+
+def _corrupt_model_bundle_deflate(bundle: bytes, member_name: str) -> bytes:
+    raw = bytearray(bundle)
+    with zipfile.ZipFile(io.BytesIO(bundle)) as archive:
+        member = archive.getinfo(member_name)
+        offset = member.header_offset
+        name_length = int.from_bytes(raw[offset + 26 : offset + 28], "little")
+        extra_length = int.from_bytes(raw[offset + 28 : offset + 30], "little")
+        raw[offset + 30 + name_length + extra_length] = 0x06
+    return bytes(raw)
 
 
 def _model_comparison_payload():
@@ -3430,6 +3443,15 @@ class ApiTest(unittest.TestCase):
         self.assertFalse(result["provenance_verified"])
         artifact = Path(self.temp_dir.name) / "models" / f"{result['artifact_id']}.qmodel"
         self.assertEqual(artifact.read_bytes(), bundle)
+
+    def test_model_import_rejects_corrupt_deflate_stream(self):
+        malformed = _corrupt_model_bundle_deflate(_valid_model_bundle(), "manifest.json")
+        response = self.client.post(
+            "/api/models/import",
+            content=malformed,
+            headers={"Content-Type": "application/octet-stream"},
+        )
+        self.assertEqual(response.status_code, 422)
 
     def test_model_registry_versions_are_immutable_and_activation_is_audited(self):
         artifact_ids = []
