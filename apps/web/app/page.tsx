@@ -49,10 +49,21 @@ export default function Home() {
     }
   }, []);
 
+  const loadModels = useCallback(async () => {
+    try {
+      setModels(await api.listModels());
+    } catch {
+      setModels([]);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (activeSection === "strategies") void loadModels();
+  }, [activeSection, loadModels]);
+
   useEffect(() => {
     api.health().then(() => setHealth("online")).catch(() => setHealth("offline"));
     void loadStrategies();
-    api.listModels().then(setModels).catch(() => setModels([]));
   }, [loadStrategies]);
 
   function editStrategy(strategy: Strategy) {
