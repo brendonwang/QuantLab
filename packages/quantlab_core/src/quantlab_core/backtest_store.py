@@ -382,6 +382,8 @@ class BacktestArtifactStore:
             raise ValueError("events must match the effective events in the backtest result")
         provider_labels = sorted({_safe_label(bar.provider, "bar provider") for bar in bars})
         license_labels = sorted({_safe_label(bar.license, "bar license") for bar in bars})
+        result_data = _result_data(result)
+        performance_data = _performance_data(performance)
         manifest = {
             "code_revision": code_revision.lower(),
             "shared_core_version": version("quantlab-core"),
@@ -390,13 +392,16 @@ class BacktestArtifactStore:
             "input_bars_sha256": fingerprint,
             "provider_labels": provider_labels,
             "license_labels": license_labels,
+            "result_payload_sha256": hashlib.sha256(
+                _canonical({"result": result_data, "performance": performance_data})
+            ).hexdigest(),
         }
         run_id = hashlib.sha256(_canonical(manifest)).hexdigest()
         payload = {
             "run_id": run_id,
             "manifest": manifest,
-            "result": _result_data(result),
-            "performance": _performance_data(performance),
+            "result": result_data,
+            "performance": performance_data,
         }
         artifact_bytes = _canonical(payload)
         destination = self.root / f"{run_id}.json"
@@ -436,6 +441,16 @@ class BacktestArtifactStore:
             raise ValueError("artifact run ID does not match its filename")
         if hashlib.sha256(_canonical(payload["manifest"])).hexdigest() != run_id:
             raise ValueError("artifact manifest does not match its run ID")
+        result_payload_sha256 = payload["manifest"].get("result_payload_sha256")
+        if not isinstance(result_payload_sha256, str):
+            raise ValueError("artifact manifest is missing its result payload digest")
+        if (
+            hashlib.sha256(
+                _canonical({"result": payload["result"], "performance": payload["performance"]})
+            ).hexdigest()
+            != result_payload_sha256
+        ):
+            raise ValueError("artifact result and performance do not match their manifest digest")
         if bars is not None:
             actual = input_bars_sha256(bars)
             if actual != payload["manifest"].get("input_bars_sha256"):

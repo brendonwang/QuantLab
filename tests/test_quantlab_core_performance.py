@@ -81,6 +81,28 @@ class BacktestPerformanceTests(unittest.TestCase):
         self.assertIsNone(analysis.tracking_error)
         self.assertIsNone(analysis.information_ratio)
 
+    def test_requires_consecutive_xnys_snapshot_sessions(self):
+        adjacent = HistoricalBacktestResult(
+            tuple(DailyBacktestSnapshot(session, 100, 100, {}) for session in SESSIONS[:2]),
+            PortfolioLedger(100),
+        )
+        self.assertEqual(
+            analyze_backtest(
+                adjacent, [spy(session, 100) for session in SESSIONS[:2]]
+            ).strategy.total_return,
+            0,
+        )
+
+        gap = HistoricalBacktestResult(
+            (
+                DailyBacktestSnapshot(SESSIONS[0], 100, 100, {}),
+                DailyBacktestSnapshot(SESSIONS[2], 100, 100, {}),
+            ),
+            PortfolioLedger(100),
+        )
+        with self.assertRaisesRegex(ValueError, "consecutive XNYS"):
+            analyze_backtest(gap, [spy(session, 100) for session in (SESSIONS[0], SESSIONS[2])])
+
     def test_flat_series_has_undefined_volatility_and_sharpe(self):
         flat = analyze_backtest(
             result((100, 100, 100)),

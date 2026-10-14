@@ -7,7 +7,7 @@ from statistics import mean, stdev
 from typing import Iterable
 
 from .backtest import HistoricalBacktestResult
-from .calendar import is_xnys_session
+from .calendar import is_xnys_session, next_xnys_session
 from .market_data import DailyOHLCV
 
 
@@ -204,6 +204,10 @@ def analyze_backtest(
         for session in sessions
     ) or sessions != tuple(sorted(set(sessions))):
         raise ValueError("snapshot sessions must be unique ordered XNYS sessions")
+    if any(
+        next_xnys_session(previous) != current for previous, current in zip(sessions, sessions[1:])
+    ):
+        raise ValueError("snapshot sessions must be consecutive XNYS sessions")
     strategy_values = tuple(_positive_finite(snapshot.equity, "equity") for snapshot in snapshots)
     cash_values = tuple(snapshot.cash for snapshot in snapshots)
     if any(

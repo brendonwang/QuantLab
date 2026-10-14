@@ -1,3 +1,4 @@
+import hashlib
 import json
 import tempfile
 import unittest
@@ -82,6 +83,54 @@ REVISION = "a" * 40
 
 
 class BacktestArtifactStoreTests(unittest.TestCase):
+    def test_read_rejects_tampered_result_or_performance(self):
+        for field in ("result", "performance"):
+            with self.subTest(field=field), tempfile.TemporaryDirectory() as temporary:
+                store = BacktestArtifactStore(temporary)
+                run_id = store.write(
+                    result(),
+                    performance(),
+                    code_revision=REVISION,
+                    parameters=PARAMETERS,
+                    events=(),
+                    bars=[bar()],
+                )
+                path = Path(temporary) / f"{run_id}.json"
+                artifact = json.loads(path.read_text())
+                artifact[field]["tampered"] = True
+                path.write_text(json.dumps(artifact))
+                with self.assertRaisesRegex(ValueError, "result and performance"):
+                    store.read(run_id)
+
+    def test_legacy_artifact_without_payload_digest_is_rejected(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            store = BacktestArtifactStore(temporary)
+            run_id = store.write(
+                result(),
+                performance(),
+                code_revision=REVISION,
+                parameters=PARAMETERS,
+                events=(),
+                bars=[bar()],
+            )
+            path = Path(temporary) / f"{run_id}.json"
+            artifact = json.loads(path.read_text())
+            del artifact["manifest"]["result_payload_sha256"]
+            legacy_run_id = hashlib.sha256(
+                json.dumps(
+                    artifact["manifest"],
+                    sort_keys=True,
+                    separators=(",", ":"),
+                    ensure_ascii=False,
+                    allow_nan=False,
+                ).encode()
+            ).hexdigest()
+            artifact["run_id"] = legacy_run_id
+            path.unlink()
+            (Path(temporary) / f"{legacy_run_id}.json").write_text(json.dumps(artifact))
+            with self.assertRaisesRegex(ValueError, "missing its result payload digest"):
+                store.read(legacy_run_id)
+
     def test_relative_performance_metrics_are_persisted(self):
         with tempfile.TemporaryDirectory() as temporary:
             store = BacktestArtifactStore(temporary)
@@ -179,8 +228,8 @@ class BacktestArtifactStoreTests(unittest.TestCase):
                 bars=[bar()],
             )
             run_id = store.write(result(), performance(), **kwargs)
-            with self.assertRaisesRegex(ValueError, "different artifact"):
-                store.write(result(equity=900), performance(equity=900), **kwargs)
+            changed_run_id = store.write(result(equity=900), performance(equity=900), **kwargs)
+            self.assertNotEqual(changed_run_id, run_id)
             with self.assertRaisesRegex(ValueError, "exactly the T037"):
                 store.write(
                     result(),

@@ -381,3 +381,17 @@ Strategy backtests may pin a registered bundle by its exact SHA. Validate the re
 **Decision:** When the Colab training wrapper supplies its validated full Git object ID, embed it in the portable model bundle manifest. Keep the training-result schema stable: it already carries the complete model-bundle SHA-256, which links the result to the bundle metadata. On local import, store and display the source revision from that content-addressed bundle. Continue marking imported provenance unverified. A matching Git SHA and bundle hash are consistency metadata; they do not prove authorship, execution, or that the identified code produced the model. Preserve compatibility with existing bundles that have no source revision.
 
 **Reason:** The prior sidecar-only revision could become separated from the model and result. Embedding the optional revision in the bundle makes it travel with the artifact without implying independent verification or breaking old bundle imports.
+
+## D-055 — Daily performance observation cadence
+
+**Status:** Accepted
+**Decision:** When a backtest has more than one equity snapshot, require every snapshot to follow the previous snapshot by exactly one XNYS session before calculating daily returns or annualized metrics. A single-snapshot backtest remains valid with the undefined annualized statistics specified by D-018 and D-046. Benchmark bars must continue to align to those exact snapshot sessions.
+
+**Reason:** D-018 and D-046 annualize observed close-to-close intervals as daily observations. Accepting a gap would silently treat a multi-session move as one daily return and misstate volatility, Sharpe, tracking error, and annualized return.
+
+## D-056 — Backtest result payload integrity
+
+**Status:** Accepted
+**Decision:** Include a SHA-256 digest of the canonical serialized `result` and `performance` payloads in each backtest manifest before deriving the run ID. On read, verify the manifest/run-ID relationship and recompute the payload digest; reject artifacts whose payload is changed or whose manifest lacks this digest. Existing artifacts without the digest are not readable by the new verifier and require regeneration from their source inputs.
+
+**Reason:** A manifest-only run ID did not bind the persisted equity, fills, or performance values to the artifact identity. Hashing the payload digest through the manifest preserves D-019's manifest-derived run ID while detecting payload edits.
