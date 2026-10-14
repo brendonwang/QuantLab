@@ -183,13 +183,31 @@ class ModelBundleTests(unittest.TestCase):
             self.assertEqual(metadata["model_type"], "ridge")
             loaded, _ = store.load(artifact_id)
             np.testing.assert_allclose(loaded.predict(x.tail(3)), model.predict(x.tail(3)))
+            duplicate_id, _ = store.import_bundle(bundle)
+            self.assertEqual(duplicate_id, artifact_id)
             with self.assertRaisesRegex(ValueError, "lowercase SHA-256"):
                 store.load("../model")
-            (Path(directory) / f"{artifact_id}.qmodel").write_bytes(b"corrupted")
+            artifact = Path(directory) / f"{artifact_id}.qmodel"
+            outside = Path(directory) / "matching-model.qmodel"
+            outside.write_bytes(bundle)
+            artifact.unlink()
+            artifact.symlink_to(outside)
+            with self.assertRaisesRegex(ValueError, "must be a regular file"):
+                store.import_bundle(bundle)
+            with self.assertRaisesRegex(ValueError, "must be a regular file"):
+                store.load(artifact_id)
+            artifact.unlink()
+            artifact.mkdir()
+            with self.assertRaisesRegex(ValueError, "must be a regular file"):
+                store.import_bundle(bundle)
+            with self.assertRaisesRegex(ValueError, "must be a regular file"):
+                store.load(artifact_id)
+            artifact.rmdir()
+            artifact.write_bytes(b"corrupted")
             with self.assertRaisesRegex(ValueError, "does not match its ID"):
                 store.load(artifact_id)
             with patch("quantlab_core.model_store.MAX_MODEL_BUNDLE_BYTES", 4):
-                (Path(directory) / f"{artifact_id}.qmodel").write_bytes(b"12345")
+                artifact.write_bytes(b"12345")
                 with self.assertRaisesRegex(ValueError, "size limit"):
                     store.load(artifact_id)
 
