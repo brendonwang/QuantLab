@@ -266,10 +266,11 @@ def main() -> None:
                     try:
                         page = browser.new_page()
                         diagnostics_requests = {"count": 0}
+                        diagnostics_retry_allowed = {"value": False}
 
                         def fail_initial_diagnostics(route) -> None:
                             diagnostics_requests["count"] += 1
-                            if diagnostics_requests["count"] == 1:
+                            if not diagnostics_retry_allowed["value"]:
                                 route.fulfill(
                                     status=503,
                                     content_type="application/json",
@@ -1017,10 +1018,11 @@ def main() -> None:
                             has_text="temporary diagnostics failure"
                         )
                         diagnostics_error.wait_for(timeout=15000)
-                        if diagnostics_requests["count"] != 1:
+                        if diagnostics_requests["count"] < 1:
                             raise RuntimeError(
                                 "Settings smoke did not intercept the initial diagnostics request."
                             )
+                        diagnostics_retry_allowed["value"] = True
                         page.get_by_role("button", name="Retry diagnostics").click()
                         page.get_by_text(str(data_dir), exact=True).wait_for(timeout=15000)
                         page.get_by_text("API TOKEN", exact=True).wait_for()

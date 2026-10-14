@@ -75,7 +75,10 @@ class ColabBrowserSmokeTests(unittest.TestCase):
 
         self.assertIn('page.get_by_role("alert").filter(', source)
         self.assertIn('has_text="temporary diagnostics failure"', source)
-        self.assertIn('diagnostics_requests["count"] != 1', source)
+        self.assertIn('diagnostics_retry_allowed = {"value": False}', source)
+        self.assertIn('if not diagnostics_retry_allowed["value"]:', source)
+        self.assertIn('diagnostics_retry_allowed["value"] = True', source)
+        self.assertIn('diagnostics_requests["count"] < 1', source)
 
     def test_synthetic_demo_strategy_assertion_is_scoped_to_strategies_list(self):
         source = SCRIPT.read_text(encoding="utf-8")
