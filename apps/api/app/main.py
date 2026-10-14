@@ -998,7 +998,7 @@ def _cancel_active_orders(broker: Broker, orders: list[OrderSnapshot]) -> dict[s
         except Exception:
             failures.append({"order_id": key, "code": "cancel_failed"})
             continue
-        if not _snapshot_matches_order(canceled_order, original):
+        if not _order_snapshot_progresses(original, canceled_order):
             failures.append({"order_id": key, "code": "cancel_response_mismatch"})
         elif canceled_order.status == "canceled":
             canceled.append(key)
@@ -1009,7 +1009,7 @@ def _cancel_active_orders(broker: Broker, orders: list[OrderSnapshot]) -> dict[s
     return {"canceled_order_ids": canceled, "failures": failures}
 
 
-def _snapshot_matches_order(snapshot: OrderSnapshot, original: OrderSnapshot) -> bool:
+def _snapshot_matches_order_identity(snapshot: OrderSnapshot, original: OrderSnapshot) -> bool:
     return (
         snapshot.mode is original.mode
         and snapshot.client_order_id == original.client_order_id
@@ -1020,6 +1020,29 @@ def _snapshot_matches_order(snapshot: OrderSnapshot, original: OrderSnapshot) ->
         and snapshot.signal_session == original.signal_session
         and snapshot.eligible_session == original.eligible_session
     )
+
+
+def _order_snapshot_progresses(previous: OrderSnapshot, current: OrderSnapshot) -> bool:
+    """Require stable order identity and a non-regressing broker lifecycle snapshot."""
+    if not _snapshot_matches_order_identity(current, previous):
+        return False
+    if current.filled_quantity < previous.filled_quantity:
+        return False
+    if (
+        current.filled_quantity == previous.filled_quantity
+        and current.average_fill_price_usd != previous.average_fill_price_usd
+    ):
+        return False
+    if previous.status in {"filled", "canceled", "rejected"}:
+        return (
+            current.status == previous.status
+            and current.rejection_reason == previous.rejection_reason
+        )
+    allowed_next_statuses = {
+        "accepted": {"accepted", "partially_filled", "filled", "canceled", "rejected"},
+        "partially_filled": {"partially_filled", "filled", "canceled"},
+    }
+    return current.status in allowed_next_statuses.get(previous.status, set())
 
 
 def _activate_emergency_stop(session: Session, broker: Broker, account_id: str) -> None:
@@ -1140,7 +1163,7 @@ def reconcile_broker_orders(session: Session, broker: Broker, account_id: str) -
                 or not _snapshot_matches_request(remote_order, request, broker.mode)
                 or (
                     local_snapshot is not None
-                    and not _snapshot_matches_order(remote_order, local_snapshot)
+                    and not _order_snapshot_progresses(local_snapshot, remote_order)
                 )
             ):
                 discrepancies.add("remote_order_mismatch")
@@ -1223,8 +1246,8 @@ def clear_emergency_stop(session: Session, broker: Broker, account_id: str) -> N
                 )
                 or (
                     intent.snapshot is not None
-                    and not _snapshot_matches_order(
-                        order, OrderSnapshot.model_validate(intent.snapshot)
+                    and not _order_snapshot_progresses(
+                        OrderSnapshot.model_validate(intent.snapshot), order
                     )
                 )
             ):
@@ -2811,7 +2834,7 @@ def paper_alpaca_cancel(
             emergency_stop(session, broker, account_id)
             raise HTTPException(409, "tracked_order_unconfirmed")
         local = OrderSnapshot.model_validate(intent.snapshot) if intent.snapshot else None
-        if local is not None and not _snapshot_matches_order(remote, local):
+        if local is not None and not _order_snapshot_progresses(local, remote):
             _activate_emergency_stop(session, broker, account_id)
             intent.status = "unknown"
             session.commit()
@@ -2822,10 +2845,9 @@ def paper_alpaca_cancel(
             if remote.status in ("accepted", "partially_filled")
             else remote
         )
-        if not _snapshot_matches_order(snapshot, remote):
+        if not _order_snapshot_progresses(remote, snapshot):
             _activate_emergency_stop(session, broker, account_id)
             intent.status = "unknown"
-            intent.snapshot = snapshot.model_dump(mode="json")
             session.commit()
             emergency_stop(session, broker, account_id)
             raise HTTPException(502, "alpaca_paper_cancel_unconfirmed")

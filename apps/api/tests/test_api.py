@@ -2023,6 +2023,183 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(result["updated_order_ids"], [request.client_order_id])
         self.assertEqual(result["discrepancies"], [])
 
+    def test_reconciliation_rejects_fill_quantity_regression_and_preserves_snapshot(self):
+        self.client.get("/api/health")
+        engine = _engines[str((Path(self.temp_dir.name) / "quantlab.db").resolve())]
+        request = MarketOrderRequest(
+            client_order_id="reconcile-fill-regression",
+            symbol="AAPL",
+            side="buy",
+            quantity=2,
+            signal_session=date(2024, 4, 1),
+        )
+        broker = FakeBroker()
+        with Session(engine) as session:
+            submit_idempotent_order(session, broker, "account-1", request, _risk_context(request))
+        partial = _order_snapshot(request).model_copy(
+            update={
+                "status": "partially_filled",
+                "filled_quantity": 1,
+                "average_fill_price_usd": 100,
+            }
+        )
+        broker.orders = [partial]
+        with Session(engine) as session:
+            first = reconcile_broker_orders(session, broker, "account-1")
+            self.assertEqual(first["discrepancies"], [])
+
+        regressed = partial.model_copy(
+            update={"filled_quantity": 0.5, "average_fill_price_usd": 99}
+        )
+        broker.orders = [regressed]
+        with Session(engine) as session:
+            result = reconcile_broker_orders(session, broker, "account-1")
+            intent = session.scalar(select(BrokerOrderIntent))
+            self.assertEqual(result["discrepancies"], ["remote_order_mismatch"])
+            self.assertEqual(OrderSnapshot.model_validate(intent.snapshot), partial)
+            self.assertIsNotNone(session.get(BrokerEmergencyStop, ("alpaca_paper", "account-1")))
+
+    def test_reconciliation_rejects_fill_price_rewrite_without_new_fills(self):
+        self.client.get("/api/health")
+        engine = _engines[str((Path(self.temp_dir.name) / "quantlab.db").resolve())]
+        request = MarketOrderRequest(
+            client_order_id="reconcile-fill-price-rewrite",
+            symbol="AAPL",
+            side="buy",
+            quantity=2,
+            signal_session=date(2024, 4, 1),
+        )
+        broker = FakeBroker()
+        with Session(engine) as session:
+            submit_idempotent_order(session, broker, "account-1", request, _risk_context(request))
+        partial = _order_snapshot(request).model_copy(
+            update={
+                "status": "partially_filled",
+                "filled_quantity": 1,
+                "average_fill_price_usd": 100,
+            }
+        )
+        broker.orders = [partial]
+        with Session(engine) as session:
+            reconcile_broker_orders(session, broker, "account-1")
+
+        rewritten = partial.model_copy(update={"average_fill_price_usd": 101})
+        broker.orders = [rewritten]
+        with Session(engine) as session:
+            result = reconcile_broker_orders(session, broker, "account-1")
+            intent = session.scalar(select(BrokerOrderIntent))
+            self.assertEqual(result["discrepancies"], ["remote_order_mismatch"])
+            self.assertEqual(OrderSnapshot.model_validate(intent.snapshot), partial)
+
+    def test_reconciliation_rejects_terminal_order_mutation_and_stop_cannot_clear(self):
+        self.client.get("/api/health")
+        engine = _engines[str((Path(self.temp_dir.name) / "quantlab.db").resolve())]
+        request = MarketOrderRequest(
+            client_order_id="reconcile-terminal-mutation",
+            symbol="AAPL",
+            side="buy",
+            quantity=2,
+            signal_session=date(2024, 4, 1),
+        )
+        broker = FakeBroker()
+        with Session(engine) as session:
+            submit_idempotent_order(session, broker, "account-1", request, _risk_context(request))
+        filled = _order_snapshot(request).model_copy(
+            update={
+                "status": "filled",
+                "filled_quantity": 2,
+                "average_fill_price_usd": 100,
+            }
+        )
+        broker.orders = [filled]
+        with Session(engine) as session:
+            result = reconcile_broker_orders(session, broker, "account-1")
+            self.assertEqual(result["discrepancies"], [])
+
+        regressed = filled.model_copy(
+            update={
+                "status": "canceled",
+                "filled_quantity": 1,
+            }
+        )
+        broker.orders = [regressed]
+        with Session(engine) as session:
+            result = reconcile_broker_orders(session, broker, "account-1")
+            intent = session.scalar(select(BrokerOrderIntent))
+            self.assertEqual(result["discrepancies"], ["remote_order_mismatch"])
+            self.assertEqual(OrderSnapshot.model_validate(intent.snapshot), filled)
+            with self.assertRaisesRegex(ValueError, "order discrepancies"):
+                clear_emergency_stop(session, broker, "account-1")
+            self.assertIsNotNone(session.get(BrokerEmergencyStop, ("alpaca_paper", "account-1")))
+
+    def test_emergency_stop_rejects_cancel_response_with_fill_regression(self):
+        self.client.get("/api/health")
+        engine = _engines[str((Path(self.temp_dir.name) / "quantlab.db").resolve())]
+        request = MarketOrderRequest(
+            client_order_id="stop-cancel-fill-regression",
+            symbol="AAPL",
+            side="buy",
+            quantity=2,
+            signal_session=date(2024, 4, 1),
+        )
+        broker = FakeBroker()
+        partial = _order_snapshot(request).model_copy(
+            update={
+                "status": "partially_filled",
+                "filled_quantity": 1,
+                "average_fill_price_usd": 100,
+            }
+        )
+        broker.orders = [partial]
+        canceled_with_regressed_fill = partial.model_copy(
+            update={
+                "status": "canceled",
+                "filled_quantity": 0,
+                "average_fill_price_usd": None,
+            }
+        )
+        with (
+            Session(engine) as session,
+            patch.object(broker, "cancel_order", return_value=canceled_with_regressed_fill),
+        ):
+            result = emergency_stop(session, broker, "account-1")
+            self.assertIsNotNone(session.get(BrokerEmergencyStop, ("alpaca_paper", "account-1")))
+        self.assertEqual(
+            result["failures"],
+            [{"order_id": "remote-1", "code": "cancel_response_mismatch"}],
+        )
+
+    def test_emergency_stop_reports_fill_race_without_calling_it_a_cancel_mismatch(self):
+        self.client.get("/api/health")
+        engine = _engines[str((Path(self.temp_dir.name) / "quantlab.db").resolve())]
+        request = MarketOrderRequest(
+            client_order_id="stop-cancel-fill-race",
+            symbol="AAPL",
+            side="buy",
+            quantity=2,
+            signal_session=date(2024, 4, 1),
+        )
+        broker = FakeBroker()
+        accepted = _order_snapshot(request)
+        broker.orders = [accepted]
+        filled = accepted.model_copy(
+            update={
+                "status": "filled",
+                "filled_quantity": 2,
+                "average_fill_price_usd": 100,
+            }
+        )
+        with (
+            Session(engine) as session,
+            patch.object(broker, "cancel_order", return_value=filled),
+        ):
+            result = emergency_stop(session, broker, "account-1")
+        self.assertEqual(result["canceled_order_ids"], [])
+        self.assertEqual(
+            result["failures"],
+            [{"order_id": "remote-1", "code": "cancel_not_confirmed"}],
+        )
+
     def test_reconciliation_stops_on_untracked_mismatched_duplicate_and_missing_orders(self):
         self.client.get("/api/health")
         engine = _engines[str((Path(self.temp_dir.name) / "quantlab.db").resolve())]
