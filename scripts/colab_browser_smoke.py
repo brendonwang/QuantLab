@@ -1000,10 +1000,18 @@ def main() -> None:
                                 window.fetch = (input, init) =>
                                     String(input).endsWith("/api/settings/logs/clear")
                                         ? new Promise(resolve => {
-                                            window.quantlabReleaseLogClear = () => resolve(new Response(
-                                                JSON.stringify({cleared: true}),
-                                                {status: 200, headers: {"Content-Type": "application/json"}},
-                                            ));
+                                            window.quantlabReleaseLogClear = () =>
+                                                resolve(
+                                                    new Response(
+                                                        JSON.stringify({cleared: true}),
+                                                        {
+                                                            status: 200,
+                                                            headers: {
+                                                                "Content-Type": "application/json",
+                                                            },
+                                                        },
+                                                    ),
+                                                );
                                         })
                                         : fetch(input, init);
                             }"""
