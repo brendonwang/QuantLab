@@ -825,7 +825,9 @@ def main() -> None:
                                 )
 
                         page.get_by_role("link", name="Portfolio").click()
-                        page.get_by_role("heading", name="Portfolio").wait_for(timeout=30000)
+                        page.get_by_role("heading", name="Portfolio", exact=True).wait_for(
+                            timeout=30000
+                        )
                         page.get_by_role("heading", name="Allocation history").wait_for(
                             timeout=30000
                         )

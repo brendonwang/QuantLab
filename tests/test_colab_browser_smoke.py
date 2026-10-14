@@ -97,6 +97,14 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         self.assertIn('json.loads(row.locator("code").inner_text())', source)
         self.assertIn('settings.get("threshold") != expected_thresholds[matched_id]', source)
 
+    def test_portfolio_heading_wait_matches_exact_heading(self):
+        source = SCRIPT.read_text(encoding="utf-8")
+
+        self.assertIn(
+            'page.get_by_role("heading", name="Portfolio", exact=True).wait_for(',
+            source,
+        )
+
     def test_market_demo_date_fields_use_unique_aria_selectors(self):
         page = FakeDatePage()
 
