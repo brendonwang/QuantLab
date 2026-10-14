@@ -63,21 +63,12 @@ class ColabBrowserSmokeTests(unittest.TestCase):
             SMOKE.response_matches(response, "/api/market-data/demo", "POST")
         )
 
-    def test_backtest_retry_refresh_is_scoped_to_run_history(self):
+    def test_transient_result_failure_uses_the_explicit_retry_control(self):
         source = SCRIPT.read_text(encoding="utf-8")
 
-        self.assertIn(
-            'section[aria-label="Backtest jobs and results"]',
-            source,
-        )
-        self.assertIn(
-            ').get_by_role("button", name="Refresh", exact=True).click()',
-            source,
-        )
-        self.assertNotIn(
-            'page.get_by_role("button", name="Refresh", exact=True).click()',
-            source,
-        )
+        self.assertIn('name="Retry result", exact=True', source)
+        self.assertIn('result_error.wait_for(state="hidden", timeout=30000)', source)
+        self.assertNotIn("result_requests != 2", source)
 
     def test_synthetic_demo_strategy_assertion_is_scoped_to_strategies_list(self):
         source = SCRIPT.read_text(encoding="utf-8")

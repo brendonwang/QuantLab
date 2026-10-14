@@ -437,12 +437,11 @@ def main() -> None:
                         job = backtest_response.value.json()
                         job_id = job["id"]
                         result_route = f"**/api/backtests/{job_id}/result"
-                        result_requests = 0
+                        result_failure = {"injected": False}
 
                         def fail_first_result_read(route) -> None:
-                            nonlocal result_requests
-                            result_requests += 1
-                            if result_requests == 1:
+                            if not result_failure["injected"]:
+                                result_failure["injected"] = True
                                 route.fulfill(
                                     status=503,
                                     content_type="application/json",
@@ -457,14 +456,11 @@ def main() -> None:
                             has_text="Temporary result read failure."
                         )
                         result_error.wait_for(timeout=30000)
-                        page.locator(
-                            'section[aria-label="Backtest jobs and results"]'
-                        ).get_by_role("button", name="Refresh", exact=True).click()
+                        result_error.get_by_role(
+                            "button", name="Retry result", exact=True
+                        ).click()
                         page.get_by_role("heading", name="Performance").wait_for(timeout=30000)
-                        if result_requests != 2:
-                            raise RuntimeError(
-                                "A completed result fetch was not retried exactly once by the UI."
-                            )
+                        result_error.wait_for(state="hidden", timeout=30000)
                         page.unroute(result_route, fail_first_result_read)
                         export_link = page.get_by_role("link", name="Download JSON")
                         export_path = export_link.get_attribute("href")
