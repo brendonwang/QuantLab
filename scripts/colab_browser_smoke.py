@@ -351,7 +351,7 @@ def main() -> None:
                         page.get_by_role("link", name="Market Data").click()
                         page.get_by_role("heading", name="Market Data", exact=True).wait_for()
                         page.get_by_label("Instrument symbol").fill("QLSMOKE")
-                        page.get_by_label("Start date").fill("2019-10-01")
+                        page.locator('input[aria-label="Start date"]').fill("2019-10-01")
                         page.get_by_label("End date").fill(SMOKE_BACKTEST_END.isoformat())
                         with page.expect_response(
                             lambda response: response.url.endswith("/api/market-data/demo")
