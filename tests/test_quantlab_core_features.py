@@ -130,6 +130,23 @@ class PointInTimeFeaturesTests(unittest.TestCase):
         self.assertEqual(result.columns[:2], ["session", "symbol"])
         self.assertIn("spy_ma_200_distance", result.columns)
 
+    def test_spy_200_session_feature_uses_trailing_200_closes(self):
+        sessions = self.sessions[:200]
+        bars = [
+            DailyOHLCV(symbol, session, 100 + i, 101 + i, 99 + i, 100 + i, 1000)
+            for symbol in ("SPY", "AAA")
+            for i, session in enumerate(sessions)
+        ]
+        result = build_point_in_time_features(
+            bars, {session: ("AAA",) for session in sessions}
+        )
+        self.assertNotIn(sessions[198], result["session"].to_list())
+        self.assertIn(sessions[199], result["session"].to_list())
+        row = result.filter(
+            (pl.col("session") == sessions[199]) & (pl.col("symbol") == "AAA")
+        )
+        self.assertAlmostEqual(row["spy_ma_200_distance"][0], 299 / 199.5 - 1)
+
 
 if __name__ == "__main__":
     unittest.main()
