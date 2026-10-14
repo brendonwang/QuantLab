@@ -44,6 +44,18 @@ class LocalInferenceTests(unittest.TestCase):
         self.assertEqual(predictions["symbol"].to_list(), ["AAA", "BBB"])
         np.testing.assert_allclose(predictions["expected_absolute_return_5d"], [0.05, 0.05])
 
+    def test_accepts_exact_200_session_window_through_signal_close(self):
+        first_session = self.sessions[-200]
+        bars = [bar for bar in self.bars if bar.session >= first_session]
+
+        predictions = infer_five_session_returns(
+            self.model, bars, self.signal_session, ["AAA"]
+        )
+
+        self.assertEqual(predictions["session"].to_list(), [self.signal_session])
+        self.assertEqual(predictions["symbol"].to_list(), ["AAA"])
+        self.assertAlmostEqual(predictions["expected_absolute_return_5d"][0], 0.05)
+
     def test_negative_simple_return_is_valid_but_below_total_loss_is_rejected(self):
         negative_model = RidgeRegressor().fit(self.training, np.full(3, -0.05))
         predictions = infer_five_session_returns(

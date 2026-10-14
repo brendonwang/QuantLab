@@ -85,6 +85,9 @@ class Settings:
         return self.data_dir / "config"
 
     def ensure_directories(self) -> None:
+        configured_data_dir = self.configured_data_dir or self.data_dir
+        if configured_data_dir.is_symlink():
+            raise RuntimeError(f"refusing symlinked data directory: {configured_data_dir}")
         for path in (
             self.data_dir,
             self.market_data_dir,
@@ -98,6 +101,8 @@ class Settings:
             self.logs_dir,
             self.config_dir,
         ):
+            if path.is_symlink():
+                raise RuntimeError(f"refusing symlinked data directory: {path}")
             path.mkdir(mode=0o700, parents=True, exist_ok=True)
         # Existing data roots survive upgrades; keep their contents private too.
         self.data_dir.chmod(0o700)

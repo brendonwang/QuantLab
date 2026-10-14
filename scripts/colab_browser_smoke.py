@@ -995,6 +995,31 @@ def main() -> None:
                         page.get_by_text("API TOKEN", exact=True).wait_for()
                         page.get_by_text("Not configured", exact=True).wait_for()
                         page.evaluate(
+                            """() => {
+                                const fetch = window.fetch.bind(window);
+                                window.fetch = (input, init) =>
+                                    String(input).endsWith("/api/settings/logs/clear")
+                                        ? new Promise(resolve => {
+                                            window.quantlabReleaseLogClear = () => resolve(new Response(
+                                                JSON.stringify({cleared: true}),
+                                                {status: 200, headers: {"Content-Type": "application/json"}},
+                                            ));
+                                        })
+                                        : fetch(input, init);
+                            }"""
+                        )
+                        page.once("dialog", lambda dialog: dialog.accept())
+                        page.get_by_role("button", name="Clear service log").click()
+                        page.get_by_role("button", name="Clearing…").wait_for()
+                        if not page.get_by_role(
+                            "button", name="Calculate storage use"
+                        ).is_disabled():
+                            raise RuntimeError(
+                                "Storage scan stayed enabled during service-log clearing."
+                            )
+                        page.evaluate("window.quantlabReleaseLogClear()")
+                        page.get_by_role("button", name="Clear service log").wait_for()
+                        page.evaluate(
                             "Object.defineProperty(navigator, 'clipboard', {configurable: true, "
                             "value: {writeText: async text => {window.quantlabClipboard = text}}})"
                         )

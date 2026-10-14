@@ -73,6 +73,36 @@ class ServiceTests(unittest.TestCase):
             with TestClient(app):
                 pass
 
+    def test_service_rejects_symlinked_managed_data_directory(self):
+        with tempfile.TemporaryDirectory() as root:
+            data_dir = Path(root) / "data"
+            external = Path(root) / "external"
+            data_dir.mkdir()
+            external.mkdir()
+            (data_dir / "config").symlink_to(external, target_is_directory=True)
+
+            with self.assertRaisesRegex(RuntimeError, "refusing symlinked data directory"):
+                Settings(data_dir).ensure_directories()
+
+            self.assertEqual(list(external.iterdir()), [])
+
+    def test_service_rejects_symlinked_configured_data_directory(self):
+        with tempfile.TemporaryDirectory() as root:
+            external = Path(root) / "external"
+            configured = Path(root) / "configured"
+            external.mkdir()
+            configured.symlink_to(external, target_is_directory=True)
+
+            with (
+                patch.dict(os.environ, {"QUANTLAB_DATA_DIR": str(configured)}),
+                patch("app.config.get_credential", return_value=None),
+            ):
+                settings = Settings.from_env()
+                with self.assertRaisesRegex(RuntimeError, "refusing symlinked data directory"):
+                    settings.ensure_directories()
+
+            self.assertEqual(list(external.iterdir()), [])
+
     def test_start_is_idempotent_for_healthy_service_with_pid(self):
         with tempfile.TemporaryDirectory() as data_dir:
             settings = Settings(Path(data_dir))

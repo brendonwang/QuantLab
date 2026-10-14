@@ -291,7 +291,7 @@ export default function SettingsPanel() {
       <section className="settings-box" aria-label="Storage locations">
         <h3>Storage locations</h3>
         <p className="settings-state">Storage use scans managed files and may take time for large datasets. It runs only when requested.</p>
-        <button type="button" className="market-button secondary" onClick={() => void calculateStorageUsage()} disabled={storageBusy}>{storageBusy ? "Calculating…" : "Calculate storage use"}</button>
+        <button type="button" className="market-button secondary" onClick={() => void calculateStorageUsage()} disabled={storageBusy || logClearBusy}>{storageBusy ? "Calculating…" : "Calculate storage use"}</button>
         {storageError && <p className="error-banner" role="alert">{storageError}</p>}
         {storageUsage && <p className="settings-state">Managed storage total: {bytes(storageUsage.total_bytes)}</p>}
         <div className="table-scroll"><table><thead><tr><th>AREA</th><th>PATH</th><th>STATUS</th><th>SIZE</th></tr></thead><tbody>
