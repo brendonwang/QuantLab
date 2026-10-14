@@ -27,7 +27,10 @@ class FakePage:
         self.status = FakeStatus(texts)
 
     def locator(self, selector):
-        if selector != ".bt-status strong":
+        if (
+            selector
+            != 'section[aria-label="Backtest jobs and results"] .bt-status strong'
+        ):
             raise AssertionError(f"Unexpected status selector: {selector}")
         return self.status
 

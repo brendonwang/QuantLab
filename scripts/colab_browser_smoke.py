@@ -31,7 +31,9 @@ def response_matches(response, path: str, method: str) -> bool:
 
 
 def wait_for_completed_status(page, job_id: int) -> None:
-    status = page.locator(".bt-status strong")
+    status = page.locator(
+        'section[aria-label="Backtest jobs and results"] .bt-status strong'
+    )
     status.wait_for(timeout=30000)
     deadline = time.monotonic() + 120
     while time.monotonic() < deadline:
@@ -41,7 +43,16 @@ def wait_for_completed_status(page, job_id: int) -> None:
         if status_text == f"Run #{job_id} · failed":
             raise RuntimeError(f"Synthetic backtest #{job_id} failed in the UI.")
         time.sleep(1)
-    raise RuntimeError(f"Synthetic backtest #{job_id} did not complete in 120 seconds.")
+    api_status = "unavailable"
+    try:
+        response = page.request.get(f"{BASE_URL}/api/backtests/{job_id}", timeout=5000)
+        api_status = json.dumps(response.json(), sort_keys=True)
+    except Exception as error:
+        api_status = f"unavailable ({type(error).__name__})"
+    raise RuntimeError(
+        f"Synthetic backtest #{job_id} did not complete in 120 seconds "
+        f"(UI: {status_text!r}; API: {api_status})."
+    )
 
 
 def fill_market_demo_date_range(page, start_date: str, end_date: str) -> None:
