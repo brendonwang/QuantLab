@@ -13,7 +13,7 @@ from .calendar import (
     previous_xnys_session,
     xnys_sessions,
 )
-from .covariance import estimate_5d_covariance
+from .covariance import estimate_5d_covariance, estimate_5d_covariance_with_inputs
 from .data_quality import DailyDataQualityReport, check_daily_data_quality
 from .events import (
     RebalanceEvent,
@@ -113,6 +113,7 @@ __all__ = [
     "previous_xnys_session",
     "xnys_sessions",
     "estimate_5d_covariance",
+    "estimate_5d_covariance_with_inputs",
     "DailyDataQualityReport",
     "FixtureMarketDataProvider",
     "Instrument",

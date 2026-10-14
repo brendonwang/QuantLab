@@ -4,6 +4,7 @@ import os
 import tempfile
 import time
 import unittest
+from dataclasses import replace
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -2686,7 +2687,7 @@ class ApiTest(unittest.TestCase):
     def test_mean_variance_backtest_uses_point_in_time_history_and_persists_targets(self):
         with tempfile.TemporaryDirectory() as temporary:
             settings = Settings(Path(temporary))
-            start, end = date(2024, 4, 1), date(2024, 4, 5)
+            start, end = date(2024, 4, 1), date(2024, 4, 11)
             feature_sessions = (
                 *xnys_sessions(
                     previous_xnys_session(start) - timedelta(days=365),
@@ -2717,6 +2718,23 @@ class ApiTest(unittest.TestCase):
                             close,
                         )
                     )
+            unused_history_bar = DailyOHLCV(
+                "AAA",
+                date(2017, 1, 3),
+                90,
+                91,
+                89,
+                90,
+                100_000,
+                "Fixture",
+                "local only",
+                90,
+                91,
+                89,
+                90,
+            )
+            used_history_bar = replace(unused_history_bar, session=date(2017, 1, 4))
+            bars.extend((unused_history_bar, used_history_bar))
             with ParquetMarketDataStore(settings.market_data_dir / "market.duckdb") as store:
                 store.put(bars)
             snapshot = {
@@ -2754,14 +2772,18 @@ class ApiTest(unittest.TestCase):
                 requested_ranges.append((symbol, query_start))
                 return get_daily(store, symbol, query_start, query_end)
 
-            def covariance(_bars, expected):
+            def covariance_with_inputs(history_bars, expected):
                 size = len(expected.values)
                 matrix = [[0.00001 if i == j else 0 for j in range(size)] for i in range(size)]
-                return CovarianceEstimate(expected.signal_session, tuple(expected.values), matrix)
+                by_key = {(bar.symbol, bar.session): bar for bar in history_bars}
+                return (
+                    CovarianceEstimate(expected.signal_session, tuple(expected.values), matrix),
+                    (by_key[("AAA", used_history_bar.session)],),
+                )
 
             with (
                 patch("app.main.ParquetMarketDataStore.get_daily", track_history),
-                patch("app.main.estimate_5d_covariance", covariance),
+                patch("app.main.estimate_5d_covariance_with_inputs", covariance_with_inputs),
             ):
                 artifact_id = _execute_backtest(snapshot, settings)
             self.assertIn(("AAA", date(2017, 1, 1)), requested_ranges)
@@ -2772,6 +2794,22 @@ class ApiTest(unittest.TestCase):
             self.assertAlmostEqual(artifact["manifest"]["events"][0]["weights"]["AAA"], 0.2)
             self.assertAlmostEqual(artifact["manifest"]["events"][0]["cash_weight"], 0.8)
             self.assertEqual(len(artifact["manifest"]["input_bars_sha256"]), 64)
+            result_end = max(
+                date.fromisoformat(event["execution_session"])
+                for event in artifact["manifest"]["events"]
+            )
+            self.assertLess(result_end, end)
+            expected_snapshot_bars = tuple(
+                bar for bar in bars if min(feature_sessions) <= bar.session <= end
+            )
+            self.assertEqual(
+                artifact["manifest"]["input_bars_sha256"],
+                input_bars_sha256((*expected_snapshot_bars, used_history_bar)),
+            )
+            self.assertNotEqual(
+                artifact["manifest"]["input_bars_sha256"],
+                input_bars_sha256((*expected_snapshot_bars, used_history_bar, unused_history_bar)),
+            )
 
     def test_recovery_marks_persisted_running_job_interrupted(self):
         self.client.get("/api/health")

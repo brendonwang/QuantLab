@@ -51,7 +51,7 @@ from quantlab_core import (
     build_point_in_time_features,
     build_rebalance_events,
     check_daily_data_quality,
-    estimate_5d_covariance,
+    estimate_5d_covariance_with_inputs,
     evaluate_pretrade_risk,
     infer_five_session_return_series,
     infer_five_session_returns,
@@ -1674,6 +1674,7 @@ def _execute_backtest(snapshot: dict[str, Any], settings: Settings) -> str:
     optimizer_bars = tuple(
         bar for bar in bars if bar.symbol in optimizer_symbols and bar.session <= end
     )
+    covariance_input_bars = {}
     target_allocator = None
     if config["allocation_method"] == "mean_variance":
         cost_model = TransactionCostModel(params["commission_bps"], params["slippage_bps"])
@@ -1697,7 +1698,12 @@ def _execute_backtest(snapshot: dict[str, Any], settings: Settings) -> str:
             )
             if set(expected.values) - set(signal_bars):
                 raise ValueError("optimizer universe lacks signal-session bars")
-            covariance = estimate_5d_covariance(optimizer_bars, expected)
+            covariance, used_covariance_bars = estimate_5d_covariance_with_inputs(
+                optimizer_bars, expected
+            )
+            covariance_input_bars.update(
+                {(bar.symbol, bar.session): bar for bar in used_covariance_bars}
+            )
             sector_exposures = config.get("sector_exposures_by_session", {}).get(
                 event.signal_session.isoformat()
             )
@@ -1805,7 +1811,10 @@ def _execute_backtest(snapshot: dict[str, Any], settings: Settings) -> str:
         if "max_sector_exposure" in config:
             artifact_parameters["max_sector_exposure"] = config["max_sector_exposure"]
     artifact_bars = tuple(
-        {(bar.symbol, bar.session): bar for bar in (*selected_bars, *optimizer_bars)}.values()
+        {
+            (bar.symbol, bar.session): bar
+            for bar in (*feature_bars, *selected_bars, *covariance_input_bars.values())
+        }.values()
     )
     return BacktestArtifactStore(settings.backtests_dir).write(
         result,

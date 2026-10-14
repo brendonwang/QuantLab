@@ -3,7 +3,10 @@ from datetime import date
 import numpy as np
 import pytest
 from quantlab_core.calendar import xnys_sessions
-from quantlab_core.covariance import estimate_5d_covariance
+from quantlab_core.covariance import (
+    estimate_5d_covariance,
+    estimate_5d_covariance_with_inputs,
+)
 from quantlab_core.market_data import DailyOHLCV
 from quantlab_core.portfolio_inputs import CovarianceEstimate, ExpectedReturns
 
@@ -56,6 +59,33 @@ def test_unrelated_and_future_rows_do_not_affect_as_of_estimate():
         estimate.values,
         estimate_5d_covariance([*bars, extra, extra], expected).values,
     )
+
+
+def test_covariance_inputs_are_exact_ordered_union_of_return_sessions():
+    sessions = xnys_sessions(date(2020, 1, 1), date(2026, 1, 1))
+    as_of = sessions[-2]
+    expected = ExpectedReturns(as_of, {"BBB": 0.01, "AAA": 0.02})
+    bars = bars_for(sessions)
+    estimate, used = estimate_5d_covariance_with_inputs(bars, expected)
+    endpoint_indices = list(range(sessions.index(as_of), -1, -5))[:252]
+    first_index = endpoint_indices[-1] - 5
+    used_sessions = sessions[first_index : sessions.index(as_of) + 1]
+    expected_keys = tuple(
+        (symbol, session) for symbol in ("AAA", "BBB") for session in sorted(used_sessions)
+    )
+    assert tuple((bar.symbol, bar.session) for bar in used) == expected_keys
+    assert np.array_equal(estimate_5d_covariance(bars, expected).values, estimate.values)
+
+    irrelevant = [
+        DailyOHLCV("AAA", date(2019, 12, 31), 1, 1, 1, 1, 0),
+        DailyOHLCV("ZZZ", as_of, 1, 1, 1, 1, 0),
+        DailyOHLCV("AAA", sessions[-1], 1, 1, 1, 1, 0),
+    ]
+    with_irrelevant, with_inputs = estimate_5d_covariance_with_inputs(
+        [*bars, *irrelevant], expected
+    )
+    assert np.array_equal(estimate.values, with_irrelevant.values)
+    assert with_inputs == used
 
 
 def test_raw_fallback_requires_neutral_actions_and_mixed_prices_rejected():

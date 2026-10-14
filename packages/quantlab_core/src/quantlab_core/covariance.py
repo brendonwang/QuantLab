@@ -14,6 +14,14 @@ def estimate_5d_covariance(
     bars: Iterable[DailyOHLCV], expected_returns: ExpectedReturns
 ) -> CovarianceEstimate:
     """Estimate unannualized OAS-shrunk covariance from trailing non-overlapping returns."""
+    estimate, _ = estimate_5d_covariance_with_inputs(bars, expected_returns)
+    return estimate
+
+
+def estimate_5d_covariance_with_inputs(
+    bars: Iterable[DailyOHLCV], expected_returns: ExpectedReturns
+) -> tuple[CovarianceEstimate, tuple[DailyOHLCV, ...]]:
+    """Estimate covariance and return the ordered bars used by its 252 observations."""
     if not isinstance(expected_returns, ExpectedReturns):
         raise TypeError("expected_returns must be an ExpectedReturns")
     if isinstance(bars, (str, bytes)):
@@ -48,7 +56,8 @@ def estimate_5d_covariance(
     if missing:
         raise ValueError("bars are missing required symbol/session rows")
 
-    window_bars = [by_key[key] for key in needed]
+    ordered_needed = tuple(sorted(needed))
+    window_bars = [by_key[key] for key in ordered_needed]
     adjusted_flags = [bar.adjusted_open is not None for bar in window_bars]
     if any(adjusted_flags) and not all(adjusted_flags):
         raise ValueError("mixed adjusted and raw price bases")
@@ -76,4 +85,6 @@ def estimate_5d_covariance(
     denominator = (len(values) + 1) * (alpha - mu**2 / p)
     shrinkage = 1.0 if denominator <= 0 else min(1.0, (alpha + mu**2) / denominator)
     covariance = (1 - shrinkage) * empirical + shrinkage * mu * np.eye(p)
-    return CovarianceEstimate(as_of, symbols, covariance)
+    return CovarianceEstimate(as_of, symbols, covariance), tuple(
+        by_key[key] for key in ordered_needed
+    )
