@@ -117,12 +117,12 @@ if [ -z "${UV_PYTHON_INSTALL_DIR:-}" ]; then
   UV_PYTHON_INSTALL_DIR=$("$SOURCE/tools/uv" python dir)
   export UV_PYTHON_INSTALL_DIR
 fi
-SYSTEM_BIN_PATH="$(brew --prefix)/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+SYSTEM_BIN_PATH="$(brew --prefix)/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 UV_PYTHON=$(cd "$TEST_HOME" && env -u UV_PROJECT_ENVIRONMENT \
   PATH="$SYSTEM_BIN_PATH" "$SOURCE/tools/uv" python find --no-project --system 3.12)
 case "$UV_PYTHON" in
-  "$ROOT"/.venv/*)
-    echo "Release acceptance selected the development checkout's virtual environment." >&2
+  "$ROOT"/*|*/.venv/*|*/venv/*)
+    echo "Release acceptance selected a checkout or virtual-environment Python." >&2
     exit 1
     ;;
 esac

@@ -11,6 +11,12 @@ RELEASE_SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "verify_macos
 
 
 class MacOSInstallerTests(unittest.TestCase):
+    def test_release_python_discovery_includes_uv_sync_system_path_and_rejects_venvs(self):
+        source = RELEASE_SCRIPT.read_text(encoding="utf-8")
+        self.assertIn('SYSTEM_BIN_PATH="$(brew --prefix)/bin:/usr/local/bin:', source)
+        self.assertIn("python find --no-project --system 3.12", source)
+        self.assertIn('"$ROOT"/*|*/.venv/*|*/venv/*)', source)
+
     def test_launcher_ignores_external_pythonpath(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -84,7 +90,7 @@ class MacOSInstallerTests(unittest.TestCase):
                 "uname": '#!/bin/sh\ncase "$1" in -s) echo Darwin;; -m) echo arm64;; esac\n',
                 "brew": '#!/bin/sh\n[ "$1" = list ] && echo "libomp 1.0"\n',
                 "rsync": '#!/bin/sh\ntouch "$RSYNC_MARKER"\n',
-                "python3": '#!/bin/sh\necho system python3 must not run >&2\nexit 97\n',
+                "python3": "#!/bin/sh\necho system python3 must not run >&2\nexit 97\n",
             }.items():
                 tool = bin_dir / name
                 tool.write_text(body, encoding="utf-8")
@@ -168,17 +174,20 @@ class MacOSInstallerTests(unittest.TestCase):
             )
             uname.chmod(0o755)
             brew = bin_dir / "brew"
-            brew.write_text(
-                '#!/bin/sh\n[ "$1" = list ] && echo "libomp 1.0"\n', encoding="utf-8"
-            )
+            brew.write_text('#!/bin/sh\n[ "$1" = list ] && echo "libomp 1.0"\n', encoding="utf-8")
             brew.chmod(0o755)
             rsync = bin_dir / "rsync"
             rsync.write_text('#!/bin/sh\ntouch "$RSYNC_MARKER"\n', encoding="utf-8")
             rsync.chmod(0o755)
 
             for symlink_component in (
-                "Library", "Application Support", "app", "QuantLab", "Applications",
-                "QuantLab.command", "QuantLab Stop.command",
+                "Library",
+                "Application Support",
+                "app",
+                "QuantLab",
+                "Applications",
+                "QuantLab.command",
+                "QuantLab Stop.command",
             ):
                 home = root / f"home-{symlink_component}"
                 home.mkdir()

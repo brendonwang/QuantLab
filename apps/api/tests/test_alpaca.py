@@ -6,6 +6,7 @@ from urllib.error import HTTPError
 
 from app.alpaca import AlpacaError, AlpacaPaperBroker
 from app.broker import MarketOrderRequest
+from pydantic import ValidationError
 
 
 class Response:
@@ -200,6 +201,99 @@ class AlpacaTests(unittest.TestCase):
         row = dict(page[0], created_at="2024-04-01T23:01:00")
         with self.assertRaisesRegex(AlpacaError, "without a timezone"):
             self.broker._snapshot(row)
+
+    def test_documented_unresolved_statuses_stay_active_and_follow_fill_quantity(self):
+        unresolved = (
+            "new",
+            "accepted",
+            "pending_new",
+            "pending_cancel",
+            "pending_replace",
+            "partially_filled",
+            "done_for_day",
+            "accepted_for_bidding",
+            "stopped",
+            "suspended",
+            "calculated",
+        )
+        base = {
+            "id": "remote",
+            "client_order_id": "stable-id",
+            "symbol": "AAPL",
+            "side": "buy",
+            "qty": "2",
+            "created_at": "2024-04-01T23:01:00Z",
+            "filled_qty": "0",
+            "filled_avg_price": None,
+        }
+        for provider_status in unresolved:
+            for filled, expected in (("0", "accepted"), ("1", "partially_filled"), ("2", "filled")):
+                with self.subTest(status=provider_status, filled=filled):
+                    result = self.broker._snapshot(
+                        base
+                        | {
+                            "status": provider_status,
+                            "filled_qty": filled,
+                            "filled_avg_price": "10" if filled != "0" else None,
+                        }
+                    )
+                    self.assertEqual(result.status, expected)
+
+    def test_terminal_status_mapping_and_contradictory_quantities(self):
+        base = {
+            "id": "remote",
+            "client_order_id": "stable-id",
+            "symbol": "AAPL",
+            "side": "buy",
+            "qty": "2",
+            "created_at": "2024-04-01T23:01:00Z",
+            "filled_qty": "0",
+            "filled_avg_price": None,
+        }
+        for provider_status, expected in (
+            ("filled", "filled"),
+            ("canceled", "canceled"),
+            ("expired", "canceled"),
+            ("replaced", "canceled"),
+            ("rejected", "rejected"),
+        ):
+            filled = "2" if provider_status == "filled" else "1" if expected == "canceled" else "0"
+            result = self.broker._snapshot(
+                base
+                | {
+                    "status": provider_status,
+                    "filled_qty": filled,
+                    "filled_avg_price": "10" if filled != "0" else None,
+                }
+            )
+            self.assertEqual(result.status, expected)
+        for provider_status, filled in (("filled", "1"), ("canceled", "2"), ("rejected", "1")):
+            with (
+                self.subTest(status=provider_status, filled=filled),
+                self.assertRaises(ValidationError),
+            ):
+                self.broker._snapshot(
+                    base
+                    | {"status": provider_status, "filled_qty": filled, "filled_avg_price": "10"}
+                )
+
+    def test_list_orders_accepts_rare_active_status(self):
+        row = {
+            "id": "remote",
+            "client_order_id": "stable-id",
+            "symbol": "AAPL",
+            "side": "buy",
+            "qty": "2",
+            "created_at": "2024-04-01T23:01:00Z",
+            "status": "stopped",
+            "filled_qty": "0",
+            "filled_avg_price": None,
+        }
+        opener = Mock()
+        opener.open.return_value = Response([row])
+        with patch("app.alpaca.build_opener", return_value=opener):
+            result = self.broker.list_orders()
+        self.assertEqual([order.status for order in result], ["accepted"])
 
 
 if __name__ == "__main__":

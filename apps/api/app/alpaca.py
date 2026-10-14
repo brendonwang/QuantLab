@@ -167,17 +167,33 @@ class AlpacaPaperBroker:
         if created.tzinfo is None or created.utcoffset() is None:
             raise AlpacaError("Alpaca returned an order without a timezone")
         signal = created.astimezone(_ET).date()
-        status = {
-            "new": "accepted",
-            "accepted": "accepted",
-            "pending_new": "accepted",
-            "pending_cancel": _pending_cancel_status(data),
-            "partially_filled": "partially_filled",
-            "filled": "filled",
-            "canceled": "canceled",
-            "expired": "canceled",
-            "rejected": "rejected",
-        }.get(data["status"])
+        quantity = float(data["qty"])
+        filled = float(data.get("filled_qty") or 0)
+        provider_status = data["status"]
+        if provider_status in {
+            "new",
+            "accepted",
+            "pending_new",
+            "pending_cancel",
+            "pending_replace",
+            "partially_filled",
+            "done_for_day",
+            "accepted_for_bidding",
+            "stopped",
+            "suspended",
+            "calculated",
+        }:
+            status = (
+                "filled" if filled == quantity else "partially_filled" if filled > 0 else "accepted"
+            )
+        else:
+            status = {
+                "filled": "filled",
+                "canceled": "canceled",
+                "expired": "canceled",
+                "replaced": "canceled",
+                "rejected": "rejected",
+            }.get(provider_status)
         if status is None:
             raise AlpacaError("Alpaca returned an unsupported order status")
         return OrderSnapshot(
@@ -186,21 +202,14 @@ class AlpacaPaperBroker:
             broker_order_id=data["id"],
             symbol=data["symbol"],
             side=data["side"],
-            quantity=float(data["qty"]),
+            quantity=quantity,
             signal_session=signal,
             eligible_session=next_xnys_session(signal),
             status=status,
-            filled_quantity=float(data.get("filled_qty") or 0),
+            filled_quantity=filled,
             average_fill_price_usd=(
                 float(data["filled_avg_price"])
                 if data.get("filled_avg_price") is not None
                 else None
             ),
         )
-
-
-def _pending_cancel_status(data: dict[str, Any]) -> str:
-    filled = float(data.get("filled_qty") or 0)
-    if filled == float(data["qty"]):
-        return "filled"
-    return "partially_filled" if filled > 0 else "accepted"
