@@ -31,7 +31,37 @@ class FakePage:
         return self.status
 
 
+class FakeDateInput:
+    def __init__(self, page, selector):
+        self.page = page
+        self.selector = selector
+
+    def fill(self, value):
+        self.page.filled_dates[self.selector] = value
+
+
+class FakeDatePage:
+    def __init__(self):
+        self.filled_dates = {}
+
+    def locator(self, selector):
+        return FakeDateInput(self, selector)
+
+
 class ColabBrowserSmokeTests(unittest.TestCase):
+    def test_market_demo_date_fields_use_unique_aria_selectors(self):
+        page = FakeDatePage()
+
+        SMOKE.fill_market_demo_date_range(page, "2019-10-01", "2020-10-01")
+
+        self.assertEqual(
+            page.filled_dates,
+            {
+                'input[aria-label="Start date"]': "2019-10-01",
+                'input[aria-label="End date"]': "2020-10-01",
+            },
+        )
+
     def test_waits_until_the_requested_run_completes(self):
         page = FakePage(("Run #17 · queued", "Run #17 · completed"))
         with patch.object(SMOKE.time, "monotonic", side_effect=(0, 0, 0)), patch.object(

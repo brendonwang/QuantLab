@@ -39,6 +39,11 @@ def wait_for_completed_status(page, job_id: int) -> None:
     raise RuntimeError(f"Synthetic backtest #{job_id} did not complete in 120 seconds.")
 
 
+def fill_market_demo_date_range(page, start_date: str, end_date: str) -> None:
+    page.locator('input[aria-label="Start date"]').fill(start_date)
+    page.locator('input[aria-label="End date"]').fill(end_date)
+
+
 def wait_for_completed_run(page, job_id: int) -> None:
     wait_for_completed_status(page, job_id)
     page.get_by_role("heading", name="Performance").wait_for(timeout=30000)
@@ -351,8 +356,11 @@ def main() -> None:
                         page.get_by_role("link", name="Market Data").click()
                         page.get_by_role("heading", name="Market Data", exact=True).wait_for()
                         page.get_by_label("Instrument symbol").fill("QLSMOKE")
-                        page.locator('input[aria-label="Start date"]').fill("2019-10-01")
-                        page.get_by_label("End date").fill(SMOKE_BACKTEST_END.isoformat())
+                        fill_market_demo_date_range(
+                            page,
+                            "2019-10-01",
+                            SMOKE_BACKTEST_END.isoformat(),
+                        )
                         with page.expect_response(
                             lambda response: response.url.endswith("/api/market-data/demo")
                             and response.request.method == "POST",
