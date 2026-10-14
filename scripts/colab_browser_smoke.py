@@ -441,7 +441,9 @@ def main() -> None:
                             has_text="Temporary result read failure."
                         )
                         result_error.wait_for(timeout=30000)
-                        page.get_by_role("button", name="Refresh", exact=True).click()
+                        page.locator(
+                            'section[aria-label="Backtest jobs and results"]'
+                        ).get_by_role("button", name="Refresh", exact=True).click()
                         page.get_by_role("heading", name="Performance").wait_for(timeout=30000)
                         if result_requests != 2:
                             raise RuntimeError(

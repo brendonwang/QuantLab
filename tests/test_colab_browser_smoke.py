@@ -49,6 +49,22 @@ class FakeDatePage:
 
 
 class ColabBrowserSmokeTests(unittest.TestCase):
+    def test_backtest_retry_refresh_is_scoped_to_run_history(self):
+        source = SCRIPT.read_text(encoding="utf-8")
+
+        self.assertIn(
+            'section[aria-label="Backtest jobs and results"]',
+            source,
+        )
+        self.assertIn(
+            ').get_by_role("button", name="Refresh", exact=True).click()',
+            source,
+        )
+        self.assertNotIn(
+            'page.get_by_role("button", name="Refresh", exact=True).click()',
+            source,
+        )
+
     def test_market_demo_date_fields_use_unique_aria_selectors(self):
         page = FakeDatePage()
 
