@@ -30,6 +30,14 @@ def response_matches(response, path: str, method: str) -> bool:
     return urlsplit(response.url).path == path and response.request.method == method
 
 
+def wait_for_main_heading(page, expected: str) -> None:
+    page.wait_for_function(
+        "expected => document.querySelector('#main-content')?.textContent?.trim() === expected",
+        arg=expected,
+        timeout=10000,
+    )
+
+
 def wait_for_completed_status(page, job_id: int) -> None:
     status = page.locator(
         'section[aria-label="Backtest jobs and results"] .bt-status strong'
@@ -318,6 +326,7 @@ def main() -> None:
                         page.get_by_role("heading", name="Overview").wait_for()
 
                         page.get_by_role("link", name="Research / Models").click()
+                        wait_for_main_heading(page, "Research / Models")
                         colab_link = page.get_by_role(
                             "link", name="Open the QuantLab notebook in Colab"
                         )
@@ -405,6 +414,7 @@ def main() -> None:
                         page.unroute("**/api/training-jobs/validate", reject_holiday_contract)
 
                         page.get_by_role("link", name="Market Data").click()
+                        wait_for_main_heading(page, "Market Data")
                         page.get_by_role("heading", name="Market Data", exact=True).wait_for()
                         page.get_by_label("Instrument symbol").fill("QLSMOKE")
                         fill_market_demo_date_range(
@@ -446,6 +456,7 @@ def main() -> None:
                             )
 
                         page.get_by_role("link", name="Backtesting").click()
+                        wait_for_main_heading(page, "Backtesting")
                         page.get_by_role("heading", name="Backtesting").wait_for()
                         if page.locator("#bt-strategy").input_value() != str(demo_strategy["id"]):
                             raise RuntimeError(
@@ -780,6 +791,7 @@ def main() -> None:
                                 }
                             )
                             page.get_by_role("link", name="Strategies").click()
+                            wait_for_main_heading(page, "Strategies")
                             page.get_by_role("heading", name="Strategies").wait_for()
                             page.get_by_label("NAME", exact=False).fill(
                                 "Synthetic model optimized smoke"
@@ -822,6 +834,7 @@ def main() -> None:
                                     f"HTTP {strategy_update_response.value.status}."
                                 )
                             page.get_by_role("link", name="Backtesting").click()
+                            wait_for_main_heading(page, "Backtesting")
                             page.get_by_role("heading", name="Backtesting").wait_for()
                             page.locator("#bt-strategy").select_option(str(strategy["id"]))
                             date_inputs = page.locator('.bt-fields input[type="date"]')
@@ -894,6 +907,7 @@ def main() -> None:
                                 )
 
                         page.get_by_role("link", name="Portfolio").click()
+                        wait_for_main_heading(page, "Portfolio")
                         page.get_by_role("heading", name="Portfolio", exact=True).wait_for(
                             timeout=30000
                         )
@@ -911,6 +925,7 @@ def main() -> None:
                         page.get_by_role("navigation", name="Main navigation").get_by_role(
                             "link", name="Paper Trading"
                         ).click()
+                        wait_for_main_heading(page, "Paper Trading")
                         page.get_by_role("heading", name="Paper Trading").wait_for(timeout=30000)
                         page.locator("#paper-initial-cash").fill("10000")
                         with page.expect_response(
@@ -1112,6 +1127,7 @@ def main() -> None:
                         ).get_by_role("row").filter(has_text="filled").wait_for(timeout=30000)
 
                         page.get_by_role("link", name="Settings").click()
+                        wait_for_main_heading(page, "Settings")
                         page.get_by_role("heading", name="Settings").wait_for()
                         diagnostics_error = page.get_by_role("alert").filter(
                             has_text="temporary diagnostics failure"
@@ -1246,13 +1262,38 @@ def main() -> None:
                             raise RuntimeError(
                                 "Reset command copy did not match the CLI sequence."
                             )
+                        page.set_viewport_size({"width": 390, "height": 844})
+                        mobile_navigation = page.get_by_role(
+                            "navigation", name="Mobile navigation"
+                        )
+                        mobile_navigation.wait_for(state="visible")
+                        if page.get_by_role(
+                            "navigation", name="Main navigation"
+                        ).is_visible():
+                            raise RuntimeError(
+                                "Desktop navigation remained visible at mobile width."
+                            )
+                        mobile_navigation.get_by_role(
+                            "link", name="Backtest", exact=True
+                        ).click()
+                        wait_for_main_heading(page, "Backtesting")
+                        active_mobile_link = mobile_navigation.locator(
+                            '[aria-current="location"]'
+                        )
+                        if (
+                            active_mobile_link.count() != 1
+                            or active_mobile_link.get_attribute("href") != "#backtesting"
+                        ):
+                            raise RuntimeError(
+                                "Mobile navigation did not track the selected section."
+                            )
                         print(
                             "Colab browser smoke passed: health, synthetic demo, model bundle "
                             "import/register/activation/inference, model-selected mean-variance "
                             "backtest, three completed backtests, descriptive comparison table, "
                             "historical allocation rows, local simulated paper fill, persisted "
-                            "export, isolated "
-                            "Settings data directory, and backup/restore/reset command copying."
+                            "export, isolated Settings data directory, backup/restore/reset "
+                            "command copying, and mobile navigation state."
                         )
                     finally:
                         browser.close()
