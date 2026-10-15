@@ -79,6 +79,8 @@ export default function PaperTradingPanel() {
     setAlpacaBusy(true);
     setAlpacaStatus("loading");
     setAlpacaSnapshot(null);
+    setAlpacaIntents([]);
+    setAlpacaStoppedAccounts([]);
     try {
       const result = await api.getAlpacaPaperSnapshot();
       if (requestId !== alpacaRequestId.current) return true;
@@ -91,6 +93,8 @@ export default function PaperTradingPanel() {
       if (requestId !== alpacaRequestId.current) return true;
       setAlpacaStatus("unavailable");
       setAlpacaSnapshot(null);
+      setAlpacaIntents([]);
+      setAlpacaStoppedAccounts([]);
       return false;
     } finally {
       if (requestId === alpacaRequestId.current) setAlpacaBusy(false);

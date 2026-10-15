@@ -273,6 +273,52 @@ def main() -> None:
                     browser = playwright.chromium.launch(headless=True)
                     try:
                         page = browser.new_page()
+                        alpaca_snapshot_response = {
+                            "status": "connected",
+                            "snapshot": {
+                                "account": {
+                                    "mode": "alpaca_paper",
+                                    "account_id": "synthetic-paper-account",
+                                    "currency": "USD",
+                                    "cash_usd": 10000,
+                                    "equity_usd": 10000,
+                                },
+                                "positions": [],
+                                "orders": [],
+                            },
+                            "intents": [
+                                {
+                                    "broker_account_id": "synthetic-paper-account",
+                                    "client_order_id": "synthetic-paper-intent",
+                                    "status": "intent",
+                                    "request": {
+                                        "client_order_id": "synthetic-paper-intent",
+                                        "symbol": "QLSMOKE",
+                                        "side": "buy",
+                                        "quantity": 1,
+                                        "signal_session": "2024-01-02",
+                                    },
+                                    "snapshot": None,
+                                }
+                            ],
+                            "emergency_stopped_account_ids": ["synthetic-paper-account"],
+                        }
+                        alpaca_snapshot_gate = {"hold_next": False, "route": None}
+
+                        def mock_alpaca_snapshot(route) -> None:
+                            if alpaca_snapshot_gate["hold_next"]:
+                                alpaca_snapshot_gate["hold_next"] = False
+                                alpaca_snapshot_gate["route"] = route
+                                return
+                            route.fulfill(
+                                status=200,
+                                content_type="application/json",
+                                body=json.dumps(alpaca_snapshot_response),
+                            )
+
+                        page.route(
+                            "**/api/paper-trading/alpaca/snapshot", mock_alpaca_snapshot
+                        )
                         page.add_init_script("""
                             (() => {
                               const gate = {
@@ -927,6 +973,56 @@ def main() -> None:
                         ).click()
                         wait_for_main_heading(page, "Paper Trading")
                         page.get_by_role("heading", name="Paper Trading").wait_for(timeout=30000)
+                        alpaca_box = page.locator(
+                            '#paper-trading section[aria-labelledby="alpaca-paper-title"]'
+                        )
+                        alpaca_box.get_by_text(
+                            "synthetic-paper-intent", exact=True
+                        ).wait_for(timeout=10000)
+                        alpaca_box.get_by_text(
+                            "Emergency stop · active for synthetic-paper-account", exact=True
+                        ).wait_for(timeout=10000)
+                        alpaca_snapshot_gate["hold_next"] = True
+                        alpaca_box.get_by_role(
+                            "button", name="Refresh account"
+                        ).click()
+                        deadline = time.monotonic() + 10
+                        while (
+                            alpaca_snapshot_gate["route"] is None
+                            and time.monotonic() < deadline
+                        ):
+                            page.wait_for_timeout(50)
+                        if alpaca_snapshot_gate["route"] is None:
+                            raise RuntimeError(
+                                "Alpaca snapshot refresh was not held by the smoke gate."
+                            )
+                        alpaca_box.get_by_text(
+                            "Loading Alpaca paper snapshot…", exact=True
+                        ).wait_for(timeout=10000)
+                        alpaca_box.get_by_text(
+                            "synthetic-paper-intent", exact=True
+                        ).wait_for(state="hidden", timeout=10000)
+                        alpaca_box.get_by_text(
+                            "No persisted order intents.", exact=True
+                        ).wait_for(timeout=10000)
+                        alpaca_box.get_by_text(
+                            "Emergency stop · not active for any Alpaca paper account", exact=True
+                        ).wait_for(timeout=10000)
+                        alpaca_snapshot_gate["route"].fulfill(
+                            status=503,
+                            content_type="application/json",
+                            body='{"detail":"synthetic snapshot failure"}',
+                        )
+                        alpaca_box.get_by_text(
+                            "Alpaca paper snapshot is unavailable. Refresh to try again.",
+                            exact=True,
+                        ).wait_for(timeout=10000)
+                        alpaca_box.get_by_text(
+                            "No persisted order intents.", exact=True
+                        ).wait_for(timeout=10000)
+                        alpaca_box.get_by_text(
+                            "Emergency stop · not active for any Alpaca paper account", exact=True
+                        ).wait_for(timeout=10000)
                         page.locator("#paper-initial-cash").fill("10000")
                         with page.expect_response(
                             lambda response: response.url.endswith("/api/paper-trading/accounts")
