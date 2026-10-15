@@ -267,14 +267,29 @@ def main() -> None:
                         page = browser.new_page()
                         page.add_init_script("""
                             (() => {
-                              const gate = { target: null, holdNext: false, started: false, release: null };
-                              Object.defineProperty(window, "__quantlabPaperDetailGate", { value: gate });
+                              const gate = {
+                                target: null,
+                                holdNext: false,
+                                started: false,
+                                release: null
+                              };
+                              Object.defineProperty(
+                                window,
+                                "__quantlabPaperDetailGate",
+                                { value: gate }
+                              );
                               const nativeFetch = window.fetch.bind(window);
                               window.fetch = async (...args) => {
                                 const [input, init] = args;
                                 const url = typeof input === "string" ? input : input.url;
-                                const method = (init?.method ?? input?.method ?? "GET").toUpperCase();
-                                if (gate.holdNext && method === "GET" && new URL(url, location.href).pathname === gate.target) {
+                                const method = (
+                                  init?.method ?? input?.method ?? "GET"
+                                ).toUpperCase();
+                                if (
+                                  gate.holdNext &&
+                                  method === "GET" &&
+                                  new URL(url, location.href).pathname === gate.target
+                                ) {
                                   gate.holdNext = false;
                                   gate.started = true;
                                   await new Promise(resolve => { gate.release = resolve; });
@@ -480,6 +495,41 @@ def main() -> None:
                         ).click()
                         page.get_by_role("heading", name="Performance").wait_for(timeout=30000)
                         result_error.wait_for(state="hidden", timeout=30000)
+                        equity_chart = page.locator(".bt-chart").filter(
+                            has=page.get_by_role(
+                                "heading", name="Equity and SPY benchmark", exact=True
+                            )
+                        )
+                        equity_plot = equity_chart.locator("svg.backtest-chart")
+                        equity_plot.wait_for(state="visible", timeout=30000)
+                        drawdown_chart = page.locator(".bt-chart").filter(
+                            has=page.get_by_role("heading", name="Drawdown", exact=True)
+                        )
+                        drawdown_plot = drawdown_chart.locator("svg.backtest-chart")
+                        drawdown_plot.wait_for(state="visible", timeout=30000)
+                        for chart_name, plot in (
+                            ("equity", equity_plot),
+                            ("drawdown", drawdown_plot),
+                        ):
+                            if plot.locator(".chart-points circle title").count() == 0:
+                                raise RuntimeError(
+                                    f"Completed backtest {chart_name} chart has no hover details."
+                                )
+                        fill_history = page.locator(".bt-chart").filter(
+                            has=page.get_by_role("heading", name="Fill history")
+                        )
+                        fill_history.get_by_role("heading", name="Fill history").wait_for(
+                            timeout=30000
+                        )
+                        if (
+                            fill_history.locator("tbody tr").count() == 0
+                            and not fill_history.get_by_text(
+                                "No fills in this run.", exact=True
+                            ).is_visible()
+                        ):
+                            raise RuntimeError(
+                                "Completed backtest showed neither fill rows nor its empty state."
+                            )
                         page.unroute(result_route, fail_first_result_read)
                         export_link = page.get_by_role("link", name="Download JSON")
                         export_path = export_link.get_attribute("href")
