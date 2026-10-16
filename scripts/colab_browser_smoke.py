@@ -491,6 +491,46 @@ def main() -> None:
                         page.get_by_text("Synthetic / test data", exact=True).wait_for(
                             timeout=30000
                         )
+                        quality_response = page.request.get(
+                            f"{BASE_URL}/api/market-data/QLSMOKE/quality"
+                            "?start=2019-10-01&end=2024-02-02",
+                            timeout=30000,
+                        )
+                        if quality_response.status != 200:
+                            raise RuntimeError(
+                                "Synthetic market-data quality report failed: "
+                                f"HTTP {quality_response.status}."
+                            )
+                        quality = quality_response.json()
+                        fingerprint = quality.get("snapshot_sha256", "")
+                        if (
+                            not quality.get("valid")
+                            or quality.get("missing_sessions")
+                            or quality.get("duplicate_sessions")
+                            or quality.get("unexpected_sessions")
+                            or quality.get("observed_sessions") != quality.get("expected_sessions")
+                            or not re.fullmatch(r"[0-9a-f]{64}", fingerprint)
+                        ):
+                            raise RuntimeError(
+                                "Synthetic market-data quality report or fingerprint is invalid: "
+                                f"{json.dumps(quality, sort_keys=True)}"
+                            )
+                        quality_panel = page.locator("#market-data .market-reports")
+                        quality_panel.get_by_text(
+                            "Valid · 0 duplicate · 0 unexpected", exact=True
+                        ).wait_for(timeout=30000)
+                        quality_panel.get_by_text(
+                            f"0 missing · {quality['observed_sessions']} observed / "
+                            f"{quality['expected_sessions']} expected",
+                            exact=True,
+                        ).wait_for(timeout=30000)
+                        fingerprint_label = (
+                            "SHA-256 fingerprint of bars currently stored in the requested range: "
+                            f"{fingerprint}"
+                        )
+                        quality_panel.get_by_text(fingerprint_label, exact=True).wait_for(
+                            timeout=30000
+                        )
                         market_panel = page.get_by_role(
                             "region", name="Market data lookup"
                         )

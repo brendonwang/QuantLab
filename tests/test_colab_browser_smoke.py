@@ -172,6 +172,16 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         self.assertIn('response, "/api/market-data/search", "GET"', source)
         self.assertIn('has_text="QLSMOKE"', source)
 
+    def test_synthetic_market_data_smoke_checks_quality_and_fingerprint_in_ui(self):
+        source = SCRIPT.read_text(encoding="utf-8")
+
+        self.assertIn('/api/market-data/QLSMOKE/quality', source)
+        self.assertIn('re.fullmatch(r"[0-9a-f]{64}", fingerprint)', source)
+        self.assertIn('"Valid · 0 duplicate · 0 unexpected"', source)
+        self.assertIn('quality_panel.get_by_text(', source)
+        self.assertIn('response, "/api/market-data/search", "GET"', source)
+        self.assertIn('"Search locally stored"', source)
+
     def test_waits_until_the_requested_run_completes(self):
         page = FakePage(("Run #17 · Queued", "Run #17 · Completed"))
         with patch.object(SMOKE.time, "monotonic", side_effect=(0, 0, 0)), patch.object(
