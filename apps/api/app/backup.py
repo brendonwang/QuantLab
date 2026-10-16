@@ -696,38 +696,41 @@ def _rename_noreplace(source: Path, destination: Path) -> None:
         raise OSError(error, os.strerror(error), destination)
 
 
-def restore(archive: Path, destination: Path) -> None:
-    archive = archive.expanduser().absolute()
-    destination = destination.expanduser().absolute()
-    if destination.exists():
-        raise FileExistsError(destination)
-    parent = destination.parent.resolve(strict=True)
-    if not parent.is_dir():
-        raise NotADirectoryError(parent)
-    destination = parent / destination.name
-    if not stat.S_ISREG(archive.lstat().st_mode):
-        raise RuntimeError("backup archive must be a regular file")
-    with zipfile.ZipFile(archive, "r") as bundle:
-        files, directories = _validate_archive(bundle, shutil.disk_usage(parent).free)
-        stage = Path(tempfile.mkdtemp(prefix=f".{destination.name}.restore-", dir=parent))
-        try:
-            for name in directories:
-                (stage / name).mkdir(parents=True, exist_ok=True)
-            for info, name, digest in files:
-                target = stage / name
-                target.parent.mkdir(parents=True, exist_ok=True)
-                with bundle.open(info) as source, target.open("xb") as output:
-                    actual = hashlib.sha256()
-                    actual_size = 0
-                    for chunk in iter(lambda: source.read(1024 * 1024), b""):
-                        actual_size += len(chunk)
-                        if actual_size > info.file_size or actual_size > MAX_RESTORE_BYTES:
-                            raise RuntimeError(f"archive member exceeds its declared size: {name}")
-                        actual.update(chunk)
-                        output.write(chunk)
-                if actual_size != info.file_size or actual.hexdigest() != digest:
-                    raise RuntimeError(f"SHA-256 or size mismatch for {name}")
-            _rename_noreplace(stage, destination)
-        finally:
-            if stage.exists():
-                shutil.rmtree(stage)
+def restore(settings: Settings, archive: Path, destination: Path) -> None:
+    with _offline(settings):
+        archive = archive.expanduser().absolute()
+        destination = destination.expanduser().absolute()
+        if destination.exists():
+            raise FileExistsError(destination)
+        parent = destination.parent.resolve(strict=True)
+        if not parent.is_dir():
+            raise NotADirectoryError(parent)
+        destination = parent / destination.name
+        if not stat.S_ISREG(archive.lstat().st_mode):
+            raise RuntimeError("backup archive must be a regular file")
+        with zipfile.ZipFile(archive, "r") as bundle:
+            files, directories = _validate_archive(bundle, shutil.disk_usage(parent).free)
+            stage = Path(tempfile.mkdtemp(prefix=f".{destination.name}.restore-", dir=parent))
+            try:
+                for name in directories:
+                    (stage / name).mkdir(parents=True, exist_ok=True)
+                for info, name, digest in files:
+                    target = stage / name
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    with bundle.open(info) as source, target.open("xb") as output:
+                        actual = hashlib.sha256()
+                        actual_size = 0
+                        for chunk in iter(lambda: source.read(1024 * 1024), b""):
+                            actual_size += len(chunk)
+                            if actual_size > info.file_size or actual_size > MAX_RESTORE_BYTES:
+                                raise RuntimeError(
+                                    f"archive member exceeds its declared size: {name}"
+                                )
+                            actual.update(chunk)
+                            output.write(chunk)
+                    if actual_size != info.file_size or actual.hexdigest() != digest:
+                        raise RuntimeError(f"SHA-256 or size mismatch for {name}")
+                _rename_noreplace(stage, destination)
+            finally:
+                if stage.exists():
+                    shutil.rmtree(stage)

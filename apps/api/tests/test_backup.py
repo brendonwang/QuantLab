@@ -91,7 +91,7 @@ class BackupTests(unittest.TestCase):
             destination = root / "restored"
 
             backup(settings, archive)
-            restore(archive, destination)
+            restore(settings, archive, destination)
 
             self.assertEqual(
                 {name: (destination / name).read_bytes() for name in expected}, expected
@@ -112,6 +112,23 @@ class BackupTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, "must be stopped"):
                     backup(settings, archive)
             self.assertFalse(archive.exists())
+
+    def test_restore_refuses_a_live_instance_lock(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            settings = Settings(root / "data")
+            settings.ensure_directories()
+            source = settings.models_dir / "model.bin"
+            source.write_bytes(b"model")
+            archive = root / "backup.zip"
+            backup(settings, archive)
+            destination = root / "restored"
+
+            with advisory_lock(settings.config_dir / "instance.lock", blocking=False):
+                with self.assertRaisesRegex(RuntimeError, "must be stopped"):
+                    restore(settings, archive, destination)
+
+            self.assertFalse(destination.exists())
 
     def test_backup_rejects_symlinked_configured_data_root(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -286,7 +303,7 @@ class BackupTests(unittest.TestCase):
 
             with patch("app.backup.MAX_RESTORE_BYTES", 3):
                 with self.assertRaisesRegex(RuntimeError, "100 GiB restore limit"):
-                    restore(archive, destination)
+                    restore(settings, archive, destination)
             self.assertFalse(destination.exists())
 
     def test_corrupt_and_traversal_archives_leave_destination_absent(self):
@@ -310,7 +327,7 @@ class BackupTests(unittest.TestCase):
                     bundle.writestr(name, value)
             corrupt_destination = root / "corrupt-destination"
             with self.assertRaisesRegex(RuntimeError, "SHA-256 or size mismatch"):
-                restore(corrupt, corrupt_destination)
+                restore(settings, corrupt, corrupt_destination)
             self.assertFalse(corrupt_destination.exists())
 
             traversal = root / "traversal.zip"
@@ -320,7 +337,7 @@ class BackupTests(unittest.TestCase):
                 bundle.writestr(MANIFEST, json.dumps(manifest))
             traversal_destination = root / "traversal-destination"
             with self.assertRaisesRegex(RuntimeError, "unsafe archive member"):
-                restore(traversal, traversal_destination)
+                restore(settings, traversal, traversal_destination)
             self.assertFalse(traversal_destination.exists())
             self.assertFalse((root / "escaped").exists())
 
@@ -336,7 +353,7 @@ class BackupTests(unittest.TestCase):
             marker = destination / "keep"
             marker.write_text("preserve")
             with self.assertRaises(FileExistsError):
-                restore(archive, destination)
+                restore(settings, archive, destination)
             self.assertEqual(marker.read_text(), "preserve")
 
 

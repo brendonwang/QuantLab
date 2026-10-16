@@ -200,7 +200,7 @@ def main() -> None:
         elif command == "restore":
             from app.backup import restore
 
-            restore(arguments.archive, arguments.destination)
+            restore(settings, arguments.archive, arguments.destination)
             print(f"restored to {arguments.destination}; set QUANTLAB_DATA_DIR to this directory")
         else:
             from app.backup import DATA_DIRS, ROOT_FILES, reset_data
