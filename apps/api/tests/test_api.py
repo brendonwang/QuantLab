@@ -670,6 +670,20 @@ class ApiTest(unittest.TestCase):
             (409, "managed_data_path_unsafe"),
         )
 
+    def test_settings_diagnostics_does_not_read_hard_linked_log(self):
+        settings = Settings(Path(self.temp_dir.name))
+        settings.logs_dir.mkdir(parents=True, exist_ok=True)
+        private_log = Path(self.temp_dir.name) / "private.log"
+        private_log.write_text("must not be exposed\n")
+        os.link(private_log, settings.logs_dir / "service.log")
+
+        response = self.client.get("/api/settings/diagnostics")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["log"]["lines"], [])
+        self.assertEqual(response.json()["log"]["size_bytes"], 0)
+        self.assertEqual(private_log.read_text(), "must not be exposed\n")
+
     def test_local_paper_risk_limit_is_persisted_and_bounded(self):
         self.assertEqual(
             self.client.get("/api/settings/diagnostics").json()["risk_limits"][

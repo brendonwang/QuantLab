@@ -2219,7 +2219,7 @@ def settings_diagnostics(session: Session = Depends(get_session)):
             os.close(log_directory_fd)
         with os.fdopen(log_fd, "rb") as log:
             info = os.fstat(log.fileno())
-            if stat.S_ISREG(info.st_mode):
+            if stat.S_ISREG(info.st_mode) and info.st_nlink == 1:
                 log.seek(max(0, info.st_size - 32768))
                 log_lines = log.read(32768).decode("utf-8", errors="replace").splitlines()[-100:]
                 log_size = info.st_size
