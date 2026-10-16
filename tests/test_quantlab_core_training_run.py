@@ -556,6 +556,10 @@ class ColabSyntheticBacktestNotebookTests(unittest.TestCase):
         revision = "c" * 40
         captured = {}
 
+        def record_verification_check(check_name):
+            captured["check_name"] = check_name
+            return revision
+
         def run(command, **kwargs):
             captured["command"] = command
             captured.update(kwargs)
@@ -566,6 +570,7 @@ class ColabSyntheticBacktestNotebookTests(unittest.TestCase):
             "subprocess": SimpleNamespace(run=run),
             "DEST": Path("/content/QuantLab"),
             "SOURCE_REVISION": revision,
+            "record_verification_check": record_verification_check,
         }
         exec(compile(cell, "colab/00_setup.ipynb#synthetic-backtest", "exec"), namespace)
 
@@ -589,6 +594,9 @@ class ColabSyntheticBacktestNotebookTests(unittest.TestCase):
         self.assertEqual(parsed.output, output_path)
         self.assertIs(captured["check"], True)
         self.assertEqual(captured["cwd"], namespace["DEST"])
+        self.assertEqual(
+            captured["check_name"], "release-synthetic-historical-backtest"
+        )
 
 
 if __name__ == "__main__":

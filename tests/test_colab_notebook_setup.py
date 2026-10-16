@@ -93,7 +93,12 @@ class ColabNotebookSetupTests(unittest.TestCase):
         notebook = json.loads(NOTEBOOK.read_text(encoding="utf-8"))
         cells = ["".join(cell.get("source", [])) for cell in notebook["cells"]]
         setup = next(cell for cell in cells if "uv sync --locked" in cell)
-        browser = next(cell for cell in cells if "playwright install --with-deps" in cell)
+        browser = next(
+            cell
+            for cell in cells
+            if "playwright==1.63.0" in cell
+            and '"install", "--with-deps", "chromium"' in cell
+        )
 
         for requirement in (
             "%pip -q install uv==0.11.14",
@@ -117,7 +122,11 @@ class ColabNotebookSetupTests(unittest.TestCase):
         advance = next(cell for cell in cells if 'next_sha = input(' in cell)
         recorder = next(cell for cell in cells if "def record_verification_check" in cell)
         full_suite = next(cell for cell in cells if "release-full-python-suite-and-ruff" in cell)
-        targeted_browser = next(cell for cell in cells if "scripts/colab_browser_targeted.py" in cell)
+        targeted_browser = next(
+            cell
+            for cell in cells
+            if "scripts/colab_browser_targeted.py" in cell
+        )
         release_browser = next(cell for cell in cells if "release-full-browser-smoke" in cell)
         synthetic_backtest = next(
             cell for cell in cells if "release-synthetic-historical-backtest" in cell
@@ -126,7 +135,10 @@ class ColabNotebookSetupTests(unittest.TestCase):
         self.assertIn('os.environ.get("QUANTLAB_REF", "")', sync)
         self.assertIn("full 40- or 64-character Git commit SHA", sync)
         self.assertIn('for invalid_ref in ("main"', sync)
-        self.assertIn("Dependency manifests unchanged; reusing installed dependencies and Chromium.", advance)
+        self.assertIn(
+            "Dependency manifests unchanged; reusing installed dependencies and Chromium.",
+            advance,
+        )
         self.assertIn('"status", "--porcelain", "--untracked-files=no"', advance)
         self.assertIn('COLAB_CHECK_SOURCE_SHA={actual}', recorder)
         self.assertIn('"pytest", "--durations=20"', full_suite)
