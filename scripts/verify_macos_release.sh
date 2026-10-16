@@ -143,7 +143,7 @@ OPEN
 chmod 755 "$TEST_TOOLS/open"
 QUANTLAB_OPEN_CAPTURE="$TEST_ROOT/opened-url"
 export QUANTLAB_OPEN_CAPTURE
-PATH=/usr/bin:/bin:/usr/sbin:/sbin:$TEST_TOOLS
+PATH="$TEST_TOOLS:/usr/bin:/bin:/usr/sbin:/sbin"
 export PATH
 if command -v uv >/dev/null 2>&1; then
   echo "Release acceptance PATH unexpectedly contains uv." >&2
