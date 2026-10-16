@@ -26,7 +26,8 @@ export type AlpacaPaperOrder = Omit<PaperTradingOrder, "mode"> & { mode: "alpaca
 export type AlpacaPaperSnapshot = { account: { mode: "alpaca_paper"; account_id: string; currency: "USD"; cash_usd: number; equity_usd: number }; positions: { mode: "alpaca_paper"; symbol: string; quantity: number; market_value_usd: number }[]; orders: AlpacaPaperOrder[] };
 export type AlpacaPaperIntent = { broker_account_id: string; client_order_id: string; status: "intent" | "unknown" | "submitted" | "rejected"; request: Pick<PaperTradingOrder, "client_order_id" | "symbol" | "side" | "quantity" | "signal_session">; snapshot: AlpacaPaperOrder | null };
 export type AlpacaPaperSnapshotResponse = { status: "connected"; snapshot: AlpacaPaperSnapshot; intents: AlpacaPaperIntent[]; emergency_stopped_account_ids: string[] } | { status: "not_configured" | "misconfigured" | "unavailable"; snapshot: null; intents: AlpacaPaperIntent[]; emergency_stopped_account_ids: string[] };
-export type Diagnostics = { status: string; app_version: string; market_data_provider: { provider: string; token_configured: boolean; token_environment_override: boolean; persistent_storage_authorized: boolean }; broker_credentials: { alpaca_api_key_configured: boolean; alpaca_secret_key_configured: boolean; environment_override: boolean }; risk_limits: { local_paper_max_symbol_weight: number }; data_dir: string; storage: { total_bytes: number; free_bytes: number }; storage_paths: Record<string, { path: string; exists: boolean }>; log: { name: string; size_bytes: number; lines: string[] } };
+export type RightsReview = { provider: string; plan_tier: string; terms_url: string; reviewed_on: string; local_retention_allowed: boolean; derived_artifacts_allowed: boolean; cloud_processing_allowed: boolean };
+export type Diagnostics = { status: string; app_version: string; market_data_provider: { provider: string; token_configured: boolean; token_environment_override: boolean; rights_review_configured: boolean; rights_review: RightsReview | null }; broker_credentials: { alpaca_api_key_configured: boolean; alpaca_secret_key_configured: boolean; environment_override: boolean }; risk_limits: { local_paper_max_symbol_weight: number }; data_dir: string; storage: { total_bytes: number; free_bytes: number }; storage_paths: Record<string, { path: string; exists: boolean }>; log: { name: string; size_bytes: number; lines: string[] } };
 export type StorageUsage = { areas: Record<string, number>; total_bytes: number };
 export type MarketDataQuality = {
   symbol: string; start: string; end: string; expected_sessions: number; observed_sessions: number;
@@ -36,7 +37,7 @@ export type MarketDataQuality = {
 export type StoredInstrument = { symbol: string; first_session: string; last_session: string; bar_count: number };
 export type SyntheticDemo = { strategy: Strategy; symbol: string; start: string; end: string; row_count: number; provider: "synthetic"; license: "generated" };
 export type MarketDataIngestion = {
-  id: number; status: BackgroundJobStatus; symbol: string;
+  id: number; status: BackgroundJobStatus; symbol: string; rights_review: RightsReview | null;
   start: string; end: string; refresh_existing: boolean;
   created_at: string; started_at: string | null;
   finished_at: string | null; error: string | null; row_count: number | null;

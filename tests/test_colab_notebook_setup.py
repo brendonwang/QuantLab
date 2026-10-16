@@ -173,6 +173,46 @@ class ColabNotebookSetupTests(unittest.TestCase):
         self.assertIn("create_collision_before_publish", persist)
         self.assertIn("os.mkfifo(fifo)", persist)
 
+    def test_frontend_handoff_validates_and_persists_deterministic_zip(self):
+        notebook = json.loads(NOTEBOOK.read_text(encoding="utf-8"))
+        handoff_index = next(
+            index
+            for index, cell in enumerate(notebook["cells"])
+            if cell.get("id") == "frontend-export-handoff"
+        )
+        helper_index = next(
+            index
+            for index, cell in enumerate(notebook["cells"])
+            if "def persist_artifact" in "".join(cell.get("source", []))
+        )
+        self.assertLess(helper_index, handoff_index)
+        handoff = next(
+            "".join(cell.get("source", []))
+            for cell in notebook["cells"]
+            if 'quantlab-static-export-{run_id}.zip' in "".join(cell.get("source", []))
+        )
+
+        for required in (
+            'Path("apps/web/out")',
+            '"quantlab-source-revision.txt"',
+            'subprocess.check_output(["git", "rev-parse", "HEAD"]',
+            'if source_revision != current_revision:',
+            'scripts/validate_static_export.py',
+            "path.is_symlink()",
+            "key=lambda path: path.relative_to(export).as_posix()",
+            "date_time=(1980, 1, 1, 0, 0, 0)",
+            "info.external_attr = (stat.S_IFREG | 0o644) << 16",
+            'datetime.now(timezone.utc).strftime(\'%Y%m%dT%H%M%SZ\')',
+            'uuid.uuid4().hex[:8]',
+            'Path(f"/content/quantlab-static-export-{run_id}.zip")',
+            'print(f"Source SHA-256:',
+            'print(f"Archive SHA-256:',
+            "persist_artifact(archive)",
+        ):
+            self.assertIn(required, handoff)
+        self.assertEqual(handoff.count("persist_artifact("), 1)
+        self.assertNotIn('archive = Path("/content/quantlab-static-export.zip")', handoff)
+
     def test_training_bundle_records_the_synced_source_revision(self):
         notebook = json.loads(NOTEBOOK.read_text(encoding="utf-8"))
         training = next(

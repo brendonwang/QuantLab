@@ -43,6 +43,7 @@ from app.main import (
     _migrated_databases,
     _paper_ledger,
     _paper_orders,
+    _tiingo_rights_review_is_current,
     app,
     clear_emergency_stop,
     emergency_stop,
@@ -69,6 +70,12 @@ from quantlab_core import (
 )
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
+
+TIINGO_REVIEW = json.dumps({
+    "provider": "Tiingo", "plan_tier": "Professional", "terms_url": "https://app.tiingo.com/tos/",
+    "reviewed_on": date.today().isoformat(), "local_retention_allowed": True,
+    "derived_artifacts_allowed": True, "cloud_processing_allowed": True,
+})
 
 
 def _valid_model_bundle(
@@ -903,7 +910,8 @@ class ApiTest(unittest.TestCase):
                 "provider": "Tiingo",
                 "token_configured": False,
                 "token_environment_override": False,
-                "persistent_storage_authorized": False,
+                "rights_review_configured": False,
+                "rights_review": None,
             },
         )
         self.assertNotIn("TIINGO_API_TOKEN", unconfigured.text)
@@ -914,7 +922,7 @@ class ApiTest(unittest.TestCase):
             {
                 "QUANTLAB_DATA_DIR": self.temp_dir.name,
                 "TIINGO_API_TOKEN": f"  {token}  ",
-                "TIINGO_PERSISTENT_STORAGE_AUTHORIZED": "1",
+                "TIINGO_RIGHTS_REVIEW_JSON": TIINGO_REVIEW,
             },
             clear=True,
         ):
@@ -925,7 +933,8 @@ class ApiTest(unittest.TestCase):
                 "provider": "Tiingo",
                 "token_configured": True,
                 "token_environment_override": True,
-                "persistent_storage_authorized": True,
+                "rights_review_configured": True,
+                "rights_review": json.loads(TIINGO_REVIEW),
             },
         )
         self.assertNotIn(token, configured.text)
@@ -1390,7 +1399,7 @@ class ApiTest(unittest.TestCase):
             revision = connection.execute(
                 text("SELECT version_num FROM alembic_version")
             ).scalar_one()
-        self.assertEqual(revision, "0011_ingestion_refresh_existing")
+        self.assertEqual(revision, "0012_ingestion_rights_review")
         archived = self.client.post(f"/api/strategies/{strategy['id']}/archive")
         self.assertTrue(archived.json()["archived"])
         self.assertEqual(self.client.post("/api/strategies/999/archive").status_code, 404)
@@ -2626,7 +2635,7 @@ class ApiTest(unittest.TestCase):
         token = "private-test-token"
         bar = DailyOHLCV("SPY", date(2024, 1, 2), 10, 12, 9, 11, 100, "Mock", "local")
         with patch.dict(os.environ, {"TIINGO_API_TOKEN": token}):
-            os.environ.pop("TIINGO_PERSISTENT_STORAGE_AUTHORIZED", None)
+            os.environ.pop("TIINGO_RIGHTS_REVIEW_JSON", None)
             with patch("app.main.TiingoMarketDataProvider") as blocked_provider:
                 invalid_symbol = self.client.post(
                     f"/api/market-data/{'x' * 17}/ingest?start=2024-01-01&end=2024-01-03"
@@ -2639,7 +2648,26 @@ class ApiTest(unittest.TestCase):
             self.assertEqual(blocked.status_code, 503)
             self.assertIn("must permit persistent", blocked.text)
 
-            os.environ["TIINGO_PERSISTENT_STORAGE_AUTHORIZED"] = "1"
+            starter_review = json.loads(TIINGO_REVIEW)
+            starter_review["plan_tier"] = "Starter trial"
+            os.environ["TIINGO_RIGHTS_REVIEW_JSON"] = json.dumps(starter_review)
+            starter_blocked = self.client.post(
+                "/api/market-data/SPY/ingest?start=2024-01-01&end=2024-01-03"
+            )
+            self.assertEqual(starter_blocked.status_code, 503)
+
+            local_retention_denied = json.loads(TIINGO_REVIEW)
+            local_retention_denied["local_retention_allowed"] = False
+            os.environ["TIINGO_RIGHTS_REVIEW_JSON"] = json.dumps(local_retention_denied)
+            retention_blocked = self.client.post(
+                "/api/market-data/SPY/ingest?start=2024-01-01&end=2024-01-03"
+            )
+            self.assertEqual(retention_blocked.status_code, 503)
+
+            local_only_review = json.loads(TIINGO_REVIEW)
+            local_only_review["derived_artifacts_allowed"] = False
+            local_only_review["cloud_processing_allowed"] = False
+            os.environ["TIINGO_RIGHTS_REVIEW_JSON"] = json.dumps(local_only_review)
             with patch("app.main.TiingoMarketDataProvider") as provider_type:
                 provider_type.return_value.get_daily.return_value = (bar,)
                 response = self.client.post(
@@ -2649,6 +2677,7 @@ class ApiTest(unittest.TestCase):
                 payload = response.json()
                 self.assertEqual(payload["status"], "queued")
                 self.assertEqual(payload["symbol"], "SPY")
+                self.assertEqual(payload["rights_review"], local_only_review)
                 self.assertFalse(payload["refresh_existing"])
                 self.assertNotIn(token, response.text)
                 deadline = time.monotonic() + 5
@@ -2666,12 +2695,29 @@ class ApiTest(unittest.TestCase):
 
         with patch.dict(os.environ, {}, clear=False):
             os.environ.pop("TIINGO_API_TOKEN", None)
-            os.environ["TIINGO_PERSISTENT_STORAGE_AUTHORIZED"] = "1"
+            os.environ["TIINGO_RIGHTS_REVIEW_JSON"] = TIINGO_REVIEW
             missing = self.client.post(
                 "/api/market-data/SPY/ingest?start=2024-01-01&end=2024-01-03"
             )
         self.assertEqual(missing.status_code, 503)
         self.assertNotIn(token, missing.text)
+
+    def test_queued_tiingo_ingestion_requires_unchanged_rights_review(self):
+        review = json.loads(TIINGO_REVIEW)
+        with patch.dict(os.environ, {"TIINGO_RIGHTS_REVIEW_JSON": TIINGO_REVIEW}, clear=True):
+            self.assertTrue(_tiingo_rights_review_is_current(review))
+
+        updated_review = json.loads(TIINGO_REVIEW)
+        updated_review["cloud_processing_allowed"] = False
+        with patch.dict(
+            os.environ,
+            {"TIINGO_RIGHTS_REVIEW_JSON": json.dumps(updated_review)},
+            clear=True,
+        ):
+            self.assertFalse(_tiingo_rights_review_is_current(review))
+
+        with patch.dict(os.environ, {}, clear=True):
+            self.assertFalse(_tiingo_rights_review_is_current(review))
 
     def test_market_data_full_refresh_flag_is_persisted_and_passed_to_core(self):
         token = "private-test-token"
@@ -2681,7 +2727,7 @@ class ApiTest(unittest.TestCase):
                 os.environ,
                 {
                     "TIINGO_API_TOKEN": token,
-                    "TIINGO_PERSISTENT_STORAGE_AUTHORIZED": "1",
+                    "TIINGO_RIGHTS_REVIEW_JSON": TIINGO_REVIEW,
                 },
             ),
             patch("app.main.ingest_daily", return_value=(bar,)) as ingest,
@@ -2710,7 +2756,7 @@ class ApiTest(unittest.TestCase):
                 os.environ,
                 {
                     "TIINGO_API_TOKEN": token,
-                    "TIINGO_PERSISTENT_STORAGE_AUTHORIZED": "1",
+                    "TIINGO_RIGHTS_REVIEW_JSON": TIINGO_REVIEW,
                 },
             ),
             patch("app.main.TiingoMarketDataProvider", side_effect=RuntimeError(token)),

@@ -210,9 +210,10 @@ export default function SettingsPanel() {
         <dl className="settings-facts">
           <div><dt>HISTORICAL PROVIDER</dt><dd>{diagnostics.market_data_provider.provider}</dd></div>
           <div><dt>API TOKEN</dt><dd>{diagnostics.market_data_provider.token_configured ? "Configured" : "Not configured"}</dd></div>
-          <div><dt>PERSISTENT RETENTION</dt><dd>{diagnostics.market_data_provider.persistent_storage_authorized ? "Authorized" : "Not authorized"}</dd></div>
+          <div><dt>RIGHTS REVIEW</dt><dd>{diagnostics.market_data_provider.rights_review_configured ? "Configured" : "Not configured"}</dd></div>
+          {diagnostics.market_data_provider.rights_review && <div><dt>PLAN / REVIEWED</dt><dd>{diagnostics.market_data_provider.rights_review.plan_tier} / {diagnostics.market_data_provider.rights_review.reviewed_on}</dd></div>}
         </dl>
-        <p className="settings-state">{diagnostics.market_data_provider.token_environment_override ? "The service environment overrides any saved Keychain token." : "Credentials are stored in macOS Keychain and are never returned to the browser."} Persistent retention still requires the separate operator authorization above.</p>
+        <p className="settings-state">{diagnostics.market_data_provider.token_environment_override ? "The service environment overrides any saved Keychain token." : "Credentials are stored in macOS Keychain and are never returned to the browser."} The configured review is an operator attestation; it does not verify terms or establish legal clearance.</p>
         <form onSubmit={event => { event.preventDefault(); void saveCredentials({ provider: "tiingo", token: tiingoToken }); }}>
           <label htmlFor="tiingo-token">Tiingo API token</label>
           <input id="tiingo-token" type="password" autoComplete="new-password" value={tiingoToken} onChange={event => setTiingoToken(event.target.value)} required />

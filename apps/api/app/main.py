@@ -157,6 +157,7 @@ class MarketDataIngestionJob(Base):
     start: Mapped[date] = mapped_column(Date, nullable=False)
     end: Mapped[date] = mapped_column(Date, nullable=False)
     refresh_existing: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    rights_review: Mapped[dict[str, Any] | None] = mapped_column(JSON)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -1923,8 +1924,11 @@ def _backtest_worker(stop: Event) -> None:
             continue
         try:
             token = get_credential("TIINGO_API_TOKEN")
+            with Session(engine) as session:
+                job = session.get(MarketDataIngestionJob, job_id)
+                review = job.rights_review if job is not None else None
             if (
-                os.environ.get("TIINGO_PERSISTENT_STORAGE_AUTHORIZED") != "1"
+                not _tiingo_rights_review_is_current(review)
                 or not token
                 or not token.strip()
             ):
@@ -1973,6 +1977,58 @@ def _bar_payload(bar):
         "dividend_cash": bar.dividend_cash,
         "split_factor": bar.split_factor,
     }
+
+
+def _tiingo_rights_review() -> dict[str, Any] | None:
+    try:
+        value = json.loads(os.environ.get("TIINGO_RIGHTS_REVIEW_JSON", ""))
+    except (json.JSONDecodeError, TypeError):
+        return None
+    return value if isinstance(value, dict) else None
+
+
+def _valid_tiingo_rights_review(review: Any) -> bool:
+    required = {
+        "provider", "plan_tier", "terms_url", "reviewed_on",
+        "local_retention_allowed", "derived_artifacts_allowed", "cloud_processing_allowed",
+    }
+    if not isinstance(review, dict) or set(review) != required:
+        return False
+    tier = review["plan_tier"]
+    terms_url = review["terms_url"]
+    reviewed_on = review["reviewed_on"]
+    if (
+        review["provider"] != "Tiingo"
+        or not isinstance(tier, str) or not tier.strip()
+        or re.search(r"\b(starter|trial)\b", tier, re.IGNORECASE)
+        or not isinstance(terms_url, str)
+        or not isinstance(reviewed_on, str)
+        or not all(isinstance(review[key], bool) for key in (
+            "local_retention_allowed", "derived_artifacts_allowed", "cloud_processing_allowed"
+        ))
+        or review["local_retention_allowed"] is not True
+    ):
+        return False
+    try:
+        parsed = urlsplit(terms_url)
+        if (
+            parsed.scheme != "https" or not parsed.hostname
+            or not (
+                parsed.hostname.casefold() == "tiingo.com"
+                or parsed.hostname.casefold().endswith(".tiingo.com")
+            )
+            or parsed.username or parsed.password
+        ):
+            return False
+        review_date = date.fromisoformat(reviewed_on)
+        return review_date.isoformat() == reviewed_on and review_date <= date.today()
+    except (TypeError, ValueError):
+        return False
+
+
+def _tiingo_rights_review_is_current(review: Any) -> bool:
+    """Require queued work to retain the exact operator review it recorded."""
+    return _valid_tiingo_rights_review(review) and review == _tiingo_rights_review()
 
 
 @app.get("/api/market-data/search")
@@ -2126,7 +2182,8 @@ def ingest_market_data(symbol: str, start: date, end: date, refresh_existing: bo
             raise ValueError("symbol must be at most 16 characters")
     except ValueError as error:
         raise HTTPException(status_code=422, detail=str(error)) from None
-    if os.environ.get("TIINGO_PERSISTENT_STORAGE_AUTHORIZED") != "1":
+    review = _tiingo_rights_review()
+    if not _valid_tiingo_rights_review(review):
         raise HTTPException(
             status_code=503,
             detail="provider plan must permit persistent market-data retention",
@@ -2141,6 +2198,7 @@ def ingest_market_data(symbol: str, start: date, end: date, refresh_existing: bo
             start=start,
             end=end,
             refresh_existing=refresh_existing,
+            rights_review=review,
             created_at=datetime.now(timezone.utc),
         )
         session.add(job)
@@ -2160,6 +2218,7 @@ def _ingestion_job_payload(job: MarketDataIngestionJob) -> dict[str, Any]:
         "start": job.start,
         "end": job.end,
         "refresh_existing": job.refresh_existing,
+        "rights_review": job.rights_review,
         "created_at": job.created_at,
         "started_at": job.started_at,
         "finished_at": job.finished_at,
@@ -2235,6 +2294,8 @@ def settings_diagnostics(session: Session = Depends(get_session)):
     tiingo_status = credential_status("TIINGO_API_TOKEN")
     alpaca_key_status = credential_status("ALPACA_PAPER_API_KEY")
     alpaca_secret_status = credential_status("ALPACA_PAPER_SECRET_KEY")
+    review = _tiingo_rights_review()
+    review_valid = _valid_tiingo_rights_review(review)
     return {
         "status": "ok",
         "app_version": version("quantlab-api"),
@@ -2242,9 +2303,8 @@ def settings_diagnostics(session: Session = Depends(get_session)):
             "provider": "Tiingo",
             "token_configured": bool(provider_token and provider_token.strip()),
             "token_environment_override": tiingo_status["environment_override"],
-            "persistent_storage_authorized": (
-                os.environ.get("TIINGO_PERSISTENT_STORAGE_AUTHORIZED") == "1"
-            ),
+            "rights_review_configured": review_valid,
+            "rights_review": review if review_valid else None,
         },
         "broker_credentials": {
             "alpaca_api_key_configured": alpaca_key_status["configured"],
