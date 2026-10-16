@@ -1,11 +1,13 @@
 import ast
 import hashlib
+import importlib.util
 import json
 import tempfile
 import unittest
 from dataclasses import asdict, replace
 from datetime import date
 from pathlib import Path
+from types import SimpleNamespace
 
 import polars as pl
 from quantlab_core import (
@@ -20,6 +22,12 @@ from quantlab_core import (
     xnys_sessions,
 )
 from quantlab_core.training_job import SYNTHETIC_RETRIEVAL
+
+WORKFLOWS_SPEC = importlib.util.spec_from_file_location(
+    "colab_workflows", Path(__file__).resolve().parents[1] / "scripts" / "colab_workflows.py"
+)
+WORKFLOWS = importlib.util.module_from_spec(WORKFLOWS_SPEC)
+WORKFLOWS_SPEC.loader.exec_module(WORKFLOWS)
 
 
 def _job(manifest: bytes) -> bytes:
@@ -218,20 +226,43 @@ class TrainingRunTests(unittest.TestCase):
             "".join(candidate["source"])
             for candidate in notebook["cells"]
             if candidate["cell_type"] == "code"
-            and "run_walk_forward_comparison(" in "".join(candidate["source"])
+            and 'run_quantlab_with_training_inputs(\n        "train"'
+            in "".join(candidate["source"])
         )
         output_root = self.directory / "output"
-        cell = cell.replace("/content/QuantLab-data", str(self.directory))
-        cell = cell.replace("/content/QuantLab-training-output", str(output_root))
         job_bundle = _job(self.manifest)
         training_job = json.loads(job_bundle)
-        namespace = {
-            "job_bundle": job_bundle,
-            "dataset_manifest": self.manifest,
-            "training_job": training_job,
-            "SOURCE_REVISION": "a" * 40,
-        }
+        source_revision = "a" * 40
+        job_path = self.directory / "training-job.json"
+        manifest_path = self.directory / "dataset-manifest.json"
+        job_path.write_bytes(job_bundle)
+        manifest_path.write_bytes(self.manifest)
+        cell = cell.replace("/content/QuantLab-training-output", str(output_root))
 
+        def run_workflow(command, *arguments):
+            parsed = WORKFLOWS._parser().parse_args(
+                [
+                    command,
+                    "--job-bundle",
+                    str(job_path),
+                    "--dataset-manifest",
+                    str(manifest_path),
+                    *arguments,
+                ]
+            )
+            if command == "train":
+                parsed.data_directory = self.directory
+                parsed.output_root = output_root
+                return json.dumps(WORKFLOWS.train(parsed), sort_keys=True)
+            raise AssertionError(f"unexpected Colab workflow command: {command}")
+
+        namespace = {
+            "json": json,
+            "Path": Path,
+            "run_quantlab_with_training_inputs": run_workflow,
+            "training_job": training_job,
+            "SOURCE_REVISION": source_revision,
+        }
         exec(compile(cell, "colab/00_setup.ipynb#training", "exec"), namespace)
 
         run_directory = output_root / training_job["job_id"]
@@ -245,7 +276,9 @@ class TrainingRunTests(unittest.TestCase):
                 "source-revision.txt",
             },
         )
-        self.assertEqual((run_directory / "source-revision.txt").read_text(), "a" * 40 + "\n")
+        self.assertEqual(
+            (run_directory / "source-revision.txt").read_text(), source_revision + "\n"
+        )
         result = json.loads((run_directory / "training-result.json").read_bytes())
         comparison = json.loads((run_directory / "model-comparison.json").read_bytes())
         self.assertEqual(comparison["job_id"], training_job["job_id"])
@@ -265,23 +298,30 @@ class TrainingRunTests(unittest.TestCase):
             "".join(candidate["source"])
             for candidate in notebook["cells"]
             if candidate["cell_type"] == "code"
-            and "run_hyperparameter_search(" in "".join(candidate["source"])
+            and 'run_quantlab_with_training_inputs(\n        "search"'
+            in "".join(candidate["source"])
         )
         output_root = self.directory / "hpo-output"
         job_bundle = _job(self.manifest)
         training_job = json.loads(job_bundle)
         candidates_bytes = b'[{"alpha": 0.1}, {"alpha": 1.0}]'
         run_directory = output_root / training_job["job_id"]
-        run_directory.mkdir(parents=True)
-        for name in (
-            "model.qmodel",
-            "training-result.json",
-            "model-comparison.json",
-            "dataset-manifest.json",
-        ):
-            (run_directory / name).write_bytes(b"fixture")
         source_revision = "a" * 40
-        (run_directory / "source-revision.txt").write_text(source_revision + "\n")
+        job_path = self.directory / "training-job.json"
+        manifest_path = self.directory / "dataset-manifest.json"
+        candidates_path = self.directory / "hyperparameter-candidates.json"
+        job_path.write_bytes(job_bundle)
+        manifest_path.write_bytes(self.manifest)
+        candidates_path.write_bytes(candidates_bytes)
+        WORKFLOWS.train(
+            SimpleNamespace(
+                job_bundle=job_path,
+                dataset_manifest=manifest_path,
+                data_directory=self.directory,
+                output_root=output_root,
+                source_revision=source_revision,
+            )
+        )
         cell = cell.replace("from google.colab import files\n", "")
         cell = cell.replace(
             "uploaded_candidates = files.upload()",
@@ -289,11 +329,48 @@ class TrainingRunTests(unittest.TestCase):
         )
         cell = cell.replace("/content/QuantLab-data", str(self.directory))
         cell = cell.replace("/content/QuantLab-training-output", str(output_root))
+
+        def run_workflow(command, *arguments, attachments=()):
+            self.assertEqual(
+                attachments,
+                (("--candidates", "hyperparameter-candidates.json", candidates_bytes),),
+            )
+            parsed = WORKFLOWS._parser().parse_args(
+                [
+                    command,
+                    "--job-bundle",
+                    str(job_path),
+                    "--dataset-manifest",
+                    str(manifest_path),
+                    *arguments,
+                    "--candidates",
+                    str(candidates_path),
+                ]
+            )
+            for option, name, content in attachments:
+                self.assertEqual(option, "--candidates")
+                attached_path = Path(parsed.candidates)
+                self.assertEqual(attached_path.name, name)
+                attached_path.write_bytes(content)
+            if command == "train":
+                parsed.data_directory = self.directory
+                parsed.output_root = output_root
+                return json.dumps(WORKFLOWS.train(parsed), sort_keys=True)
+            if command == "search":
+                parsed.data_directory = self.directory
+                return json.dumps(WORKFLOWS.search(parsed), sort_keys=True)
+            raise AssertionError(f"unexpected Colab workflow command: {command}")
+
         namespace = {
+            "hashlib": hashlib,
             "job_bundle": job_bundle,
             "dataset_manifest": self.manifest,
             "training_job": training_job,
             "SOURCE_REVISION": source_revision,
+            "Path": Path,
+            "json": json,
+            "run_quantlab_with_training_inputs": run_workflow,
+            "uploaded_candidates": None,
         }
 
         exec(compile(cell, "colab/00_setup.ipynb#hpo", "exec"), namespace)
@@ -440,28 +517,61 @@ class TrainingRunTests(unittest.TestCase):
 
 
 class ColabSyntheticBacktestNotebookTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.directory = Path(self.temporary.name)
+
+    def tearDown(self):
+        self.temporary.cleanup()
+
     def test_large_synthetic_cell_is_reproducible_and_keeps_execution_in_range(self):
         notebook = json.loads(Path("colab/00_setup.ipynb").read_text())
         cell = next(
             "".join(candidate["source"])
             for candidate in notebook["cells"]
             if candidate["cell_type"] == "code"
-            and "SYNTHETIC_SEED = 20261011" in "".join(candidate["source"])
+            and '"synthetic-backtest"' in "".join(candidate["source"])
         )
         ast.parse(cell)
-        for call in (
-            "synthetic_daily_bars(",
-            "build_point_in_time_features(",
-            "build_rebalance_events(predictions, start, sessions[-2]",
-            "run_historical_backtest(",
-            "analyze_backtest(",
-            "input_bars_sha256(bars)",
-        ):
-            self.assertIn(call, cell)
-        self.assertIn('"data_status": "synthetic_only_not_market_evidence"', cell)
-        self.assertIn('"source_revision": revision', cell)
-        self.assertIn("allow_nan=False", cell)
-        self.assertNotIn("write_parquet", cell)
+        output_path = self.directory / "synthetic-report.json"
+        cell = cell.replace(
+            "/content/QuantLab-synthetic-backtest-output/synthetic-backtest-20261011.json",
+            str(output_path),
+        )
+        cell = cell.replace("import subprocess\n", "")
+        revision = "c" * 40
+        captured = {}
+
+        def run(command, **kwargs):
+            captured["command"] = command
+            captured.update(kwargs)
+            return SimpleNamespace(stdout="synthetic report saved")
+
+        namespace = {
+            "Path": Path,
+            "subprocess": SimpleNamespace(run=run),
+            "SOURCE_REVISION": revision,
+        }
+        exec(compile(cell, "colab/00_setup.ipynb#synthetic-backtest", "exec"), namespace)
+
+        command = captured["command"]
+        self.assertEqual(
+            command[:7],
+            [
+                "uv",
+                "run",
+                "--python",
+                "3.12.10",
+                "python",
+                "scripts/colab_workflows.py",
+                "synthetic-backtest",
+            ],
+        )
+        parsed = WORKFLOWS._parser().parse_args(command[6:])
+        self.assertEqual(parsed.source_revision, revision)
+        self.assertEqual(parsed.output, output_path)
+        self.assertIs(captured["check"], True)
+        self.assertEqual(captured["cwd"], "/content/QuantLab")
 
 
 if __name__ == "__main__":

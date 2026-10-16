@@ -495,7 +495,11 @@ def main() -> None:
                         ).wait_for(timeout=30000)
                         page.get_by_label("Search stored symbols").fill("QL")
                         page.get_by_role("button", name="Search locally stored").click()
-                        stored_symbol = page.get_by_role("row").filter(has_text="QLSMOKE")
+                        stored_symbol = page.get_by_role(
+                            "region", name="Market data lookup"
+                        ).get_by_role("row").filter(
+                            has_text=re.compile(r"^\s*QLSMOKE\s")
+                        )
                         stored_symbol.wait_for(timeout=10000)
                         stored_symbol.get_by_role("button", name="Use symbol").click()
                         if page.get_by_label("Instrument symbol").input_value() != "QLSMOKE":

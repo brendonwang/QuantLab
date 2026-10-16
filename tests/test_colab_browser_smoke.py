@@ -165,6 +165,12 @@ class ColabBrowserSmokeTests(unittest.TestCase):
             },
         )
 
+    def test_stored_symbol_row_is_scoped_to_the_market_data_table(self):
+        source = SCRIPT.read_text(encoding="utf-8")
+
+        self.assertIn('"region", name="Market data lookup"', source)
+        self.assertIn('has_text=re.compile(r"^\\s*QLSMOKE\\s")', source)
+
     def test_waits_until_the_requested_run_completes(self):
         page = FakePage(("Run #17 · Queued", "Run #17 · Completed"))
         with patch.object(SMOKE.time, "monotonic", side_effect=(0, 0, 0)), patch.object(
