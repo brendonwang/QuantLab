@@ -1238,7 +1238,7 @@ def main() -> None:
 
                         page.get_by_role("link", name="Settings").click()
                         wait_for_main_heading(page, "Settings")
-                        page.get_by_role("heading", name="Settings").wait_for()
+                        page.get_by_role("heading", name="Settings", exact=True).wait_for()
                         diagnostics_error = page.get_by_role("alert").filter(
                             has_text="temporary diagnostics failure"
                         )
