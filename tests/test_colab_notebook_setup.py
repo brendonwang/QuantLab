@@ -96,8 +96,7 @@ class ColabNotebookSetupTests(unittest.TestCase):
         browser = next(
             cell
             for cell in cells
-            if "playwright==1.63.0" in cell
-            and '"install", "--with-deps", "chromium"' in cell
+            if "playwright==1.63.0" in cell and '"install", "--with-deps", "chromium"' in cell
         )
 
         for requirement in (
@@ -119,13 +118,11 @@ class ColabNotebookSetupTests(unittest.TestCase):
         notebook = json.loads(NOTEBOOK.read_text(encoding="utf-8"))
         cells = ["".join(cell.get("source", [])) for cell in notebook["cells"]]
         sync = cells[1]
-        advance = next(cell for cell in cells if 'next_sha = input(' in cell)
+        advance = next(cell for cell in cells if "next_sha = input(" in cell)
         recorder = next(cell for cell in cells if "def record_verification_check" in cell)
         full_suite = next(cell for cell in cells if "release-full-python-suite-and-ruff" in cell)
         targeted_browser = next(
-            cell
-            for cell in cells
-            if "scripts/colab_browser_targeted.py" in cell
+            cell for cell in cells if "scripts/colab_browser_targeted.py" in cell
         )
         release_browser = next(cell for cell in cells if "release-full-browser-smoke" in cell)
         synthetic_backtest = next(
@@ -147,7 +144,7 @@ class ColabNotebookSetupTests(unittest.TestCase):
             advance,
         )
         self.assertIn('"status", "--porcelain", "--untracked-files=no"', advance)
-        self.assertIn('COLAB_CHECK_SOURCE_SHA={actual}', recorder)
+        self.assertIn("COLAB_CHECK_SOURCE_SHA={actual}", recorder)
         self.assertIn('"pytest", "--durations=20"', full_suite)
         self.assertIn("ruff", full_suite)
         self.assertIn("QUANTLAB_BROWSER_SECTION", targeted_browser)
@@ -235,21 +232,21 @@ class ColabNotebookSetupTests(unittest.TestCase):
         handoff = next(
             "".join(cell.get("source", []))
             for cell in notebook["cells"]
-            if 'quantlab-static-export-{run_id}.zip' in "".join(cell.get("source", []))
+            if "quantlab-static-export-{run_id}.zip" in "".join(cell.get("source", []))
         )
 
         for required in (
             'Path("apps/web/out")',
             '"quantlab-source-revision.txt"',
             'subprocess.check_output(["git", "rev-parse", "HEAD"]',
-            'if source_revision != current_revision:',
-            'scripts/validate_static_export.py',
+            "if source_revision != current_revision:",
+            "scripts/validate_static_export.py",
             "path.is_symlink()",
             "key=lambda path: path.relative_to(export).as_posix()",
             "date_time=(1980, 1, 1, 0, 0, 0)",
             "info.external_attr = (stat.S_IFREG | 0o644) << 16",
-            'datetime.now(timezone.utc).strftime(\'%Y%m%dT%H%M%SZ\')',
-            'uuid.uuid4().hex[:8]',
+            "datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')",
+            "uuid.uuid4().hex[:8]",
             'Path(f"/content/quantlab-static-export-{run_id}.zip")',
             'print(f"Source SHA-256:',
             'print(f"Archive SHA-256:',
