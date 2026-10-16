@@ -5,7 +5,6 @@ import json
 import os
 import platform
 import re
-import shlex
 import socket
 import subprocess
 import sys
@@ -1415,7 +1414,7 @@ def main() -> None:
                             'APP="$HOME/Library/Application Support/QuantLab/'
                             'app/scripts/quantlab"'
                         )
-                        active_data_dir = shlex.quote(str(data_dir))
+                        active_data_dir = "'" + str(data_dir).replace("'", "'\\''") + "'"
                         backup_commands = "\n".join(
                             (
                                 app_command,
