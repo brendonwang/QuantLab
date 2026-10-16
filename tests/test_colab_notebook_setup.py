@@ -20,7 +20,7 @@ class ColabNotebookSetupTests(unittest.TestCase):
         cd_index = next(
             index
             for index, cell in enumerate(cells)
-            if "%cd /content/QuantLab" in "".join(cell.get("source", []))
+            if "os.chdir(DEST)" in "".join(cell.get("source", []))
         )
         training_helper = next(
             "".join(cell.get("source", []))
@@ -31,7 +31,8 @@ class ColabNotebookSetupTests(unittest.TestCase):
         self.assertLess(cd_index, setup_index)
         self.assertIn("!uv python install 3.12.10", setup)
         locked_python = '"--python",\n            "3.12.10"'
-        self.assertIn('"--project",\n            "/content/QuantLab"', training_helper)
+        self.assertIn('"--project",\n            str(DEST)', training_helper)
+        self.assertIn("cwd=DEST", training_helper)
         self.assertIn(locked_python, training_helper)
         self.assertNotIn("%pip -q install -r", setup)
         self.assertNotIn("%pip -q install --no-deps -e", setup)
@@ -68,7 +69,8 @@ class ColabNotebookSetupTests(unittest.TestCase):
         self.assertIn('"--job-bundle"', helper)
         self.assertIn('"--dataset-manifest"', helper)
         self.assertIn('"--python",\n        "3.12.10"', backtest)
-        self.assertIn('"--project",\n        "/content/QuantLab"', backtest)
+        self.assertIn('"--project",\n        str(DEST)', backtest)
+        self.assertIn("cwd=DEST", backtest)
         self.assertIn('"scripts/colab_workflows.py"', backtest)
         self.assertIn('"--output"', backtest)
 
@@ -136,6 +138,20 @@ class ColabNotebookSetupTests(unittest.TestCase):
         self.assertLess(sync.index(clear_revision), sync.index("token = None"))
         self.assertLess(sync.index(clear_environment), sync.index("userdata.get("))
         self.assertLess(sync.index(clear_revision), sync.index("DEST = Path("))
+
+    def test_source_sync_supports_safe_side_by_side_checkout(self):
+        notebook = json.loads(NOTEBOOK.read_text(encoding="utf-8"))
+        sync = "".join(notebook["cells"][1].get("source", []))
+
+        compile(sync, str(NOTEBOOK), "exec")
+        self.assertIn(
+            'os.environ.get("QUANTLAB_DEST", "/content/QuantLab")',
+            sync,
+        )
+        self.assertIn('DEST.parent != Path("/content")', sync)
+        self.assertIn('re.fullmatch(r"[A-Za-z0-9_.-]+", DEST.name)', sync)
+        self.assertIn("require_fresh_destination(DEST)", sync)
+        self.assertIn("os.chdir(DEST)", sync)
 
     def test_persistence_cell_rejects_symlinks_and_existing_outputs(self):
         notebook = json.loads(NOTEBOOK.read_text(encoding="utf-8"))

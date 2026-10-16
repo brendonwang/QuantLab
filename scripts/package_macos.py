@@ -35,8 +35,9 @@ def run(*command: str) -> str:
 
 def blocked_path(path: PurePosixPath) -> bool:
     return any(
-        part in EXCLUDED_PARTS or (part.startswith(".env") and part != ".env.example")
-        for part in path.parts
+        part in EXCLUDED_PARTS
+        or (part.startswith(".env") and not (index == 0 and part == ".env.example"))
+        for index, part in enumerate(path.parts)
     )
 
 

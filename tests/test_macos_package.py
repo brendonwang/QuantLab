@@ -8,9 +8,17 @@ SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "package_macos.py"
 PACKAGE_HELPERS = runpy.run_path(str(SCRIPT))
 matches_source_revision = PACKAGE_HELPERS["matches_source_revision"]
 write_package = PACKAGE_HELPERS["write_package"]
+blocked_path = PACKAGE_HELPERS["blocked_path"]
 
 
 class MacOSPackageTests(unittest.TestCase):
+    def test_package_path_filter_only_allows_root_env_example(self):
+        from pathlib import PurePosixPath
+
+        self.assertFalse(blocked_path(PurePosixPath(".env.example")))
+        self.assertTrue(blocked_path(PurePosixPath("nested/.env.example")))
+        self.assertTrue(blocked_path(PurePosixPath("nested/.env.production")))
+
     def test_frontend_source_marker_must_match_exact_revision_and_be_regular(self):
         revision = "a" * 40
         with tempfile.TemporaryDirectory() as directory:

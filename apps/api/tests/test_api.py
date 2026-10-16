@@ -150,6 +150,22 @@ def _corrupt_model_bundle_deflate(bundle: bytes, member_name: str) -> bytes:
     return bytes(raw)
 
 
+def _unsupported_model_bundle_compression(bundle: bytes, member_name: str) -> bytes:
+    raw = bytearray(bundle)
+    with zipfile.ZipFile(io.BytesIO(bundle)) as archive:
+        member = archive.getinfo(member_name)
+        raw[member.header_offset + 8 : member.header_offset + 10] = (99).to_bytes(2, "little")
+        central = raw.find(b"PK\x01\x02")
+        while central >= 0:
+            name_length = int.from_bytes(raw[central + 28 : central + 30], "little")
+            name = bytes(raw[central + 46 : central + 46 + name_length]).decode()
+            if name == member_name:
+                raw[central + 10 : central + 12] = (99).to_bytes(2, "little")
+                break
+            central = raw.find(b"PK\x01\x02", central + 4)
+    return bytes(raw)
+
+
 def _model_comparison_payload():
     fold_dates = ("2024-01-02", "2024-01-03", "2024-01-04", "2024-01-05", "2024-01-08")
 
@@ -3522,6 +3538,17 @@ class ApiTest(unittest.TestCase):
 
     def test_model_import_rejects_corrupt_deflate_stream(self):
         malformed = _corrupt_model_bundle_deflate(_valid_model_bundle(), "manifest.json")
+        response = self.client.post(
+            "/api/models/import",
+            content=malformed,
+            headers={"Content-Type": "application/octet-stream"},
+        )
+        self.assertEqual(response.status_code, 422)
+
+    def test_model_import_rejects_unsupported_zip_compression(self):
+        malformed = _unsupported_model_bundle_compression(
+            _valid_model_bundle(), "manifest.json"
+        )
         response = self.client.post(
             "/api/models/import",
             content=malformed,

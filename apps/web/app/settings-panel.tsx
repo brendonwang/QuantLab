@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { ActiveModel, api, Diagnostics, RegisteredModel, StorageUsage } from "./api-client";
 import SectionHeading from "./section-heading";
+import { settingsCommands } from "./settings-command";
 
 function bytes(value: number) {
   if (value < 1024) return `${value} B`;
@@ -43,6 +44,8 @@ export default function SettingsPanel() {
   const [credentialBusy, setCredentialBusy] = useState(false);
   const [credentialMessage, setCredentialMessage] = useState("");
   const [credentialError, setCredentialError] = useState("");
+
+  const commands = settingsCommands(diagnostics?.data_dir);
 
   useEffect(() => {
     api.diagnostics().then(setDiagnostics).catch((err: unknown) => {
@@ -105,6 +108,7 @@ export default function SettingsPanel() {
   }
 
   async function copyBackupCommands(restore: boolean) {
+    if (!commands) return;
     if (
       restore &&
       !window.confirm(
@@ -113,12 +117,9 @@ export default function SettingsPanel() {
     ) {
       return;
     }
-    const app = '"$HOME/Library/Application Support/QuantLab/app/scripts/quantlab"';
-    const commands = restore
-      ? `APP=${app}\n"$APP" stop\n"$APP" restore "$HOME/QuantLab-backup.zip" "$HOME/Library/Application Support/QuantLab-restored"\nQUANTLAB_DATA_DIR="$HOME/Library/Application Support/QuantLab-restored" "$APP" start`
-      : `APP=${app}\n"$APP" stop\n"$APP" backup "$HOME/QuantLab-backup.zip"`;
+    const command = restore ? commands.restore : commands.backup;
     try {
-      await navigator.clipboard.writeText(commands.trim());
+      await navigator.clipboard.writeText(command.trim());
       setBackupCommandStatus(restore ? "Restore commands copied. Review the archive and destination before running them." : "Backup commands copied.");
     } catch {
       setBackupCommandStatus("Could not access the clipboard. Copy the commands shown below.");
@@ -126,12 +127,10 @@ export default function SettingsPanel() {
   }
 
   async function copyResetCommands() {
+    if (!commands) return;
     if (!window.confirm("Copy commands to irreversibly delete all managed QuantLab database and data directories, including local paper accounts, orders, and fills? The commands must be run in Terminal after stopping QuantLab. The app installation, macOS Keychain credentials, and backups outside QUANTLAB_DATA_DIR are preserved.")) return;
-    const commands = `APP="$HOME/Library/Application Support/QuantLab/app/scripts/quantlab"
-"$APP" stop
-"$APP" reset-data`;
     try {
-      await navigator.clipboard.writeText(commands);
+      await navigator.clipboard.writeText(commands.reset);
       setResetCommandStatus("Reset commands copied. Review the destructive effects above before running them in Terminal.");
     } catch {
       setResetCommandStatus("Could not access the clipboard. Copy the commands shown below.");
@@ -301,26 +300,19 @@ export default function SettingsPanel() {
       </section>
       <section className="settings-box" aria-label="Backup and restore instructions">
         <h3>Backup and restore</h3>
-        <p className="settings-state">Backups require QuantLab to be stopped. Save the archive outside the active data directory ({diagnostics.data_dir}). If you start QuantLab with a custom QUANTLAB_DATA_DIR, set the same value in Terminal before running these commands.</p>
-        <button type="button" className="market-button secondary" onClick={() => void copyBackupCommands(false)}>Copy backup commands</button>
-        <pre className="settings-log">{`APP="$HOME/Library/Application Support/QuantLab/app/scripts/quantlab"
-"$APP" stop
-"$APP" backup "$HOME/QuantLab-backup.zip"`}</pre>
+        <p className="settings-state">Backups require QuantLab to be stopped. The commands use the active data directory ({diagnostics.data_dir}); save the archive outside it.</p>
+        <button type="button" className="market-button secondary" onClick={() => void copyBackupCommands(false)} disabled={!commands}>Copy backup commands</button>
+        <pre className="settings-log">{commands?.backup ?? "Waiting for the active data directory…"}</pre>
         <p className="settings-state">Restore requires confirmation, targets a new directory, and never replaces existing data. After restoring, start QuantLab with that directory.</p>
-        <button type="button" className="market-button secondary" onClick={() => void copyBackupCommands(true)}>Copy restore commands…</button>
-        <pre className="settings-log">{`APP="$HOME/Library/Application Support/QuantLab/app/scripts/quantlab"
-"$APP" stop
-"$APP" restore "$HOME/QuantLab-backup.zip" "$HOME/Library/Application Support/QuantLab-restored"
-QUANTLAB_DATA_DIR="$HOME/Library/Application Support/QuantLab-restored" "$APP" start`}</pre>
+        <button type="button" className="market-button secondary" onClick={() => void copyBackupCommands(true)} disabled={!commands}>Copy restore commands…</button>
+        <pre className="settings-log">{commands?.restore ?? "Waiting for the active data directory…"}</pre>
         {backupCommandStatus && <p className="settings-state" role="status">{backupCommandStatus}</p>}
       </section>
       <section className="settings-box" aria-label="Reset local data">
         <h3>Reset local data</h3>
         <p className="settings-state">Run these commands in Terminal only after stopping QuantLab. At the prompt, type DELETE QUANTLAB DATA. Reset irreversibly removes all managed database and data directories, including local paper accounts, orders, and fills. It preserves the app installation, macOS Keychain credentials, and backups stored outside QUANTLAB_DATA_DIR. Colab/Drive artifacts are separate copies and are not removed.</p>
-        <button type="button" className="market-button secondary" onClick={() => void copyResetCommands()}>Copy reset commands…</button>
-        <pre className="settings-log">{`APP="$HOME/Library/Application Support/QuantLab/app/scripts/quantlab"
-"$APP" stop
-"$APP" reset-data`}</pre>
+        <button type="button" className="market-button secondary" onClick={() => void copyResetCommands()} disabled={!commands}>Copy reset commands…</button>
+        <pre className="settings-log">{commands?.reset ?? "Waiting for the active data directory…"}</pre>
         {resetCommandStatus && <p className="settings-state" role="status">{resetCommandStatus}</p>}
       </section>
       <section className="settings-box" aria-label="Recent service log">

@@ -204,6 +204,7 @@ def load_model_bundle(bundle: bytes) -> tuple[RidgeRegressor | LightGBMRegressor
     except (
         EOFError,
         KeyError,
+        NotImplementedError,
         OSError,
         RuntimeError,
         lzma.LZMAError,

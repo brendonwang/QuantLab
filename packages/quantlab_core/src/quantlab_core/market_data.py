@@ -200,7 +200,7 @@ class TiingoMarketDataProvider:
                     float(record["close"]),
                     float(record["volume"]),
                     "Tiingo",
-                    "Tiingo EOD API — personal/internal use only",
+                    "Tiingo EOD API; rights depend on plan and remain unverified",
                     *adjusted,
                     float(record["adjVolume"]) if "adjVolume" in record else None,
                     float(record.get("divCash", 0)),

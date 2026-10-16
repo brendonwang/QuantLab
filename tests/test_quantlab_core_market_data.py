@@ -131,7 +131,7 @@ class MarketDataTests(unittest.TestCase):
         self.assertEqual((result[0].dividend_cash, result[0].split_factor), (0.5, 2))
         self.assertEqual(
             (result[0].provider, result[0].license),
-            ("Tiingo", "Tiingo EOD API — personal/internal use only"),
+            ("Tiingo", "Tiingo EOD API; rights depend on plan and remain unverified"),
         )
 
     def test_tiingo_rejects_bad_records_and_sanitizes_request_errors(self):
