@@ -136,6 +136,13 @@ TEST_TOOLS="$TEST_ROOT/path"
 mkdir "$TEST_TOOLS"
 ln -s "$(command -v brew)" "$TEST_TOOLS/brew"
 ln -s "$(command -v rsync)" "$TEST_TOOLS/rsync"
+cat > "$TEST_TOOLS/open" <<'OPEN'
+#!/bin/sh
+printf '%s\n' "$@" > "$QUANTLAB_OPEN_CAPTURE"
+OPEN
+chmod 755 "$TEST_TOOLS/open"
+QUANTLAB_OPEN_CAPTURE="$TEST_ROOT/opened-url"
+export QUANTLAB_OPEN_CAPTURE
 PATH=/usr/bin:/bin:/usr/sbin:/sbin:$TEST_TOOLS
 export PATH
 if command -v uv >/dev/null 2>&1; then
@@ -172,6 +179,16 @@ if "$APP/scripts/quantlab" status >/dev/null 2>&1; then
   echo "QuantLab still reports running after stop." >&2
   exit 1
 fi
+
+"$TEST_HOME/Applications/QuantLab.command"
+"$APP/scripts/quantlab" status | grep -Fx running
+grep -Fx 'http://127.0.0.1:8765' "$QUANTLAB_OPEN_CAPTURE"
+"$TEST_HOME/Applications/QuantLab Stop.command"
+if "$APP/scripts/quantlab" status >/dev/null 2>&1; then
+  echo "QuantLab still reports running after the installed Stop launcher." >&2
+  exit 1
+fi
+
 if [ "$REQUIRE_STATIC_EXPORT" = 1 ]; then
   echo "macOS release smoke passed with the required Colab static export; full browser acceptance is separate."
 elif [ -n "${QUANTLAB_STATIC_EXPORT:-}" ]; then
