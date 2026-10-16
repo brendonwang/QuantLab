@@ -505,7 +505,9 @@ def main() -> None:
 
                         page.get_by_role("link", name="Backtesting").click()
                         wait_for_main_heading(page, "Backtesting")
-                        page.get_by_role("heading", name="Backtesting").wait_for()
+                        page.locator("#backtesting").get_by_role(
+                            "heading", name="Backtesting", exact=True
+                        ).wait_for()
                         if page.locator("#bt-strategy").input_value() != str(demo_strategy["id"]):
                             raise RuntimeError(
                                 "Synthetic demo did not select its strategy for backtesting."
@@ -640,7 +642,9 @@ def main() -> None:
                         page.reload(wait_until="domcontentloaded", timeout=30000)
                         page.get_by_text("Connected", exact=True).wait_for(timeout=10000)
                         page.get_by_role("link", name="Backtesting").click()
-                        page.get_by_role("heading", name="Backtesting").wait_for()
+                        page.locator("#backtesting").get_by_role(
+                            "heading", name="Backtesting", exact=True
+                        ).wait_for()
                         page.locator("#bt-strategy").locator(
                             f'option[value="{second_strategy["id"]}"]'
                         ).wait_for(state="attached", timeout=30000)
@@ -753,7 +757,9 @@ def main() -> None:
                                 )
 
                         page.get_by_role("link", name="Research / Models").click()
-                        page.get_by_role("heading", name="Research / Models").wait_for()
+                        page.locator("#research-models").get_by_role(
+                            "heading", name="Research / Models", exact=True
+                        ).wait_for()
                         with tempfile.TemporaryDirectory(
                             prefix="quantlab-model-bundle-"
                         ) as model_temporary:
@@ -840,7 +846,9 @@ def main() -> None:
                             )
                             page.get_by_role("link", name="Strategies").click()
                             wait_for_main_heading(page, "Strategies")
-                            page.get_by_role("heading", name="Strategies").wait_for()
+                            page.locator("#strategies").get_by_role(
+                                "heading", name="Strategies", exact=True
+                            ).wait_for()
                             page.get_by_label("NAME", exact=False).fill(
                                 "Synthetic model optimized smoke"
                             )
@@ -883,7 +891,9 @@ def main() -> None:
                                 )
                             page.get_by_role("link", name="Backtesting").click()
                             wait_for_main_heading(page, "Backtesting")
-                            page.get_by_role("heading", name="Backtesting").wait_for()
+                            page.locator("#backtesting").get_by_role(
+                                "heading", name="Backtesting", exact=True
+                            ).wait_for()
                             page.locator("#bt-strategy").select_option(str(strategy["id"]))
                             date_inputs = page.locator('.bt-fields input[type="date"]')
                             date_inputs.nth(0).fill(SMOKE_BACKTEST_START.isoformat())
@@ -956,9 +966,9 @@ def main() -> None:
 
                         page.get_by_role("link", name="Portfolio").click()
                         wait_for_main_heading(page, "Portfolio")
-                        page.get_by_role("heading", name="Portfolio", exact=True).wait_for(
-                            timeout=30000
-                        )
+                        page.locator("#portfolio").get_by_role(
+                            "heading", name="Portfolio", exact=True
+                        ).wait_for(timeout=30000)
                         page.get_by_role("heading", name="Allocation history").wait_for(
                             timeout=30000
                         )
@@ -974,7 +984,9 @@ def main() -> None:
                             "link", name="Paper Trading"
                         ).click()
                         wait_for_main_heading(page, "Paper Trading")
-                        page.get_by_role("heading", name="Paper Trading").wait_for(timeout=30000)
+                        page.locator("#paper-trading").get_by_role(
+                            "heading", name="Paper Trading", exact=True
+                        ).wait_for(timeout=30000)
                         alpaca_box = page.locator(
                             '#paper-trading section[aria-labelledby="alpaca-paper-title"]'
                         )

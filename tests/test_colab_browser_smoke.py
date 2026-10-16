@@ -132,11 +132,13 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         self.assertIn('json.loads(row.locator("code").inner_text())', source)
         self.assertIn('settings.get("threshold") != expected_thresholds[matched_id]', source)
 
-    def test_portfolio_heading_wait_matches_exact_heading(self):
+    def test_portfolio_heading_wait_is_scoped_to_section(self):
         source = SCRIPT.read_text(encoding="utf-8")
 
         self.assertIn(
-            'page.get_by_role("heading", name="Portfolio", exact=True).wait_for(',
+            'page.locator("#portfolio").get_by_role(\n'
+            '                            "heading", name="Portfolio", exact=True\n'
+            '                        ).wait_for(timeout=30000)',
             source,
         )
 
