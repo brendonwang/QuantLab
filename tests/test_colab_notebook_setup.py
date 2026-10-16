@@ -105,8 +105,35 @@ class ColabNotebookSetupTests(unittest.TestCase):
         ):
             self.assertIn(requirement, setup)
         self.assertIn("playwright==1.63.0", browser)
-        self.assertIn("install --with-deps chromium", browser)
+        self.assertIn('"install", "--with-deps", "chromium"', browser)
+        self.assertIn("COLAB_SETUP_SOURCE_SHA=", browser)
+        self.assertIn("COLAB_SETUP_SOURCE_SHA=", setup)
         self.assertLess(cells.index(setup), cells.index(browser))
+
+    def test_change_based_verification_is_sha_pinned_and_keeps_release_gates(self):
+        notebook = json.loads(NOTEBOOK.read_text(encoding="utf-8"))
+        cells = ["".join(cell.get("source", [])) for cell in notebook["cells"]]
+        sync = cells[1]
+        advance = next(cell for cell in cells if 'next_sha = input(' in cell)
+        recorder = next(cell for cell in cells if "def record_verification_check" in cell)
+        full_suite = next(cell for cell in cells if "release-full-python-suite-and-ruff" in cell)
+        targeted_browser = next(cell for cell in cells if "scripts/colab_browser_targeted.py" in cell)
+        release_browser = next(cell for cell in cells if "release-full-browser-smoke" in cell)
+        synthetic_backtest = next(
+            cell for cell in cells if "release-synthetic-historical-backtest" in cell
+        )
+
+        self.assertIn('os.environ.get("QUANTLAB_REF", "")', sync)
+        self.assertIn("full 40- or 64-character Git commit SHA", sync)
+        self.assertIn('for invalid_ref in ("main"', sync)
+        self.assertIn("Dependency manifests unchanged; reusing installed dependencies and Chromium.", advance)
+        self.assertIn('"status", "--porcelain", "--untracked-files=no"', advance)
+        self.assertIn('COLAB_CHECK_SOURCE_SHA={actual}', recorder)
+        self.assertIn('"pytest", "--durations=20"', full_suite)
+        self.assertIn("ruff", full_suite)
+        self.assertIn("QUANTLAB_BROWSER_SECTION", targeted_browser)
+        self.assertIn("scripts/colab_browser_smoke.py", release_browser)
+        self.assertIn("release-synthetic-historical-backtest", synthetic_backtest)
 
     def test_private_source_sync_keeps_secret_out_of_git_diagnostics(self):
         notebook = json.loads(NOTEBOOK.read_text(encoding="utf-8"))
