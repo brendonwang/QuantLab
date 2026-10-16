@@ -30,7 +30,8 @@ class ColabNotebookSetupTests(unittest.TestCase):
         self.assertIn("!uv sync --locked --all-packages --all-groups --python 3.12.10", setup)
         self.assertLess(cd_index, setup_index)
         self.assertIn("!uv python install 3.12.10", setup)
-        locked_python = '"uv",\n            "run",\n            "--python",\n            "3.12.10"'
+        locked_python = '"--python",\n            "3.12.10"'
+        self.assertIn('"--project",\n            "/content/QuantLab"', training_helper)
         self.assertIn(locked_python, training_helper)
         self.assertNotIn("%pip -q install -r", setup)
         self.assertNotIn("%pip -q install --no-deps -e", setup)
@@ -67,6 +68,7 @@ class ColabNotebookSetupTests(unittest.TestCase):
         self.assertIn('"--job-bundle"', helper)
         self.assertIn('"--dataset-manifest"', helper)
         self.assertIn('"--python",\n        "3.12.10"', backtest)
+        self.assertIn('"--project",\n        "/content/QuantLab"', backtest)
         self.assertIn('"scripts/colab_workflows.py"', backtest)
         self.assertIn('"--output"', backtest)
 

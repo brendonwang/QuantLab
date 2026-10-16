@@ -3254,18 +3254,28 @@ class ApiTest(unittest.TestCase):
                 snapshot={"parameters": {"strategy_id": 8, "strategy_version": 1}},
                 created_at=datetime.now(timezone.utc),
             )
-            session.add_all([completed, pending])
+            failed = BacktestJob(
+                status="failed",
+                snapshot={"parameters": {"strategy_id": 9, "strategy_version": 1}},
+                created_at=datetime.now(timezone.utc),
+                error="backtest failed; check data and strategy configuration",
+            )
+            session.add_all([completed, pending, failed])
             session.commit()
-            completed_id, pending_id = completed.id, pending.id
+            completed_id, pending_id, failed_id = completed.id, pending.id, failed.id
 
         jobs = self.client.get("/api/backtests").json()
-        self.assertEqual([job["id"] for job in jobs[:2]], [pending_id, completed_id])
-        self.assertEqual(jobs[1]["strategy_version"], 2)
+        self.assertEqual([job["id"] for job in jobs[:3]], [failed_id, pending_id, completed_id])
+        completed_job = next(job for job in jobs if job["id"] == completed_id)
+        self.assertEqual(completed_job["strategy_version"], 2)
         completed_only = self.client.get("/api/backtests?status=completed&limit=1").json()
         self.assertEqual([job["id"] for job in completed_only], [completed_id])
         self.assertEqual(self.client.get("/api/backtests?status=unknown").status_code, 422)
         self.assertNotIn("strategy_config", str(jobs))
         self.assertEqual(self.client.get(f"/api/backtests/{pending_id}/result").status_code, 409)
+        self.assertEqual(self.client.get(f"/api/backtests/{pending_id}/export").status_code, 409)
+        self.assertEqual(self.client.get(f"/api/backtests/{failed_id}/result").status_code, 409)
+        self.assertEqual(self.client.get(f"/api/backtests/{failed_id}/export").status_code, 409)
 
         with patch("app.main.BacktestArtifactStore.read", return_value=artifact):
             response = self.client.get(f"/api/backtests/{completed_id}/result")
@@ -3276,6 +3286,15 @@ class ApiTest(unittest.TestCase):
             disposition = exported.headers["content-disposition"]
             self.assertIn(f'filename="quantlab-backtest-{completed_id}.json"', disposition)
             self.assertEqual(exported.json(), artifact)
+
+        with patch(
+            "app.main.BacktestArtifactStore.read",
+            side_effect=OSError("/Users/private/result.json"),
+        ):
+            unavailable = self.client.get(f"/api/backtests/{completed_id}/result")
+            self.assertEqual(unavailable.status_code, 500)
+            self.assertEqual(unavailable.json(), {"detail": "backtest result is unavailable"})
+            self.assertNotIn("/Users/private", unavailable.text)
 
     def test_backtest_comparison_requires_matched_completed_runs(self):
         engine = _engines[str((Path(self.temp_dir.name) / "quantlab.db").resolve())]

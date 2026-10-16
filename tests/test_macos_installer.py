@@ -53,6 +53,59 @@ class MacOSInstallerTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("Set QUANTLAB_STATIC_EXPORT to the current Colab build", result.stderr)
 
+    def test_checkout_installer_rejects_stale_colab_export_before_copy(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            repo = root / "repo"
+            export = repo / "apps/web/out"
+            export.mkdir(parents=True)
+            (export / "index.html").write_text("<html></html>", encoding="utf-8")
+            (export / "quantlab-source-revision.txt").write_text(
+                "b" * 40 + "\n", encoding="ascii"
+            )
+            (repo / ".git").mkdir()
+            (repo / "scripts").mkdir()
+            script = repo / "scripts/install-macos.sh"
+            script.write_text(SCRIPT.read_text(encoding="utf-8"), encoding="utf-8")
+            tools = repo / "tools"
+            tools.mkdir()
+            (tools / "uv").write_text("#!/bin/sh\nexit 99\n", encoding="utf-8")
+            (tools / "uv").chmod(0o755)
+
+            bin_dir = root / "bin"
+            bin_dir.mkdir()
+            for name, body in {
+                "uname": '#!/bin/sh\ncase "$1" in -s) echo Darwin;; -m) echo arm64;; esac\n',
+                "brew": '#!/bin/sh\n[ "$1" = list ] && echo "libomp 1.0"\n',
+                "git": '#!/bin/sh\necho ' + "a" * 40 + "\n",
+                "rsync": '#!/bin/sh\ntouch "$RSYNC_MARKER"\n',
+            }.items():
+                tool = bin_dir / name
+                tool.write_text(body, encoding="utf-8")
+                tool.chmod(0o755)
+
+            home = root / "home"
+            app = home / "Library/Application Support/QuantLab/app"
+            app.mkdir(parents=True)
+            sentinel = app / "keep.txt"
+            sentinel.write_text("existing install", encoding="utf-8")
+            marker = root / "rsync-called"
+            result = subprocess.run(
+                ["/bin/sh", script],
+                capture_output=True,
+                text=True,
+                env={
+                    **os.environ,
+                    "HOME": str(home),
+                    "PATH": f"{bin_dir}:/usr/bin:/bin",
+                    "RSYNC_MARKER": str(marker),
+                },
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("source revision does not match", result.stderr)
+            self.assertFalse(marker.exists())
+            self.assertEqual(sentinel.read_text(encoding="utf-8"), "existing install")
+
     def test_invalid_static_export_fails_before_replacing_installed_app(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
