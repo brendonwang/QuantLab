@@ -550,16 +550,19 @@ class ColabSyntheticBacktestNotebookTests(unittest.TestCase):
         namespace = {
             "Path": Path,
             "subprocess": SimpleNamespace(run=run),
+            "DEST": Path("/content/QuantLab"),
             "SOURCE_REVISION": revision,
         }
         exec(compile(cell, "colab/00_setup.ipynb#synthetic-backtest", "exec"), namespace)
 
         command = captured["command"]
         self.assertEqual(
-            command[:7],
+            command[:9],
             [
                 "uv",
                 "run",
+                "--project",
+                str(namespace["DEST"]),
                 "--python",
                 "3.12.10",
                 "python",
@@ -567,11 +570,11 @@ class ColabSyntheticBacktestNotebookTests(unittest.TestCase):
                 "synthetic-backtest",
             ],
         )
-        parsed = WORKFLOWS._parser().parse_args(command[6:])
+        parsed = WORKFLOWS._parser().parse_args(command[8:])
         self.assertEqual(parsed.source_revision, revision)
         self.assertEqual(parsed.output, output_path)
         self.assertIs(captured["check"], True)
-        self.assertEqual(captured["cwd"], "/content/QuantLab")
+        self.assertEqual(captured["cwd"], namespace["DEST"])
 
 
 if __name__ == "__main__":
