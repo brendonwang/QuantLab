@@ -474,7 +474,19 @@ def backup(settings: Settings, archive: Path) -> None:
                 if len(manifest) > MAX_MANIFEST_BYTES:
                     raise RuntimeError("backup manifest exceeds the 32 MiB limit")
                 bundle.writestr(MANIFEST, manifest)
+            archive_fd = os.open(
+                temporary, os.O_RDWR | getattr(os, "O_NOFOLLOW", 0)
+            )
+            try:
+                os.fsync(archive_fd)
+            finally:
+                os.close(archive_fd)
             os.link(temporary, archive)
+            parent_fd = os.open(archive.parent, _directory_flags())
+            try:
+                os.fsync(parent_fd)
+            finally:
+                os.close(parent_fd)
         finally:
             temporary.unlink(missing_ok=True)
 

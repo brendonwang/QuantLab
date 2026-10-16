@@ -1,4 +1,6 @@
 import json
+import os
+import stat
 import tempfile
 import unittest
 import zipfile
@@ -11,6 +13,49 @@ from app.instance_lock import advisory_lock
 
 
 class BackupTests(unittest.TestCase):
+    def test_backup_syncs_archive_before_publication_and_parent_after(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            settings = Settings(root / "data")
+            settings.ensure_directories()
+            archive = root / "backup.zip"
+            events = []
+            real_fsync = os.fsync
+            real_link = os.link
+
+            def record_fsync(fd):
+                events.append(("fsync", stat.S_ISDIR(os.fstat(fd).st_mode)))
+                real_fsync(fd)
+
+            def record_link(source, destination):
+                events.append(("link",))
+                real_link(source, destination)
+
+            with (
+                patch("app.backup.os.fsync", side_effect=record_fsync),
+                patch("app.backup.os.link", side_effect=record_link),
+            ):
+                backup(settings, archive)
+
+            self.assertEqual(events, [("fsync", False), ("link",), ("fsync", True)])
+
+            failed_archive = root / "failed.zip"
+            with patch("app.backup.os.fsync", side_effect=OSError("sync failed")):
+                with self.assertRaisesRegex(OSError, "sync failed"):
+                    backup(settings, failed_archive)
+            self.assertFalse(failed_archive.exists())
+
+            def fail_directory_sync(fd):
+                if stat.S_ISDIR(os.fstat(fd).st_mode):
+                    raise OSError("directory sync failed")
+                real_fsync(fd)
+
+            published_archive = root / "published.zip"
+            with patch("app.backup.os.fsync", side_effect=fail_directory_sync):
+                with self.assertRaisesRegex(OSError, "directory sync failed"):
+                    backup(settings, published_archive)
+            self.assertTrue(published_archive.is_file())
+
     def test_roundtrip_preserves_settings_data_and_sqlite_sidecars(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
