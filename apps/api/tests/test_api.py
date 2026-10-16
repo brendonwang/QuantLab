@@ -757,6 +757,63 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(usage["areas"]["models"], 7)
         self.assertEqual(usage["total_bytes"], sum(usage["areas"].values()))
 
+    def test_settings_storage_and_log_clear_reject_symlinked_configured_root(self):
+        root = Path(self.temp_dir.name)
+        target = root / "external-data"
+        settings = Settings(target)
+        settings.ensure_directories()
+        log_path = settings.logs_dir / "service.log"
+        log_path.write_text("preserve external data\n")
+        configured_link = root / "linked-data"
+        configured_link.symlink_to(target, target_is_directory=True)
+        configured_settings = Settings(target, configured_data_dir=configured_link)
+
+        with patch("app.main.Settings.from_env", return_value=configured_settings):
+            storage = self.client.get("/api/settings/storage-usage")
+            cleared = self.client.post("/api/settings/logs/clear")
+
+        self.assertEqual(
+            (storage.status_code, storage.json()["detail"]),
+            (409, "managed_data_path_unsafe"),
+        )
+        self.assertEqual(
+            (cleared.status_code, cleared.json()["detail"]),
+            (409, "managed_data_path_unsafe"),
+        )
+        self.assertEqual(log_path.read_text(), "preserve external data\n")
+
+    def test_settings_storage_and_log_clear_reject_symlinked_configured_ancestor(self):
+        root = Path(self.temp_dir.name)
+        home = root / "home"
+        home.mkdir()
+        target = root / "external-data"
+        target.mkdir()
+        (home / "Library").symlink_to(target, target_is_directory=True)
+        configured = home / "Library/Application Support/QuantLab"
+        resolved = configured.resolve()
+        storage_settings = Settings(resolved)
+        storage_settings.ensure_directories()
+        log_path = storage_settings.logs_dir / "service.log"
+        log_path.write_text("preserve external data\n")
+        configured_settings = Settings(resolved, configured_data_dir=configured)
+
+        with (
+            patch("app.main.Settings.from_env", return_value=configured_settings),
+            patch("app.config.Path.home", return_value=home),
+        ):
+            storage = self.client.get("/api/settings/storage-usage")
+            cleared = self.client.post("/api/settings/logs/clear")
+
+        self.assertEqual(
+            (storage.status_code, storage.json()["detail"]),
+            (409, "managed_data_path_unsafe"),
+        )
+        self.assertEqual(
+            (cleared.status_code, cleared.json()["detail"]),
+            (409, "managed_data_path_unsafe"),
+        )
+        self.assertEqual(log_path.read_text(), "preserve external data\n")
+
     def test_settings_clear_service_log_only_truncates_managed_regular_file(self):
         settings = Settings(Path(self.temp_dir.name))
         settings.logs_dir.mkdir(parents=True, exist_ok=True)

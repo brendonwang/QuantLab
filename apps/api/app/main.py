@@ -2344,9 +2344,17 @@ def _managed_storage_bytes(path: Path) -> int:
     return total
 
 
+def _require_safe_configured_data_dir(settings: Settings) -> None:
+    try:
+        settings.validate_data_dir_path()
+    except RuntimeError:
+        raise HTTPException(409, "managed_data_path_unsafe") from None
+
+
 @app.get("/api/settings/storage-usage")
 def settings_storage_usage():
     settings = Settings.from_env()
+    _require_safe_configured_data_dir(settings)
     areas = {
         "market_data": settings.market_data_dir,
         "models": settings.models_dir,
@@ -2369,6 +2377,7 @@ def settings_storage_usage():
 @app.post("/api/settings/logs/clear")
 def settings_clear_service_log():
     settings = Settings.from_env()
+    _require_safe_configured_data_dir(settings)
     try:
         directory_fd = os.open(
             settings.logs_dir, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW

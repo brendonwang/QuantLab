@@ -93,7 +93,7 @@ class Settings:
     def config_dir(self) -> Path:
         return self.data_dir / "config"
 
-    def ensure_directories(self) -> None:
+    def validate_data_dir_path(self) -> None:
         configured_data_dir = self.configured_data_dir or self.data_dir
         home = Path.home()
         if home.is_symlink():
@@ -104,6 +104,9 @@ class Settings:
             symlink = configured_data_dir if configured_data_dir.is_symlink() else None
         if symlink:
             raise RuntimeError(f"refusing symlinked data directory: {symlink}")
+
+    def ensure_directories(self) -> None:
+        self.validate_data_dir_path()
         for path in (
             self.data_dir,
             self.market_data_dir,
