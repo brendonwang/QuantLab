@@ -129,6 +129,20 @@ class TrainingRunTests(unittest.TestCase):
                 cloud_processing_allowed=False,
             )
 
+    def test_dataset_manifest_terms_url_must_match_provider_domain(self):
+        with self.assertRaisesRegex(ValueError, "HTTPS Tiingo URL"):
+            make_training_dataset_manifest(
+                self.directory,
+                provider="tiingo",
+                provider_plan="eligible test plan",
+                eligibility_source="point-in-time fixture membership",
+                terms_url="https://tiingo.com.example.org/terms",
+                reviewed_on=date.today(),
+                source_retention_allowed=True,
+                derived_artifacts_allowed=True,
+                cloud_processing_allowed=True,
+            )
+
     def test_trains_exports_only_train_validation_and_hashes_result(self):
         source_revision = "b" * 40
         bundle, result_bytes = run_training_job(

@@ -521,10 +521,15 @@ def _validate_terms_review(
     if (
         parsed_url.scheme != "https"
         or not parsed_url.netloc
+        or not parsed_url.hostname
+        or not (
+            parsed_url.hostname.casefold() == "tiingo.com"
+            or parsed_url.hostname.casefold().endswith(".tiingo.com")
+        )
         or parsed_url.username
         or parsed_url.password
     ):
-        raise ValueError("terms_url must be an HTTPS URL without embedded credentials")
+        raise ValueError("terms_url must be an HTTPS Tiingo URL without embedded credentials")
     if not isinstance(reviewed_on, str):
         raise ValueError("reviewed_on must be a date")
     try:
