@@ -99,6 +99,16 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         self.assertIn("setStrategiesLoaded(true)", page)
         self.assertIn("strategiesLoaded={strategiesLoaded}", page)
 
+    def test_targeted_backtest_check_covers_mocked_queued_and_running_accessibility(self):
+        targeted = SCRIPT.parents[1] / "scripts" / "colab_browser_targeted.py"
+        source = targeted.read_text(encoding="utf-8")
+
+        self.assertIn('page.route("**/api/backtests**", mock_backtests)', source)
+        self.assertIn('"Backtest queued; waiting to start."', source)
+        self.assertIn('"Backtest running; exact progress is unavailable."', source)
+        self.assertIn('"progressbar", name="Backtest progress; amount completed is unavailable"', source)
+        self.assertIn('progress.get_attribute("value") is not None', source)
+
     def test_local_paper_refresh_smoke_checks_the_delayed_loading_state(self):
         source = SCRIPT.read_text(encoding="utf-8")
 

@@ -39,6 +39,54 @@ def check_navigation(page, section: str, heading: str, *, mobile: bool) -> None:
     page.get_by_role("heading", name=heading, exact=True, level=1).wait_for(timeout=10000)
 
 
+def mock_backtest_progress(page) -> dict[str, str]:
+    state = {"status": "queued"}
+
+    def mock_backtests(route) -> None:
+        if "status=completed" in route.request.url:
+            route.fulfill(json=[])
+            return
+        route.fulfill(
+            json=[
+                {
+                    "id": 1,
+                    "status": state["status"],
+                    "created_at": "2026-01-01T00:00:00Z",
+                    "started_at": None,
+                    "finished_at": None,
+                    "error": None,
+                    "artifact_id": None,
+                    "strategy_id": 1,
+                    "strategy_version": 1,
+                }
+            ]
+        )
+
+    page.route("**/api/backtests**", mock_backtests)
+    return state
+
+
+def check_backtest_progress(page, state: dict[str, str]) -> None:
+    status = page.get_by_role("status")
+    progress = page.get_by_role(
+        "progressbar", name="Backtest progress; amount completed is unavailable"
+    )
+    status.filter(has_text="Backtest queued; waiting to start.").wait_for(timeout=10000)
+    progress.wait_for(timeout=10000)
+    if progress.count() != 1 or progress.get_attribute("value") is not None:
+        raise AssertionError("Queued backtest progress must be accessible and indeterminate")
+
+    state["status"] = "running"
+    page.get_by_role("region", name="Backtest jobs and results").get_by_role(
+        "button", name="Refresh", exact=True
+    ).click()
+    status.filter(has_text="Backtest running; exact progress is unavailable.").wait_for(
+        timeout=10000
+    )
+    if progress.count() != 1 or progress.get_attribute("value") is not None:
+        raise AssertionError("Running backtest progress must remain accessible and indeterminate")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(
         description="Check one QuantLab section in the Linux static app with Playwright."
@@ -121,8 +169,16 @@ def main() -> None:
                     browser = playwright.chromium.launch(headless=True)
                     try:
                         page = browser.new_page(viewport={"width": 1280, "height": 900})
-                        page.goto(f"{BASE_URL}/#{args.section}", wait_until="networkidle")
+                        backtest_state = (
+                            mock_backtest_progress(page)
+                            if args.section == "backtesting"
+                            else None
+                        )
+                        page.goto(f"{BASE_URL}/#{args.section}", wait_until="domcontentloaded")
                         check_navigation(page, args.section, SECTIONS[args.section], mobile=False)
+                        if args.section == "backtesting":
+                            assert backtest_state is not None
+                            check_backtest_progress(page, backtest_state)
                         if args.expect_text:
                             page.get_by_text(args.expect_text, exact=False).first.wait_for(
                                 timeout=10000
