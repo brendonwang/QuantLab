@@ -6,7 +6,7 @@ NOTEBOOK = Path(__file__).resolve().parents[1] / "colab" / "00_setup.ipynb"
 
 
 class ColabNotebookSetupTests(unittest.TestCase):
-    def test_locked_workspace_is_installed_into_notebook_kernel(self):
+    def test_locked_workspace_runs_core_workflows_outside_notebook_kernel(self):
         notebook = json.loads(NOTEBOOK.read_text(encoding="utf-8"))
         cells = notebook["cells"]
         setup_index = next(
@@ -22,46 +22,68 @@ class ColabNotebookSetupTests(unittest.TestCase):
             for index, cell in enumerate(cells)
             if "%cd /content/QuantLab" in "".join(cell.get("source", []))
         )
-        export = (
-            "!uv export --locked --all-packages --all-groups --no-emit-workspace "
-            "--format requirements-txt"
+        training_helper = next(
+            "".join(cell.get("source", []))
+            for cell in cells
+            if "def run_quantlab_with_training_inputs" in "".join(cell.get("source", []))
         )
-        install = "%pip -q install -r /content/QuantLab/.colab-kernel-requirements.txt"
-        normalized_setup = setup.replace(" \\\n    ", " ")
         self.assertIn("!uv sync --locked --all-packages --all-groups --python 3.12.10", setup)
         self.assertLess(cd_index, setup_index)
-        self.assertLess(normalized_setup.index(export), normalized_setup.index(install))
-        self.assertIn("--output-file /content/QuantLab/.colab-kernel-requirements.txt", setup)
-        self.assertIn(">/dev/null", setup)
-        self.assertIn(
-            "%pip -q install --no-deps -e /content/QuantLab/packages/quantlab_core",
-            setup,
-        )
-        self.assertIn(
-            'sys.path.insert(0, "/content/QuantLab/packages/quantlab_core/src")',
-            setup,
-        )
-        self.assertTrue(
-            any(
-                "from quantlab_core import" in "".join(cell.get("source", []))
-                for cell in cells[setup_index + 1 :]
-            )
+        self.assertIn("!uv python install 3.12.10", setup)
+        locked_python = '"uv",\n            "run",\n            "--python",\n            "3.12.10"'
+        self.assertIn(locked_python, training_helper)
+        self.assertNotIn("%pip -q install -r", setup)
+        self.assertNotIn("%pip -q install --no-deps -e", setup)
+        self.assertFalse(
+            any("from quantlab_core import" in "".join(cell.get("source", [])) for cell in cells)
         )
 
-    def test_synthetic_backtest_cell_resolves_shared_core_from_synced_checkout(self):
+    def test_core_workflow_cells_use_locked_subprocess_cli(self):
         notebook = json.loads(NOTEBOOK.read_text(encoding="utf-8"))
-        backtest = next(
-            "".join(cell.get("source", []))
-            for cell in notebook["cells"]
-            if '"format": "quantlab-synthetic-backtest-v1"'
-            in "".join(cell.get("source", []))
+        cells = ["".join(cell.get("source", [])) for cell in notebook["cells"]]
+        helper = next(cell for cell in cells if "def run_quantlab_with_training_inputs" in cell)
+        validate = next(cell for cell in cells if '"validate-training"' in cell)
+        train = next(
+            cell
+            for cell in cells
+            if '"train"' in cell and "run_quantlab_with_training_inputs" in cell
         )
+        search = next(
+            cell
+            for cell in cells
+            if '"search"' in cell and "run_quantlab_with_training_inputs" in cell
+        )
+        backtest = next(cell for cell in cells if '"synthetic-backtest"' in cell)
 
-        source_path = (
-            'sys.path.insert(0, str(Path("/content/QuantLab/packages/quantlab_core/src")))'
+        command_cells = (
+            (validate, "validate-training"),
+            (train, "train"),
+            (search, "search"),
         )
-        self.assertIn("import sys", backtest)
-        self.assertLess(backtest.index(source_path), backtest.index("from quantlab_core import"))
+        for command_cell, command in command_cells:
+            self.assertIn("run_quantlab_with_training_inputs(", command_cell)
+            self.assertIn(f'"{command}"', command_cell)
+        self.assertIn('"scripts/colab_workflows.py"', helper)
+        self.assertIn('"--job-bundle"', helper)
+        self.assertIn('"--dataset-manifest"', helper)
+        self.assertIn('"--python",\n        "3.12.10"', backtest)
+        self.assertIn('"scripts/colab_workflows.py"', backtest)
+        self.assertIn('"--output"', backtest)
+
+    def test_colab_workflow_cli_declares_notebook_commands(self):
+        source = (NOTEBOOK.parents[1] / "scripts" / "colab_workflows.py").read_text(
+            encoding="utf-8"
+        )
+        for command in ("validate-training", "train", "search", "synthetic-backtest"):
+            self.assertIn(f'commands.add_parser("{command}")', source)
+        required_options = (
+            "--job-bundle",
+            "--dataset-manifest",
+            "--data-directory",
+            "--source-revision",
+        )
+        for option in required_options:
+            self.assertIn(f'add_argument("{option}"', source)
 
     def test_colab_toolchains_and_browser_install_remain_pinned(self):
         notebook = json.loads(NOTEBOOK.read_text(encoding="utf-8"))
@@ -138,12 +160,17 @@ class ColabNotebookSetupTests(unittest.TestCase):
         training = next(
             "".join(cell.get("source", []))
             for cell in notebook["cells"]
-            if "result_json = run_training_job(" in "".join(cell.get("source", []))
+            if 'run_quantlab_with_training_inputs(\n        "train"'
+            in "".join(cell.get("source", []))
         )
 
-        self.assertIn("source_revision=SOURCE_REVISION", training)
-        self.assertIn('model_metadata.get("source_revision") != SOURCE_REVISION', training)
-        self.assertIn('"source-revision.txt"', training)
+        self.assertIn('"--source-revision"', training)
+        self.assertIn("SOURCE_REVISION", training)
+        workflow_source = (NOTEBOOK.parents[1] / "scripts" / "colab_workflows.py").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn('"source-revision.txt"', workflow_source)
+        self.assertIn("write_text(source_revision +", workflow_source)
 
 
 if __name__ == "__main__":
