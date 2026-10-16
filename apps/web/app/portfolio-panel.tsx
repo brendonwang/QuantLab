@@ -48,7 +48,7 @@ export default function PortfolioPanel({ refreshKey }: { refreshKey: number }) {
       <div className="portfolio-columns">
         <section className="portfolio-detail" aria-label="Historical allocation history">
           <h3>Allocation history <span>Historical simulation</span></h3>
-          {events.length ? <div className="table-scroll"><table><caption>Historical target weights; not current weights</caption><thead><tr><th scope="col">Signal date</th><th scope="col">Execution date</th><th scope="col">Cash target</th><th scope="col">Ticker</th><th scope="col">Target weight</th></tr></thead><tbody>{[...events].reverse().flatMap((event) => {
+          {events.length ? <div className="table-scroll" role="region" aria-label="Allocation history table" tabIndex={0}><table><caption>Historical target weights; not current weights</caption><thead><tr><th scope="col">Signal date</th><th scope="col">Execution date</th><th scope="col">Cash target</th><th scope="col">Ticker</th><th scope="col">Target weight</th></tr></thead><tbody>{[...events].reverse().flatMap((event) => {
             const targets: [string, number | undefined][] = Object.entries(event.weights ?? {}).sort(([a], [b]) => a.localeCompare(b));
             if (!targets.length) targets.push(["Cash only", undefined]);
             return targets.map(([symbol, weight]) => <tr key={`${event.signal_session}-${event.execution_session}-${symbol}`}><td>{event.signal_session ?? "Unavailable"}</td><td>{event.execution_session ?? "Unavailable"}</td><td>{event.cash_weight == null ? "Unavailable" : `${(event.cash_weight * 100).toFixed(2)}%`}</td><td>{symbol}</td><td>{weight == null ? "—" : `${(weight * 100).toFixed(2)}%`}</td></tr>);
@@ -56,7 +56,7 @@ export default function PortfolioPanel({ refreshKey }: { refreshKey: number }) {
         </section>
         <section className="portfolio-detail" aria-label="Ending simulated share quantities">
           <h3>Ending share quantities <span>Final snapshot · historical simulation</span></h3>
-          {final && Object.keys(final.positions).length ? <div className="table-scroll"><table><caption>Recorded ending quantities; per-symbol market values and current weights are unavailable</caption><thead><tr><th scope="col">Ticker</th><th scope="col">Shares</th></tr></thead><tbody>{Object.entries(final.positions).sort(([a], [b]) => a.localeCompare(b)).map(([symbol, quantity]) => <tr key={symbol}><td>{symbol}</td><td>{quantity.toLocaleString(undefined, { maximumFractionDigits: 6 })}</td></tr>)}</tbody></table></div> : <p className="portfolio-muted">No ending share quantities were recorded.</p>}
+          {final && Object.keys(final.positions).length ? <div className="table-scroll" role="region" aria-label="Ending simulated share quantities table" tabIndex={0}><table><caption>Recorded ending quantities; per-symbol market values and current weights are unavailable</caption><thead><tr><th scope="col">Ticker</th><th scope="col">Shares</th></tr></thead><tbody>{Object.entries(final.positions).sort(([a], [b]) => a.localeCompare(b)).map(([symbol, quantity]) => <tr key={symbol}><td>{symbol}</td><td>{quantity.toLocaleString(undefined, { maximumFractionDigits: 6 })}</td></tr>)}</tbody></table></div> : <p className="portfolio-muted">No ending share quantities were recorded.</p>}
         </section>
       </div>
     </>}

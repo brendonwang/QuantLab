@@ -169,7 +169,8 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         source = SCRIPT.read_text(encoding="utf-8")
 
         self.assertIn('"region", name="Market data lookup"', source)
-        self.assertIn('has_text=re.compile(r"^\\s*QLSMOKE\\s")', source)
+        self.assertIn('response, "/api/market-data/search", "GET"', source)
+        self.assertIn('has_text="QLSMOKE"', source)
 
     def test_waits_until_the_requested_run_completes(self):
         page = FakePage(("Run #17 · Queued", "Run #17 · Completed"))

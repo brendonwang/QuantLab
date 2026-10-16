@@ -494,11 +494,34 @@ def main() -> None:
                             "Synthetic momentum demo QLSMOKE 2019-10-01 to 2024-02-02"
                         ).wait_for(timeout=30000)
                         page.get_by_label("Search stored symbols").fill("QL")
-                        page.get_by_role("button", name="Search locally stored").click()
+                        with page.expect_response(
+                            lambda response: response_matches(
+                                response, "/api/market-data/search", "GET"
+                            ),
+                            timeout=30000,
+                        ) as stored_search_response:
+                            page.get_by_role("button", name="Search locally stored").click()
+                        if not stored_search_response.value.ok:
+                            raise RuntimeError(
+                                "Stored-symbol search failed: "
+                                f"HTTP {stored_search_response.value.status}."
+                            )
+                        stored_search = stored_search_response.value.json()
+                        if not any(
+                            instrument.get("symbol") == "QLSMOKE"
+                            for instrument in stored_search
+                        ):
+                            raise RuntimeError(
+                                "Stored-symbol API omitted QLSMOKE after the synthetic demo: "
+                                f"{json.dumps(stored_search, sort_keys=True)}"
+                            )
+                        page.get_by_role("status").get_by_text(
+                            "1 locally stored symbols matched.", exact=True
+                        ).wait_for(timeout=10000)
                         stored_symbol = page.get_by_role(
                             "region", name="Market data lookup"
                         ).get_by_role("row").filter(
-                            has_text=re.compile(r"^\s*QLSMOKE\s")
+                            has_text="QLSMOKE"
                         )
                         stored_symbol.wait_for(timeout=10000)
                         stored_symbol.get_by_role("button", name="Use symbol").click()
@@ -976,12 +999,35 @@ def main() -> None:
                         page.get_by_role("heading", name="Allocation history").wait_for(
                             timeout=30000
                         )
+                        allocation_region = page.get_by_role(
+                            "region", name="Allocation history table", exact=True
+                        )
+                        if (
+                            allocation_region.count() != 1
+                            or allocation_region.get_attribute("tabindex") != "0"
+                        ):
+                            raise RuntimeError(
+                                "Portfolio allocation history is not a named, "
+                                "keyboard-focusable region."
+                            )
                         allocation_rows = page.locator(
                             '[aria-label="Historical allocation history"] tbody tr'
                         )
                         if allocation_rows.count() < 1:
                             raise RuntimeError(
                                 "Portfolio allocation history did not render any rebalance rows."
+                            )
+                        ending_region = page.get_by_role(
+                            "region",
+                            name="Ending simulated share quantities table",
+                            exact=True,
+                        )
+                        if (
+                            ending_region.count() > 0
+                            and ending_region.get_attribute("tabindex") != "0"
+                        ):
+                            raise RuntimeError(
+                                "Portfolio ending quantities are not keyboard-focusable."
                             )
 
                         page.get_by_role("navigation", name="Main navigation").get_by_role(
