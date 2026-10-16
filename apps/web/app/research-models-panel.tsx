@@ -5,6 +5,7 @@ import { ActiveModel, api, Experiment, ImportedModel, ImportedModelComparison, I
 import SectionHeading from "./section-heading";
 
 function show(value: unknown) { return JSON.stringify(value, null, 2); }
+function diagnostic(value: number) { return value.toPrecision(6); }
 
 const trainingFeatures = ["momentum_5", "momentum_20", "momentum_60", "short_term_reversal", "volatility_20", "atr_14", "moving_average_distance_20", "relative_volume_20", "dollar_volume", "market_relative_strength_20", "spy_momentum_20", "spy_momentum_60", "spy_ma_200_distance", "momentum_5_percentile_rank", "momentum_20_percentile_rank", "momentum_60_percentile_rank"];
 const trainingRetrieval = "Tiingo adjusted daily OHLCV from immutable Parquet inputs; no live retrieval or provider credential.";
@@ -204,10 +205,10 @@ export default function ResearchModelsPanel() {
         <div className="market-help"><strong>Unverified human attestation</strong><span>Provider plan: {record.report.license_review.provider_plan} · reviewed {record.report.license_review.reviewed_on} · terms: <code>{record.report.license_review.terms_url}</code></span><span>Source retention allowed: {record.report.license_review.source_retention_allowed ? "Yes" : "No"} · derived artifacts allowed: {record.report.license_review.derived_artifacts_allowed ? "Yes" : "No"} · cloud processing allowed: {record.report.license_review.cloud_processing_allowed ? "Yes" : "No"}</span><span>This attestation is supplied with the imported report and is not independently verified. Diagnostics only; it does not imply profitability, significance, or model promotion.</span></div>
         {record.report.report.models.map(summary => <div key={summary.model}>
           <h4>{summary.model === record.report.report.baseline_model ? "Baseline" : "Candidate"}: {summary.model}</h4>
-          <span>Samples: {summary.sample_count} · pooled MSE: {summary.pooled_mse} · pooled MAE: {summary.pooled_mae}</span>
-          <span>Fold MSE · best: {summary.best_fold_mse} · median: {summary.median_fold_mse} · worst: {summary.worst_fold_mse} · range: {summary.fold_mse_range}</span>
-          {summary.model !== record.report.report.baseline_model && <span>Paired pooled MSE delta vs {record.report.report.baseline_model}: {summary.pooled_mse_delta_vs_momentum_baseline}</span>}
-          <div className="table-scroll"><table><thead><tr><th>FOLD</th><th>VALIDATION</th><th>SAMPLES</th><th>MSE</th><th>MAE</th><th>PAIRED MSE DELTA VS BASELINE</th></tr></thead><tbody>{summary.folds.map(fold => <tr key={fold.fold}><td>{fold.fold}</td><td>{fold.validation_start} – {fold.validation_end}</td><td>{fold.sample_count}</td><td>{fold.mse}</td><td>{fold.mae}</td><td>{summary.model === record.report.report.baseline_model ? "Baseline" : fold.mse_delta_vs_momentum_baseline}</td></tr>)}</tbody></table></div>
+          <span>Samples: {summary.sample_count} · pooled MSE: {diagnostic(summary.pooled_mse)} · pooled MAE: {diagnostic(summary.pooled_mae)}</span>
+          <span>Fold MSE · best: {diagnostic(summary.best_fold_mse)} · median: {diagnostic(summary.median_fold_mse)} · worst: {diagnostic(summary.worst_fold_mse)} · range: {diagnostic(summary.fold_mse_range)}</span>
+          {summary.model !== record.report.report.baseline_model && <span>Paired pooled MSE delta vs {record.report.report.baseline_model}: {diagnostic(summary.pooled_mse_delta_vs_momentum_baseline)} (negative means lower squared error than baseline)</span>}
+          <div className="table-scroll"><table><thead><tr><th>FOLD</th><th>VALIDATION</th><th>SAMPLES</th><th>MSE</th><th>MAE</th><th>PAIRED MSE DELTA VS BASELINE</th></tr></thead><tbody>{summary.folds.map(fold => <tr key={fold.fold}><td>{fold.fold}</td><td>{fold.validation_start} – {fold.validation_end}</td><td>{fold.sample_count}</td><td>{diagnostic(fold.mse)}</td><td>{diagnostic(fold.mae)}</td><td>{summary.model === record.report.report.baseline_model ? "Baseline" : diagnostic(fold.mse_delta_vs_momentum_baseline)}</td></tr>)}</tbody></table></div>
         </div>)}
       </article>) : <p className="state empty">No imported comparison reports.</p>}
     </section>

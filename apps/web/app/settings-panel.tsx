@@ -53,6 +53,7 @@ export default function SettingsPanel() {
   async function calculateStorageUsage() {
     setStorageBusy(true);
     setStorageError("");
+    setStorageUsage(null);
     try {
       setStorageUsage(await api.storageUsage());
     } catch (err) {

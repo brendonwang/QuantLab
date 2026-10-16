@@ -7,7 +7,14 @@ import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
-from app.backup import MANIFEST, _data_root, _open_data_file, backup, restore
+from app.backup import (
+    MANIFEST,
+    _data_root,
+    _open_data_file,
+    _snapshot_managed_entries,
+    backup,
+    restore,
+)
 from app.config import Settings
 from app.instance_lock import advisory_lock
 
@@ -192,6 +199,53 @@ class BackupTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "inside QUANTLAB_DATA_DIR"):
                 backup(settings, settings.data_dir / "backup.zip")
             self.assertEqual(existing.read_bytes(), b"keep")
+
+    def test_backup_rejects_managed_tree_changes_before_publication(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            settings = Settings(root / "data")
+            settings.ensure_directories()
+            (settings.models_dir / "model.bin").write_bytes(b"model")
+            archive = root / "backup.zip"
+            real_snapshot = _snapshot_managed_entries
+            calls = 0
+
+            def add_file_after_copy(root_fd, root_identity):
+                nonlocal calls
+                calls += 1
+                if calls == 2:
+                    (settings.models_dir / "late.bin").write_bytes(b"late")
+                return real_snapshot(root_fd, root_identity)
+
+            with patch("app.backup._snapshot_managed_entries", side_effect=add_file_after_copy):
+                with self.assertRaisesRegex(RuntimeError, "managed data changed during backup"):
+                    backup(settings, archive)
+
+            self.assertFalse(archive.exists())
+
+    def test_backup_rejects_same_size_file_mutation_before_publication(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            settings = Settings(root / "data")
+            settings.ensure_directories()
+            model = settings.models_dir / "model.bin"
+            model.write_bytes(b"good")
+            archive = root / "backup.zip"
+            real_snapshot = _snapshot_managed_entries
+            calls = 0
+
+            def mutate_after_copy(root_fd, root_identity):
+                nonlocal calls
+                calls += 1
+                if calls == 2:
+                    model.write_bytes(b"evil")
+                return real_snapshot(root_fd, root_identity)
+
+            with patch("app.backup._snapshot_managed_entries", side_effect=mutate_after_copy):
+                with self.assertRaisesRegex(RuntimeError, "managed data changed during backup"):
+                    backup(settings, archive)
+
+            self.assertFalse(archive.exists())
 
     def test_backup_refuses_symlink_archive_path(self):
         with tempfile.TemporaryDirectory() as temporary:

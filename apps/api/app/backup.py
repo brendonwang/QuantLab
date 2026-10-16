@@ -242,7 +242,16 @@ def _snapshot_managed_entries(
         try:
             info = os.fstat(directory_fd)
             _require_same_filesystem(root_identity, directory_fd, name)
-            snapshots.append(("directory", name, info.st_dev, info.st_ino))
+            snapshots.append(
+                (
+                    "directory",
+                    name,
+                    info.st_dev,
+                    info.st_ino,
+                    info.st_mtime_ns,
+                    info.st_ctime_ns,
+                )
+            )
         finally:
             os.close(directory_fd)
     for name in files:
@@ -252,7 +261,18 @@ def _snapshot_managed_entries(
             if info.st_nlink != 1:
                 raise RuntimeError(f"managed data file is hard-linked: {name}")
             _require_same_filesystem(root_identity, file_fd, name)
-            snapshots.append(("file", name, info.st_dev, info.st_ino, info.st_size, info.st_nlink))
+            snapshots.append(
+                (
+                    "file",
+                    name,
+                    info.st_dev,
+                    info.st_ino,
+                    info.st_size,
+                    info.st_nlink,
+                    info.st_mtime_ns,
+                    info.st_ctime_ns,
+                )
+            )
         finally:
             os.close(file_fd)
     return files, directories, tuple(snapshots)
@@ -425,7 +445,7 @@ def backup(settings: Settings, archive: Path) -> None:
 
     with _offline(settings), _data_root(data_dir) as root_fd:
         root_identity = _filesystem_identity(root_fd)
-        files, directories = _source_entries(root_fd, mount_identity=root_identity)
+        files, directories, source_snapshot = _snapshot_managed_entries(root_fd, root_identity)
         fd, temporary_name = tempfile.mkstemp(
             prefix=f".{archive.name}.", suffix=".tmp", dir=archive.parent
         )
@@ -466,6 +486,12 @@ def backup(settings: Settings, archive: Path) -> None:
                     ):
                         raise RuntimeError(f"source changed during backup: {name}")
                     records.append({"path": name, "sha256": digest.hexdigest(), "size": size})
+                if _snapshot_managed_entries(root_fd, root_identity) != (
+                    files,
+                    directories,
+                    source_snapshot,
+                ):
+                    raise RuntimeError("managed data changed during backup")
                 manifest = json.dumps(
                     {"version": 1, "directories": directories, "files": records},
                     sort_keys=True,
@@ -474,9 +500,7 @@ def backup(settings: Settings, archive: Path) -> None:
                 if len(manifest) > MAX_MANIFEST_BYTES:
                     raise RuntimeError("backup manifest exceeds the 32 MiB limit")
                 bundle.writestr(MANIFEST, manifest)
-            archive_fd = os.open(
-                temporary, os.O_RDWR | getattr(os, "O_NOFOLLOW", 0)
-            )
+            archive_fd = os.open(temporary, os.O_RDWR | getattr(os, "O_NOFOLLOW", 0))
             try:
                 os.fsync(archive_fd)
             finally:

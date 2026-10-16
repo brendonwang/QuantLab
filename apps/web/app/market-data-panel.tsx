@@ -173,9 +173,9 @@ export default function MarketDataPanel({ onDemoCreated }: { onDemoCreated: (str
     <SectionHeading index="04" title="Market Data" aside={<span className="count">PERSISTED DAILY BARS</span>} />
     <section className="market-panel" aria-label="Market data lookup">
       <form className="market-controls" onSubmit={submit}>
-        <label>INSTRUMENT SYMBOL<input aria-label="Instrument symbol" value={symbol} onChange={(event) => setSymbol(event.target.value)} maxLength={16} autoCapitalize="characters" placeholder="SPY" required /></label>
-        <label>FROM<input aria-label="Start date" type="date" value={start} onChange={(event) => setStart(event.target.value)} required /></label>
-        <label>TO<input aria-label="End date" type="date" value={end} onChange={(event) => setEnd(event.target.value)} required /></label>
+        <label>INSTRUMENT SYMBOL<input aria-label="Instrument symbol" value={symbol} onChange={(event) => setSymbol(event.target.value)} maxLength={16} autoCapitalize="characters" placeholder="SPY" required disabled={!!busy} /></label>
+        <label>FROM<input aria-label="Start date" type="date" value={start} onChange={(event) => setStart(event.target.value)} required disabled={!!busy} /></label>
+        <label>TO<input aria-label="End date" type="date" value={end} onChange={(event) => setEnd(event.target.value)} required disabled={!!busy} /></label>
         <button className="market-button secondary" type="submit" disabled={!!busy}>{busy === "read" ? "Loading…" : "Retrieve history"}</button>
         <button className="market-button" type="button" disabled={!!busy} onClick={() => void load(true)}>{busy === "ingest" ? "Updating…" : "Download / update"}</button>
         <button className="market-button secondary" type="button" disabled={!!busy} onClick={() => void loadDemo()}>{busy === "demo" ? "Generating…" : "Create synthetic demo"}</button>
