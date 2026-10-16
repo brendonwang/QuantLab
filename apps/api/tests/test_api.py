@@ -372,7 +372,7 @@ class ApiTest(unittest.TestCase):
             "files": {"bars.parquet": "a" * 64, "eligibility.parquet": "b" * 64},
             "license_review": {
                 "provider_plan": "retention-permitted plan",
-                "terms_url": "https://example.com/terms",
+                "terms_url": "https://www.tiingo.com/terms",
                 "reviewed_on": "2024-01-02",
                 "source_retention_allowed": True,
                 "derived_artifacts_allowed": True,
