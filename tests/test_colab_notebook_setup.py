@@ -48,6 +48,21 @@ class ColabNotebookSetupTests(unittest.TestCase):
             )
         )
 
+    def test_synthetic_backtest_cell_resolves_shared_core_from_synced_checkout(self):
+        notebook = json.loads(NOTEBOOK.read_text(encoding="utf-8"))
+        backtest = next(
+            "".join(cell.get("source", []))
+            for cell in notebook["cells"]
+            if '"format": "quantlab-synthetic-backtest-v1"'
+            in "".join(cell.get("source", []))
+        )
+
+        source_path = (
+            'sys.path.insert(0, str(Path("/content/QuantLab/packages/quantlab_core/src")))'
+        )
+        self.assertIn("import sys", backtest)
+        self.assertLess(backtest.index(source_path), backtest.index("from quantlab_core import"))
+
     def test_colab_toolchains_and_browser_install_remain_pinned(self):
         notebook = json.loads(NOTEBOOK.read_text(encoding="utf-8"))
         cells = ["".join(cell.get("source", [])) for cell in notebook["cells"]]

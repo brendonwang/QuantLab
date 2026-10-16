@@ -7,6 +7,15 @@ from urllib.parse import urlsplit
 from app.credentials import get_credential
 
 
+def _symlinked_path_component(path: Path, start: Path) -> Path | None:
+    current = start
+    for part in path.relative_to(start).parts:
+        current /= part
+        if current.is_symlink():
+            return current
+    return None
+
+
 @dataclass(frozen=True)
 class Settings:
     data_dir: Path
@@ -86,8 +95,15 @@ class Settings:
 
     def ensure_directories(self) -> None:
         configured_data_dir = self.configured_data_dir or self.data_dir
-        if configured_data_dir.is_symlink():
-            raise RuntimeError(f"refusing symlinked data directory: {configured_data_dir}")
+        home = Path.home()
+        if home.is_symlink():
+            symlink = home
+        elif configured_data_dir.is_absolute() and configured_data_dir.is_relative_to(home):
+            symlink = _symlinked_path_component(configured_data_dir, home)
+        else:
+            symlink = configured_data_dir if configured_data_dir.is_symlink() else None
+        if symlink:
+            raise RuntimeError(f"refusing symlinked data directory: {symlink}")
         for path in (
             self.data_dir,
             self.market_data_dir,
