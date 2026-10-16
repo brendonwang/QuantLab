@@ -1106,12 +1106,12 @@ def main() -> None:
                             raise RuntimeError(
                                 "Emergency-stop rejection was not persisted in account history."
                             )
-                        clear_stop_response = page.request.delete(emergency_stop_url)
-                        if clear_stop_response.status != 200:
-                            raise RuntimeError("Could not clear the local paper emergency stop.")
                         page.get_by_text("EMERGENCY STOP ACTIVE", exact=True).wait_for(
                             timeout=30000
                         )
+                        clear_stop_response = page.request.delete(emergency_stop_url)
+                        if clear_stop_response.status != 200:
+                            raise RuntimeError("Could not clear the local paper emergency stop.")
                         page.evaluate(
                             """accountPath => {
                               const gate = window.__quantlabPaperDetailGate;
