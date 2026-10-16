@@ -5,6 +5,7 @@ import json
 import os
 import platform
 import re
+import shlex
 import socket
 import subprocess
 import sys
@@ -1414,11 +1415,13 @@ def main() -> None:
                             'APP="$HOME/Library/Application Support/QuantLab/'
                             'app/scripts/quantlab"'
                         )
+                        active_data_dir = shlex.quote(str(data_dir))
                         backup_commands = "\n".join(
                             (
                                 app_command,
-                                '"$APP" stop',
-                                '"$APP" backup "$HOME/QuantLab-backup.zip"',
+                                f'QUANTLAB_DATA_DIR={active_data_dir} "$APP" stop',
+                                f'QUANTLAB_DATA_DIR={active_data_dir} "$APP" backup '
+                                '"$HOME/QuantLab-backup.zip"',
                             )
                         )
                         if page.evaluate("window.quantlabClipboard") != backup_commands:
@@ -1451,7 +1454,7 @@ def main() -> None:
                         restore_commands = "\n".join(
                             (
                                 app_command,
-                                '"$APP" stop',
+                                f'QUANTLAB_DATA_DIR={active_data_dir} "$APP" stop',
                                 '"$APP" restore "$HOME/QuantLab-backup.zip" '
                                 '"$HOME/Library/Application Support/QuantLab-restored"',
                                 'QUANTLAB_DATA_DIR="$HOME/Library/Application Support/'
@@ -1486,7 +1489,11 @@ def main() -> None:
                         page.once("dialog", lambda dialog: dialog.accept())
                         reset_button.click()
                         reset_commands = "\n".join(
-                            (app_command, '"$APP" stop', '"$APP" reset-data')
+                            (
+                                app_command,
+                                f'QUANTLAB_DATA_DIR={active_data_dir} "$APP" stop',
+                                f'QUANTLAB_DATA_DIR={active_data_dir} "$APP" reset-data',
+                            )
                         )
                         if page.evaluate("window.quantlabClipboard") != reset_commands:
                             raise RuntimeError(
