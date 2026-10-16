@@ -461,7 +461,9 @@ def main() -> None:
 
                         page.get_by_role("link", name="Market Data").click()
                         wait_for_main_heading(page, "Market Data")
-                        page.get_by_role("heading", name="Market Data", exact=True).wait_for()
+                        page.locator("#market-data").get_by_role(
+                            "heading", name="Market Data", exact=True
+                        ).wait_for()
                         page.get_by_label("Instrument symbol").fill("QLSMOKE")
                         fill_market_demo_date_range(
                             page,
