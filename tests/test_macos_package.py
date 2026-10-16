@@ -1,10 +1,13 @@
 import runpy
+import tarfile
 import tempfile
 import unittest
 from pathlib import Path
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "package_macos.py"
-matches_source_revision = runpy.run_path(str(SCRIPT))["matches_source_revision"]
+PACKAGE_HELPERS = runpy.run_path(str(SCRIPT))
+matches_source_revision = PACKAGE_HELPERS["matches_source_revision"]
+write_package = PACKAGE_HELPERS["write_package"]
 
 
 class MacOSPackageTests(unittest.TestCase):
@@ -26,6 +29,23 @@ class MacOSPackageTests(unittest.TestCase):
             target.write_text(revision + "\n", encoding="ascii")
             marker.symlink_to(target)
             self.assertFalse(matches_source_revision(export, revision))
+
+    def test_package_ignores_symlink_at_predictable_temporary_path(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            stage = root / "stage"
+            stage.mkdir()
+            (stage / "file.txt").write_text("package", encoding="utf-8")
+            output = root / "release.tar.gz"
+            target = root / "protected.txt"
+            target.write_text("keep", encoding="utf-8")
+            (root / "release.tar.gz.tmp").symlink_to(target)
+
+            write_package(stage, output, 1)
+
+            self.assertEqual(target.read_text(encoding="utf-8"), "keep")
+            with tarfile.open(output, "r:gz") as archive:
+                self.assertEqual(archive.extractfile("QuantLab/file.txt").read(), b"package")
 
 
 if __name__ == "__main__":

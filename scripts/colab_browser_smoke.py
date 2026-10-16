@@ -11,6 +11,7 @@ import sys
 import tempfile
 import time
 from datetime import date
+from math import isclose
 from pathlib import Path
 from urllib.error import URLError
 from urllib.parse import urlsplit
@@ -490,6 +491,48 @@ def main() -> None:
                         page.get_by_text("Synthetic / test data", exact=True).wait_for(
                             timeout=30000
                         )
+                        market_panel = page.get_by_role(
+                            "region", name="Market data lookup"
+                        )
+                        market_panel.get_by_text(
+                            "View daily OHLCV records", exact=True
+                        ).click()
+                        ohlcv_table = market_panel.get_by_role(
+                            "table", name=re.compile("Persisted daily bars")
+                        )
+                        ohlcv_rows = ohlcv_table.get_by_role("row")
+                        if ohlcv_rows.count() < 2:
+                            raise RuntimeError("Market Data did not render persisted OHLCV rows.")
+                        market_response = page.request.get(
+                            f"{BASE_URL}/api/market-data/QLSMOKE"
+                            "?start=2019-10-01&end=2024-02-02",
+                            timeout=30000,
+                        )
+                        if market_response.status != 200:
+                            raise RuntimeError(
+                                "Stored-market read failed while checking the OHLCV table: "
+                                f"HTTP {market_response.status}."
+                            )
+                        market_bars = market_response.json()
+                        first_bar_cells = ohlcv_rows.nth(1).locator("td")
+                        first_bar = market_bars[0]
+                        if (
+                            first_bar_cells.count() != 6
+                            or first_bar_cells.nth(0).inner_text().strip()
+                            != first_bar["session"]
+                            or not all(
+                                isclose(
+                                    float(first_bar_cells.nth(index + 1).inner_text()),
+                                    float(first_bar[field]),
+                                    rel_tol=1e-12,
+                                )
+                                for index, field in enumerate(("open", "high", "low", "close"))
+                            )
+                            or int(first_bar_cells.nth(5).inner_text()) != first_bar["volume"]
+                        ):
+                            raise RuntimeError(
+                                "Market Data OHLCV table does not match the persisted API row."
+                            )
                         page.get_by_role("region", name="Strategies list").get_by_text(
                             "Synthetic momentum demo QLSMOKE 2019-10-01 to 2024-02-02"
                         ).wait_for(timeout=30000)
@@ -821,6 +864,10 @@ def main() -> None:
                             registry_model = page.locator(
                                 '[aria-label="Registered models"]'
                             ).filter(has_text=model_id_text)
+                            registry_model.get_by_text(
+                                "unverified diagnostic; not evidence of profitability or "
+                                "live performance"
+                            ).wait_for(timeout=30000)
                             registry_model.get_by_role(
                                 "button", name="Activate explicitly"
                             ).click()
@@ -1282,9 +1329,32 @@ def main() -> None:
                         position_box.get_by_role("row").filter(has_text="QLSMOKE").wait_for(
                             timeout=30000
                         )
-                        page.locator(".paper-orders").filter(
+                        order_history = page.locator(".paper-orders").filter(
                             has=page.get_by_role("heading", name="Orders and history")
-                        ).get_by_role("row").filter(has_text="filled").wait_for(timeout=30000)
+                        )
+                        order_row = order_history.get_by_role("row").filter(
+                            has_text=submitted_order["client_order_id"]
+                        )
+                        order_row.wait_for(timeout=30000)
+                        order_cells = order_row.locator("td")
+                        rendered_fill_price = re.sub(
+                            r"[^0-9.-]", "", order_cells.nth(6).inner_text()
+                        )
+                        if (
+                            order_cells.nth(3).inner_text().strip() != "1"
+                            or order_cells.nth(4).inner_text().strip() != "1"
+                            or order_cells.nth(5).inner_text().strip() != "0"
+                            or not rendered_fill_price
+                            or not isclose(
+                                float(rendered_fill_price),
+                                float(filled_order["average_fill_price_usd"]),
+                                abs_tol=0.005,
+                            )
+                        ):
+                            raise RuntimeError(
+                                "Paper Trading order history did not render requested, filled, "
+                                "remaining, and average-fill values accurately."
+                            )
 
                         page.get_by_role("link", name="Settings").click()
                         wait_for_main_heading(page, "Settings")

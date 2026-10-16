@@ -52,6 +52,34 @@ def add_file(archive: tarfile.TarFile, root: Path, path: Path, mtime: int) -> No
         archive.addfile(info, source)
 
 
+def write_package(stage: Path, output: Path, source_date: int) -> None:
+    descriptor, temporary_name = tempfile.mkstemp(
+        prefix=f".{output.name}.", suffix=".tmp", dir=output.parent
+    )
+    temporary_output = Path(temporary_name)
+    try:
+        with os.fdopen(descriptor, "wb") as compressed:
+            with gzip.GzipFile(
+                fileobj=compressed, filename="", mode="wb", mtime=0, compresslevel=9
+            ) as gz:
+                with tarfile.open(fileobj=gz, mode="w", format=tarfile.PAX_FORMAT) as archive:
+                    for path in sorted(stage.rglob("*")):
+                        if path.is_dir():
+                            relative = path.relative_to(stage).as_posix()
+                            info = tarfile.TarInfo(f"QuantLab/{relative}/")
+                            info.type = tarfile.DIRTYPE
+                            info.mode = 0o755
+                            info.mtime = source_date
+                            info.uid = info.gid = 0
+                            info.uname = info.gname = ""
+                            archive.addfile(info)
+                        else:
+                            add_file(archive, stage, path, source_date)
+        temporary_output.replace(output)
+    finally:
+        temporary_output.unlink(missing_ok=True)
+
+
 def matches_source_revision(static_export: Path, revision: str) -> bool:
     marker = static_export / SOURCE_REVISION_MARKER
     return (
@@ -169,25 +197,7 @@ def main() -> None:
             encoding="utf-8",
         )
 
-        temporary_output = output.with_name(output.name + ".tmp")
-        with temporary_output.open("wb") as compressed:
-            with gzip.GzipFile(
-                fileobj=compressed, filename="", mode="wb", mtime=0, compresslevel=9
-            ) as gz:
-                with tarfile.open(fileobj=gz, mode="w", format=tarfile.PAX_FORMAT) as archive:
-                    for path in sorted(stage.rglob("*")):
-                        if path.is_dir():
-                            relative = path.relative_to(stage).as_posix()
-                            info = tarfile.TarInfo(f"QuantLab/{relative}/")
-                            info.type = tarfile.DIRTYPE
-                            info.mode = 0o755
-                            info.mtime = source_date
-                            info.uid = info.gid = 0
-                            info.uname = info.gname = ""
-                            archive.addfile(info)
-                        else:
-                            add_file(archive, stage, path, source_date)
-        temporary_output.replace(output)
+        write_package(stage, output, source_date)
     print(f"Packaged {output} from {revision} with uv {uv_version}")
 
 
