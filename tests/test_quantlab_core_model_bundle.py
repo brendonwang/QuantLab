@@ -188,6 +188,28 @@ class ModelBundleTests(unittest.TestCase):
             load_model_bundle(malformed)
         self.assertIsInstance(raised.exception.__cause__, lzma.LZMAError)
 
+    def test_deeply_nested_json_is_reported_as_invalid_bundle(self) -> None:
+        model = RidgeRegressor().fit(features(), np.linspace(-0.02, 0.03, 12))
+        bundle = export_model_bundle(
+            model,
+            features().tail(2),
+            training_job=training_job({"type": "ridge", "alpha": 1.0}),
+            validation_mse=0.0,
+        )
+
+        def replace_manifest(members):
+            members["manifest.json"] = (
+                b'{"format":"quantlab-model-bundle-v1","nested":'
+                + b"[" * 10000
+                + b"0"
+                + b"]" * 10000
+                + b"}"
+            )
+
+        malformed = rewrite(bundle, replace_manifest)
+        with self.assertRaisesRegex(ValueError, "invalid bundle JSON"):
+            load_model_bundle(malformed)
+
     def test_export_rejects_empty_reference_sample(self) -> None:
         model = RidgeRegressor().fit(features(), np.linspace(-0.02, 0.03, 12))
         with self.assertRaisesRegex(ValueError, "features must contain at least one row"):

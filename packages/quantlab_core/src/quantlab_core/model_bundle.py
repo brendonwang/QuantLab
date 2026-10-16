@@ -334,7 +334,7 @@ def _decode_json(data: bytes) -> Any:
         raise ValueError("bundle JSON member exceeds size limit")
     try:
         return json.loads(data, object_pairs_hook=_unique_object)
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+    except (UnicodeDecodeError, json.JSONDecodeError, RecursionError) as exc:
         raise ValueError("invalid bundle JSON") from exc
 
 

@@ -173,6 +173,23 @@ def _unsupported_model_bundle_compression(bundle: bytes, member_name: str) -> by
     return bytes(raw)
 
 
+def _deeply_nested_model_bundle_json(bundle: bytes, member_name: str) -> bytes:
+    output = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(bundle)) as source:
+        members = {name: source.read(name) for name in source.namelist()}
+    members[member_name] = (
+        b'{"format":"quantlab-model-bundle-v1","nested":'
+        + b"[" * 10000
+        + b"0"
+        + b"]" * 10000
+        + b"}"
+    )
+    with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED) as target:
+        for name, data in members.items():
+            target.writestr(name, data)
+    return output.getvalue()
+
+
 def _model_comparison_payload():
     fold_dates = ("2024-01-02", "2024-01-03", "2024-01-04", "2024-01-05", "2024-01-08")
 
@@ -3624,6 +3641,15 @@ class ApiTest(unittest.TestCase):
         malformed = _unsupported_model_bundle_compression(
             _valid_model_bundle(), "manifest.json"
         )
+        response = self.client.post(
+            "/api/models/import",
+            content=malformed,
+            headers={"Content-Type": "application/octet-stream"},
+        )
+        self.assertEqual(response.status_code, 422)
+
+    def test_model_import_rejects_deeply_nested_json(self):
+        malformed = _deeply_nested_model_bundle_json(_valid_model_bundle(), "manifest.json")
         response = self.client.post(
             "/api/models/import",
             content=malformed,
