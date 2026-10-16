@@ -106,7 +106,10 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         self.assertIn('page.route("**/api/backtests**", mock_backtests)', source)
         self.assertIn('"Backtest queued; waiting to start."', source)
         self.assertIn('"Backtest running; exact progress is unavailable."', source)
-        self.assertIn('"progressbar", name="Backtest progress; amount completed is unavailable"', source)
+        self.assertIn(
+            '"progressbar", name="Backtest progress; amount completed is unavailable"',
+            source,
+        )
         self.assertIn('progress.get_attribute("value") is not None', source)
 
     def test_local_paper_refresh_smoke_checks_the_delayed_loading_state(self):
