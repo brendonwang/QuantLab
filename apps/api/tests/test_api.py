@@ -511,6 +511,21 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(imported_result.status_code, 201, imported_result.text)
         self.assertEqual(imported_result.json()["source_revision"], source_revision)
         self.assertEqual(imported_result.json()["verification_status"], "unverified")
+        experiments = self.client.get("/api/experiments").json()
+        self.assertEqual(len(experiments), 1)
+        self.assertEqual(experiments[0]["artifact_id"], imported_result.json()["artifact_id"])
+        self.assertEqual(experiments[0]["code_revision"], source_revision)
+        self.assertEqual(experiments[0]["selected_validation_mse"], result["validation_mse"])
+        engine = _engines[str((Path(self.temp_dir.name) / "quantlab.db").resolve())]
+        with engine.begin() as connection:
+            connection.execute(
+                text("DELETE FROM experiment_runs WHERE artifact_id = :artifact_id"),
+                {"artifact_id": imported_result.json()["artifact_id"]},
+            )
+        self.assertEqual(self.client.get("/api/experiments").json(), [])
+        duplicate = self.client.post("/api/training-results/import", json=result)
+        self.assertEqual(duplicate.status_code, 200)
+        self.assertEqual(len(self.client.get("/api/experiments").json()), 1)
 
     def test_training_result_import_rejects_hash_and_bundle_metadata_mismatches(self):
         manifest, bundle, result = self._training_result_fixture()

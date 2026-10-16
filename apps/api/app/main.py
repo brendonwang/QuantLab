@@ -3621,6 +3621,35 @@ async def import_training_result(
         ).hexdigest(),
     }
     serialized = json.dumps(record, sort_keys=True, separators=(",", ":"), allow_nan=False)
+
+    def add_experiment_history(imported_at: datetime) -> bool:
+        source_revision = bundle.get("source_revision")
+        if not source_revision or session.scalar(
+            select(ExperimentRun.id).where(ExperimentRun.artifact_id == artifact_id)
+        ) is not None:
+            return False
+        session.add(
+            ExperimentRun(
+                status="completed",
+                model=result.model_type,
+                target=job["target"]["name"],
+                train_start=date.fromisoformat(job["split"]["train_start"]),
+                train_end=date.fromisoformat(job["split"]["train_end"]),
+                validation_start=date.fromisoformat(job["split"]["validation_start"]),
+                validation_end=date.fromisoformat(job["split"]["validation_end"]),
+                seed=job["seed"],
+                model_settings=job["model"],
+                trials=[{"settings": job["model"], "validation_mse": result.validation_mse}],
+                selected_validation_mse=result.validation_mse,
+                code_revision=source_revision,
+                shared_core_version=bundle["software"]["quantlab-core"],
+                artifact_id=artifact_id,
+                failure_code=None,
+                created_at=imported_at,
+            )
+        )
+        return True
+
     with _training_result_lock:
         existing = session.get(ImportedTrainingResult, artifact_id)
         if existing is not None:
@@ -3632,6 +3661,8 @@ async def import_training_result(
             imported_at = existing.imported_at
             if imported_at.tzinfo is None:
                 imported_at = imported_at.replace(tzinfo=timezone.utc)
+            if add_experiment_history(imported_at):
+                session.commit()
             return {**record, "imported_at": imported_at}
         imported_at = datetime.now(timezone.utc)
         session.add(
@@ -3642,6 +3673,7 @@ async def import_training_result(
                 imported_at=imported_at,
             )
         )
+        add_experiment_history(imported_at)
         session.commit()
     return {**record, "imported_at": imported_at}
 
