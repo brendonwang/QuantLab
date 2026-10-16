@@ -20,12 +20,12 @@ Mac-local source editing and GitHub remain the source of truth. Use Colab for Li
 
 ## Change-based verification and release gates
 
-Choose checks by the changed files, and record the full source SHA printed by the notebook for every verification run:
+Before each implementation check, identify the changed paths locally with `git diff --name-only <base-sha>...HEAD`. Run the union of the matching tiers for mixed changes; do not run every release check for each small change. Record the exact full `git rev-parse HEAD` SHA for local checks and the full source SHA printed by the notebook for Colab checks.
 
-- Documentation-only changes: `git diff --check`.
-- Frontend changes: `pnpm web:typecheck`, `pnpm web:build`, `scripts/validate_static_export.py`, then `scripts/colab_browser_targeted.py --section <changed-section>` against the built static app.
-- Backend or `quantlab_core` changes: focused pytest files or node IDs plus the relevant API/browser integration checks.
-- Release gates remain required: the full Python suite with `pytest --durations=20`, Ruff, the full browser smoke, the deterministic synthetic historical backtest, setup from a separate clean runtime, and macOS ARM64 acceptance. The duration report must be reviewed before considering pytest parallelism; parallel execution requires verified test isolation. Change-based tiers do not replace these gates.
+- Documentation-only changes: run `git diff --check` locally.
+- Frontend changes: run `pnpm web:typecheck`, `pnpm web:build`, `scripts/validate_static_export.py`, then `scripts/colab_browser_targeted.py --section <changed-section>` against the built static app.
+- Backend or `quantlab_core` changes: run focused pytest files or node IDs plus the relevant API/browser integration checks.
+- Release gates remain required before acceptance: the full Python suite with `pytest --durations=20`, Ruff, the full browser smoke, the deterministic synthetic historical backtest, setup from a separate clean runtime, and macOS ARM64 acceptance. The duration report must be reviewed before considering pytest parallelism; parallel execution requires verified test isolation. Change-based tiers do not replace these gates.
 
 The full-suite cell writes stdout/stderr and a JSON result manifest containing the exact source SHA, exit codes, and elapsed times to `/content/`, then prints the duration report. Every verification cell prints its full source SHA. Record the date, exact SHA, check/command, runtime, outcome, elapsed time, and available manifest/log path under the relevant task in `TASKS.md`. Mark a check passed only after its command exits successfully; skipped, interrupted, or unrecoverable checks remain pending. If notebook output is unavailable, recover the log from the still-active runtime or leave the result pending. The release cell runs pytest serially. Do not enable parallel pytest until test isolation has been verified.
 
