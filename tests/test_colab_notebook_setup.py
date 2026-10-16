@@ -134,7 +134,14 @@ class ColabNotebookSetupTests(unittest.TestCase):
 
         self.assertIn('os.environ.get("QUANTLAB_REF", "")', sync)
         self.assertIn("full 40- or 64-character Git commit SHA", sync)
-        self.assertIn('for invalid_ref in ("main"', sync)
+        self.assertIn("for invalid_ref in (", sync)
+        for invalid_ref in (
+            '"main"',
+            '"-upload-pack=evil"',
+            '"main:refs/heads/other"',
+            '"main\\n--upload-pack=evil"',
+        ):
+            self.assertIn(invalid_ref, sync)
         self.assertIn(
             "Dependency manifests unchanged; reusing installed dependencies and Chromium.",
             advance,
