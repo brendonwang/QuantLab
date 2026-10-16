@@ -12,6 +12,7 @@ import {
   PaperTradingAccountDetail,
 } from "./api-client";
 import { EquityChart } from "./backtesting-panel";
+import { latestCompletedBacktest } from "./dashboard-backtest";
 import SectionHeading from "./section-heading";
 
 function metric(value: number | null | undefined, percent = false) {
@@ -43,11 +44,12 @@ export default function BacktestOverview({ refreshKey }: { refreshKey: number })
     setPaperAccount(null);
     Promise.allSettled([
       api.listBacktests(),
+      latestCompletedBacktest(api.listBacktests),
       api.listExperiments(),
       api.listTrainingResults(),
       api.listActiveModels(),
       api.listPaperTradingAccounts(),
-    ]).then(async ([backtests, experimentRows, importedResults, models, accounts]) => {
+    ]).then(async ([backtests, completedBacktests, experimentRows, importedResults, models, accounts]) => {
       if (cancelled) return;
       if (backtests.status === "fulfilled") {
         setJobs(backtests.value);
@@ -58,9 +60,12 @@ export default function BacktestOverview({ refreshKey }: { refreshKey: number })
       setTrainingResults(importedResults.status === "fulfilled" ? importedResults.value : null);
       setActiveModels(models.status === "fulfilled" ? models.value : null);
       const pendingDetails: Promise<void>[] = [];
-      const latestCompleted = backtests.status === "fulfilled"
-        ? backtests.value.find(job => job.status === "completed")
+      const latestCompleted = completedBacktests.status === "fulfilled"
+        ? completedBacktests.value
         : undefined;
+      if (completedBacktests.status === "rejected") {
+        setError("Could not load completed backtests. Refresh to try again.");
+      }
       if (latestCompleted) {
         pendingDetails.push(api.getBacktestResult(latestCompleted.id).then(artifact => {
           if (!cancelled) setResult(artifact);
