@@ -13,6 +13,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
+import app.main as main
 import numpy as np
 import polars as pl
 from app.alpaca import AlpacaError
@@ -38,6 +39,7 @@ from app.main import (
     SimulatedAccount,
     SimulatedAccountCreate,
     StrategyVersion,
+    _backtest_worker,
     _engines,
     _execute_backtest,
     _migrated_databases,
@@ -386,6 +388,50 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(rejected.status_code, 403)
         self.assertEqual(rejected.json(), {"detail": "origin not allowed"})
         self.assertEqual(self.client.get("/api/strategies").json(), [])
+
+    def test_backtest_worker_retries_transient_queue_poll_failure(self):
+        main._worker_stop.set()
+        main._worker.join()
+
+        class StopAfterIdle:
+            waits = 0
+
+            def is_set(self):
+                return self.waits >= 2
+
+            def wait(self, _timeout):
+                self.waits += 1
+
+        class PollSession:
+            calls = 0
+
+            def __init__(self, _engine):
+                pass
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                return None
+
+            def scalar(self, _query):
+                type(self).calls += 1
+                if type(self).calls == 1:
+                    raise RuntimeError("temporary database failure")
+                return None
+
+        stop = StopAfterIdle()
+        with (
+            patch("app.main.Settings.from_env", return_value=object()),
+            patch("app.main._ensure_database", return_value=object()),
+            patch("app.main.Session", PollSession),
+            self.assertLogs("app.main", level="WARNING") as logs,
+        ):
+            _backtest_worker(stop)
+
+        self.assertEqual(PollSession.calls, 3)
+        self.assertEqual(stop.waits, 2)
+        self.assertIn("Background job polling failed with RuntimeError", logs.output[0])
 
     @staticmethod
     def _dataset_manifest():

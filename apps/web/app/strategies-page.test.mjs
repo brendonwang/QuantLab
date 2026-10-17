@@ -8,5 +8,6 @@ test("strategy list loading and empty states are announced to assistive technolo
 
   assert.ok(list);
   assert.match(list, /<div className="state" role="status" aria-live="polite">Loading strategies/);
+  assert.match(list, /!strategiesLoaded && error \? <div className="state" role="status" aria-live="polite">Strategies could not be loaded/);
   assert.match(list, /<div className="state empty" role="status" aria-live="polite">/);
 });
