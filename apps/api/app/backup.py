@@ -5,6 +5,7 @@ import errno
 import hashlib
 import json
 import os
+import secrets
 import shutil
 import stat
 import sys
@@ -460,73 +461,105 @@ def backup(settings: Settings, archive: Path) -> None:
     with _offline(settings), _data_root(data_dir) as root_fd:
         root_identity = _filesystem_identity(root_fd)
         files, directories, source_snapshot = _snapshot_managed_entries(root_fd, root_identity)
-        fd, temporary_name = tempfile.mkstemp(
-            prefix=f".{archive.name}.", suffix=".tmp", dir=archive.parent
-        )
-        os.close(fd)
-        temporary = Path(temporary_name)
+        parent_fd = _open_absolute_directory(archive.parent)
+        staging_directory = None
+        staging_fd = None
         try:
-            with zipfile.ZipFile(temporary, "w", compression=zipfile.ZIP_DEFLATED) as bundle:
-                for directory in directories:
-                    bundle.writestr(_zip_info(directory + "/", directory=True), b"")
-                records: list[dict[str, object]] = []
-                total_size = 0
-                for name in files:
-                    file_fd = _open_data_file(root_fd, name)
-                    with os.fdopen(file_fd, "rb") as source:
-                        before = os.fstat(source.fileno())
-                        if before.st_nlink != 1:
-                            raise RuntimeError(f"managed data file is hard-linked: {name}")
-                        _require_same_filesystem(root_identity, source.fileno(), name)
-                        digest = hashlib.sha256()
-                        size = 0
-                        with bundle.open(_zip_info(name), "w") as output:
-                            for chunk in iter(lambda: source.read(1024 * 1024), b""):
-                                size += len(chunk)
-                                total_size += len(chunk)
-                                if total_size > MAX_RESTORE_BYTES:
-                                    raise RuntimeError(
-                                        "backup data exceeds the 100 GiB restore limit"
-                                    )
-                                digest.update(chunk)
-                                output.write(chunk)
-                        after = os.fstat(source.fileno())
-                    if (
-                        size != before.st_size
-                        or before.st_ino != after.st_ino
-                        or before.st_size != after.st_size
-                        or before.st_mtime_ns != after.st_mtime_ns
-                        or before.st_ctime_ns != after.st_ctime_ns
+            while True:
+                staging_directory = f".{archive.name}.{secrets.token_hex(8)}.tmp"
+                try:
+                    os.mkdir(staging_directory, 0o700, dir_fd=parent_fd)
+                    break
+                except FileExistsError:
+                    continue
+            staging_fd = os.open(staging_directory, _directory_flags(), dir_fd=parent_fd)
+            os.fchmod(staging_fd, 0o700)
+            fd = os.open(
+                "archive.zip",
+                os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0),
+                0o600,
+                dir_fd=staging_fd,
+            )
+            with os.fdopen(fd, "w+b") as archive_file:
+                original = os.fstat(archive_file.fileno())
+                with zipfile.ZipFile(archive_file, "w", compression=zipfile.ZIP_DEFLATED) as bundle:
+                    for directory in directories:
+                        bundle.writestr(_zip_info(directory + "/", directory=True), b"")
+                    records: list[dict[str, object]] = []
+                    total_size = 0
+                    for name in files:
+                        file_fd = _open_data_file(root_fd, name)
+                        with os.fdopen(file_fd, "rb") as source:
+                            before = os.fstat(source.fileno())
+                            if before.st_nlink != 1:
+                                raise RuntimeError(f"managed data file is hard-linked: {name}")
+                            _require_same_filesystem(root_identity, source.fileno(), name)
+                            digest = hashlib.sha256()
+                            size = 0
+                            with bundle.open(_zip_info(name), "w") as output:
+                                for chunk in iter(lambda: source.read(1024 * 1024), b""):
+                                    size += len(chunk)
+                                    total_size += len(chunk)
+                                    if total_size > MAX_RESTORE_BYTES:
+                                        raise RuntimeError(
+                                            "backup data exceeds the 100 GiB restore limit"
+                                        )
+                                    digest.update(chunk)
+                                    output.write(chunk)
+                            after = os.fstat(source.fileno())
+                        if (
+                            size != before.st_size
+                            or before.st_ino != after.st_ino
+                            or before.st_size != after.st_size
+                            or before.st_mtime_ns != after.st_mtime_ns
+                            or before.st_ctime_ns != after.st_ctime_ns
+                        ):
+                            raise RuntimeError(f"source changed during backup: {name}")
+                        records.append({"path": name, "sha256": digest.hexdigest(), "size": size})
+                    if _snapshot_managed_entries(root_fd, root_identity) != (
+                        files,
+                        directories,
+                        source_snapshot,
                     ):
-                        raise RuntimeError(f"source changed during backup: {name}")
-                    records.append({"path": name, "sha256": digest.hexdigest(), "size": size})
-                if _snapshot_managed_entries(root_fd, root_identity) != (
-                    files,
-                    directories,
-                    source_snapshot,
-                ):
-                    raise RuntimeError("managed data changed during backup")
-                manifest = json.dumps(
-                    {"version": 1, "directories": directories, "files": records},
-                    sort_keys=True,
-                    separators=(",", ":"),
-                ).encode()
-                if len(manifest) > MAX_MANIFEST_BYTES:
-                    raise RuntimeError("backup manifest exceeds the 32 MiB limit")
-                bundle.writestr(MANIFEST, manifest)
-            archive_fd = os.open(temporary, os.O_RDWR | getattr(os, "O_NOFOLLOW", 0))
+                        raise RuntimeError("managed data changed during backup")
+                    manifest = json.dumps(
+                        {"version": 1, "directories": directories, "files": records},
+                        sort_keys=True,
+                        separators=(",", ":"),
+                    ).encode()
+                    if len(manifest) > MAX_MANIFEST_BYTES:
+                        raise RuntimeError("backup manifest exceeds the 32 MiB limit")
+                    bundle.writestr(MANIFEST, manifest)
+                archive_file.flush()
+                os.fsync(archive_file.fileno())
+                staged = os.stat("archive.zip", dir_fd=staging_fd, follow_symlinks=False)
+                current = os.fstat(archive_file.fileno())
+                if (staged.st_dev, staged.st_ino) != (original.st_dev, original.st_ino) or (
+                    current.st_dev,
+                    current.st_ino,
+                ) != (original.st_dev, original.st_ino):
+                    raise RuntimeError("backup staging file changed before publication")
+            os.link(
+                "archive.zip",
+                archive.name,
+                src_dir_fd=staging_fd,
+                dst_dir_fd=parent_fd,
+                follow_symlinks=False,
+            )
+            os.fsync(parent_fd)
+        finally:
             try:
-                os.fsync(archive_fd)
-            finally:
-                os.close(archive_fd)
-            os.link(temporary, archive)
-            parent_fd = os.open(archive.parent, _directory_flags())
-            try:
-                os.fsync(parent_fd)
+                if staging_fd is not None:
+                    try:
+                        os.unlink("archive.zip", dir_fd=staging_fd)
+                    except FileNotFoundError:
+                        pass
+                    finally:
+                        os.close(staging_fd)
+                if staging_directory is not None:
+                    os.rmdir(staging_directory, dir_fd=parent_fd)
             finally:
                 os.close(parent_fd)
-        finally:
-            temporary.unlink(missing_ok=True)
 
 
 def _zip_info(name: str, *, directory: bool = False) -> zipfile.ZipInfo:
@@ -737,9 +770,7 @@ def restore(settings: Settings, archive: Path, destination: Path) -> None:
                     while parent_name:
                         restore_directories.add(parent_name)
                         parent_name = parent_name.rpartition("/")[0]
-                ordered_directories = sorted(
-                    restore_directories, key=lambda path: path.count("/")
-                )
+                ordered_directories = sorted(restore_directories, key=lambda path: path.count("/"))
                 for name in ordered_directories:
                     (stage / name).mkdir(parents=True, exist_ok=True)
                 for info, name, digest in files:

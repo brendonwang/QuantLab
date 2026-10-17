@@ -36,9 +36,9 @@ class BackupTests(unittest.TestCase):
                 events.append(("fsync", stat.S_ISDIR(os.fstat(fd).st_mode)))
                 real_fsync(fd)
 
-            def record_link(source, destination):
+            def record_link(source, destination, **kwargs):
                 events.append(("link",))
-                real_link(source, destination)
+                real_link(source, destination, **kwargs)
 
             with (
                 patch("app.backup.os.fsync", side_effect=record_fsync),
@@ -375,6 +375,30 @@ class BackupTests(unittest.TestCase):
 
             self.assertFalse(target.exists())
             self.assertTrue(archive.is_symlink())
+
+    def test_backup_does_not_publish_replaced_staging_path_or_follow_its_symlink(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            settings = Settings(root / "data")
+            settings.ensure_directories()
+            target = root / "keep.txt"
+            target.write_bytes(b"preserve")
+            archive = root / "backup.zip"
+            real_zipfile = zipfile.ZipFile
+
+            def replace_staging_path(file, *args, **kwargs):
+                staging = next(root.glob(".backup.zip.*.tmp")) / "archive.zip"
+                staging.unlink()
+                staging.symlink_to(target)
+                return real_zipfile(file, *args, **kwargs)
+
+            with patch("app.backup.zipfile.ZipFile", side_effect=replace_staging_path):
+                with self.assertRaisesRegex(RuntimeError, "staging file changed"):
+                    backup(settings, archive)
+
+            self.assertEqual(target.read_bytes(), b"preserve")
+            self.assertFalse(archive.exists())
+            self.assertFalse(archive.is_symlink())
 
     def test_backup_stops_at_archive_member_limit(self):
         with tempfile.TemporaryDirectory() as temporary:
