@@ -9,3 +9,10 @@ test("risk limit input is disabled while its save is pending", () => {
   assert.ok(input, "risk limit input must exist");
   assert.match(input, /disabled=\{riskBusy\}/);
 });
+
+test("storage table has an accessible caption and column headers", () => {
+  const table = source.match(/<div className="table-scroll"><table>(.*?)<\/table><\/div>/s)?.[1];
+  assert.ok(table, "storage table must exist");
+  assert.match(table, /<caption>Managed storage locations and usage<\/caption>/);
+  assert.equal((table.match(/<th scope="col">/g) ?? []).length, 4);
+});

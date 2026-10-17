@@ -35,6 +35,14 @@ test("dashboard backtest summary announces each asynchronously loaded state", ()
   assert.match(overview, /completedBacktestsLoaded \? <><strong role="status" aria-live="polite">No completed backtest results yet/);
 });
 
+test("dashboard keeps a loaded completed result visible when recent activity fails", () => {
+  const overview = readFileSync(new URL("./backtest-overview.tsx", import.meta.url), "utf8");
+  const summary = overview.match(/<div className="equity-empty">([\s\S]*?)<button className="overview-refresh"/)?.[1];
+
+  assert.ok(summary);
+  assert.ok(summary.indexOf(": result ?") < summary.indexOf(": error ?"));
+});
+
 test("dashboard alerts list recent persisted backtest and experiment failures without details", () => {
   const alerts = recentDashboardAlerts(
     [
