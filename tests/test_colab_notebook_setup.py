@@ -167,9 +167,15 @@ class ColabNotebookSetupTests(unittest.TestCase):
             "Dependency manifests unchanged; reusing installed dependencies and Chromium.",
             advance,
         )
+        self.assertIn('active_checkout = globals().get("DEST")', advance)
+        self.assertIn('Path("/content").glob("QuantLab*")', advance)
+        self.assertIn("if len(checkouts) != 1:", advance)
+        self.assertIn('globals().get("SOURCE_REVISION")', advance)
+        self.assertIn('colab_userdata.get("QUANTLAB_GITHUB_TOKEN")', advance)
         self.assertEqual(advance.count('"status", "--porcelain"'), 1)
         self.assertEqual(recorder.count('"status", "--porcelain"'), 2)
         self.assertNotIn("--untracked-files=no", advance + recorder)
+        self.assertLess(advance.index('status = sp.run('), advance.index("fetched = sp.run("))
         self.assertIn("tracked or untracked changes", recorder)
         self.assertIn("COLAB_CHECK_SOURCE_SHA={actual}", recorder)
         self.assertIn('"pytest", "--durations=20"', full_suite)
