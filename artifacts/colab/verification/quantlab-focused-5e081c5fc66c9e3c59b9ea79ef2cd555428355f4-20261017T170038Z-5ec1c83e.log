@@ -1,0 +1,56 @@
+Traceback (most recent call last):
+  File "<string>", line 1, in <module>
+AssertionError
+
+=== clean-runtime-setup SOURCE_SHA=5e081c5fc66c9e3c59b9ea79ef2cd555428355f4 COMMAND=['uv', 'run', '--project', '/content/QuantLab', '--python', '3.12.10', '--with', 'playwright==1.63.0', 'python', '-c', "import importlib.util,json,platform,subprocess,sys; from pathlib import Path; required=['quantlab_core','fastapi','duckdb','cvxpy','lightgbm','pytest','playwright']; missing=[name for name in required if importlib.util.find_spec(name) is None]; assert sys.version_info[:3]==(3,12,10),sys.version; assert not missing,missing; assert subprocess.check_output(['uv','--version'],text=True).strip()=='uv 0.11.14'; assert subprocess.check_output(['node','--version'],text=True).strip()=='v22.14.0'; assert subprocess.check_output(['pnpm','--version'],text=True).strip()=='1.1.2' or subprocess.check_output(['pnpm','--version'],text=True).strip()=='11.1.2'; from playwright.sync_api import sync_playwright; p=sync_playwright().start(); exe=Path(p.chromium.executable_path); assert exe.is_file(),str(exe); p.stop(); print(json.dumps({'platform':platform.platform(),'python':sys.version.split()[0],'uv':subprocess.check_output(['uv','--version'],text=True).strip(),'node':subprocess.check_output(['node','--version'],text=True).strip(),'pnpm':subprocess.check_output(['pnpm','--version'],text=True).strip(),'chromium':str(exe)},sort_keys=True))"] ===
+.                                                                        [100%]
+1 passed in 0.11s
+
+=== focused-backtesting-browser-contract-regression SOURCE_SHA=5e081c5fc66c9e3c59b9ea79ef2cd555428355f4 COMMAND=['uv', 'run', '--project', '/content/QuantLab', '--python', '3.12.10', 'pytest', '-q', 'tests/test_colab_browser_smoke.py::ColabBrowserSmokeTests::test_targeted_backtest_check_covers_measurable_session_progress'] ===
+All checks passed!
+
+=== focused-ruff SOURCE_SHA=5e081c5fc66c9e3c59b9ea79ef2cd555428355f4 COMMAND=['uv', 'run', '--project', '/content/QuantLab', '--python', '3.12.10', 'ruff', 'check', 'scripts/colab_browser_targeted.py', 'tests/test_colab_browser_smoke.py'] ===
+
+=== python-syntax SOURCE_SHA=5e081c5fc66c9e3c59b9ea79ef2cd555428355f4 COMMAND=['uv', 'run', '--project', '/content/QuantLab', '--python', '3.12.10', 'python', '-m', 'py_compile', 'scripts/colab_browser_targeted.py', 'tests/test_colab_browser_smoke.py'] ===
+$ pnpm --filter @quantlab/web build
+$ next build
+Attention: Next.js now collects completely anonymous telemetry regarding usage.
+This information is used to shape Next.js' roadmap and prioritize features.
+You can learn more, including how to opt-out if you'd not like to participate in this anonymous program, by visiting the following URL:
+https://nextjs.org/telemetry
+
+   ▲ Next.js 15.5.27
+
+   Creating an optimized production build ...
+ ✓ Compiled successfully in 15.9s
+   Linting and checking validity of types ...
+   Collecting page data ...
+   Generating static pages (0/4) ...
+   Generating static pages (1/4) 
+   Generating static pages (2/4) 
+   Generating static pages (3/4) 
+ ✓ Generating static pages (4/4)
+   Finalizing page optimization ...
+   Collecting build traces ...
+   Exporting (0/2) ...
+ ✓ Exporting (2/2)
+
+Route (app)                                 Size  First Load JS
+┌ ○ /                                    36.5 kB         138 kB
+└ ○ /_not-found                            996 B         103 kB
++ First Load JS shared by all             102 kB
+  ├ chunks/181ffb36-32633609c302cfe6.js  54.2 kB
+  ├ chunks/468-08cb758b079f6488.js       45.9 kB
+  └ other shared chunks (total)           1.9 kB
+
+
+○  (Static)  prerendered as static content
+
+
+=== static-frontend-build SOURCE_SHA=5e081c5fc66c9e3c59b9ea79ef2cd555428355f4 COMMAND=['pnpm', 'web:build'] ===
+Static export valid: apps/web/out
+
+=== static-export-validation SOURCE_SHA=5e081c5fc66c9e3c59b9ea79ef2cd555428355f4 COMMAND=['uv', 'run', '--project', '/content/QuantLab', '--python', '3.12.10', 'python', 'scripts/validate_static_export.py', 'apps/web/out'] ===
+Targeted browser check passed: #backtesting heading and desktop/mobile navigation are correct.
+
+=== targeted-backtesting-browser SOURCE_SHA=5e081c5fc66c9e3c59b9ea79ef2cd555428355f4 COMMAND=['uv', 'run', '--project', '/content/QuantLab', '--python', '3.12.10', '--with', 'playwright==1.63.0', 'python', 'scripts/colab_browser_targeted.py', '--section', 'backtesting'] ===

@@ -1,0 +1,219 @@
+{
+  "run_id": "20261017T170038Z-5ec1c83e",
+  "source_sha": "5e081c5fc66c9e3c59b9ea79ef2cd555428355f4",
+  "base_sha": "b859f55cf61385b32083658c9c4d538d8b8d890d",
+  "runtime_policy": "free Colab only; no paid infrastructure",
+  "runtime_kind": "fresh Colab CPU runtime",
+  "dependency_policy": "locked setup completed once in fresh runtime; reuse dependencies and Chromium",
+  "results": [
+    {
+      "check": "clean-runtime-setup",
+      "source_sha": "5e081c5fc66c9e3c59b9ea79ef2cd555428355f4",
+      "command": [
+        "uv",
+        "run",
+        "--project",
+        "/content/QuantLab",
+        "--python",
+        "3.12.10",
+        "--with",
+        "playwright==1.63.0",
+        "python",
+        "-c",
+        "import importlib.util,json,platform,subprocess,sys; from pathlib import Path; required=['quantlab_core','fastapi','duckdb','cvxpy','lightgbm','pytest','playwright']; missing=[name for name in required if importlib.util.find_spec(name) is None]; assert sys.version_info[:3]==(3,12,10),sys.version; assert not missing,missing; assert subprocess.check_output(['uv','--version'],text=True).strip()=='uv 0.11.14'; assert subprocess.check_output(['node','--version'],text=True).strip()=='v22.14.0'; assert subprocess.check_output(['pnpm','--version'],text=True).strip()=='1.1.2' or subprocess.check_output(['pnpm','--version'],text=True).strip()=='11.1.2'; from playwright.sync_api import sync_playwright; p=sync_playwright().start(); exe=Path(p.chromium.executable_path); assert exe.is_file(),str(exe); p.stop(); print(json.dumps({'platform':platform.platform(),'python':sys.version.split()[0],'uv':subprocess.check_output(['uv','--version'],text=True).strip(),'node':subprocess.check_output(['node','--version'],text=True).strip(),'pnpm':subprocess.check_output(['pnpm','--version'],text=True).strip(),'chromium':str(exe)},sort_keys=True))"
+      ],
+      "status": "failed",
+      "started_at_utc": "2026-10-17T17:00:39.055744+00:00",
+      "exit_code": 1,
+      "elapsed_seconds": 0.23,
+      "log_path": "/content/quantlab-focused-5e081c5fc66c9e3c59b9ea79ef2cd555428355f4-20261017T170038Z-5ec1c83e.log",
+      "completed_at_utc": "2026-10-17T17:00:39.295387+00:00"
+    },
+    {
+      "check": "focused-backtesting-browser-contract-regression",
+      "source_sha": "5e081c5fc66c9e3c59b9ea79ef2cd555428355f4",
+      "command": [
+        "uv",
+        "run",
+        "--project",
+        "/content/QuantLab",
+        "--python",
+        "3.12.10",
+        "pytest",
+        "-q",
+        "tests/test_colab_browser_smoke.py::ColabBrowserSmokeTests::test_targeted_backtest_check_covers_measurable_session_progress"
+      ],
+      "status": "passed",
+      "started_at_utc": "2026-10-17T17:00:39.304922+00:00",
+      "exit_code": 0,
+      "elapsed_seconds": 1.83,
+      "log_path": "/content/quantlab-focused-5e081c5fc66c9e3c59b9ea79ef2cd555428355f4-20261017T170038Z-5ec1c83e.log",
+      "completed_at_utc": "2026-10-17T17:00:41.145405+00:00"
+    },
+    {
+      "check": "focused-ruff",
+      "source_sha": "5e081c5fc66c9e3c59b9ea79ef2cd555428355f4",
+      "command": [
+        "uv",
+        "run",
+        "--project",
+        "/content/QuantLab",
+        "--python",
+        "3.12.10",
+        "ruff",
+        "check",
+        "scripts/colab_browser_targeted.py",
+        "tests/test_colab_browser_smoke.py"
+      ],
+      "status": "passed",
+      "started_at_utc": "2026-10-17T17:00:41.154216+00:00",
+      "exit_code": 0,
+      "elapsed_seconds": 0.29,
+      "log_path": "/content/quantlab-focused-5e081c5fc66c9e3c59b9ea79ef2cd555428355f4-20261017T170038Z-5ec1c83e.log",
+      "completed_at_utc": "2026-10-17T17:00:41.446224+00:00"
+    },
+    {
+      "check": "python-syntax",
+      "source_sha": "5e081c5fc66c9e3c59b9ea79ef2cd555428355f4",
+      "command": [
+        "uv",
+        "run",
+        "--project",
+        "/content/QuantLab",
+        "--python",
+        "3.12.10",
+        "python",
+        "-m",
+        "py_compile",
+        "scripts/colab_browser_targeted.py",
+        "tests/test_colab_browser_smoke.py"
+      ],
+      "status": "passed",
+      "started_at_utc": "2026-10-17T17:00:41.454847+00:00",
+      "exit_code": 0,
+      "elapsed_seconds": 0.12,
+      "log_path": "/content/quantlab-focused-5e081c5fc66c9e3c59b9ea79ef2cd555428355f4-20261017T170038Z-5ec1c83e.log",
+      "completed_at_utc": "2026-10-17T17:00:41.579932+00:00"
+    },
+    {
+      "check": "static-frontend-build",
+      "source_sha": "5e081c5fc66c9e3c59b9ea79ef2cd555428355f4",
+      "command": [
+        "pnpm",
+        "web:build"
+      ],
+      "status": "passed",
+      "started_at_utc": "2026-10-17T17:00:41.588178+00:00",
+      "exit_code": 0,
+      "elapsed_seconds": 60.29,
+      "log_path": "/content/quantlab-focused-5e081c5fc66c9e3c59b9ea79ef2cd555428355f4-20261017T170038Z-5ec1c83e.log",
+      "completed_at_utc": "2026-10-17T17:01:41.881390+00:00"
+    },
+    {
+      "check": "static-export-validation",
+      "source_sha": "5e081c5fc66c9e3c59b9ea79ef2cd555428355f4",
+      "command": [
+        "uv",
+        "run",
+        "--project",
+        "/content/QuantLab",
+        "--python",
+        "3.12.10",
+        "python",
+        "scripts/validate_static_export.py",
+        "apps/web/out"
+      ],
+      "status": "passed",
+      "started_at_utc": "2026-10-17T17:01:41.890233+00:00",
+      "exit_code": 0,
+      "elapsed_seconds": 0.11,
+      "log_path": "/content/quantlab-focused-5e081c5fc66c9e3c59b9ea79ef2cd555428355f4-20261017T170038Z-5ec1c83e.log",
+      "completed_at_utc": "2026-10-17T17:01:42.007982+00:00"
+    },
+    {
+      "check": "targeted-backtesting-browser",
+      "source_sha": "5e081c5fc66c9e3c59b9ea79ef2cd555428355f4",
+      "command": [
+        "uv",
+        "run",
+        "--project",
+        "/content/QuantLab",
+        "--python",
+        "3.12.10",
+        "--with",
+        "playwright==1.63.0",
+        "python",
+        "scripts/colab_browser_targeted.py",
+        "--section",
+        "backtesting"
+      ],
+      "status": "passed",
+      "started_at_utc": "2026-10-17T17:01:42.015963+00:00",
+      "exit_code": 0,
+      "elapsed_seconds": 25.59,
+      "log_path": "/content/quantlab-focused-5e081c5fc66c9e3c59b9ea79ef2cd555428355f4-20261017T170038Z-5ec1c83e.log",
+      "completed_at_utc": "2026-10-17T17:02:07.616613+00:00"
+    }
+  ],
+  "release_gates": [
+    {
+      "gate": "serial full Python suite with pytest --durations=20",
+      "status": "pending",
+      "source_sha": "5e081c5fc66c9e3c59b9ea79ef2cd555428355f4"
+    },
+    {
+      "gate": "Ruff",
+      "status": "pending",
+      "source_sha": "5e081c5fc66c9e3c59b9ea79ef2cd555428355f4"
+    },
+    {
+      "gate": "full browser smoke",
+      "status": "pending",
+      "source_sha": "5e081c5fc66c9e3c59b9ea79ef2cd555428355f4"
+    },
+    {
+      "gate": "deterministic synthetic historical backtest",
+      "status": "pending",
+      "source_sha": "5e081c5fc66c9e3c59b9ea79ef2cd555428355f4"
+    },
+    {
+      "gate": "setup in a separate clean Colab runtime",
+      "status": "failed",
+      "source_sha": "5e081c5fc66c9e3c59b9ea79ef2cd555428355f4"
+    },
+    {
+      "gate": "macOS ARM64 acceptance",
+      "status": "pending",
+      "source_sha": "5e081c5fc66c9e3c59b9ea79ef2cd555428355f4"
+    }
+  ],
+  "skipped_checks_status": "pending",
+  "log_path": "/content/quantlab-focused-5e081c5fc66c9e3c59b9ea79ef2cd555428355f4-20261017T170038Z-5ec1c83e.log",
+  "manifest_path": "/content/quantlab-focused-5e081c5fc66c9e3c59b9ea79ef2cd555428355f4-20261017T170038Z-5ec1c83e.json",
+  "plan": {
+    "base_sha": "b859f55cf61385b32083658c9c4d538d8b8d890d",
+    "source_sha": "5e081c5fc66c9e3c59b9ea79ef2cd555428355f4",
+    "changed_paths": [
+      "scripts/colab_browser_targeted.py",
+      "tests/test_colab_browser_smoke.py"
+    ],
+    "tiers": [
+      "backend"
+    ],
+    "checks": [
+      "Colab: focused backend pytest files or node IDs",
+      "Colab: relevant integration test or browser flow for the changed boundary"
+    ],
+    "release_gates": [
+      "serial full Python suite with pytest --durations=20",
+      "Ruff",
+      "full browser smoke",
+      "deterministic synthetic historical backtest",
+      "setup in a separate clean Colab runtime",
+      "macOS ARM64 acceptance"
+    ],
+    "skipped_checks_status": "pending"
+  },
+  "archive_path": "/content/quantlab-focused-5e081c5fc66c9e3c59b9ea79ef2cd555428355f4-20261017T170038Z-5ec1c83e.zip",
+  "archive_sha256": "46c83ea8caecc22645738888a756544cdc2f18ec166586857188c89f52b3ed7b"
+}
