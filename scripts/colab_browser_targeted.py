@@ -985,8 +985,8 @@ def check_backtest_progress(page, state: dict[str, object]) -> None:
     drawdown = page.locator(".bt-chart").filter(
         has=page.get_by_role("heading", name="Drawdown", exact=True)
     )
-    drawdown.get_by_role(
-        "button", name="View Portfolio drawdown from previous peak data"
+    drawdown.get_by_text(
+        "View Portfolio drawdown from previous peak data", exact=True
     ).click()
     drawdown_table = drawdown.get_by_role("table")
     drawdown_table.get_by_role("columnheader", name="Drawdown").wait_for()

@@ -208,7 +208,11 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         self.assertIn('"SPY benchmark equity (USD)"', source)
         self.assertIn('"2024-01-02", "equity": 100500', source)
         self.assertIn('"$100500.00" not in equity_values', source)
-        self.assertIn('"View Portfolio drawdown from previous peak data"', source)
+        self.assertRegex(
+            source,
+            r'drawdown\.get_by_text\(\s*"View Portfolio drawdown from '
+            r'previous peak data",\s*exact=True\s*\)\.click\(\)',
+        )
         self.assertIn('"0.00%" not in drawdown_row.inner_text()', source)
 
     def test_targeted_backtest_check_covers_slow_history_poll_without_overlap(self):
