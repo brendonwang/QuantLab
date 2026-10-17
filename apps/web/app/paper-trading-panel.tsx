@@ -231,14 +231,23 @@ export default function PaperTradingPanel() {
   }, [accountId, loadDetail]);
 
   useEffect(() => { refresh("").catch(e => setError(e instanceof Error ? e.message : "Could not load paper accounts.")).finally(() => setLoading(false)); }, [refresh]);
-  useEffect(() => { supervisedRequestId.current += 1; supervisedSessionsRef.current = []; setSupervisedSessions([]); setSupervisedSessionsStale(false); setSupervisedBusy(false); setSupervisedError(""); setSupervisedNotice(""); void refreshSupervisedSessions().catch(e => { if (accountId === supervisedAccountId.current) setSupervisedError(e instanceof Error ? e.message : "Could not load supervised sessions."); }); }, [accountId, refreshSupervisedSessions]);
+  useEffect(() => {
+    supervisedRequestId.current += 1; supervisedSessionsRef.current = []; setSupervisedSessions([]); setSupervisedSessionsStale(false); setSupervisedBusy(false); setSupervisedError(""); setSupervisedNotice("");
+    const request = refreshSupervisedSessions();
+    const requestId = supervisedRequestId.current;
+    void request.catch(e => { if (requestId === supervisedRequestId.current && accountId === supervisedAccountId.current) setSupervisedError(e instanceof Error ? e.message : "Could not load supervised sessions."); });
+  }, [accountId, refreshSupervisedSessions]);
   useEffect(() => { void api.listStrategies().then(setStrategies).catch(e => setSupervisedError(e instanceof Error ? e.message : "Could not load strategies.")); }, []);
   useEffect(() => { void refreshAlpaca(); }, [refreshAlpaca]);
 
   const hasActiveSupervisedSession = supervisedSessions.some(session => session.status === "active");
   useEffect(() => {
     if (!accountId || !hasActiveSupervisedSession) return;
-    const timer = window.setInterval(() => { void refreshSupervisedSessions().catch(e => { if (accountId === supervisedAccountId.current) setSupervisedError(e instanceof Error ? e.message : "Could not refresh supervised session."); }); }, 2500);
+    const timer = window.setInterval(() => {
+      const request = refreshSupervisedSessions();
+      const requestId = supervisedRequestId.current;
+      void request.catch(e => { if (requestId === supervisedRequestId.current && accountId === supervisedAccountId.current) setSupervisedError(e instanceof Error ? e.message : "Could not refresh supervised session."); });
+    }, 2500);
     return () => window.clearInterval(timer);
   }, [accountId, hasActiveSupervisedSession, refreshSupervisedSessions]);
 

@@ -34,9 +34,14 @@ test("a failed session poll keeps the last snapshot visible but pauses signal ge
   assert.doesNotMatch(source, /supervisedSessionsStale\) onClick=\{\(\) => void stopSupervisedSession/);
 });
 
-test("an old account poll cannot report its error in the newly selected account", () => {
+test("stale supervised poll failures cannot overwrite state after an account revisit", () => {
   const source = readFileSync(new URL("./paper-trading-panel.tsx", import.meta.url), "utf8");
-  assert.match(source, /setInterval\(\(\) => \{ void refreshSupervisedSessions\(\)\.catch\(e => \{ if \(accountId === supervisedAccountId\.current\) setSupervisedError\(/);
+  const accountLoad = source.slice(source.indexOf("supervisedRequestId.current += 1; supervisedSessionsRef.current"), source.indexOf("useEffect(() => { void api.listStrategies"));
+  const poll = source.slice(source.indexOf("const timer = window.setInterval"), source.indexOf("return () => window.clearInterval(timer)", source.indexOf("const timer = window.setInterval")));
+  for (const handler of [accountLoad, poll]) {
+    assert.match(handler, /const request = refreshSupervisedSessions\(\);\s*const requestId = supervisedRequestId\.current;/);
+    assert.match(handler, /requestId === supervisedRequestId\.current && accountId === supervisedAccountId\.current/);
+  }
 });
 
 test("confirmed supervised mutations stay successful when follow-up refreshes fail", () => {
@@ -63,6 +68,6 @@ test("supervised mutation responses and feedback are scoped to the account where
     assert.match(handler, /if \(accountIdAtStart === supervisedAccountId\.current\) setSupervisedError/);
     assert.match(handler, /if \(accountIdAtStart === supervisedAccountId\.current\) setSupervisedBusy\(false\)/);
   }
-  assert.match(source, /if \(accountId === supervisedAccountId\.current\) setSupervisedError/);
+  assert.match(source, /requestId === supervisedRequestId\.current && accountId === supervisedAccountId\.current\) setSupervisedError/);
   assert.match(source, /setSupervisedBusy\(false\); setSupervisedError\(""\); setSupervisedNotice\(""\)/);
 });
