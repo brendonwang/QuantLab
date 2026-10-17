@@ -121,6 +121,10 @@ class ColabNotebookSetupTests(unittest.TestCase):
         advance = next(cell for cell in cells if "next_sha = input(" in cell)
         recorder = next(cell for cell in cells if "def record_verification_check" in cell)
         full_suite = next(cell for cell in cells if "release-full-python-suite-and-ruff" in cell)
+        focused_tests = next(cell for cell in cells if '"focused-python-tests"' in cell)
+        focused_integration = next(
+            cell for cell in cells if '"focused-api-integration"' in cell
+        )
         targeted_browser = next(
             cell for cell in cells if "scripts/colab_browser_targeted.py" in cell
         )
@@ -150,6 +154,9 @@ class ColabNotebookSetupTests(unittest.TestCase):
         self.assertIn("COLAB_CHECK_SOURCE_SHA={actual}", recorder)
         self.assertIn('"pytest", "--durations=20"', full_suite)
         self.assertIn("ruff", full_suite)
+        self.assertIn("QUANTLAB_FOCUSED_PYTEST", focused_tests)
+        self.assertIn("QUANTLAB_FOCUSED_INTEGRATION_PYTEST", focused_integration)
+        self.assertIn('"pytest", "-q", *integration_targets', focused_integration)
         self.assertIn("QUANTLAB_BROWSER_SECTION", targeted_browser)
         self.assertIn(
             'os.environ.get("QUANTLAB_BROWSER_SECTION", "").strip()',

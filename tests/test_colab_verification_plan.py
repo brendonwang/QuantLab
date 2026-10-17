@@ -21,6 +21,10 @@ class VerificationPlanTests(unittest.TestCase):
         self.assertEqual(plan["tiers"], ["frontend", "backend-core"])
         self.assertIn("Colab: pnpm web:typecheck", plan["checks"])
         self.assertIn("Colab: focused pytest files or node IDs", plan["checks"])
+        self.assertIn(
+            "Colab: focused API integration pytest node IDs or targeted browser flow",
+            plan["checks"],
+        )
         self.assertIn("full browser smoke", plan["release_gates"][2])
 
     def test_notebook_workflow_defaults_to_backend_core_tier(self):

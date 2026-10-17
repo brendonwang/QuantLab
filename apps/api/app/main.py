@@ -4030,7 +4030,7 @@ def _model_comparison_artifact_id(report: ModelComparisonEnvelope) -> str:
 
 
 @app.post("/api/model-comparisons/import", status_code=201)
-async def import_model_comparison(request: Request):
+async def import_model_comparison(request: Request, session: Session = Depends(get_session)):
     content_type = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
     if content_type != "application/json":
         raise HTTPException(status_code=415, detail="model comparison must use application/json")
@@ -4064,6 +4064,26 @@ async def import_model_comparison(request: Request):
         report = ModelComparisonEnvelope.model_validate(payload)
     except (UnicodeDecodeError, json.JSONDecodeError, RecursionError, TypeError, ValueError):
         raise HTTPException(status_code=422, detail="invalid model comparison report") from None
+
+    manifest_row = session.get(TrainingDatasetManifest, report.dataset_manifest_sha256)
+    if manifest_row is None:
+        raise HTTPException(status_code=409, detail="register the matching dataset manifest first")
+    try:
+        manifest = _load_dataset_manifest(
+            manifest_row.manifest_json.encode("utf-8"),
+            {
+                "dataset": {
+                    "manifest_sha256": report.dataset_manifest_sha256,
+                    "provider": "tiingo",
+                }
+            },
+        )
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=500, detail="stored dataset manifest is invalid") from None
+    if report.input_files_sha256 != manifest.get("files"):
+        raise HTTPException(
+            status_code=422, detail="model comparison file hashes do not match manifest"
+        )
 
     artifact_id = _model_comparison_artifact_id(report)
     destination = _model_comparison_path(artifact_id)

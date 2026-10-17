@@ -92,7 +92,7 @@ def make_plan(base_sha: str, source_sha: str, paths: list[str]) -> dict[str, Any
         checks.extend(
             [
                 "Colab: focused pytest files or node IDs",
-                "Colab: relevant API or browser integration check",
+                "Colab: focused API integration pytest node IDs or targeted browser flow",
             ]
         )
     if not paths:

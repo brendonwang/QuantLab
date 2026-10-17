@@ -579,6 +579,10 @@ class ApiTest(unittest.TestCase):
 
     def test_model_comparison_import_is_content_addressed_and_listed(self):
         payload = _model_comparison_payload()
+        manifest = self._dataset_manifest()
+        registered = self.client.post("/api/training-dataset-manifests", json=manifest)
+        payload["dataset_manifest_sha256"] = registered.json()["sha256"]
+        payload["input_files_sha256"] = manifest["files"]
         imported = self.client.post("/api/model-comparisons/import", json=payload)
         self.assertEqual(imported.status_code, 201)
         result = imported.json()
@@ -596,6 +600,22 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(duplicate.status_code, 201)
         self.assertEqual(duplicate.json(), result)
         self.assertEqual(self.client.get("/api/model-comparisons").json(), {"reports": [result]})
+
+    def test_model_comparison_import_requires_registered_manifest(self):
+        payload = _model_comparison_payload()
+        response = self.client.post("/api/model-comparisons/import", json=payload)
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(self.client.get("/api/model-comparisons").json(), {"reports": []})
+
+    def test_model_comparison_import_rejects_mismatched_manifest_file_hashes(self):
+        manifest = self._dataset_manifest()
+        registered = self.client.post("/api/training-dataset-manifests", json=manifest)
+        payload = _model_comparison_payload()
+        payload["dataset_manifest_sha256"] = registered.json()["sha256"]
+        payload["input_files_sha256"] = {**manifest["files"], "bars.parquet": "c" * 64}
+        response = self.client.post("/api/model-comparisons/import", json=payload)
+        self.assertEqual(response.status_code, 422)
+        self.assertEqual(self.client.get("/api/model-comparisons").json(), {"reports": []})
 
     def test_model_comparison_import_rejects_invalid_schema_and_oversized_body(self):
         payload = _model_comparison_payload()
