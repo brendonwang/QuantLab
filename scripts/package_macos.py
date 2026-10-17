@@ -90,6 +90,14 @@ def matches_source_revision(static_export: Path, revision: str) -> bool:
     )
 
 
+def copy_export_file(source: Path, target: Path, relative: str, digest) -> None:
+    data = source.read_bytes()
+    target.write_bytes(data)
+    target.chmod(0o755 if source.stat().st_mode & 0o111 else 0o644)
+    digest.update(relative.encode() + b"\0")
+    digest.update(hashlib.sha256(data).digest())
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(
         description="Package committed QuantLab source for macOS ARM64"
@@ -176,10 +184,7 @@ def main() -> None:
                 target.mkdir(parents=True, exist_ok=True)
             elif item.is_file():
                 target.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copyfile(item, target)
-                target.chmod(0o755 if item.stat().st_mode & 0o111 else 0o644)
-                digest.update(relative.as_posix().encode() + b"\0")
-                digest.update(hashlib.sha256(item.read_bytes()).digest())
+                copy_export_file(item, target, relative.as_posix(), digest)
             else:
                 parser.error(f"static export contains an unsupported entry: {relative}")
 

@@ -1,3 +1,4 @@
+import hashlib
 import runpy
 import tarfile
 import tempfile
@@ -9,6 +10,7 @@ PACKAGE_HELPERS = runpy.run_path(str(SCRIPT))
 matches_source_revision = PACKAGE_HELPERS["matches_source_revision"]
 write_package = PACKAGE_HELPERS["write_package"]
 blocked_path = PACKAGE_HELPERS["blocked_path"]
+copy_export_file = PACKAGE_HELPERS["copy_export_file"]
 
 
 class MacOSPackageTests(unittest.TestCase):
@@ -54,6 +56,21 @@ class MacOSPackageTests(unittest.TestCase):
             self.assertEqual(target.read_text(encoding="utf-8"), "keep")
             with tarfile.open(output, "r:gz") as archive:
                 self.assertEqual(archive.extractfile("QuantLab/file.txt").read(), b"package")
+
+    def test_export_hash_covers_the_bytes_written_to_package(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source, target = root / "source.html", root / "package.html"
+            source.write_bytes(b"validated export")
+            digest = hashlib.sha256()
+
+            copy_export_file(source, target, "index.html", digest)
+
+            expected = hashlib.sha256()
+            expected.update(b"index.html\0")
+            expected.update(hashlib.sha256(target.read_bytes()).digest())
+            self.assertEqual(digest.digest(), expected.digest())
+            self.assertEqual(target.read_bytes(), b"validated export")
 
 
 if __name__ == "__main__":
