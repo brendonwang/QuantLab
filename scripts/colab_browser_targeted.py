@@ -544,7 +544,31 @@ def check_supervised_paper_lifecycle(
         session_card.get_by_role("button", name="Generate signal", exact=True).click()
     if generated.value.status != 202:
         raise AssertionError(f"Signal queue returned HTTP {generated.value.status}")
-    session_card.get_by_text("Last signal · generated", exact=False).wait_for(timeout=30000)
+    try:
+        session_card.get_by_text("Last signal · generated", exact=False).wait_for(
+            timeout=30000
+        )
+    except Exception as error:
+        try:
+            session_card_text = "\n---\n".join(
+                section.locator(".paper-state").all_inner_texts()
+            )
+        except Exception:
+            session_card_text = ""
+        diagnostics = collect_paper_lifecycle_diagnostics(
+            page,
+            base_url,
+            account_id,
+            session_id,
+            uvicorn_log_path,
+            browser_poll_events=browser_poll_events,
+            session_card_text=session_card_text,
+        )
+        diagnostics["signal_request_http_status"] = generated.value.status
+        raise AssertionError(
+            "Supervised signal did not reach generated UI status within 30 seconds; "
+            f"diagnostics={json.dumps(diagnostics, sort_keys=True)}"
+        ) from error
     session_payload = page.request.get(
         f"{base_url}/api/paper-trading/sessions?account_id={account_id}"
     )

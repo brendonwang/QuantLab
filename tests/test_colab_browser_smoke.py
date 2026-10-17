@@ -386,6 +386,18 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         self.assertIn('filter(\n        has_text="Synthetic supervised lifecycle"', check)
         self.assertIn('name="Generate signal", exact=True', check)
         self.assertIn('Last signal · generated', check)
+        self.assertIn(
+            'session_card.get_by_text("Last signal · generated", exact=False).wait_for(',
+            check,
+        )
+        self.assertIn(
+            'diagnostics["signal_request_http_status"] = generated.value.status',
+            check,
+        )
+        self.assertIn(
+            "Supervised signal did not reach generated UI status within 30 seconds",
+            check,
+        )
         self.assertIn('name="Orders and history"', check)
         self.assertIn('name="Recorded fills"', check)
         self.assertIn('name="Stop session", exact=True', check)
