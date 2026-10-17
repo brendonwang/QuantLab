@@ -93,12 +93,13 @@ class ColabBrowserSmokeTests(unittest.TestCase):
             SMOKE.response_matches(response, "/api/market-data/demo", "POST")
         )
 
-    def test_transient_result_failure_uses_the_explicit_retry_control(self):
+    def test_transient_result_failure_retries_after_refreshing_completed_jobs(self):
         source = SCRIPT.read_text(encoding="utf-8")
 
-        self.assertIn('name="Retry result", exact=True', source)
+        self.assertIn('"button", name="Refresh", exact=True', source)
         self.assertIn('result_error.wait_for(state="hidden", timeout=30000)', source)
-        self.assertNotIn("result_requests != 2", source)
+        self.assertIn('result_requests["count"] += 1', source)
+        self.assertIn('result_requests["count"] != 2', source)
 
     def test_settings_retry_smoke_requires_the_intercepted_failure_alert(self):
         source = SCRIPT.read_text(encoding="utf-8")

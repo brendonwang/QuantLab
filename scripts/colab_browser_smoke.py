@@ -642,11 +642,11 @@ def main() -> None:
                         job = backtest_response.value.json()
                         job_id = job["id"]
                         result_route = f"**/api/backtests/{job_id}/result"
-                        result_failure = {"injected": False}
+                        result_requests = {"count": 0}
 
                         def fail_first_result_read(route) -> None:
-                            if not result_failure["injected"]:
-                                result_failure["injected"] = True
+                            result_requests["count"] += 1
+                            if result_requests["count"] == 1:
                                 route.fulfill(
                                     status=503,
                                     content_type="application/json",
@@ -661,11 +661,15 @@ def main() -> None:
                             has_text="Temporary result read failure."
                         )
                         result_error.wait_for(timeout=30000)
-                        result_error.get_by_role(
-                            "button", name="Retry result", exact=True
+                        page.get_by_role("region", name="Backtest jobs and results").get_by_role(
+                            "button", name="Refresh", exact=True
                         ).click()
                         page.get_by_role("heading", name="Performance").wait_for(timeout=30000)
                         result_error.wait_for(state="hidden", timeout=30000)
+                        if result_requests["count"] != 2:
+                            raise RuntimeError(
+                                "Result refresh did not retry exactly once."
+                            )
                         equity_chart = page.locator(".bt-chart").filter(
                             has=page.get_by_role(
                                 "heading", name="Equity and SPY benchmark", exact=True

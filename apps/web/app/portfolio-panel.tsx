@@ -41,6 +41,7 @@ export default function PortfolioPanel({ refreshKey }: { refreshKey: number }) {
     <p className="portfolio-disclaimer">Historical simulation data from the latest completed backtest. These are not live holdings or current portfolio weights.</p>
     {loading ? <div className="state" role="status" aria-live="polite">Loading persisted backtest…</div> : error ? <div className="state empty" role="alert">{error}</div> : !artifact ? <div className="state empty" role="status" aria-live="polite">No completed backtest results yet.</div> : <>
       <div className="portfolio-facts">
+        <div><span>BACKTEST RUN</span><strong><code>{artifact.run_id}</code></strong></div>
         <div><span>FINAL SNAPSHOT DATE</span><strong>{final?.session ?? "Unavailable"}</strong></div>
         <div><span>FINAL SIMULATED TOTAL EQUITY</span><strong>{money(final?.equity)}</strong></div>
         <div><span>FINAL SIMULATED CASH</span><strong>{money(final?.cash)}{cashPercent == null ? " · Unavailable" : ` · ${cashPercent.toFixed(2)}% of equity`}</strong></div>
