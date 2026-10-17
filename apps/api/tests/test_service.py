@@ -132,6 +132,34 @@ class ServiceTests(unittest.TestCase):
             popen.assert_not_called()
             self.assertEqual(external_pid.read_text(), "not a service pid\n")
 
+    def test_start_rejects_hardlinked_pid_file_without_overwriting_target(self):
+        with tempfile.TemporaryDirectory() as data_dir:
+            root = Path(data_dir)
+            settings = Settings(root / "data")
+            settings.ensure_directories()
+            external_pid = root / "external.pid"
+            external_pid.write_text("not a service pid\n")
+            service._pid_path(settings).hardlink_to(external_pid)
+
+            with patch.object(service.subprocess, "Popen") as popen:
+                with self.assertRaisesRegex(RuntimeError, "unsafe service PID file"):
+                    service.start(settings)
+
+            popen.assert_not_called()
+            self.assertEqual(external_pid.read_text(), "not a service pid\n")
+
+    def test_write_pid_rejects_hardlink_without_overwriting_target(self):
+        with tempfile.TemporaryDirectory() as root:
+            external_pid = Path(root) / "external.pid"
+            external_pid.write_text("preserve this file\n")
+            pid_path = Path(root) / "service.pid"
+            pid_path.hardlink_to(external_pid)
+
+            with self.assertRaisesRegex(RuntimeError, "unsafe service PID file"):
+                service._write_pid(pid_path, 4321)
+
+            self.assertEqual(external_pid.read_text(), "preserve this file\n")
+
     def test_start_is_idempotent_for_healthy_service_with_pid(self):
         with tempfile.TemporaryDirectory() as data_dir:
             settings = Settings(Path(data_dir))

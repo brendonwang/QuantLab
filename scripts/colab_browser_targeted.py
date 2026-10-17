@@ -70,6 +70,81 @@ def hold_initial_strategy_list(page) -> None:
     )
 
 
+def hold_initial_strategy_models(page) -> None:
+    page.add_init_script(
+        """(() => {
+          const originalFetch = window.fetch.bind(window);
+          let held = false;
+          window.fetch = async (input, init) => {
+            const url = typeof input === "string" ? input : input.url;
+            if (
+              !held && url.endsWith("/api/models") &&
+              (!init?.method || init.method === "GET")
+            ) {
+              held = true;
+              const response = await originalFetch(input, init);
+              const readJson = response.json.bind(response);
+              Object.defineProperty(response, "json", { value: async () => {
+                const value = await readJson();
+                window.__quantlabStaleModelsParsed = true;
+                return value;
+              }});
+              window.__quantlabInitialModelsPending = true;
+              return new Promise(resolve => {
+                window.__quantlabReleaseInitialModels = () => resolve(response);
+              });
+            }
+            return originalFetch(input, init);
+          };
+        })();"""
+    )
+
+
+def mock_strategy_models(page) -> str:
+    artifact_id = "c" * 64
+    model = {
+        "artifact_id": artifact_id,
+        "model_type": "ridge",
+        "registry_version": 1,
+        "target": "absolute_five_session_open_to_open_return",
+        "bundle_version": 1,
+        "validation_mse": 0.01,
+        "feature_columns": [],
+    }
+    requests = {"count": 0}
+
+    def mock_models(route) -> None:
+        requests["count"] += 1
+        route.fulfill(json=[] if requests["count"] == 1 else [model])
+
+    page.route("**/api/models", mock_models)
+    return artifact_id
+
+
+def check_strategy_model_list_race(page, artifact_id: str) -> None:
+    page.wait_for_function("window.__quantlabInitialModelsPending === true", timeout=10000)
+    nav = page.get_by_role("navigation", name="Main navigation")
+    nav.get_by_role("link", name="Overview").click()
+    nav.get_by_role("link", name="Strategies").click()
+
+    model_select = page.locator("#strategy-model")
+    registered_option = model_select.locator(f'option[value="{artifact_id}"]')
+    registered_option.wait_for(timeout=10000)
+    model_select.select_option(artifact_id)
+    registered_label = registered_option.inner_text()
+    if model_select.input_value() != artifact_id or "Unlisted artifact" in registered_label:
+        raise AssertionError("The newer registered strategy model was not selectable")
+
+    page.evaluate("window.__quantlabReleaseInitialModels()")
+    page.wait_for_function("window.__quantlabStaleModelsParsed === true", timeout=10000)
+    page.evaluate(
+        "() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))"
+    )
+    registered_label = registered_option.inner_text()
+    if model_select.input_value() != artifact_id or "Unlisted artifact" in registered_label:
+        raise AssertionError("The stale model response replaced the newer registered model")
+
+
 def check_strategy_list_race(page) -> None:
     page.wait_for_function("window.__quantlabInitialStrategiesPending === true", timeout=10000)
     page.get_by_label("Instrument symbol").fill("QLRACE")
@@ -430,6 +505,8 @@ def main() -> None:
                         page = browser.new_page(viewport={"width": 1280, "height": 900})
                         if args.section == "strategies":
                             hold_initial_strategy_list(page)
+                            hold_initial_strategy_models(page)
+                            strategy_model_artifact = mock_strategy_models(page)
                         backtest_state = (
                             mock_backtest_progress(page)
                             if args.section == "backtesting"
@@ -444,6 +521,7 @@ def main() -> None:
                             check_backtest_progress(page, backtest_state)
                         if args.section == "strategies":
                             check_strategy_list_race(page)
+                            check_strategy_model_list_race(page, strategy_model_artifact)
                         if args.section == "research-models":
                             check_stale_inference_clears(page)
                         if args.expect_text:

@@ -88,6 +88,24 @@ class ColabBrowserSmokeTests(unittest.TestCase):
             source,
         )
 
+    def test_targeted_strategies_check_covers_stale_model_list_response(self):
+        targeted = SCRIPT.parents[1] / "scripts" / "colab_browser_targeted.py"
+        source = targeted.read_text(encoding="utf-8")
+
+        self.assertIn("def hold_initial_strategy_models(page)", source)
+        self.assertIn('url.endsWith("/api/models")', source)
+        self.assertIn("def mock_strategy_models(page)", source)
+        self.assertIn('route.fulfill(json=[] if requests["count"] == 1 else [model])', source)
+        self.assertIn("def check_strategy_model_list_race(page, artifact_id: str)", source)
+        self.assertIn('nav.get_by_role("link", name="Overview").click()', source)
+        self.assertIn('nav.get_by_role("link", name="Strategies").click()', source)
+        self.assertIn(
+            'page.wait_for_function("window.__quantlabStaleModelsParsed === true"',
+            source,
+        )
+        self.assertIn('"Unlisted artifact" in registered_label', source)
+        self.assertIn('check_strategy_model_list_race(page, strategy_model_artifact)', source)
+
     def test_backtesting_empty_state_links_to_strategy_creation(self):
         app = SCRIPT.parents[1] / "apps" / "web" / "app"
         source = (app / "backtesting-panel.tsx").read_text(encoding="utf-8")

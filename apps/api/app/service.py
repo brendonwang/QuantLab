@@ -4,6 +4,7 @@ import errno
 import os
 import shlex
 import signal
+import stat
 import subprocess
 import sys
 import time
@@ -35,6 +36,12 @@ def _healthy() -> bool:
         return False
 
 
+def _validate_pid_descriptor(descriptor: int) -> None:
+    file_stat = os.fstat(descriptor)
+    if not stat.S_ISREG(file_stat.st_mode) or file_stat.st_nlink != 1:
+        raise RuntimeError("refusing unsafe service PID file")
+
+
 def _pid(path: Path) -> int | None:
     try:
         descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
@@ -45,6 +52,7 @@ def _pid(path: Path) -> int | None:
             raise RuntimeError("refusing symlinked service PID file") from error
         return None
     with os.fdopen(descriptor, "r", encoding="utf-8") as pid_file:
+        _validate_pid_descriptor(pid_file.fileno())
         try:
             return int(pid_file.read().strip())
         except ValueError:
@@ -55,15 +63,22 @@ def _write_pid(path: Path, pid: int) -> None:
     try:
         descriptor = os.open(
             path,
-            os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW,
+            os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW,
             0o600,
         )
     except OSError as error:
         if error.errno == errno.ELOOP:
             raise RuntimeError("refusing symlinked service PID file") from error
         raise
-    with os.fdopen(descriptor, "w", encoding="utf-8") as pid_file:
-        pid_file.write(f"{pid}\n")
+    try:
+        _validate_pid_descriptor(descriptor)
+        os.ftruncate(descriptor, 0)
+        with os.fdopen(descriptor, "w", encoding="utf-8") as pid_file:
+            descriptor = -1
+            pid_file.write(f"{pid}\n")
+    finally:
+        if descriptor >= 0:
+            os.close(descriptor)
 
 
 def _alive(pid: int) -> bool:

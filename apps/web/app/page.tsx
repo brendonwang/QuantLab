@@ -30,6 +30,7 @@ export default function Home() {
   const [actionBusy, setActionBusy] = useState(false);
   const [activeSection, setActiveSection] = useState<"overview" | "strategies" | "market-data" | "backtesting" | "portfolio" | "paper-trading" | "research-models" | "settings">("overview");
   const strategyRequest = useRef(0);
+  const modelRequest = useRef(0);
   const sectionLabels = { overview: "Overview", strategies: "Strategies", "market-data": "Market Data", backtesting: "Backtesting", portfolio: "Portfolio", "paper-trading": "Paper Trading", "research-models": "Research / Models", settings: "Settings" };
 
   useEffect(() => {
@@ -59,15 +60,18 @@ export default function Home() {
   }, []);
 
   const loadModels = useCallback(async () => {
+    const requestId = ++modelRequest.current;
     try {
-      setModels(await api.listModels());
+      const rows = await api.listModels();
+      if (requestId === modelRequest.current) setModels(rows);
     } catch {
-      setModels([]);
+      if (requestId === modelRequest.current) setModels([]);
     }
   }, []);
 
   useEffect(() => {
     if (activeSection === "strategies") void loadModels();
+    return () => { modelRequest.current++; };
   }, [activeSection, loadModels]);
 
   useEffect(() => {
