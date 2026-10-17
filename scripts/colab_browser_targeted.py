@@ -1088,7 +1088,7 @@ def check_market_data_ingestion(page, state: dict[str, int | bool]) -> None:
 def check_market_data_csv_import(page, base_url: str) -> None:
     section = page.get_by_role("region", name="Market data lookup")
     symbol, start, end = "QLCSV", "2024-01-02", "2024-01-03"
-    provider, license_label = "Synthetic browser fixture", "Generated synthetic data; test only"
+    provider, license_label = "Tiingo", "Generated synthetic data; test only"
     csv_text = (
         "session,symbol,open,high,low,close,volume\n"
         "2024-01-02,QLCSV,10,12,9,11,100\n"
@@ -1140,6 +1140,7 @@ def check_market_data_csv_import(page, base_url: str) -> None:
     if any(
         bar["provider"] != provider
         or bar["license"] != license_label
+        or bar["data_origin"] != "operator_csv"
         or bar["operator_rights_attestation"] is not None
         for bar in bars
     ):
@@ -1161,6 +1162,7 @@ def check_market_data_csv_import(page, base_url: str) -> None:
     section.get_by_text(
         f"{provider} / {license_label}", exact=True
     ).wait_for(timeout=10000)
+    section.get_by_text("Operator-supplied CSV (unverified)", exact=True).wait_for(timeout=10000)
     section.get_by_text(
         "Stored operator-review metadata: 0 of 2 returned bars have an attestation; 2 have none.",
         exact=False,

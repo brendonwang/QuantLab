@@ -668,6 +668,8 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         self.assertIn("def check_market_data_csv_import(page, base_url:", source)
         self.assertIn('/api/market-data/{symbol}/quality?start={start}&end={end}', source)
         self.assertIn('"operator_rights_attestation"] is not None', source)
+        self.assertIn('"data_origin"] != "operator_csv"', source)
+        self.assertIn('Operator-supplied CSV (unverified)', source)
         self.assertIn('"These labels do not establish legal clearance."', source)
         self.assertIn("0 of 2 returned bars have an attestation; 2 have none", source)
         self.assertIn("check_market_data_csv_import(page, base_url)", source)
