@@ -2989,20 +2989,28 @@ class ApiTest(unittest.TestCase):
                 }
             },
         )
-        response = self.client.post(
-            "/api/backtests",
-            json={
-                "strategy_id": created["id"],
-                "start": "2024-01-02",
-                "end": "2024-01-05",
-                "initial_cash": 10000,
-                "participation_rate": 0.01,
-                "commission_bps": 1,
-                "slippage_bps": 2,
-            },
-        )
-        self.assertEqual(response.status_code, 202)
-        job_id = response.json()["id"]
+        private_error = "secret=private-token path=/private/quantlab/data traceback"
+        with patch("app.main._execute_backtest", side_effect=RuntimeError(private_error)):
+            with self.assertLogs("app.main", level="ERROR") as captured_logs:
+                response = self.client.post(
+                    "/api/backtests",
+                    json={
+                        "strategy_id": created["id"],
+                        "start": "2024-01-02",
+                        "end": "2024-01-05",
+                        "initial_cash": 10000,
+                        "participation_rate": 0.01,
+                        "commission_bps": 1,
+                        "slippage_bps": 2,
+                    },
+                )
+                self.assertEqual(response.status_code, 202)
+                job_id = response.json()["id"]
+                for _ in range(100):
+                    status = self.client.get(f"/api/backtests/{job_id}").json()
+                    if status["status"] in {"failed", "completed"}:
+                        break
+                    time.sleep(0.02)
         engine = _engines[str((Path(self.temp_dir.name) / "quantlab.db").resolve())]
         with Session(engine) as session:
             job = session.get(BacktestJob, job_id)
@@ -3020,14 +3028,14 @@ class ApiTest(unittest.TestCase):
                     "min_cash_weight": 0.0,
                 },
             )
-        for _ in range(100):
-            status = self.client.get(f"/api/backtests/{job_id}").json()
-            if status["status"] in {"failed", "completed"}:
-                break
-            time.sleep(0.02)
         self.assertEqual(status["status"], "failed")
         self.assertEqual(status["error"], "backtest failed; check data and strategy configuration")
-        self.assertNotIn("missing eligibility session", str(status))
+        self.assertNotIn(private_error, str(status))
+        self.assertNotIn("RuntimeError", str(status))
+        self.assertIn(f"Backtest job {job_id} failed", "\n".join(captured_logs.output))
+        self.assertIn("Traceback:", "\n".join(captured_logs.output))
+        self.assertNotIn("private-token", "\n".join(captured_logs.output))
+        self.assertNotIn("/private/quantlab/data", "\n".join(captured_logs.output))
         self.assertEqual(status["artifact_id"], None)
 
     def test_backtest_rejects_unknown_and_malformed_strategy_config(self):

@@ -2,12 +2,14 @@ import errno
 import hashlib
 import ipaddress
 import json
+import logging
 import os
 import re
 import shutil
 import stat
 import subprocess
 import tempfile
+import traceback
 from contextlib import asynccontextmanager
 from dataclasses import replace
 from datetime import date, datetime, timedelta, timezone
@@ -106,6 +108,8 @@ from app.broker import (
 from app.config import Settings
 from app.credentials import clear_credential, credential_status, get_credential, save_credential
 from app.instance_lock import LockUnavailableError, advisory_lock
+
+logger = logging.getLogger(__name__)
 
 
 class Base(DeclarativeBase):
@@ -1952,7 +1956,17 @@ def _backtest_worker(stop: Event) -> None:
 
                 artifact_id = _execute_backtest(snapshot, settings, report_progress)
                 status, error = "completed", None
-            except Exception:
+            except Exception as exception:
+                frames = " -> ".join(
+                    f"{frame.name}:{frame.lineno}"
+                    for frame in traceback.extract_tb(exception.__traceback__)
+                )
+                logger.error(
+                    "Backtest job %s failed with %s\nTraceback: %s",
+                    job_id,
+                    type(exception).__name__,
+                    frames,
+                )
                 artifact_id, status, error = (
                     None,
                     "failed",

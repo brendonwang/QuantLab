@@ -13,7 +13,7 @@ from app.main import Base
 
 config = context.config
 if config.config_file_name is not None:
-    fileConfig(config.config_file_name)
+    fileConfig(config.config_file_name, disable_existing_loggers=False)
 
 # Alembic and the API must resolve the database through the same user data directory.
 settings = Settings.from_env()
