@@ -3873,7 +3873,6 @@ def _build_supervised_session_orders(
         else:
             expected = ExpectedReturns(
                 signal_session,
-                signal_session,
                 {symbol: signal.expected_absolute_return_5d for symbol, signal in selected.items()},
             )
             covariance, _ = estimate_5d_covariance_with_inputs(bars, expected)

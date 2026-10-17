@@ -161,7 +161,10 @@ class ColabNotebookSetupTests(unittest.TestCase):
             "Dependency manifests unchanged; reusing installed dependencies and Chromium.",
             advance,
         )
-        self.assertIn('"status", "--porcelain", "--untracked-files=no"', advance)
+        self.assertEqual(advance.count('"status", "--porcelain"'), 1)
+        self.assertEqual(recorder.count('"status", "--porcelain"'), 2)
+        self.assertNotIn("--untracked-files=no", advance + recorder)
+        self.assertIn("tracked or untracked changes", recorder)
         self.assertIn("COLAB_CHECK_SOURCE_SHA={actual}", recorder)
         self.assertIn('"pytest", "--durations=20"', full_suite)
         self.assertIn("run_verification_check", recorder)
