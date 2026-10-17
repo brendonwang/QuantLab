@@ -846,9 +846,9 @@ def check_strategy_model_error_retry(
     ):
         retry.click()
 
-    page.locator("#strategy-model").locator(f'option[value="{artifact_id}"]').wait_for(
-        timeout=10000
-    )
+    model_select = page.locator("#strategy-model")
+    model_option = model_select.locator(f'option[value="{artifact_id}"]')
+    model_option.wait_for(state="attached", timeout=10000)
     alert.wait_for(state="hidden", timeout=10000)
 
 

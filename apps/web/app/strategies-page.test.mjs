@@ -21,6 +21,13 @@ test("decorative strategy glyphs are hidden from assistive technology", () => {
   assert.match(list, /<div className="strategy-icon" aria-hidden="true">⌁<\/div>/);
 });
 
+test("strategy model selector uses the dark form and focus styles", () => {
+  const css = readFileSync(new URL("./globals.css", import.meta.url), "utf8");
+
+  assert.match(css, /\.form-panel input,\.form-panel select,\.form-panel textarea\{[^}]*color-scheme:dark/);
+  assert.match(css, /\.form-panel input:focus,\.form-panel select:focus,\.form-panel textarea:focus\{border-color:#52735b\}/);
+});
+
 test("canceling strategy archive returns before the archive API call", () => {
   const page = readFileSync(new URL("./page.tsx", import.meta.url), "utf8");
   const archive = page.match(/async function archiveStrategy\(strategy: Strategy\) \{([\s\S]*?)\n  \}/)?.[1];

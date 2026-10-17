@@ -224,6 +224,12 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         self.assertIn('has_text="Could not load registered models."', source)
         self.assertIn('name="Retry model list"', source)
         self.assertIn('check_strategy_model_error_retry(', source)
+        retry_check = source.split("def check_strategy_model_error_retry(", 1)[1].split(
+            "\ndef check_strategy_list_race", 1
+        )[0]
+        self.assertIn(
+            'model_option.wait_for(state="attached", timeout=10000)', retry_check
+        )
 
     def test_backtesting_empty_state_links_to_strategy_creation(self):
         app = SCRIPT.parents[1] / "apps" / "web" / "app"
