@@ -1,6 +1,8 @@
+import io
 import os
 import tempfile
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
@@ -201,6 +203,25 @@ class ServiceTests(unittest.TestCase):
                     service.stop(settings)
             kill.assert_not_called()
             self.assertFalse(pid_path.exists())
+
+    def test_stop_cli_reports_unowned_healthy_service_as_error(self):
+        with tempfile.TemporaryDirectory() as data_dir:
+            settings = Settings(Path(data_dir))
+            settings.ensure_directories()
+            stdout = io.StringIO()
+            stderr = io.StringIO()
+            with (
+                patch.object(service.sys, "argv", ["quantlab", "stop"]),
+                patch.object(service.Settings, "from_env", return_value=settings),
+                patch.object(service, "_healthy", return_value=True),
+                redirect_stdout(stdout),
+                redirect_stderr(stderr),
+            ):
+                with self.assertRaises(SystemExit) as exit_code:
+                    service.main()
+            self.assertEqual(exit_code.exception.code, 1)
+            self.assertEqual(stdout.getvalue(), "")
+            self.assertIn("no verifiable service PID", stderr.getvalue())
 
     def test_start_allows_a_cold_import_to_become_healthy_after_30_seconds(self):
         with tempfile.TemporaryDirectory() as data_dir:
