@@ -255,6 +255,26 @@ class SupervisedPaperSessionTest(unittest.TestCase):
         engine = _engines[str((Path(self.temp_dir.name) / "quantlab.db").resolve())]
         with (
             patch("app.main.ParquetMarketDataStore", InMemoryMarketDataStore),
+            patch(
+                "app.main.build_point_in_time_features",
+                wraps=main.build_point_in_time_features,
+            ) as feature_builder,
+            patch(
+                "app.main.momentum_baseline_predictions",
+                wraps=main.momentum_baseline_predictions,
+            ) as baseline,
+            patch(
+                "app.main.build_rebalance_events",
+                wraps=main.build_rebalance_events,
+            ) as rebalance_builder,
+            patch(
+                "app.main.estimate_5d_covariance_with_inputs",
+                wraps=main.estimate_5d_covariance_with_inputs,
+            ) as covariance_estimator,
+            patch(
+                "app.main.optimize_portfolio",
+                wraps=main.optimize_portfolio,
+            ) as optimizer,
             Session(engine) as db,
         ):
             supervised = db.get(SupervisedPaperSession, supervised_payload["id"])
@@ -273,6 +293,25 @@ class SupervisedPaperSessionTest(unittest.TestCase):
             )
             historical_queries = list(InMemoryMarketDataStore.calls)
 
+        for stage in (
+            feature_builder,
+            baseline,
+            rebalance_builder,
+            covariance_estimator,
+            optimizer,
+        ):
+            self.assertEqual(stage.call_count, 2, f"{stage._mock_name} was bypassed")
+        for call in covariance_estimator.call_args_list:
+            expected = call.args[1]
+            self.assertEqual(expected.signal_session, SIGNAL_SESSION)
+            self.assertEqual(tuple(expected.values), ("AAA",))
+            self.assertGreater(expected.values["AAA"], 0)
+        for call in optimizer.call_args_list:
+            expected, covariance = call.args[:2]
+            self.assertEqual(expected.signal_session, SIGNAL_SESSION)
+            self.assertEqual(covariance.signal_session, SIGNAL_SESSION)
+            self.assertEqual(tuple(expected.values), ("AAA",))
+
         self.assertEqual(with_future, without_future)
         self.assertEqual([request.symbol for request in with_future], ["AAA"])
         self.assertTrue(with_future)
@@ -283,6 +322,12 @@ class SupervisedPaperSessionTest(unittest.TestCase):
                 request.eligible_session == next_xnys_session(SIGNAL_SESSION)
                 for request in with_future
             )
+        )
+        signal_close = next(
+            bar.close for bar in bars if bar.symbol == "AAA" and bar.session == SIGNAL_SESSION
+        )
+        self.assertLessEqual(
+            sum(request.quantity * signal_close for request in with_future), 10_000 * 0.2 + 1e-6
         )
         self.assertEqual(
             [request.client_order_id for request in with_future],
