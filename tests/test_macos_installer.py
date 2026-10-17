@@ -41,6 +41,13 @@ class MacOSInstallerTests(unittest.TestCase):
         self.assertIn("python find --no-project --system 3.12", source)
         self.assertIn('"$ROOT"/*|*/.venv/*|*/venv/*)', source)
 
+    def test_release_acceptance_hides_extracted_package_before_launch(self):
+        source = RELEASE_SCRIPT.read_text(encoding="utf-8")
+        hide_package = source.index('mv "$TEST_ROOT/package" "$TEST_ROOT/package-unavailable"')
+        installed_launch = source.index('"$APP/scripts/quantlab" start')
+        self.assertLess(hide_package, installed_launch)
+        self.assertIn('test ! -e "$SOURCE"', source[hide_package:installed_launch])
+
     def test_launcher_ignores_external_pythonpath(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

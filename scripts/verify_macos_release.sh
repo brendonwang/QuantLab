@@ -152,6 +152,8 @@ fi
 sh "$SOURCE/scripts/install-macos.sh"
 test -x "$TEST_HOME/Applications/QuantLab.command"
 test -x "$TEST_HOME/Applications/QuantLab Stop.command"
+mv "$TEST_ROOT/package" "$TEST_ROOT/package-unavailable"
+test ! -e "$SOURCE"
 
 "$APP/scripts/quantlab" start
 "$APP/scripts/quantlab" status | grep -Fx running
