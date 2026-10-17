@@ -107,6 +107,11 @@ def main() -> None:
             if backup_dir.exists() or backup_dir.is_symlink():
                 refuse(f"unsafe app backup destination: {backup_dir}")
             stage_dir = Path(tempfile.mkdtemp(prefix=".app-install-", dir=app_dir.parent))
+            applications_dir_existed = applications_dir.exists()
+            launcher_backup_dir = None
+            launcher_snapshots = []
+            publication_started = False
+            app_published = False
             try:
                 subprocess.run(
                     [
@@ -154,6 +159,25 @@ def main() -> None:
                     cwd=stage_dir,
                     check=True,
                 )
+                applications_dir.mkdir(parents=True, exist_ok=True)
+                launcher_targets = (
+                    applications_dir / "QuantLab.command",
+                    applications_dir / "QuantLab Stop.command",
+                )
+                for target in launcher_targets:
+                    if target.is_symlink() or (target.exists() and not target.is_file()):
+                        refuse(f"unsafe launcher destination: {target}")
+                launcher_backup_dir = Path(
+                    tempfile.mkdtemp(prefix=".quantlab-launcher-rollback-", dir=applications_dir)
+                )
+                for index, target in enumerate(launcher_targets):
+                    snapshot = None
+                    if target.exists():
+                        snapshot = launcher_backup_dir / f"launcher-{index}"
+                        shutil.copy2(target, snapshot)
+                    launcher_snapshots.append((target, snapshot))
+
+                publication_started = True
                 if app_dir.exists():
                     os.replace(app_dir, backup_dir)
                 try:
@@ -162,14 +186,14 @@ def main() -> None:
                     if backup_dir.exists():
                         os.replace(backup_dir, app_dir)
                     raise
-                applications_dir.mkdir(parents=True, exist_ok=True)
+                app_published = True
                 subprocess.run(
                     [
                         "install",
                         "-m",
                         "755",
                         str(app_dir / "scripts/QuantLab.command"),
-                        str(applications_dir / "QuantLab.command"),
+                        str(launcher_targets[0]),
                     ],
                     check=True,
                 )
@@ -179,18 +203,33 @@ def main() -> None:
                         "-m",
                         "755",
                         str(app_dir / "scripts/QuantLab Stop.command"),
-                        str(applications_dir / "QuantLab Stop.command"),
+                        str(launcher_targets[1]),
                     ],
                     check=True,
                 )
             except BaseException:
-                if backup_dir.exists():
+                if publication_started and backup_dir.exists():
                     if app_dir.exists():
                         os.replace(app_dir, stage_dir)
                     os.replace(backup_dir, app_dir)
+                elif publication_started and app_published and app_dir.exists():
+                    os.replace(app_dir, stage_dir)
+                if publication_started:
+                    for target, snapshot in reversed(launcher_snapshots):
+                        if snapshot is None:
+                            target.unlink(missing_ok=True)
+                        elif snapshot.exists():
+                            os.replace(snapshot, target)
                 raise
             finally:
                 shutil.rmtree(stage_dir, ignore_errors=True)
+                if launcher_backup_dir is not None:
+                    shutil.rmtree(launcher_backup_dir, ignore_errors=True)
+                if not applications_dir_existed:
+                    try:
+                        applications_dir.rmdir()
+                    except OSError:
+                        pass
             if backup_dir.exists():
                 try:
                     shutil.rmtree(backup_dir)

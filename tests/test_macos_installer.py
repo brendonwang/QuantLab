@@ -115,6 +115,12 @@ class MacOSInstallerTests(unittest.TestCase):
             app_dir = home / "Library/Application Support/QuantLab/app"
             app_dir.mkdir(parents=True)
             (app_dir / "keep.txt").write_text("previous app")
+            applications_dir = home / "Applications"
+            applications_dir.mkdir()
+            start_launcher = applications_dir / "QuantLab.command"
+            stop_launcher = applications_dir / "QuantLab Stop.command"
+            start_launcher.write_text("previous start\n")
+            stop_launcher.write_text("previous stop\n")
             bin_dir = root / "bin"
             bin_dir.mkdir()
             rsync = bin_dir / "rsync"
@@ -139,35 +145,48 @@ class MacOSInstallerTests(unittest.TestCase):
             install = bin_dir / "install"
             install.write_text(
                 "#!/bin/sh\n"
-                "count=0; [ ! -f \"$INSTALL_COUNT\" ] || count=$(cat \"$INSTALL_COUNT\")\n"
-                "count=$((count + 1)); echo \"$count\" > \"$INSTALL_COUNT\"\n"
-                "[ \"$count\" -lt 2 ] || exit 17\n"
-                "exec /usr/bin/install \"$@\"\n",
+                'count=0; [ ! -f "$INSTALL_COUNT" ] || count=$(cat "$INSTALL_COUNT")\n'
+                'count=$((count + 1)); echo "$count" > "$INSTALL_COUNT"\n'
+                '[ "$count" -lt 2 ] || exit 17\n'
+                'exec /usr/bin/install "$@"\n',
                 encoding="utf-8",
             )
             install.chmod(0o755)
 
-            result = subprocess.run(
-                [
-                    sys.executable,
-                    str(SCRIPT.parent / "install_macos_copy.py"),
-                    str(source),
-                    str(app_dir),
-                    str(home / "Applications"),
-                    str(uv),
-                ],
-                capture_output=True,
-                text=True,
-                env={
-                    **os.environ,
-                    "HOME": str(home),
-                    "PATH": f"{bin_dir}:{os.environ['PATH']}",
-                    "INSTALL_COUNT": str(root / "install-count"),
-                },
-            )
+            command = [
+                sys.executable,
+                str(SCRIPT.parent / "install_macos_copy.py"),
+                str(source),
+                str(app_dir),
+                str(applications_dir),
+                str(uv),
+            ]
+            environment = {
+                **os.environ,
+                "HOME": str(home),
+                "PATH": f"{bin_dir}:{os.environ['PATH']}",
+                "INSTALL_COUNT": str(root / "install-count"),
+            }
+            result = subprocess.run(command, capture_output=True, text=True, env=environment)
 
             self.assertNotEqual(result.returncode, 0)
             self.assertEqual((app_dir / "keep.txt").read_text(), "previous app")
+            self.assertEqual(start_launcher.read_text(), "previous start\n")
+            self.assertEqual(stop_launcher.read_text(), "previous stop\n")
+            self.assertFalse(list(app_dir.parent.glob(".app-install-*")))
+            self.assertFalse(list(app_dir.parent.glob(".app-previous-*")))
+
+            shutil.rmtree(app_dir)
+            start_launcher.unlink()
+            stop_launcher.unlink()
+            Path(environment["INSTALL_COUNT"]).unlink()
+            result = subprocess.run(command, capture_output=True, text=True, env=environment)
+
+            self.assertNotEqual(result.returncode, 0)
+            self.assertFalse(app_dir.exists())
+            self.assertFalse(start_launcher.exists())
+            self.assertFalse(stop_launcher.exists())
+            self.assertEqual(list(applications_dir.iterdir()), [])
             self.assertFalse(list(app_dir.parent.glob(".app-install-*")))
             self.assertFalse(list(app_dir.parent.glob(".app-previous-*")))
 
