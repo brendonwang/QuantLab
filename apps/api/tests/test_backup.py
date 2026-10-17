@@ -8,9 +8,11 @@ from pathlib import Path
 from unittest.mock import patch
 
 from app.backup import (
+    DATA_DIRS,
     MANIFEST,
     _data_root,
     _open_data_file,
+    _rename_noreplace,
     _snapshot_managed_entries,
     backup,
     restore,
@@ -101,6 +103,101 @@ class BackupTests(unittest.TestCase):
                 manifest = json.loads(bundle.read(MANIFEST))
                 self.assertEqual(len(manifest["files"]), len(expected))
                 self.assertNotIn("config/instance.lock", bundle.namelist())
+
+    def test_restore_syncs_staged_data_before_publication_and_parent_after(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            settings = Settings(root / "data")
+            settings.ensure_directories()
+            (settings.models_dir / "model.bin").write_bytes(b"model")
+            archive = root / "backup.zip"
+            destination = root / "restored"
+            backup(settings, archive)
+
+            events = []
+            real_fsync = os.fsync
+            real_rename = _rename_noreplace
+
+            def record_fsync(fd):
+                kind = "directory" if stat.S_ISDIR(os.fstat(fd).st_mode) else "file"
+                real_fsync(fd)
+                events.append(("fsync", kind))
+
+            def record_publish(source, target):
+                self.assertEqual(events.count(("fsync", "file")), 1)
+                self.assertEqual(events.count(("fsync", "directory")), len(DATA_DIRS) + 1)
+                self.assertEqual(events[-1], ("fsync", "directory"))
+                events.append(("publish",))
+                real_rename(source, target)
+
+            with (
+                patch("app.backup.os.fsync", side_effect=record_fsync),
+                patch("app.backup._rename_noreplace", side_effect=record_publish),
+            ):
+                restore(settings, archive, destination)
+
+            self.assertEqual(events[-2:], [("publish",), ("fsync", "directory")])
+            self.assertEqual(events.count(("fsync", "directory")), len(DATA_DIRS) + 2)
+
+    def test_restore_directory_sync_failure_does_not_publish_staged_data(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            settings = Settings(root / "data")
+            settings.ensure_directories()
+            (settings.models_dir / "model.bin").write_bytes(b"model")
+            archive = root / "backup.zip"
+            destination = root / "restored"
+            backup(settings, archive)
+
+            real_fsync = os.fsync
+
+            def fail_stage_directory_sync(fd):
+                if stat.S_ISDIR(os.fstat(fd).st_mode):
+                    raise OSError("restore directory sync failed")
+                real_fsync(fd)
+
+            with patch("app.backup.os.fsync", side_effect=fail_stage_directory_sync):
+                with self.assertRaisesRegex(OSError, "restore directory sync failed"):
+                    restore(settings, archive, destination)
+
+            self.assertFalse(destination.exists())
+            self.assertEqual(list(root.glob(".restored.restore-*")), [])
+
+    def test_restore_reports_parent_sync_failure_after_publication(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            settings = Settings(root / "data")
+            settings.ensure_directories()
+            (settings.models_dir / "model.bin").write_bytes(b"model")
+            archive = root / "backup.zip"
+            destination = root / "restored"
+            backup(settings, archive)
+
+            published = False
+            real_fsync = os.fsync
+            real_rename = _rename_noreplace
+
+            def fail_parent_sync(fd):
+                if published and stat.S_ISDIR(os.fstat(fd).st_mode):
+                    raise OSError("parent directory sync failed")
+                real_fsync(fd)
+
+            def record_publish(source, target):
+                nonlocal published
+                real_rename(source, target)
+                published = True
+
+            with (
+                patch("app.backup.os.fsync", side_effect=fail_parent_sync),
+                patch("app.backup._rename_noreplace", side_effect=record_publish),
+            ):
+                with self.assertRaisesRegex(
+                    RuntimeError,
+                    "restore was published, but the destination directory could not be synced",
+                ):
+                    restore(settings, archive, destination)
+
+            self.assertEqual((destination / "models/model.bin").read_bytes(), b"model")
 
     def test_backup_refuses_a_live_instance_lock(self):
         with tempfile.TemporaryDirectory() as temporary:

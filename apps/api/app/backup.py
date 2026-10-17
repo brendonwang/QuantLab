@@ -232,6 +232,20 @@ def _open_data_directory(root_fd: int, name: str) -> int:
             os.close(directory_fd)
 
 
+def _sync_restored_tree(stage: Path, directories: list[str]) -> None:
+    root_fd = _open_absolute_directory(stage)
+    try:
+        for name in sorted(directories, key=lambda path: path.count("/"), reverse=True):
+            directory_fd = _open_data_directory(root_fd, name)
+            try:
+                os.fsync(directory_fd)
+            finally:
+                os.close(directory_fd)
+        os.fsync(root_fd)
+    finally:
+        os.close(root_fd)
+
+
 def _snapshot_managed_entries(
     root_fd: int, root_identity: tuple[int, str | None]
 ) -> tuple[list[str], list[str], tuple[tuple[object, ...], ...]]:
@@ -712,7 +726,21 @@ def restore(settings: Settings, archive: Path, destination: Path) -> None:
             files, directories = _validate_archive(bundle, shutil.disk_usage(parent).free)
             stage = Path(tempfile.mkdtemp(prefix=f".{destination.name}.restore-", dir=parent))
             try:
+                restore_directories = set(directories)
                 for name in directories:
+                    parent_name = name.rpartition("/")[0]
+                    while parent_name:
+                        restore_directories.add(parent_name)
+                        parent_name = parent_name.rpartition("/")[0]
+                for _, name, _ in files:
+                    parent_name = name.rpartition("/")[0]
+                    while parent_name:
+                        restore_directories.add(parent_name)
+                        parent_name = parent_name.rpartition("/")[0]
+                ordered_directories = sorted(
+                    restore_directories, key=lambda path: path.count("/")
+                )
+                for name in ordered_directories:
                     (stage / name).mkdir(parents=True, exist_ok=True)
                 for info, name, digest in files:
                     target = stage / name
@@ -728,9 +756,23 @@ def restore(settings: Settings, archive: Path, destination: Path) -> None:
                                 )
                             actual.update(chunk)
                             output.write(chunk)
-                    if actual_size != info.file_size or actual.hexdigest() != digest:
-                        raise RuntimeError(f"SHA-256 or size mismatch for {name}")
+                        if actual_size != info.file_size or actual.hexdigest() != digest:
+                            raise RuntimeError(f"SHA-256 or size mismatch for {name}")
+                        output.flush()
+                        os.fsync(output.fileno())
+                _sync_restored_tree(stage, ordered_directories)
                 _rename_noreplace(stage, destination)
+                parent_fd = _open_absolute_directory(parent)
+                try:
+                    try:
+                        os.fsync(parent_fd)
+                    except OSError as error:
+                        raise RuntimeError(
+                            "restore was published, but the destination directory could not "
+                            "be synced; inspect it before retrying"
+                        ) from error
+                finally:
+                    os.close(parent_fd)
             finally:
                 if stage.exists():
                     shutil.rmtree(stage)
