@@ -602,6 +602,90 @@ class ApiTest(unittest.TestCase):
         )
         self.assertIn("Backtest job finalization failed with RuntimeError", logs.output[0])
 
+    def test_backtest_worker_stops_after_finalization_retry_batch_on_shutdown(self):
+        main._worker_stop.set()
+        main._worker.join()
+
+        class StopOnFirstRetry:
+            waits = 0
+            requested = False
+
+            def is_set(self):
+                return self.requested
+
+            def wait(self, _timeout):
+                self.waits += 1
+                if self.waits > 2:
+                    raise AssertionError("worker waited beyond the expected retry batch")
+                self.requested = True
+                return True
+
+        job = SimpleNamespace(
+            id=1,
+            status="queued",
+            phase="queued",
+            started_at=None,
+            finished_at=None,
+            artifact_id=None,
+            error=None,
+            created_at=datetime.now(timezone.utc),
+            snapshot={"parameters": {}},
+        )
+
+        class PersistentlyFailingSession:
+            commits = 0
+            scalar_calls = 0
+
+            def __init__(self, _engine):
+                pass
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                if type(self).commits >= 2:
+                    job.status, job.phase, job.finished_at, job.artifact_id, job.error = (
+                        "running",
+                        "preparing",
+                        None,
+                        None,
+                        None,
+                    )
+                return None
+
+            def scalar(self, _query):
+                type(self).scalar_calls += 1
+                if type(self).scalar_calls % 2 == 1 and job.status == "queued":
+                    return job
+                return None
+
+            def get(self, _model, _job_id):
+                return job
+
+            def commit(self):
+                type(self).commits += 1
+                if type(self).commits >= 2:
+                    raise RuntimeError("persistent database failure")
+
+        stop = StopOnFirstRetry()
+        with (
+            patch("app.main.Settings.from_env", return_value=object()),
+            patch("app.main._ensure_database", return_value=object()),
+            patch("app.main.Session", PersistentlyFailingSession),
+            patch("app.main._execute_backtest", return_value="a" * 64),
+            self.assertLogs("app.main", level="ERROR") as logs,
+        ):
+            _backtest_worker(stop)
+
+        self.assertEqual(PersistentlyFailingSession.commits, 4)
+        self.assertEqual(stop.waits, 2)
+        self.assertTrue(stop.is_set())
+        self.assertEqual(
+            (job.status, job.phase, job.finished_at, job.artifact_id, job.error),
+            ("running", "preparing", None, None, None),
+        )
+        self.assertIn("terminal state remains unpersisted after shutdown retries", logs.output[-1])
+
     def test_backtest_worker_ignores_transient_progress_commit_failure(self):
         main._worker_stop.set()
         main._worker.join()
