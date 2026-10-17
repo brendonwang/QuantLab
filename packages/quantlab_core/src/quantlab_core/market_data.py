@@ -1,9 +1,11 @@
 """Small validated market-data contracts and deterministic fixtures."""
 
+import csv
 import json
 from dataclasses import dataclass
 from datetime import date, datetime
 from math import isfinite
+from pathlib import Path
 from typing import Iterable
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
@@ -154,6 +156,95 @@ class FixtureMarketDataProvider:
                 key=lambda bar: bar.session,
             )
         )
+
+
+class CsvDailyMarketDataProvider:
+    """Reads validated daily bars from a caller-supplied local CSV file."""
+
+    _REQUIRED_COLUMNS = {
+        "session", "symbol", "open", "high", "low", "close", "volume"
+    }
+    _OPTIONAL_COLUMNS = {
+        "adjusted_open", "adjusted_high", "adjusted_low", "adjusted_close",
+        "adjusted_volume", "dividend_cash", "split_factor",
+    }
+
+    def __init__(self, path: str | Path, *, provider: str, license: str) -> None:
+        if not isinstance(provider, str) or not provider.strip():
+            raise ValueError("provider label must not be empty")
+        if not isinstance(license, str) or not license.strip():
+            raise ValueError("license label must not be empty")
+        self.path = Path(path)
+        self.provider = provider.strip()
+        self.license = license.strip()
+
+    def get_daily(self, symbol: str, start: date, end: date) -> tuple[DailyOHLCV, ...]:
+        ticker = _symbol(symbol)
+        if (
+            not isinstance(start, date)
+            or isinstance(start, datetime)
+            or not isinstance(end, date)
+            or isinstance(end, datetime)
+            or start > end
+        ):
+            raise ValueError("start and end must be dates with start <= end")
+
+        bars = []
+        seen = set()
+        try:
+            with self.path.open(newline="", encoding="utf-8-sig") as source:
+                rows = csv.DictReader(source)
+                columns = rows.fieldnames or []
+                if (
+                    len(columns) != len(set(columns))
+                    or not self._REQUIRED_COLUMNS.issubset(columns)
+                    or set(columns) - self._REQUIRED_COLUMNS - self._OPTIONAL_COLUMNS
+                ):
+                    raise ValueError("invalid daily-bars CSV headers")
+                for row in rows:
+                    if None in row or any(row.get(name) is None for name in self._REQUIRED_COLUMNS):
+                        raise ValueError("invalid daily-bars CSV row")
+                    session_text = row["session"]
+                    session = date.fromisoformat(session_text)
+                    if session.isoformat() != session_text:
+                        raise ValueError("invalid daily-bars CSV session")
+                    row_symbol = _symbol(row["symbol"])
+                    key = (row_symbol, session)
+                    if key in seen:
+                        raise ValueError("duplicate daily-bars CSV row")
+                    seen.add(key)
+
+                    def number(name: str, default: float | None = None) -> float | None:
+                        value = row.get(name) or ""
+                        return default if value == "" else float(value)
+
+                    bar = DailyOHLCV(
+                        symbol=row_symbol,
+                        session=session,
+                        open=number("open"),
+                        high=number("high"),
+                        low=number("low"),
+                        close=number("close"),
+                        volume=number("volume"),
+                        provider=self.provider,
+                        license=self.license,
+                        adjusted_open=number("adjusted_open"),
+                        adjusted_high=number("adjusted_high"),
+                        adjusted_low=number("adjusted_low"),
+                        adjusted_close=number("adjusted_close"),
+                        adjusted_volume=number("adjusted_volume"),
+                        dividend_cash=number("dividend_cash", 0),
+                        split_factor=number("split_factor", 1),
+                    )
+                    if row_symbol == ticker and start <= session <= end:
+                        bars.append(bar)
+        except (OSError, csv.Error, KeyError, TypeError, ValueError, OverflowError) as error:
+            if isinstance(error, ValueError) and str(error).startswith(
+                ("invalid daily-bars", "duplicate daily-bars")
+            ):
+                raise
+            raise ValueError("invalid daily-bars CSV") from None
+        return tuple(sorted(bars, key=lambda bar: bar.session))
 
 
 class TiingoMarketDataProvider:
