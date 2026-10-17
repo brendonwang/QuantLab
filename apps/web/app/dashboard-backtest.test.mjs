@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { latestCompletedBacktest } from "./dashboard-backtest.ts";
+import { latestCompletedBacktest, recentDashboardAlerts } from "./dashboard-backtest.ts";
 
 test("latest completed lookup filters before limiting away older completed jobs", async () => {
   const queued = { id: 51, status: "queued" };
@@ -23,4 +23,44 @@ test("dashboard strategy attribution uses the independently selected completed r
   assert.match(overview, /setLatestCompletedJob\(latestCompleted\)/);
   assert.match(overview, /!latestCompletedJob \? <span>Each backtest selects/);
   assert.doesNotMatch(overview, /jobs\.find\(job => job\.status === "completed"\)/);
+});
+
+test("dashboard alerts list recent persisted backtest and experiment failures without details", () => {
+  const alerts = recentDashboardAlerts(
+    [
+      {
+        id: 7,
+        status: "failed",
+        created_at: "2025-01-02T10:00:00Z",
+        finished_at: "2025-01-02T10:05:00Z",
+        error: "secret path",
+      },
+      {
+        id: 8,
+        status: "completed",
+        created_at: "2025-01-03T10:00:00Z",
+        finished_at: "2025-01-03T10:05:00Z",
+      },
+    ],
+    [
+      { id: 12, status: "failed", created_at: "2025-01-04T10:00:00Z" },
+      { id: 13, status: "completed", created_at: "2025-01-05T10:00:00Z" },
+    ],
+  );
+
+  assert.deepEqual(alerts, [
+    {
+      id: "experiment-12",
+      label: "Experiment #12 failed",
+      href: "#research-models",
+      occurredAt: "2025-01-04T10:00:00Z",
+    },
+    {
+      id: "backtest-7",
+      label: "Backtest #7 failed",
+      href: "#backtesting",
+      occurredAt: "2025-01-02T10:05:00Z",
+    },
+  ]);
+  assert.doesNotMatch(JSON.stringify(alerts), /secret path/);
 });

@@ -12,7 +12,8 @@ import {
   PaperTradingAccountDetail,
 } from "./api-client";
 import { EquityChart } from "./backtesting-panel";
-import { latestCompletedBacktest } from "./dashboard-backtest";
+import { latestCompletedBacktest, recentDashboardAlerts } from "./dashboard-backtest";
+import type { DashboardAlert } from "./dashboard-backtest";
 import SectionHeading from "./section-heading";
 
 function metric(value: number | null | undefined, percent = false) {
@@ -29,6 +30,7 @@ export default function BacktestOverview({ refreshKey }: { refreshKey: number })
   const [activeModels, setActiveModels] = useState<ActiveModel[] | null>(null);
   const [paperAccounts, setPaperAccounts] = useState<PaperTradingAccount[] | null>(null);
   const [paperAccount, setPaperAccount] = useState<PaperTradingAccountDetail | null>(null);
+  const [alerts, setAlerts] = useState<DashboardAlert[] | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [manualRefreshKey, setManualRefreshKey] = useState(0);
@@ -44,6 +46,7 @@ export default function BacktestOverview({ refreshKey }: { refreshKey: number })
     setActiveModels(null);
     setPaperAccounts(null);
     setPaperAccount(null);
+    setAlerts(null);
     Promise.allSettled([
       api.listBacktests(),
       latestCompletedBacktest(api.listBacktests),
@@ -51,7 +54,16 @@ export default function BacktestOverview({ refreshKey }: { refreshKey: number })
       api.listTrainingResults(),
       api.listActiveModels(),
       api.listPaperTradingAccounts(),
-    ]).then(async ([backtests, completedBacktests, experimentRows, importedResults, models, accounts]) => {
+      api.listBacktests("failed"),
+    ]).then(async ([
+      backtests,
+      completedBacktests,
+      experimentRows,
+      importedResults,
+      models,
+      accounts,
+      failedBacktests,
+    ]) => {
       if (cancelled) return;
       if (backtests.status === "fulfilled") {
         setJobs(backtests.value);
@@ -61,6 +73,11 @@ export default function BacktestOverview({ refreshKey }: { refreshKey: number })
       setExperiments(experimentRows.status === "fulfilled" ? experimentRows.value : null);
       setTrainingResults(importedResults.status === "fulfilled" ? importedResults.value : null);
       setActiveModels(models.status === "fulfilled" ? models.value : null);
+      setAlerts(
+        failedBacktests.status === "fulfilled" && experimentRows.status === "fulfilled"
+          ? recentDashboardAlerts(failedBacktests.value, experimentRows.value)
+          : null,
+      );
       const pendingDetails: Promise<void>[] = [];
       const latestCompleted = completedBacktests.status === "fulfilled"
         ? completedBacktests.value
@@ -157,7 +174,19 @@ export default function BacktestOverview({ refreshKey }: { refreshKey: number })
         <strong>Recent local paper fills</strong>
         {loading ? <span>Loading simulated fills…</span> : paperAccounts === null ? <span>Paper fill history unavailable.</span> : !paperAccounts.length ? <span>No local simulated account yet.</span> : !paperAccount ? <span>Paper fill history unavailable.</span> : recentFills.length ? <ul className="overview-job-list" aria-label="Recent local simulated order fills">{recentFills.map(order => <li key={order.client_order_id}><span>{order.symbol} {order.side} · {order.filled_quantity.toLocaleString(undefined, { maximumFractionDigits: 6 })} @ {order.average_fill_price_usd == null ? "price unavailable" : `$${order.average_fill_price_usd.toFixed(2)}`}</span><span>{order.eligible_session ?? order.signal_session}</span></li>)}</ul> : <span>No local simulated fills recorded.</span>}
       </div>
-      <div className="activity-item"><strong>Alerts</strong><span>No alert feed is configured.</span></div>
+      <div className="activity-item">
+        <strong>Alerts</strong>
+        {loading ? <span>Loading recent alerts…</span> : alerts === null ? (
+          <span role="alert">Alerts unavailable. Refresh to try again.</span>
+        ) : alerts.length ? (
+          <ul className="overview-job-list" aria-label="Recent backtest and experiment failures">
+            {alerts.map(alert => <li key={alert.id}>
+              <a href={alert.href}>{alert.label}</a>
+              <time dateTime={alert.occurredAt}>{new Date(alert.occurredAt).toLocaleDateString()}</time>
+            </li>)}
+          </ul>
+        ) : <span>No recent backtest or model experiment failures.</span>}
+      </div>
     </section>
   </>;
 }

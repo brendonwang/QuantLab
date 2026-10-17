@@ -39,6 +39,69 @@ def check_navigation(page, section: str, heading: str, *, mobile: bool) -> None:
     page.get_by_role("heading", name=heading, exact=True, level=1).wait_for(timeout=10000)
 
 
+def mock_dashboard_alerts(page) -> None:
+    def backtests(route) -> None:
+        if (
+            route.request.method == "GET"
+            and route.request.url.endswith("?status=failed")
+        ):
+            route.fulfill(
+                json=[
+                    {
+                        "id": 901,
+                        "status": "failed",
+                        "created_at": "2025-01-02T10:00:00Z",
+                        "finished_at": "2025-01-02T10:05:00Z",
+                        "error": "backtest failed; check data and strategy configuration",
+                    }
+                ]
+            )
+        else:
+            route.continue_()
+
+    page.route("**/api/backtests*", backtests)
+    page.route(
+        "**/api/experiments",
+        lambda route: route.fulfill(
+            json=[
+                {
+                    "id": 902,
+                    "status": "failed",
+                    "model": "ridge",
+                    "target": "absolute_five_session_open_to_open_return",
+                    "created_at": "2025-01-03T10:00:00Z",
+                }
+            ]
+        ),
+    )
+
+
+def check_dashboard_alerts(page) -> None:
+    activity = page.get_by_role(
+        "region", name="Recent research and paper-trading activity"
+    )
+    alerts = activity.get_by_role("list", name="Recent backtest and experiment failures")
+    alerts.wait_for(timeout=10000)
+    rows = alerts.get_by_role("listitem")
+    if rows.count() != 2:
+        raise AssertionError("The Dashboard did not show both persisted operational failures")
+    timestamps = alerts.locator("time")
+    if timestamps.nth(0).get_attribute("datetime") != "2025-01-03T10:00:00Z":
+        raise AssertionError("The newest Dashboard alert is not first")
+    if timestamps.nth(1).get_attribute("datetime") != "2025-01-02T10:05:00Z":
+        raise AssertionError("Dashboard alerts are not ordered newest first")
+    if (
+        alerts.get_by_role("link", name="Experiment #902 failed").get_attribute("href")
+        != "#research-models"
+    ):
+        raise AssertionError("The failed experiment alert does not navigate to Research / Models")
+    if (
+        alerts.get_by_role("link", name="Backtest #901 failed").get_attribute("href")
+        != "#backtesting"
+    ):
+        raise AssertionError("The failed backtest alert does not navigate to Backtesting")
+
+
 def hold_initial_strategy_list(page) -> None:
     page.add_init_script(
         """(() => {
@@ -734,6 +797,8 @@ def main() -> None:
                         )
                         if args.section == "research-models":
                             mock_research_models(page)
+                        if args.section == "overview":
+                            mock_dashboard_alerts(page)
                         market_data_state = (
                             mock_market_data_ingestion(page)
                             if args.section == "market-data"
@@ -755,6 +820,8 @@ def main() -> None:
                             )
                         if args.section == "research-models":
                             check_stale_inference_clears(page)
+                        if args.section == "overview":
+                            check_dashboard_alerts(page)
                         if args.expect_text:
                             page.get_by_text(args.expect_text, exact=False).first.wait_for(
                                 timeout=10000

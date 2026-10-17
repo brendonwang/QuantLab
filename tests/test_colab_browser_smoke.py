@@ -53,6 +53,15 @@ class FakeDatePage:
 
 
 class ColabBrowserSmokeTests(unittest.TestCase):
+    def test_targeted_dashboard_check_covers_persisted_failure_alerts(self):
+        targeted = SCRIPT.parents[1] / "scripts" / "colab_browser_targeted.py"
+        source = targeted.read_text(encoding="utf-8")
+
+        self.assertIn("def mock_dashboard_alerts(page)", source)
+        self.assertIn("def check_dashboard_alerts(page)", source)
+        self.assertIn("Experiment #902 failed", source)
+        self.assertIn("Backtest #901 failed", source)
+
     def test_demo_response_matches_path_with_query_string(self):
         response = SimpleNamespace(
             url="http://127.0.0.1:8765/api/market-data/demo?start=2019-10-01&end=2024-02-02",
@@ -111,7 +120,10 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         source = targeted.read_text(encoding="utf-8")
 
         self.assertIn('"fail_next": False', source)
-        self.assertIn('route.fulfill(status=503, json={"detail": "temporary model catalog failure"})', source)
+        self.assertIn(
+            'route.fulfill(status=503, json={"detail": "temporary model catalog failure"})',
+            source,
+        )
         self.assertIn("def check_strategy_model_error_retry(", source)
         self.assertIn('has_text="Could not load registered models."', source)
         self.assertIn('name="Retry model list"', source)
