@@ -255,7 +255,7 @@ export default function SettingsPanel() {
           }
         }}>
           <label htmlFor="local-paper-symbol-weight">Maximum symbol weight (%)</label>
-          <input id="local-paper-symbol-weight" type="number" min="0" max="20" step="0.1" required
+          <input id="local-paper-symbol-weight" type="number" min="0" max="20" step="0.1" required disabled={riskBusy}
             value={riskWeight ?? (diagnostics.risk_limits.local_paper_max_symbol_weight * 100).toFixed(1)}
             onChange={event => { setRiskWeight(event.target.value); setRiskSaved(false); }} />
           <p className="settings-state">The service enforces a hard 20% ceiling. A 0% limit blocks new buys. Lowering this limit does not liquidate holdings or cancel accepted orders.</p>

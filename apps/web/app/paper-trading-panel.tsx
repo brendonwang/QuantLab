@@ -45,6 +45,8 @@ export default function PaperTradingPanel() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [alpacaError, setAlpacaError] = useState("");
+  const [alpacaNotice, setAlpacaNotice] = useState("");
   const [alpacaStatus, setAlpacaStatus] = useState<"loading" | "not_configured" | "misconfigured" | "unavailable" | "connected">("loading");
   const [alpacaSnapshot, setAlpacaSnapshot] = useState<AlpacaPaperSnapshot | null>(null);
   const [alpacaIntents, setAlpacaIntents] = useState<AlpacaPaperSnapshotResponse["intents"]>([]);
@@ -104,22 +106,22 @@ export default function PaperTradingPanel() {
   async function runAlpaca<T>(action: () => Promise<T>, message: string | ((result: T) => string)) {
     const accountId = alpacaSnapshot?.account.account_id;
     if (!accountId || alpacaBusy || alpacaStatus !== "connected") return;
-    setAlpacaBusy(true); setError(""); setNotice("");
+    setAlpacaBusy(true); setAlpacaError(""); setAlpacaNotice("");
     try {
       const result = await action();
       const refreshed = await refreshAlpaca();
       const success = typeof message === "function" ? message(result) : message;
-      setNotice(refreshed ? success : `${success} The snapshot refresh failed; the latest order state could not be verified.`);
+      setAlpacaNotice(refreshed ? success : `${success} The snapshot refresh failed; the latest order state could not be verified.`);
     }
-    catch (e) { setError(e instanceof Error ? e.message : "Alpaca paper request failed."); await refreshAlpaca(); }
+    catch (e) { setAlpacaError(e instanceof Error ? e.message : "Alpaca paper request failed."); await refreshAlpaca(); }
     finally { setAlpacaBusy(false); }
   }
 
   async function stopAlpacaAccount(accountId: string) {
     if (alpacaBusy) return;
-    setAlpacaBusy(true); setError(""); setNotice("");
-    try { const result = await api.stopAlpacaPaperAccount(accountId); await refreshAlpaca(); setNotice(`Alpaca paper account ${accountId} · ${emergencyStopMessage(result)}`); }
-    catch (e) { setError(e instanceof Error ? e.message : "Alpaca emergency stop failed."); await refreshAlpaca(); }
+    setAlpacaBusy(true); setAlpacaError(""); setAlpacaNotice("");
+    try { const result = await api.stopAlpacaPaperAccount(accountId); await refreshAlpaca(); setAlpacaNotice(`Alpaca paper account ${accountId} · ${emergencyStopMessage(result)}`); }
+    catch (e) { setAlpacaError(e instanceof Error ? e.message : "Alpaca emergency stop failed."); await refreshAlpaca(); }
     finally { setAlpacaBusy(false); }
   }
 
@@ -130,7 +132,7 @@ export default function PaperTradingPanel() {
     if (!accountId || !ticker || !Number.isSafeInteger(amount) || amount < 1 || !alpacaSignalSession || alpacaBusy) return;
     let pending: ReturnType<typeof pendingClientOrderId>;
     try { pending = pendingClientOrderId(JSON.stringify(["alpaca", accountId, ticker, alpacaSide, amount, alpacaSignalSession])); }
-    catch { setError("Could not save a retry-safe order ID in browser storage; no order was submitted."); return; }
+    catch { setAlpacaError("Could not save a retry-safe order ID in browser storage; no order was submitted."); return; }
     await runAlpaca(async () => {
       const request = {
         client_order_id: pending.clientOrderId,
@@ -305,6 +307,7 @@ export default function PaperTradingPanel() {
         <section className="paper-box"><h3>Submit Alpaca paper market-on-open order</h3><p>Whole shares only. Orders target the next eligible opening auction. Close-based risk checks do not guarantee broker acceptance or a fill.</p><form className="paper-order-form" onSubmit={submitAlpacaOrder}><label htmlFor="alpaca-paper-symbol">SYMBOL<input id="alpaca-paper-symbol" value={alpacaSymbol} onChange={e => setAlpacaSymbol(e.target.value)} maxLength={20} required placeholder="AAPL"/></label><label htmlFor="alpaca-paper-side">SIDE<select id="alpaca-paper-side" value={alpacaSide} onChange={e => setAlpacaSide(e.target.value as "buy" | "sell")}><option value="buy">Buy</option><option value="sell">Sell</option></select></label><label htmlFor="alpaca-paper-shares">WHOLE SHARES<input id="alpaca-paper-shares" type="number" min="1" step="1" value={alpacaShares} onChange={e => setAlpacaShares(e.target.value)} required/></label><label htmlFor="alpaca-paper-session">SIGNAL SESSION<input id="alpaca-paper-session" type="date" value={alpacaSignalSession} onChange={e => setAlpacaSignalSession(e.target.value)} required/></label><button className="market-button" disabled={alpacaBusy || alpacaStoppedAccounts.includes(alpacaSnapshot.account.account_id)}>Submit Alpaca paper order</button></form></section>
       </>}
       {alpacaAccountIds.length > 0 && <div className="paper-controls" role="group" aria-label="Alpaca paper account emergency stops">{alpacaAccountIds.map(id => <button key={id} className="market-button stop-button" disabled={alpacaBusy || alpacaStoppedAccounts.includes(id)} onClick={() => void stopAlpacaAccount(id)}>Emergency stop · {id}</button>)}</div>}
+      {alpacaError && <div className="bt-error" role="alert">{alpacaError}</div>}{alpacaNotice && <p className="paper-notice" role="status">{alpacaNotice}</p>}
     </section>
     {error && <div className="bt-error" role="alert">{error}</div>}{notice && <p className="paper-notice" role="status">{notice}</p>}
     <div className="paper-toolbar">
