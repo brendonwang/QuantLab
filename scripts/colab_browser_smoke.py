@@ -641,7 +641,8 @@ def main() -> None:
                             != ["Not loaded"] * 3
                         ):
                             raise RuntimeError(
-                                "Selecting SPY left the previous symbol's coverage or quality visible."
+                                "Selecting SPY left the previous symbol's coverage or "
+                                "quality visible."
                             )
 
                         page.get_by_label("Search stored symbols").fill("QL")

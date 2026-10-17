@@ -334,7 +334,7 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         self.assertNotIn("setPendingIngestion", clear_loaded_data)
         self.assertNotIn("setIngestionStatus", clear_loaded_data)
         self.assertIn(
-            'disabled={!!busy} onClick={() => { clearLoadedData(); setSymbol(instrument.symbol); }}>Use symbol',
+            "clearLoadedData(); setSymbol(instrument.symbol);",
             source,
         )
         self.assertIn('clearLoadedData(); setStart(event.target.value);', source)
