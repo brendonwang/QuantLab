@@ -463,12 +463,14 @@ def backup(settings: Settings, archive: Path) -> None:
         files, directories, source_snapshot = _snapshot_managed_entries(root_fd, root_identity)
         parent_fd = _open_absolute_directory(archive.parent)
         staging_directory = None
+        staging_created = False
         staging_fd = None
         try:
             while True:
                 staging_directory = f".{archive.name}.{secrets.token_hex(8)}.tmp"
                 try:
                     os.mkdir(staging_directory, 0o700, dir_fd=parent_fd)
+                    staging_created = True
                     break
                 except FileExistsError:
                     continue
@@ -556,7 +558,7 @@ def backup(settings: Settings, archive: Path) -> None:
                         pass
                     finally:
                         os.close(staging_fd)
-                if staging_directory is not None:
+                if staging_created:
                     os.rmdir(staging_directory, dir_fd=parent_fd)
             finally:
                 os.close(parent_fd)

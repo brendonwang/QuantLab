@@ -376,6 +376,20 @@ class BackupTests(unittest.TestCase):
             self.assertFalse(target.exists())
             self.assertTrue(archive.is_symlink())
 
+    def test_backup_preserves_staging_directory_creation_error(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            settings = Settings(root / "data")
+            settings.ensure_directories()
+            archive = root / "backup.zip"
+
+            with patch("app.backup.os.mkdir", side_effect=PermissionError("stage denied")):
+                with self.assertRaisesRegex(PermissionError, "stage denied"):
+                    backup(settings, archive)
+
+            self.assertFalse(archive.exists())
+            self.assertEqual(list(root.glob(".backup.zip.*.tmp")), [])
+
     def test_backup_does_not_publish_replaced_staging_path_or_follow_its_symlink(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
