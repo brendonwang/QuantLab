@@ -38,6 +38,15 @@ test("backtest history requests time out and are aborted when the panel unmounts
   assert.match(apiClient, /listBacktests: \(status\?: BackgroundJobStatus, signal\?: AbortSignal\) => request<BacktestJob\[]>\([\s\S]*?\{ signal \}\)/);
 });
 
+test("a submitted job keeps history polling through a transient refresh failure", () => {
+  const source = readFileSync(new URL("./backtesting-panel.tsx", import.meta.url), "utf8");
+
+  assert.match(source, /const \[submittedJobId, setSubmittedJobId\] = useState<number \| null>\(null\)/);
+  assert.match(source, /const active = submittedJobId !== null \|\| jobs\.some/);
+  assert.match(source, /setSubmittedJobId\(created\.id\); setSelected\(created\.id\); await refresh\(\)/);
+  assert.match(source, /jobs\.find\(item => item\.id === submittedJobId\)[\s\S]*?\["completed", "failed"\][\s\S]*?setSubmittedJobId\(null\)/);
+});
+
 test("equity chart aligns both series to shared session dates", () => {
   const source = readFileSync(new URL("./backtesting-panel.tsx", import.meta.url), "utf8");
 
