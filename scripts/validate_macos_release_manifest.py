@@ -5,6 +5,7 @@ import hashlib
 import json
 import re
 import stat
+import subprocess
 import sys
 from pathlib import Path
 
@@ -30,6 +31,27 @@ def _regular_file(path: Path, description: str) -> bytes:
         return path.read_bytes()
     except OSError as error:
         raise ManifestValidationError(f"{description} is unreadable: {path}") from error
+
+
+def _validate_bundled_uv(path: Path, expected_version: str) -> None:
+    try:
+        mode = path.lstat().st_mode
+    except OSError as error:
+        raise ManifestValidationError(f"bundled uv is missing or unreadable: {path}") from error
+    if not stat.S_ISREG(mode) or not mode & (stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH):
+        raise ManifestValidationError(f"bundled uv must be a regular executable: {path}")
+    try:
+        result = subprocess.run(
+            [str(path), "--version"], check=True, capture_output=True, text=True, timeout=10
+        )
+    except (OSError, subprocess.SubprocessError) as error:
+        raise ManifestValidationError(f"cannot verify bundled uv version: {path}") from error
+    output = result.stdout.strip()
+    expected = f"uv {expected_version}"
+    if output != expected and not output.startswith(expected + " "):
+        raise ManifestValidationError(
+            f"bundled uv version does not match manifest {expected_version}: {output!r}"
+        )
 
 
 def _static_export_digest(export: Path) -> str:
@@ -63,7 +85,7 @@ def _static_export_digest(export: Path) -> str:
     return digest.hexdigest()
 
 
-def validate_release_manifest(package_root: Path) -> dict[str, str]:
+def validate_release_manifest(package_root: Path, *, installed_app: bool = False) -> dict[str, str]:
     package_root = Path(package_root)
     try:
         if not stat.S_ISDIR(package_root.lstat().st_mode):
@@ -94,6 +116,8 @@ def validate_release_manifest(package_root: Path) -> dict[str, str]:
         )
     if manifest["uv_version"] != UV_VERSION:
         raise ManifestValidationError(f"uv_version must be {UV_VERSION}")
+    if not installed_app:
+        _validate_bundled_uv(package_root / "tools" / "uv", manifest["uv_version"])
     if not isinstance(manifest["static_export_sha256"], str) or not SHA256.fullmatch(
         manifest["static_export_sha256"]
     ):
@@ -125,9 +149,14 @@ def validate_release_manifest(package_root: Path) -> dict[str, str]:
 def main() -> int:
     parser = argparse.ArgumentParser(description="Validate a QuantLab macOS package manifest")
     parser.add_argument("package_root", type=Path, help="extracted QuantLab package root")
+    parser.add_argument(
+        "--installed-app",
+        action="store_true",
+        help="validate the installed app tree, where the package installer removed tools/uv",
+    )
     args = parser.parse_args()
     try:
-        manifest = validate_release_manifest(args.package_root)
+        manifest = validate_release_manifest(args.package_root, installed_app=args.installed_app)
     except ManifestValidationError as error:
         print(f"Invalid QuantLab release package: {error}", file=sys.stderr)
         return 1

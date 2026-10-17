@@ -179,6 +179,7 @@ def main() -> None:
                         [
                             str(stage_dir / ".venv/bin/python"),
                             "scripts/validate_macos_release_manifest.py",
+                            "--installed-app",
                             ".",
                         ],
                         cwd=stage_dir,

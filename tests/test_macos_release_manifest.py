@@ -25,7 +25,16 @@ class MacOSReleaseManifestTests(unittest.TestCase):
             self.revision + "\n", encoding="ascii"
         )
         (self.export / "index.html").write_bytes(b"dashboard")
+        self.uv = self.root / "tools" / "uv"
+        self.uv.parent.mkdir()
+        self.write_uv()
         self.write_manifest()
+
+    def write_uv(self, version="0.11.14"):
+        self.uv.write_text(
+            f"#!/bin/sh\necho 'uv {version} (aarch64-apple-darwin)'\n", encoding="utf-8"
+        )
+        self.uv.chmod(0o755)
 
     def export_digest(self):
         digest = hashlib.sha256()
@@ -48,17 +57,13 @@ class MacOSReleaseManifestTests(unittest.TestCase):
         )
 
     def test_accepts_v1_manifest_and_full_sha1_or_sha256_source_revision(self):
-        self.assertEqual(
-            validate_release_manifest(self.root)["source_commit"], self.revision
-        )
+        self.assertEqual(validate_release_manifest(self.root)["source_commit"], self.revision)
         self.revision = "b" * 64
         (self.export / "quantlab-source-revision.txt").write_text(
             self.revision + "\n", encoding="ascii"
         )
         self.write_manifest(source_commit=self.revision)
-        self.assertEqual(
-            validate_release_manifest(self.root)["source_commit"], self.revision
-        )
+        self.assertEqual(validate_release_manifest(self.root)["source_commit"], self.revision)
 
     def test_rejects_mismatched_revision_marker(self):
         (self.export / "quantlab-source-revision.txt").write_text("b" * 40 + "\n")
@@ -109,6 +114,46 @@ class MacOSReleaseManifestTests(unittest.TestCase):
         manifest.unlink()
         with self.assertRaisesRegex(ManifestValidationError, "missing or unreadable"):
             validate_release_manifest(self.root)
+
+    def test_rejects_missing_non_executable_and_symlinked_bundled_uv(self):
+        self.uv.unlink()
+        with self.assertRaisesRegex(ManifestValidationError, "bundled uv is missing"):
+            validate_release_manifest(self.root)
+
+        self.uv.mkdir()
+        with self.assertRaisesRegex(ManifestValidationError, "regular executable"):
+            validate_release_manifest(self.root)
+        self.uv.rmdir()
+
+        self.write_uv()
+        self.uv.chmod(0o644)
+        with self.assertRaisesRegex(ManifestValidationError, "regular executable"):
+            validate_release_manifest(self.root)
+
+        target = self.root / "external-uv"
+        self.uv.unlink()
+        target.write_text("#!/bin/sh\necho 'uv 0.11.14'\n", encoding="utf-8")
+        target.chmod(0o755)
+        self.uv.symlink_to(target)
+        with self.assertRaisesRegex(ManifestValidationError, "regular executable"):
+            validate_release_manifest(self.root)
+
+    def test_rejects_wrong_bundled_uv_version(self):
+        self.write_uv("0.11.13")
+        with self.assertRaisesRegex(ManifestValidationError, "does not match manifest"):
+            validate_release_manifest(self.root)
+
+        self.uv.write_text("#!/bin/sh\nexit 9\n", encoding="utf-8")
+        self.uv.chmod(0o755)
+        with self.assertRaisesRegex(ManifestValidationError, "cannot verify bundled uv version"):
+            validate_release_manifest(self.root)
+
+    def test_installed_app_manifest_validation_allows_removed_bundled_uv(self):
+        self.uv.unlink()
+        self.assertEqual(
+            validate_release_manifest(self.root, installed_app=True)["source_commit"],
+            self.revision,
+        )
 
     def test_rejects_extra_fields_invalid_source_sha_and_wrong_uv_version(self):
         self.write_manifest(extra=True)

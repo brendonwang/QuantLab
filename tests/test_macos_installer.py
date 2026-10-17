@@ -314,6 +314,9 @@ class MacOSInstallerTests(unittest.TestCase):
             uv.write_text(
                 f"#!{sys.executable}\n"
                 "import subprocess, sys\n"
+                "if sys.argv[1:] == ['--version']:\n"
+                " print('uv 0.11.14')\n"
+                " raise SystemExit(0)\n"
                 "assert sys.argv[1:5] == ['run', '--no-project', '--python', '3.12']\n"
                 "assert sys.argv[5] == 'python'\n"
                 "raise SystemExit(subprocess.call([sys.executable, *sys.argv[6:]]))\n",
@@ -646,6 +649,9 @@ class MacOSInstallerTests(unittest.TestCase):
             uv.write_text(
                 f"#!{sys.executable}\n"
                 "import subprocess, sys\n"
+                "if sys.argv[1:] == ['--version']:\n"
+                " print('uv 0.11.14')\n"
+                " raise SystemExit(0)\n"
                 "raise SystemExit(subprocess.call([sys.executable, *sys.argv[6:]]))\n",
                 encoding="utf-8",
             )
@@ -716,6 +722,120 @@ class MacOSInstallerTests(unittest.TestCase):
         self.assertIn("brew install libomp", result.stderr)
         self.assertNotIn("Missing uv", result.stderr)
 
+    def test_release_installer_requires_valid_bundled_uv_without_system_fallback(self):
+        for variant in (
+            "missing",
+            "symlink",
+            "non-executable",
+            "wrong-version",
+            "version-metadata",
+        ):
+            with self.subTest(variant=variant), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                repo = root / "repo"
+                (repo / "apps/web/out").mkdir(parents=True)
+                (repo / "apps/web/out/index.html").write_text("fixture", encoding="utf-8")
+                write_release_manifest(repo)
+                install_fixture(repo)
+                tools = repo / "tools"
+                tools.mkdir()
+                uv = tools / "uv"
+                if variant == "symlink":
+                    external_uv = root / "external-uv"
+                    external_uv.write_text("#!/bin/sh\necho 'uv 0.11.14'\n", encoding="utf-8")
+                    external_uv.chmod(0o755)
+                    uv.symlink_to(external_uv)
+                elif variant != "missing":
+                    if variant == "version-metadata":
+                        uv.write_text(
+                            "#!/bin/sh\n"
+                            'if [ "$1" = --version ]; then\n'
+                            "  echo 'uv 0.11.14 (aarch64-apple-darwin)'\n"
+                            'else\n  touch "$BUNDLED_UV_RUN"\n  exit 23\nfi\n',
+                            encoding="utf-8",
+                        )
+                    else:
+                        version = "0.11.13" if variant == "wrong-version" else "0.11.14"
+                        uv.write_text(f"#!/bin/sh\necho 'uv {version}'\n", encoding="utf-8")
+                    uv.chmod(0o644 if variant == "non-executable" else 0o755)
+
+                bin_dir = root / "bin"
+                bin_dir.mkdir()
+                system_uv_marker = root / "system-uv-called"
+                for name, body in {
+                    "uname": '#!/bin/sh\ncase "$1" in -s) echo Darwin;; -m) echo arm64;; esac\n',
+                    "brew": '#!/bin/sh\n[ "$1" = list ] && echo "libomp 1.0"\n',
+                    "uv": f"#!/bin/sh\ntouch '{system_uv_marker}'\nexit 0\n",
+                    "rsync": "#!/bin/sh\nexit 0\n",
+                }.items():
+                    tool = bin_dir / name
+                    tool.write_text(body, encoding="utf-8")
+                    tool.chmod(0o755)
+
+                result = subprocess.run(
+                    ["/bin/sh", repo / "scripts/install-macos.sh"],
+                    capture_output=True,
+                    text=True,
+                    env={
+                        **os.environ,
+                        "HOME": str(root / "home"),
+                        "PATH": f"{bin_dir}:/usr/bin:/bin",
+                        "BUNDLED_UV_RUN": str(root / "bundled-uv-run"),
+                    },
+                )
+
+                self.assertFalse(system_uv_marker.exists())
+                if variant == "version-metadata":
+                    self.assertEqual(result.returncode, 23, result.stderr)
+                    self.assertTrue((root / "bundled-uv-run").exists())
+                else:
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(
+                        "requires bundled uv 0.11.14"
+                        if variant == "wrong-version"
+                        else "missing its executable bundled tools/uv",
+                        result.stderr,
+                    )
+
+    def test_checkout_installer_keeps_system_uv_fallback(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            repo = root / "repo"
+            export = repo / "apps/web/out"
+            export.mkdir(parents=True)
+            (export / "index.html").write_text("fixture", encoding="utf-8")
+            (export / "quantlab-source-revision.txt").write_text("a" * 40 + "\n")
+            (repo / ".git").mkdir()
+            install_fixture(repo)
+
+            bin_dir = root / "bin"
+            bin_dir.mkdir()
+            uv_calls = root / "uv-calls"
+            for name, body in {
+                "uname": '#!/bin/sh\ncase "$1" in -s) echo Darwin;; -m) echo arm64;; esac\n',
+                "brew": '#!/bin/sh\n[ "$1" = list ] && echo "libomp 1.0"\n',
+                "git": "#!/bin/sh\necho " + "a" * 40 + "\n",
+                "uv": f"#!/bin/sh\nprintf '%s\\n' \"$*\" > '{uv_calls}'\nexit 17\n",
+                "rsync": "#!/bin/sh\nexit 0\n",
+            }.items():
+                tool = bin_dir / name
+                tool.write_text(body, encoding="utf-8")
+                tool.chmod(0o755)
+
+            result = subprocess.run(
+                ["/bin/sh", repo / "scripts/install-macos.sh"],
+                capture_output=True,
+                text=True,
+                env={
+                    **os.environ,
+                    "HOME": str(root / "home"),
+                    "PATH": f"{bin_dir}:/usr/bin:/bin",
+                },
+            )
+
+            self.assertEqual(result.returncode, 17, result.stderr)
+            self.assertTrue(uv_calls.read_text().startswith("run --no-project --python 3.12"))
+
     def test_release_manifest_rejects_tampered_static_export_before_rsync(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -741,6 +861,9 @@ class MacOSInstallerTests(unittest.TestCase):
             uv.write_text(
                 f"#!{sys.executable}\n"
                 "import subprocess, sys\n"
+                "if sys.argv[1:] == ['--version']:\n"
+                " print('uv 0.11.14')\n"
+                " raise SystemExit(0)\n"
                 "raise SystemExit(subprocess.call([sys.executable, *sys.argv[6:]]))\n",
                 encoding="utf-8",
             )
@@ -806,6 +929,9 @@ class MacOSInstallerTests(unittest.TestCase):
                 f"#!{sys.executable}\n"
                 "import os, subprocess, sys\n"
                 "from pathlib import Path\n"
+                "if sys.argv[1:] == ['--version']:\n"
+                " print('uv 0.11.14')\n"
+                " raise SystemExit(0)\n"
                 "if sys.argv[1] == 'run':\n"
                 " raise SystemExit(subprocess.call([sys.executable, *sys.argv[6:]]))\n"
                 "python = Path('.venv/bin/python')\n"
@@ -901,6 +1027,9 @@ class MacOSInstallerTests(unittest.TestCase):
             uv.write_text(
                 f"#!{sys.executable}\n"
                 "import subprocess, sys\n"
+                "if sys.argv[1:] == ['--version']:\n"
+                " print('uv 0.11.14')\n"
+                " raise SystemExit(0)\n"
                 "raise SystemExit(subprocess.call([sys.executable, *sys.argv[6:]]))\n",
                 encoding="utf-8",
             )

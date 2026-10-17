@@ -10,21 +10,6 @@ if ! command -v brew >/dev/null 2>&1 || [ -z "$(brew list --versions libomp 2>/d
   exit 1
 fi
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
-if [ -x "$ROOT/tools/uv" ]; then
-  UV_BIN="$ROOT/tools/uv"
-elif command -v uv >/dev/null 2>&1; then
-  UV_BIN=$(command -v uv)
-else
-  echo "Missing uv: use a QuantLab release package or install uv for a source checkout." >&2
-  exit 1
-fi
-for tool in rsync; do
-  if ! command -v "$tool" >/dev/null 2>&1; then
-    echo "Missing required command: $tool" >&2
-    exit 1
-  fi
-done
-
 if [ ! -f "$ROOT/apps/web/out/index.html" ]; then
   echo "Missing apps/web/out/index.html; build and sync the static frontend from Colab first." >&2
   exit 1
@@ -39,6 +24,37 @@ if [ -e "$ROOT/.git" ]; then
     exit 1
   fi
 fi
+if [ "$RELEASE_MANIFEST_REQUIRED" -eq 1 ]; then
+  UV_BIN="$ROOT/tools/uv"
+  if [ -L "$UV_BIN" ] || [ ! -f "$UV_BIN" ] || [ ! -x "$UV_BIN" ]; then
+    echo "Release package is missing its executable bundled tools/uv." >&2
+    exit 1
+  fi
+  uv_version=$("$UV_BIN" --version 2>/dev/null) || {
+    echo "Could not check the bundled release uv version." >&2
+    exit 1
+  }
+  case "$uv_version" in
+    "uv 0.11.14"|"uv 0.11.14 "*) ;;
+    *)
+    echo "Release package requires bundled uv 0.11.14; found: $uv_version" >&2
+    exit 1
+    ;;
+  esac
+elif [ -x "$ROOT/tools/uv" ]; then
+  UV_BIN="$ROOT/tools/uv"
+elif command -v uv >/dev/null 2>&1; then
+  UV_BIN=$(command -v uv)
+else
+  echo "Missing uv: use a QuantLab release package or install uv for a source checkout." >&2
+  exit 1
+fi
+for tool in rsync; do
+  if ! command -v "$tool" >/dev/null 2>&1; then
+    echo "Missing required command: $tool" >&2
+    exit 1
+  fi
+done
 "$UV_BIN" run --no-project --python 3.12 python "$ROOT/scripts/validate_static_export.py" "$ROOT/apps/web/out"
 if [ "$RELEASE_MANIFEST_REQUIRED" -eq 1 ]; then
   "$UV_BIN" run --no-project --python 3.12 python \
