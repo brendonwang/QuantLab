@@ -111,6 +111,17 @@ class ColabBrowserSmokeTests(unittest.TestCase):
             source,
         )
         self.assertIn('progress.get_attribute("value") is not None', source)
+        self.assertIn('page.route("**/api/backtests/1/result", mock_result)', source)
+        self.assertLess(
+            source.index('page.route("**/api/backtests**", mock_backtests)'),
+            source.index('page.route("**/api/backtests/1/result", mock_result)'),
+        )
+        self.assertIn('"View Equity and SPY benchmark data"', source)
+        self.assertIn('"SPY benchmark equity (USD)"', source)
+        self.assertIn('"2024-01-02", "equity": 100500', source)
+        self.assertIn('"$100500.00" not in equity_values', source)
+        self.assertIn('"View Portfolio drawdown from previous peak data"', source)
+        self.assertIn('"0.00%" not in drawdown_row.inner_text()', source)
 
     def test_local_paper_refresh_smoke_checks_the_delayed_loading_state(self):
         source = SCRIPT.read_text(encoding="utf-8")

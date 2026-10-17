@@ -42,6 +42,32 @@ def check_navigation(page, section: str, heading: str, *, mobile: bool) -> None:
 def mock_backtest_progress(page) -> dict[str, str]:
     state = {"status": "queued"}
 
+    def mock_result(route) -> None:
+        route.fulfill(
+            json={
+                "run_id": "targeted-chart-accessibility",
+                "manifest": {},
+                "result": {
+                    "daily": [
+                        {"session": "2024-01-02", "equity": 100000, "cash": 100000, "positions": {}},
+                        {"session": "2024-01-03", "equity": 101250, "cash": 101250, "positions": {}},
+                    ],
+                    "final_ledger": {"cash": 101250, "positions": {}, "fills": [], "corporate_actions": []},
+                },
+                "performance": {
+                    "strategy": {},
+                    "benchmark": {},
+                    "benchmark_equity": [
+                        {"session": "2024-01-02", "equity": 100500},
+                        {"session": "2024-01-03", "equity": 100500},
+                    ],
+                    "benchmark_relative_return": None,
+                    "tracking_error": None,
+                    "information_ratio": None,
+                },
+            }
+        )
+
     def mock_backtests(route) -> None:
         if "status=completed" in route.request.url:
             route.fulfill(json=[])
@@ -63,6 +89,7 @@ def mock_backtest_progress(page) -> dict[str, str]:
         )
 
     page.route("**/api/backtests**", mock_backtests)
+    page.route("**/api/backtests/1/result", mock_result)
     return state
 
 
@@ -85,6 +112,36 @@ def check_backtest_progress(page, state: dict[str, str]) -> None:
     )
     if progress.count() != 1 or progress.get_attribute("value") is not None:
         raise AssertionError("Running backtest progress must remain accessible and indeterminate")
+
+    state["status"] = "completed"
+    page.get_by_role("region", name="Backtest jobs and results").get_by_role(
+        "button", name="Refresh", exact=True
+    ).click()
+    page.get_by_role("heading", name="Performance", exact=False).wait_for(timeout=10000)
+    equity = page.locator(".bt-chart").filter(
+        has=page.get_by_role("heading", name="Equity and SPY benchmark", exact=True)
+    )
+    equity.get_by_role("button", name="View Equity and SPY benchmark data").click()
+    equity_table = equity.get_by_role("table")
+    equity_table.get_by_role("columnheader", name="Session").wait_for()
+    equity_table.get_by_role("columnheader", name="Portfolio equity (USD)").wait_for()
+    equity_table.get_by_role("columnheader", name="SPY benchmark equity (USD)").wait_for()
+    equity_row = equity_table.get_by_role("row").filter(has_text="2024-01-02")
+    equity_values = equity_row.inner_text()
+    if "$100000.00" not in equity_values or "$100500.00" not in equity_values:
+        raise AssertionError("Equity data table does not expose the synthetic plotted values")
+
+    drawdown = page.locator(".bt-chart").filter(
+        has=page.get_by_role("heading", name="Drawdown", exact=True)
+    )
+    drawdown.get_by_role(
+        "button", name="View Portfolio drawdown from previous peak data"
+    ).click()
+    drawdown_table = drawdown.get_by_role("table")
+    drawdown_table.get_by_role("columnheader", name="Drawdown").wait_for()
+    drawdown_row = drawdown_table.get_by_role("row").filter(has_text="2024-01-02")
+    if "0.00%" not in drawdown_row.inner_text():
+        raise AssertionError("Drawdown data table does not expose its synthetic plotted value")
 
 
 def main() -> None:

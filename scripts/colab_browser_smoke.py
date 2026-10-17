@@ -678,6 +678,21 @@ def main() -> None:
                         )
                         drawdown_plot = drawdown_chart.locator("svg.backtest-chart")
                         drawdown_plot.wait_for(state="visible", timeout=30000)
+                        equity_chart.get_by_text(
+                            "View Equity and SPY benchmark data", exact=True
+                        ).click()
+                        equity_data = equity_chart.get_by_role("table")
+                        equity_data.get_by_role("columnheader", name="Session").wait_for()
+                        equity_data.get_by_role(
+                            "columnheader", name="Portfolio equity (USD)"
+                        ).wait_for()
+                        if equity_data.get_by_role("row").count() < 2:
+                            raise RuntimeError("Equity chart data table has no plotted sessions.")
+                        drawdown_chart.get_by_text("View Portfolio drawdown from previous peak data", exact=True).click()
+                        drawdown_data = drawdown_chart.get_by_role("table")
+                        drawdown_data.get_by_role("columnheader", name="Drawdown").wait_for()
+                        if drawdown_data.get_by_role("row").count() < 2:
+                            raise RuntimeError("Drawdown chart data table has no plotted sessions.")
                         for chart_name, plot in (
                             ("equity", equity_plot),
                             ("drawdown", drawdown_plot),
