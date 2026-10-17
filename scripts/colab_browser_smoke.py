@@ -1411,7 +1411,9 @@ def main() -> None:
                         page.get_by_role("button", name="Retry diagnostics").click()
                         page.get_by_text(str(data_dir), exact=True).wait_for(timeout=15000)
                         page.get_by_text("API TOKEN", exact=True).wait_for()
-                        page.get_by_text("Not configured", exact=True).wait_for()
+                        page.locator("dt:has-text('API TOKEN') + dd").get_by_text(
+                            "Not configured", exact=True
+                        ).wait_for()
                         page.evaluate(
                             """() => {
                                 const fetch = window.fetch.bind(window);
