@@ -432,6 +432,7 @@ def mock_backtest_progress(page) -> dict[str, object]:
         "phase": "queued",
         "completed_sessions": 0,
         "total_sessions": None,
+        "delay_next_history": False,
     }
 
     def mock_result(route) -> None:
@@ -482,6 +483,9 @@ def mock_backtest_progress(page) -> dict[str, object]:
         if "status=completed" in route.request.url:
             route.fulfill(json=[])
             return
+        if state["delay_next_history"]:
+            state["delay_next_history"] = False
+            time.sleep(2.2)
         route.fulfill(
             json=[
                 {
@@ -597,9 +601,36 @@ def check_backtest_progress(page, state: dict[str, object]) -> None:
     if progress.count() != 0:
         raise AssertionError("Backtest finalization must not claim measurable simulation progress")
 
-    state.update(status="completed", phase="completed")
-    section.get_by_role("button", name="Refresh", exact=True).click()
+    page.wait_for_function(
+        "window.__quantlabBacktestHistoryFetches.active === 0", timeout=10000
+    )
+    page.evaluate(
+        "window.__quantlabBacktestHistoryFetches = { active: 0, maxActive: 0, total: 0 }"
+    )
+    state.update(status="completed", phase="completed", delay_next_history=True)
+    with page.expect_response(
+        lambda response: response.url.split("?", 1)[0].endswith("/api/backtests")
+        and response.request.method == "GET"
+        and "status=completed" not in response.url,
+        timeout=10000,
+    ) as completed_history:
+        page.wait_for_function(
+            "window.__quantlabBacktestHistoryFetches.total > 0", timeout=10000
+        )
+        page.wait_for_function(
+            "window.__quantlabBacktestHistoryFetches.active === 0", timeout=10000
+        )
+    if completed_history.value.status != 200:
+        raise AssertionError("The delayed completed-job response was not successful")
     page.get_by_role("heading", name="Performance", exact=False).wait_for(timeout=10000)
+    page.wait_for_function(
+        "window.__quantlabBacktestHistoryFetches.active === 0", timeout=10000
+    )
+    history_fetches = page.evaluate("window.__quantlabBacktestHistoryFetches")
+    if history_fetches["maxActive"] != 1 or history_fetches["total"] < 1:
+        raise AssertionError(
+            f"Backtest history polling overlapped a delayed request: {history_fetches}"
+        )
     equity = page.locator(".bt-chart").filter(
         has=page.get_by_role("heading", name="Equity and SPY benchmark", exact=True)
     )
@@ -797,6 +828,36 @@ def main() -> None:
                             if args.section == "backtesting"
                             else None
                         )
+                        if args.section == "backtesting":
+                            page.add_init_script(
+                                """
+                                (() => {
+                                  const nativeFetch = window.fetch.bind(window);
+                                  window.__quantlabBacktestHistoryFetches = {
+                                    active: 0, maxActive: 0, total: 0
+                                  };
+                                  window.fetch = (input, init = {}) => {
+                                    const requestUrl =
+                                      typeof input === "string" ? input : input.url;
+                                    const method = (
+                                      init.method || input.method || "GET"
+                                    ).toUpperCase();
+                                    const url = new URL(requestUrl, window.location.href);
+                                    const tracked = method === "GET"
+                                      && url.pathname.endsWith("/api/backtests")
+                                      && !url.searchParams.has("status");
+                                    if (!tracked) return nativeFetch(input, init);
+                                    const counts = window.__quantlabBacktestHistoryFetches;
+                                    counts.total += 1;
+                                    counts.active += 1;
+                                    counts.maxActive = Math.max(counts.maxActive, counts.active);
+                                    return nativeFetch(input, init).finally(() => {
+                                      counts.active -= 1;
+                                    });
+                                  };
+                                })();
+                                """
+                            )
                         if args.section == "research-models":
                             mock_research_models(page)
                         if args.section == "overview":

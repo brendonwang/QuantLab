@@ -190,6 +190,24 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         self.assertIn('"View Portfolio drawdown from previous peak data"', source)
         self.assertIn('"0.00%" not in drawdown_row.inner_text()', source)
 
+    def test_targeted_backtest_check_covers_slow_history_poll_without_overlap(self):
+        targeted = SCRIPT.parents[1] / "scripts" / "colab_browser_targeted.py"
+        source = targeted.read_text(encoding="utf-8")
+
+        self.assertIn('"delay_next_history": False', source)
+        self.assertIn('time.sleep(2.2)', source)
+        self.assertIn('counts.active += 1', source)
+        self.assertIn(
+            'counts.maxActive = Math.max(counts.maxActive, counts.active)', source
+        )
+        self.assertIn(
+            'state.update(status="completed", phase="completed", delay_next_history=True)',
+            source,
+        )
+        self.assertIn('completed_history.value.status != 200', source)
+        self.assertIn('history_fetches["maxActive"] != 1', source)
+        self.assertIn('get_by_role("heading", name="Performance", exact=False)', source)
+
     def test_targeted_backtest_check_preserves_comparison_error_during_polling(self):
         targeted = SCRIPT.parents[1] / "scripts" / "colab_browser_targeted.py"
         panel = SCRIPT.parents[1] / "apps" / "web" / "app" / "backtesting-panel.tsx"
