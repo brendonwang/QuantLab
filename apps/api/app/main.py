@@ -2125,17 +2125,38 @@ def _backtest_worker(stop: Event) -> None:
                     "failed",
                     "backtest failed; check data and strategy configuration",
                 )
-            with Session(engine) as session:
-                job = session.get(BacktestJob, job_id)
-                if job is not None:
-                    job.status, job.phase, job.finished_at, job.artifact_id, job.error = (
-                        status,
-                        "completed" if status == "completed" else "failed",
-                        datetime.now(timezone.utc),
-                        artifact_id,
-                        error,
+            while True:
+                persisted = False
+                for attempt in range(3):
+                    try:
+                        with Session(engine) as session:
+                            job = session.get(BacktestJob, job_id)
+                            if job is not None:
+                                job.status, job.phase, job.finished_at, job.artifact_id, job.error = (
+                                    status,
+                                    "completed" if status == "completed" else "failed",
+                                    datetime.now(timezone.utc),
+                                    artifact_id,
+                                    error,
+                                )
+                                session.commit()
+                        persisted = True
+                        break
+                    except Exception as exception:
+                        logger.warning(
+                            "Backtest job finalization failed with %s", type(exception).__name__
+                        )
+                        if attempt < 2:
+                            stop.wait(0.2)
+                if persisted:
+                    break
+                if stop.is_set():
+                    logger.error(
+                        "Backtest job %s terminal state remains unpersisted after shutdown retries",
+                        job_id,
                     )
-                    session.commit()
+                    return
+                stop.wait(0.2)
             continue
         try:
             token = get_credential("TIINGO_API_TOKEN")
