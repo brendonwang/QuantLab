@@ -2,6 +2,7 @@
 
 import { ChangeEvent, useCallback, useEffect, useRef, useState } from "react";
 import { ActiveModel, api, Experiment, ImportedModel, ImportedModelComparison, ImportedTrainingResult, ModelImportance, ModelInference, RegisteredModel, TrainingDatasetManifest } from "./api-client";
+import { hasInvalidInferenceSymbols } from "./inference-symbols.mjs";
 import SectionHeading from "./section-heading";
 
 function show(value: unknown) { return JSON.stringify(value, null, 2); }
@@ -170,6 +171,10 @@ export default function ResearchModelsPanel() {
     const symbols = inferenceSymbols.split(/[\s,]+/).filter(Boolean);
     if (!inferenceArtifactId || !inferenceDate || !eligibilitySource.trim() || symbols.length === 0 || symbols.length > 500) {
       setInferenceError("Choose a registered model, signal date, eligibility source, and 1–500 eligible symbols.");
+      return;
+    }
+    if (hasInvalidInferenceSymbols(symbols)) {
+      setInferenceError("Eligible symbols must be unique valid ASCII tickers using letters, numbers, dots, or hyphens.");
       return;
     }
     setInferenceBusy(true);

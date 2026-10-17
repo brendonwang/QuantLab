@@ -2016,46 +2016,53 @@ def _backtest_worker(stop: Event) -> None:
     settings = Settings.from_env()
     engine = _ensure_database(settings)
     while not stop.is_set():
-        with Session(engine) as session:
-            try:
-                backtest = session.scalar(
-                    select(BacktestJob)
-                    .where(BacktestJob.status == "queued")
-                    .order_by(BacktestJob.created_at, BacktestJob.id)
-                    .limit(1)
-                )
-                ingestion = session.scalar(
-                    select(MarketDataIngestionJob)
-                    .where(MarketDataIngestionJob.status == "queued")
-                    .order_by(MarketDataIngestionJob.created_at, MarketDataIngestionJob.id)
-                    .limit(1)
-                )
-            except Exception as exception:
-                logger.warning("Background job polling failed with %s", type(exception).__name__)
-                stop.wait(0.2)
-                continue
-            if backtest is not None and (
-                ingestion is None or backtest.created_at <= ingestion.created_at
-            ):
-                backtest.status, backtest.phase, backtest.started_at = (
-                    "running",
-                    "preparing",
-                    datetime.now(timezone.utc),
-                )
-                session.commit()
-                job_kind, job_id, snapshot = "backtest", backtest.id, backtest.snapshot
-            elif ingestion is not None:
-                ingestion.status, ingestion.started_at = "running", datetime.now(timezone.utc)
-                session.commit()
-                job_kind, job_id = "ingestion", ingestion.id
-                snapshot = (
-                    ingestion.symbol,
-                    ingestion.start,
-                    ingestion.end,
-                    ingestion.refresh_existing,
-                )
-            else:
-                job_kind = job_id = None
+        try:
+            with Session(engine) as session:
+                try:
+                    backtest = session.scalar(
+                        select(BacktestJob)
+                        .where(BacktestJob.status == "queued")
+                        .order_by(BacktestJob.created_at, BacktestJob.id)
+                        .limit(1)
+                    )
+                    ingestion = session.scalar(
+                        select(MarketDataIngestionJob)
+                        .where(MarketDataIngestionJob.status == "queued")
+                        .order_by(MarketDataIngestionJob.created_at, MarketDataIngestionJob.id)
+                        .limit(1)
+                    )
+                except Exception as exception:
+                    logger.warning(
+                        "Background job polling failed with %s", type(exception).__name__
+                    )
+                    stop.wait(0.2)
+                    continue
+                if backtest is not None and (
+                    ingestion is None or backtest.created_at <= ingestion.created_at
+                ):
+                    backtest.status, backtest.phase, backtest.started_at = (
+                        "running",
+                        "preparing",
+                        datetime.now(timezone.utc),
+                    )
+                    session.commit()
+                    job_kind, job_id, snapshot = "backtest", backtest.id, backtest.snapshot
+                elif ingestion is not None:
+                    ingestion.status, ingestion.started_at = "running", datetime.now(timezone.utc)
+                    session.commit()
+                    job_kind, job_id = "ingestion", ingestion.id
+                    snapshot = (
+                        ingestion.symbol,
+                        ingestion.start,
+                        ingestion.end,
+                        ingestion.refresh_existing,
+                    )
+                else:
+                    job_kind = job_id = None
+        except Exception as exception:
+            logger.warning("Background job claim failed with %s", type(exception).__name__)
+            stop.wait(0.2)
+            continue
         if job_id is None:
             stop.wait(0.2)
             continue

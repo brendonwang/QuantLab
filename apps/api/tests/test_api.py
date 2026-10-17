@@ -433,6 +433,81 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(stop.waits, 2)
         self.assertIn("Background job polling failed with RuntimeError", logs.output[0])
 
+    def test_backtest_worker_retries_transient_claim_commit_failure(self):
+        main._worker_stop.set()
+        main._worker.join()
+
+        class StopAfterIdle:
+            waits = 0
+
+            def is_set(self):
+                return self.waits >= 2
+
+            def wait(self, _timeout):
+                self.waits += 1
+
+        job = SimpleNamespace(
+            id=1,
+            status="queued",
+            phase="queued",
+            started_at=None,
+            finished_at=None,
+            artifact_id=None,
+            error=None,
+            created_at=datetime.now(timezone.utc),
+            snapshot={"parameters": {}},
+        )
+
+        class ClaimSession:
+            commits = 0
+            scalar_calls = 0
+            failed_commit = False
+
+            def __init__(self, _engine):
+                self.backtest = None
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                if type(self).failed_commit:
+                    job.status, job.phase, job.started_at = "queued", "queued", None
+                    type(self).failed_commit = False
+                return None
+
+            def scalar(self, _query):
+                type(self).scalar_calls += 1
+                if type(self).scalar_calls in (1, 3):
+                    return job if job.status == "queued" else None
+                return None
+
+            def commit(self):
+                type(self).commits += 1
+                if type(self).commits == 1:
+                    type(self).failed_commit = True
+                    raise RuntimeError("temporary database failure")
+
+            def get(self, _model, _job_id):
+                return job
+
+        stop = StopAfterIdle()
+        with (
+            patch("app.main.Settings.from_env", return_value=object()),
+            patch("app.main._ensure_database", return_value=object()),
+            patch("app.main.Session", ClaimSession),
+            patch("app.main._execute_backtest", return_value="a" * 64) as execute,
+            self.assertLogs("app.main", level="WARNING") as logs,
+        ):
+            _backtest_worker(stop)
+
+        self.assertEqual(ClaimSession.commits, 3)
+        self.assertEqual(stop.waits, 2)
+        self.assertEqual(execute.call_count, 1)
+        self.assertEqual(
+            (job.status, job.phase, job.artifact_id), ("completed", "completed", "a" * 64)
+        )
+        self.assertIn("Background job claim failed with RuntimeError", logs.output[0])
+
     @staticmethod
     def _dataset_manifest():
         return {
