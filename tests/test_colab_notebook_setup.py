@@ -148,6 +148,14 @@ class ColabNotebookSetupTests(unittest.TestCase):
         self.assertIn('"pytest", "--durations=20"', full_suite)
         self.assertIn("ruff", full_suite)
         self.assertIn("QUANTLAB_BROWSER_SECTION", targeted_browser)
+        self.assertIn(
+            'os.environ.get("QUANTLAB_BROWSER_SECTION", "").strip()',
+            targeted_browser,
+        )
+        self.assertIn(
+            "Set QUANTLAB_BROWSER_SECTION to the changed frontend section",
+            targeted_browser,
+        )
         self.assertIn("scripts/colab_browser_smoke.py", release_browser)
         self.assertIn("release-synthetic-historical-backtest", synthetic_backtest)
 
