@@ -36,6 +36,7 @@ from quantlab_core import (
     MAX_MODEL_BUNDLE_BYTES,
     MIN_TRAIN_TO_VALIDATION_SIGNAL_INDEX_DISTANCE,
     BacktestArtifactStore,
+    CsvDailyMarketDataProvider,
     ExpectedReturns,
     ModelBundleStore,
     ParquetMarketDataStore,
@@ -953,6 +954,7 @@ _engines: dict[str, Any] = {}
 _migrated_databases: set[str] = set()
 _database_lock = Lock()
 _synthetic_demo_lock = Lock()
+_market_data_write_lock = Lock()
 _training_result_lock = Lock()
 # shortcut: registry writes assume one process; add database locking before supporting workers.
 _model_registry_lock = Lock()
@@ -2238,22 +2240,23 @@ def _backtest_worker(stop: Event) -> None:
             ):
                 raise ValueError("provider unavailable")
             symbol, start, end, refresh_existing = snapshot
-            with ParquetMarketDataStore(settings.market_data_dir / "market.duckdb") as store:
-                bars = ingest_daily(
-                    TiingoMarketDataProvider(token),
-                    store,
-                    symbol,
-                    start,
-                    end,
-                    refresh_existing=refresh_existing,
-                    rights_review_json=json.dumps(
-                        review,
-                        sort_keys=True,
-                        separators=(",", ":"),
-                        ensure_ascii=True,
-                        allow_nan=False,
-                    ),
-                )
+            with _market_data_write_lock:
+                with ParquetMarketDataStore(settings.market_data_dir / "market.duckdb") as store:
+                    bars = ingest_daily(
+                        TiingoMarketDataProvider(token),
+                        store,
+                        symbol,
+                        start,
+                        end,
+                        refresh_existing=refresh_existing,
+                        rights_review_json=json.dumps(
+                            review,
+                            sort_keys=True,
+                            separators=(",", ":"),
+                            ensure_ascii=True,
+                            allow_nan=False,
+                        ),
+                    )
             status, error, row_count = "completed", None, len(bars)
         except Exception:
             status, error, row_count = "failed", "market-data ingestion failed", None
@@ -2405,7 +2408,7 @@ def create_synthetic_market_data_demo(symbol: str, start: date, end: date):
             "allocation_method": "equal_weight",
         }
         strategy_name = f"Synthetic momentum demo {ticker} {start.isoformat()} to {end.isoformat()}"
-        with _synthetic_demo_lock:
+        with _synthetic_demo_lock, _market_data_write_lock:
             settings = Settings.from_env()
             with ParquetMarketDataStore(settings.market_data_dir / "market.duckdb") as store:
                 existing = {
@@ -2522,6 +2525,101 @@ def ingest_market_data(symbol: str, start: date, end: date, refresh_existing: bo
             status_code=202,
             media_type="application/json",
         )
+
+
+_MARKET_DATA_CSV_MAX_BYTES = 16 * 1024 * 1024
+
+
+@app.post("/api/market-data/{symbol}/import-csv")
+async def import_market_data_csv(
+    symbol: str,
+    request: Request,
+    start: date,
+    end: date,
+    provider: str = Query(min_length=1, max_length=128),
+    license_label: str = Query(alias="license", min_length=1, max_length=512),
+):
+    if start > end:
+        raise HTTPException(status_code=422, detail="start must be on or before end")
+    content_type = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+    if content_type != "text/csv":
+        raise HTTPException(status_code=415, detail="market-data import must use text/csv")
+    content_length = request.headers.get("content-length")
+    if content_length is not None:
+        try:
+            declared_size = int(content_length)
+        except ValueError:
+            raise HTTPException(status_code=400, detail="invalid content length") from None
+        if declared_size < 0:
+            raise HTTPException(status_code=400, detail="invalid content length")
+        if declared_size > _MARKET_DATA_CSV_MAX_BYTES:
+            raise HTTPException(status_code=413, detail="market-data CSV exceeds size limit")
+    try:
+        ticker = _symbol(symbol)
+        if len(ticker) > 16:
+            raise ValueError("symbol must be at most 16 characters")
+        provider = provider.strip()
+        license_label = license_label.strip()
+        if not provider or not license_label:
+            raise ValueError("provider and license labels must not be blank")
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from None
+
+    settings = Settings.from_env()
+    try:
+        settings.ensure_directories()
+    except (OSError, RuntimeError):
+        raise HTTPException(
+            status_code=409, detail="local imports storage is unavailable"
+        ) from None
+
+    upload_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="wb", dir=settings.imports_dir, prefix=".market-data-", suffix=".csv", delete=False
+        ) as upload:
+            upload_path = Path(upload.name)
+            byte_count = 0
+            async for chunk in request.stream():
+                byte_count += len(chunk)
+                if byte_count > _MARKET_DATA_CSV_MAX_BYTES:
+                    raise HTTPException(
+                        status_code=413, detail="market-data CSV exceeds size limit"
+                    )
+                upload.write(chunk)
+
+        try:
+            bars = CsvDailyMarketDataProvider(
+                upload_path, provider=provider, license=license_label
+            ).get_daily(ticker, start, end)
+        except ValueError:
+            raise HTTPException(status_code=422, detail="invalid daily-bars CSV") from None
+        if not bars:
+            raise HTTPException(
+                status_code=422,
+                detail="CSV contains no bars for the selected symbol and date range",
+            )
+        try:
+            with _market_data_write_lock:
+                with ParquetMarketDataStore(
+                    settings.market_data_dir / "market.duckdb"
+                ) as store:
+                    store.put(bars)
+        except ValueError:
+            raise HTTPException(
+                status_code=409, detail="stored bar provenance conflicts with the CSV labels"
+            ) from None
+        return {
+            "symbol": ticker,
+            "start": start,
+            "end": end,
+            "row_count": len(bars),
+            "provider": provider,
+            "license": license_label,
+        }
+    finally:
+        if upload_path is not None:
+            upload_path.unlink(missing_ok=True)
 
 
 def _ingestion_job_payload(job: MarketDataIngestionJob) -> dict[str, Any]:

@@ -55,6 +55,7 @@ export type MarketDataIngestion = {
   finished_at: string | null; error: string | null; row_count: number | null;
 };
 export type MarketDataIngestionRequest = Pick<MarketDataIngestion, "id" | "symbol" | "start" | "end" | "refresh_existing"> & { status: "queued" };
+export type CsvMarketDataImport = { symbol: string; start: string; end: string; row_count: number; provider: string; license: string };
 export type Experiment = { verification_status: "unverified"; id: number; status: "completed" | "failed"; model: "momentum_baseline" | "ridge" | "lightgbm"; target: "absolute_five_session_open_to_open_return"; train_start: string; train_end: string; validation_start: string; validation_end: string; seed: number; model_settings: Record<string, unknown>; trials: { settings: Record<string, unknown>; validation_mse: number }[]; selected_validation_mse: number | null; code_revision: string; shared_core_version: string; artifact_id: string | null; failure_code: "data_unavailable" | "insufficient_samples" | "training_error" | "validation_error" | null; created_at: string };
 export type RegisteredTrainingDatasetManifest = { verification_status: "unverified"; sha256: string; created_at: string };
 export type ImportedTrainingResult = { verification_status: "unverified"; artifact_id: string; job_id: string; target: string; model_type: string; model_settings: Record<string, unknown>; seed: number; train_start: string; train_end: string; validation_start: string; validation_end: string; train_rows: number; validation_rows: number; validation_mse: number; shared_core_version: string; source_revision?: string | null; dataset_manifest_sha256: string; input_files_sha256: Record<string, string>; result_sha256: string; imported_at: string };
@@ -119,6 +120,14 @@ export const api = {
     request<SyntheticDemo>(`/api/market-data/demo?symbol=${encodeURIComponent(symbol)}&start=${start}&end=${end}`, { method: "POST" }),
   getMarketDataQuality: (symbol: string, start: string, end: string) =>
     request<MarketDataQuality>(`/api/market-data/${encodeURIComponent(symbol)}/quality?start=${start}&end=${end}`),
+  importMarketDataCsv: (symbol: string, start: string, end: string, provider: string, license: string, file: File) => {
+    const query = new URLSearchParams({ start, end, provider, license });
+    return request<CsvMarketDataImport>(`/api/market-data/${encodeURIComponent(symbol)}/import-csv?${query}`, {
+      method: "POST",
+      headers: { "Content-Type": "text/csv" },
+      body: file,
+    });
+  },
   listExperiments: () => request<Experiment[]>("/api/experiments"),
   validateTrainingJob: (job: string) => request<{ valid: true }>("/api/training-jobs/validate", { method: "POST", body: job }),
   registerTrainingDatasetManifest: (manifest: TrainingDatasetManifest) => request<RegisteredTrainingDatasetManifest>("/api/training-dataset-manifests", { method: "POST", body: JSON.stringify(manifest) }),

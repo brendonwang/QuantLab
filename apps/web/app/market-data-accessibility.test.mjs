@@ -21,3 +21,12 @@ test("operator-review coverage counts attested and legacy bars without a rights 
   assert.match(source, /Stored operator-review metadata: \{reviewCoverage\.reviewed\} of \{reviewCoverage\.total\} returned bars have an attestation; \{reviewCoverage\.missing\} have none/);
   assert.match(source, /This metadata does not establish legal clearance/);
 });
+
+test("CSV import exposes provenance labels and the local retention boundary", () => {
+  assert.match(source, /aria-label="Daily market data CSV" type="file" accept="\.csv,text\/csv"/);
+  assert.match(source, /aria-label="CSV provider label"/);
+  assert.match(source, /aria-label="CSV license label"/);
+  assert.match(source, /Import only data you have permission to retain and process locally/);
+  assert.match(source, /labels are operator supplied and do not establish legal clearance/);
+  assert.match(source, /api\.importMarketDataCsv\(/);
+});

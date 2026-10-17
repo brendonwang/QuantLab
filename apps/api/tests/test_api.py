@@ -3081,6 +3081,136 @@ class ApiTest(unittest.TestCase):
             422,
         )
 
+    def test_market_data_csv_import_persists_labels_and_quality(self):
+        csv_body = (
+            "session,symbol,open,high,low,close,volume,adjusted_open,adjusted_high,"
+            "adjusted_low,adjusted_close,adjusted_volume,dividend_cash,split_factor\n"
+            "2024-01-02,SPY,10,12,9,11,100,9.5,11.5,8.5,10.5,95,0.25,1\n"
+            "2024-01-03,SPY,11,13,10,12,110,10.5,12.5,9.5,11.5,105,0,2\n"
+        )
+        response = self.client.post(
+            "/api/market-data/spy/import-csv",
+            params={
+                "start": "2024-01-02",
+                "end": "2024-01-03",
+                "provider": "User supplied CSV",
+                "license": "Personal data",
+            },
+            content=csv_body.encode(),
+            headers={"content-type": "text/csv"},
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(
+            response.json(),
+            {
+                "symbol": "SPY",
+                "start": "2024-01-02",
+                "end": "2024-01-03",
+                "row_count": 2,
+                "provider": "User supplied CSV",
+                "license": "Personal data",
+            },
+        )
+        stored = self.client.get(
+            "/api/market-data/SPY?start=2024-01-02&end=2024-01-03"
+        ).json()
+        self.assertEqual([row["session"] for row in stored], ["2024-01-02", "2024-01-03"])
+        self.assertTrue(all(row["provider"] == "User supplied CSV" for row in stored))
+        self.assertTrue(all(row["license"] == "Personal data" for row in stored))
+        self.assertEqual(stored[0]["adjusted_close"], 10.5)
+        self.assertEqual(stored[0]["dividend_cash"], 0.25)
+        self.assertEqual(stored[1]["split_factor"], 2)
+        self.assertTrue(all(row["operator_rights_attestation"] is None for row in stored))
+        quality = self.client.get(
+            "/api/market-data/SPY/quality?start=2024-01-02&end=2024-01-03"
+        ).json()
+        self.assertTrue(quality["valid"])
+        self.assertEqual(quality["observed_sessions"], 2)
+        imports_dir = Path(self.temp_dir.name) / "imports"
+        self.assertEqual(list(imports_dir.glob(".market-data-*.csv")), [])
+
+    def test_market_data_csv_import_validates_before_writing(self):
+        csv_body = (
+            "session,symbol,open,high,low,close,volume\n"
+            "2024-01-02,SPY,10,12,9,11,100\n"
+            "2024-01-03,SPY,11,11,10,12,110\n"
+        )
+        response = self.client.post(
+            "/api/market-data/SPY/import-csv",
+            params={
+                "start": "2024-01-02",
+                "end": "2024-01-03",
+                "provider": "Fixture",
+                "license": "local only",
+            },
+            content=csv_body.encode(),
+            headers={"content-type": "text/csv"},
+        )
+        self.assertEqual(response.status_code, 422)
+        self.assertEqual(
+            self.client.get("/api/market-data/SPY?start=2024-01-02&end=2024-01-03").json(),
+            [],
+        )
+        self.assertEqual(
+            list((Path(self.temp_dir.name) / "imports").glob(".market-data-*.csv")), []
+        )
+
+    def test_market_data_csv_import_rejects_conflicting_provenance(self):
+        original = DailyOHLCV(
+            "SPY", date(2024, 1, 2), 10, 12, 9, 11, 100, "Fixture", "local only"
+        )
+        with ParquetMarketDataStore(
+            Path(self.temp_dir.name) / "market-data" / "market.duckdb"
+        ) as store:
+            store.put((original,))
+        response = self.client.post(
+            "/api/market-data/SPY/import-csv",
+            params={
+                "start": "2024-01-02",
+                "end": "2024-01-02",
+                "provider": "Another source",
+                "license": "local only",
+            },
+            content=b"session,symbol,open,high,low,close,volume\n2024-01-02,SPY,10,12,9,11,100\n",
+            headers={"content-type": "text/csv"},
+        )
+        self.assertEqual(response.status_code, 409)
+        preserved = self.client.get(
+            "/api/market-data/SPY?start=2024-01-02&end=2024-01-02"
+        ).json()
+        self.assertEqual(len(preserved), 1)
+        self.assertEqual(preserved[0]["provider"], "Fixture")
+        self.assertEqual(preserved[0]["close"], 11)
+        self.assertEqual(
+            list((Path(self.temp_dir.name) / "imports").glob(".market-data-*.csv")), []
+        )
+
+    def test_market_data_csv_import_rejects_wrong_type_and_oversize(self):
+        params = {
+            "start": "2024-01-02",
+            "end": "2024-01-02",
+            "provider": "Fixture",
+            "license": "local only",
+        }
+        wrong_type = self.client.post(
+            "/api/market-data/SPY/import-csv",
+            params=params,
+            content=b"session,symbol,open,high,low,close,volume\n",
+            headers={"content-type": "application/octet-stream"},
+        )
+        self.assertEqual(wrong_type.status_code, 415)
+        with patch.object(main, "_MARKET_DATA_CSV_MAX_BYTES", 8):
+            oversize = self.client.post(
+                "/api/market-data/SPY/import-csv",
+                params=params,
+                content=b"x" * 9,
+                headers={"content-type": "text/csv"},
+            )
+        self.assertEqual(oversize.status_code, 413)
+        self.assertEqual(
+            list((Path(self.temp_dir.name) / "imports").glob(".market-data-*.csv")), []
+        )
+
     def test_market_data_search_returns_only_stored_symbol_coverage(self):
         database = Path(self.temp_dir.name) / "market-data" / "market.duckdb"
         bars = tuple(

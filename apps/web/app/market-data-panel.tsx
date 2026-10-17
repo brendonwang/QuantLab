@@ -82,10 +82,13 @@ export default function MarketDataPanel({ onDemoCreated }: { onDemoCreated: (str
   const [quality, setQuality] = useState<MarketDataQuality | null>(null);
   const [error, setError] = useState("");
   const [qualityError, setQualityError] = useState("");
-  const [busy, setBusy] = useState<"read" | "ingest" | "demo" | "">("");
+  const [busy, setBusy] = useState<"read" | "ingest" | "demo" | "import" | "">("");
   const [ingestionStatus, setIngestionStatus] = useState("");
   const [pendingIngestion, setPendingIngestion] = useState<PendingIngestion | null>(null);
   const [refreshExisting, setRefreshExisting] = useState(false);
+  const [csvFile, setCsvFile] = useState<File | null>(null);
+  const [csvProvider, setCsvProvider] = useState("");
+  const [csvLicense, setCsvLicense] = useState("");
   const [instrumentQuery, setInstrumentQuery] = useState("");
   const [storedInstruments, setStoredInstruments] = useState<StoredInstrument[]>([]);
   const [searchError, setSearchError] = useState("");
@@ -260,6 +263,46 @@ export default function MarketDataPanel({ onDemoCreated }: { onDemoCreated: (str
     void load(false);
   }
 
+  async function importCsv(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!symbol.trim() || !start || !end || start > end) {
+      setError("Enter a symbol and a valid date range.");
+      return;
+    }
+    if (!csvFile || !csvProvider.trim() || !csvLicense.trim()) {
+      setError("Choose a CSV file and enter its provider and license labels.");
+      return;
+    }
+    const query = { symbol: symbol.trim(), start, end };
+    setBusy("import");
+    clearLoadedData();
+    setIngestionStatus("");
+    try {
+      const imported = await api.importMarketDataCsv(
+        query.symbol,
+        query.start,
+        query.end,
+        csvProvider.trim(),
+        csvLicense.trim(),
+        csvFile,
+      );
+      setIngestionStatus(
+        `Imported ${imported.row_count} bars for ${imported.symbol} (${imported.start} to ${imported.end}) with operator-supplied provider and license labels. These labels do not establish legal clearance.`,
+      );
+      try {
+        await loadStoredData(query);
+      } catch (err) {
+        setError(
+          `The CSV was imported, but stored market data could not be refreshed: ${err instanceof Error ? err.message : "request failed"}`,
+        );
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not import the market-data CSV.");
+    } finally {
+      setBusy("");
+    }
+  }
+
   async function loadDemo() {
     if (!symbol.trim() || !start || !end || start > end) {
       setError("Enter a symbol and a valid date range.");
@@ -308,6 +351,13 @@ export default function MarketDataPanel({ onDemoCreated }: { onDemoCreated: (str
         <button className="market-button secondary" type="button" disabled={!!busy || !!pendingIngestion} onClick={() => void loadDemo()}>{busy === "demo" ? "Generating…" : "Create synthetic demo"}</button>
         <label className="market-refresh-option"><input type="checkbox" aria-label="Refresh the full selected date range" checked={refreshExisting} disabled={!!busy} onChange={(event) => setRefreshExisting(event.target.checked)} />Re-fetch the full selected range to check for older bar or action corrections; slower.</label>
       </form>
+      <form className="market-controls" onSubmit={importCsv}>
+        <label>DAILY BARS CSV<input aria-label="Daily market data CSV" type="file" accept=".csv,text/csv" required disabled={!!busy} onChange={(event) => setCsvFile(event.target.files?.[0] ?? null)} /></label>
+        <label>PROVIDER LABEL<input aria-label="CSV provider label" value={csvProvider} onChange={(event) => setCsvProvider(event.target.value)} maxLength={128} required disabled={!!busy} /></label>
+        <label>LICENSE LABEL<input aria-label="CSV license label" value={csvLicense} onChange={(event) => setCsvLicense(event.target.value)} maxLength={512} required disabled={!!busy} /></label>
+        <button className="market-button secondary" type="submit" disabled={!!busy || !!pendingIngestion}>{busy === "import" ? "Importing…" : "Import CSV locally"}</button>
+      </form>
+      <p className="market-help">CSV needs session, symbol, open, high, low, close, and volume columns. You may add adjusted prices, adjusted volume, dividend_cash, and split_factor. Choose one symbol and date range above. Import only data you have permission to retain and process locally; provider and license labels are operator supplied and do not establish legal clearance.</p>
       <form className="market-controls" onSubmit={searchStored}>
         <label>SEARCH STORED SYMBOLS<input aria-label="Search stored symbols" value={instrumentQuery} onChange={(event) => { storedSearchId.current += 1; setInstrumentQuery(event.target.value); setStoredInstruments([]); setDidSearch(false); setSearchError(""); }} maxLength={16} placeholder="SP" /></label>
         <button className="market-button secondary" type="submit">Search locally stored</button>
