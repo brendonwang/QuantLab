@@ -57,7 +57,8 @@ def test_rights_review_is_preserved_on_partial_updates_and_replaced_explicitly(t
             "SPY", bar.session, 100, 102, 99, 101, 50,
             "provider", "license", rights_review_json=replacement_review,
         )])
-        assert store.get_daily("SPY", bar.session, bar.session)[0].rights_review_json == replacement_review
+        stored = store.get_daily("SPY", bar.session, bar.session)[0]
+        assert stored.rights_review_json == replacement_review
 
 
 def test_provider_revisions_replace_snapshot_but_missing_adjusted_fields_are_preserved(tmp_path):

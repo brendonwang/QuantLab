@@ -21,8 +21,8 @@ from quantlab_core import (
     synthetic_daily_bars,
     xnys_sessions,
 )
-from quantlab_core.training_run import _load_training_inputs
 from quantlab_core.training_job import SYNTHETIC_RETRIEVAL
+from quantlab_core.training_run import _load_training_inputs
 
 WORKFLOWS_SPEC = importlib.util.spec_from_file_location(
     "colab_workflows", Path(__file__).resolve().parents[1] / "scripts" / "colab_workflows.py"
