@@ -149,24 +149,24 @@ export default function BacktestOverview({ refreshKey }: { refreshKey: number })
 
     <SectionHeading index="02" title="Activity" aside={<span className="count">PERSISTED RECORDS</span>} />
     <section className="activity-grid" aria-label="Recent research and paper-trading activity">
-      <div className="activity-item"><strong>Recent backtests</strong>{loading ? <span>Loading saved jobs…</span> : jobs.length ? <ul className="overview-job-list">{jobs.slice(0, 5).map(job => <li key={job.id}><a href="#backtesting">Run #{job.id}</a><span className={`job-status status-${job.status}`}>{job.status}</span></li>)}</ul> : <span>{error || "No saved backtests yet."}</span>}</div>
+      <div className="activity-item"><h3>Recent backtests</h3>{loading ? <span>Loading saved jobs…</span> : jobs.length ? <ul className="overview-job-list">{jobs.slice(0, 5).map(job => <li key={job.id}><a href="#backtesting">Run #{job.id}</a><span className={`job-status status-${job.status}`}>{job.status}</span></li>)}</ul> : <span>{error || "No saved backtests yet."}</span>}</div>
       <div className="activity-item">
-        <strong>Model training</strong>
+        <h3>Model training</h3>
         {loading ? <span>Loading training records…</span> : experiments === null && trainingResults === null ? <span>Training history unavailable.</span> : <>
           {experiments === null ? <span>Experiment history unavailable.</span> : experiments[0] ? <span>Latest experiment · {experiments[0].model} / {experiments[0].target} · {experiments[0].status} · {experiments[0].created_at.slice(0, 10)} · unverified</span> : <span>No experiment runs recorded.</span>}
           {trainingResults === null ? <span>Imported results unavailable.</span> : trainingResults[0] ? <span>Imported Colab result · {trainingResults[0].model_type} / {trainingResults[0].target} · reported validation MSE {trainingResults[0].validation_mse.toExponential(4)} · unverified</span> : <span>No Colab result imported.</span>}
         </>}
       </div>
       <div className="activity-item">
-        <strong>Active inference models</strong>
+        <h3>Active inference models</h3>
         {loading ? <span>Loading model registry…</span> : activeModels === null ? <span>Model registry unavailable.</span> : activeModels.length ? <ul className="overview-job-list">{activeModels.map(model => <li key={model.target}><span>{model.target} · {model.model_type} · v{model.registry_version}</span><span>unverified</span></li>)}</ul> : <span>No model is active; activation is explicit.</span>}
       </div>
       <div className="activity-item">
-        <strong>Strategy used</strong>
+        <h3>Strategy used</h3>
         {loading ? <span>Loading saved backtests…</span> : error && !jobs.length ? <span>Backtest history unavailable.</span> : !latestCompletedJob ? <span>Each backtest selects a saved strategy; there is no global active strategy.</span> : latestCompletedJob.strategy_id == null ? <span>Latest completed run has no linked strategy.</span> : <span>Run #{latestCompletedJob.id} used strategy #{latestCompletedJob.strategy_id}, version {latestCompletedJob.strategy_version ?? "unknown"}.</span>}
       </div>
       <div className="activity-item">
-        <strong>Local paper account</strong>
+        <h3>Local paper account</h3>
         {loading ? <span>Loading simulated account…</span> : paperAccounts === null ? <span>Paper account status unavailable.</span> : paperAccounts.length === 0 ? <span>No local simulated account yet. Create one in Paper Trading.</span> : !paperAccount ? <span>Account detail unavailable; review the Paper Trading page.</span> : <>
           <span>First listed account · {paperAccount.account.id} · change on <a href="#paper-trading">Paper Trading</a>.</span>
           <span>Equity ${paperAccount.account.equity_usd.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} · cash ${paperAccount.account.cash_usd.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} · {paperAccount.account.positions.length} positions</span>
@@ -174,11 +174,11 @@ export default function BacktestOverview({ refreshKey }: { refreshKey: number })
         </>}
       </div>
       <div className="activity-item">
-        <strong>Recent local paper fills</strong>
+        <h3>Recent local paper fills</h3>
         {loading ? <span>Loading simulated fills…</span> : paperAccounts === null ? <span>Paper fill history unavailable.</span> : !paperAccounts.length ? <span>No local simulated account yet.</span> : !paperAccount ? <span>Paper fill history unavailable.</span> : recentFills.length ? <ul className="overview-job-list" aria-label="Recent local simulated order fills">{recentFills.map(order => <li key={order.client_order_id}><span>{order.symbol} {order.side} · {order.filled_quantity.toLocaleString(undefined, { maximumFractionDigits: 6 })} @ {order.average_fill_price_usd == null ? "price unavailable" : `$${order.average_fill_price_usd.toFixed(2)}`}</span><span>{order.eligible_session ?? order.signal_session}</span></li>)}</ul> : <span>No local simulated fills recorded.</span>}
       </div>
       <div className="activity-item">
-        <strong>Alerts</strong>
+        <h3>Alerts</h3>
         {loading ? <span>Loading recent alerts…</span> : alerts === null ? (
           <span role="alert">Alerts unavailable. Refresh to try again.</span>
         ) : alerts.length ? (
