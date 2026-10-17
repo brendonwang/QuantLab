@@ -366,7 +366,20 @@ def mock_market_data_ingestion(page) -> dict[str, int | bool]:
             }
         )
 
+    def mock_stored_search(route) -> None:
+        route.fulfill(
+            json=[
+                {
+                    "symbol": "SPY",
+                    "first_session": "2024-01-02",
+                    "last_session": "2024-01-02",
+                    "bar_count": 1,
+                }
+            ]
+        )
+
     page.route("**/api/market-data/QLPOLL**", mock_market_data)
+    page.route("**/api/market-data/search**", mock_stored_search)
     page.route("**/api/market-data/ingestions/93", mock_ingestion_status)
     return state
 
@@ -394,6 +407,33 @@ def check_market_data_ingestion(page, state: dict[str, int | bool]) -> None:
     section.get_by_label("Instrument symbol").fill("QLPOLL")
     section.get_by_label("Start date").fill("2024-01-02")
     section.get_by_label("End date").fill("2024-01-02")
+    with page.expect_response(
+        lambda response: response.url.split("?", 1)[0].endswith("/api/market-data/QLPOLL")
+        and response.request.method == "GET",
+        timeout=10000,
+    ):
+        section.get_by_role("button", name="Retrieve history").click()
+    section.get_by_role("img", name="Daily OHLC and volume for QLPOLL").wait_for(
+        timeout=10000
+    )
+    section.get_by_label("Search stored symbols").fill("SP")
+    with page.expect_response(
+        lambda response: response.url.split("?", 1)[0].endswith("/api/market-data/search")
+        and response.request.method == "GET",
+        timeout=10000,
+    ):
+        section.get_by_role("button", name="Search locally stored").click()
+    stored_symbol = section.get_by_role("row").filter(has_text="SPY")
+    stored_symbol.get_by_role("button", name="Use symbol").click()
+    if section.get_by_label("Instrument symbol").input_value() != "SPY":
+        raise AssertionError("Stored-symbol selection did not update the instrument input")
+    section.locator("svg.ohlcv-chart").wait_for(state="detached", timeout=10000)
+    if (
+        section.locator(".market-facts strong").all_text_contents() != ["Not loaded"] * 3
+        or section.locator(".market-reports strong").all_text_contents() != ["Not loaded"] * 3
+    ):
+        raise AssertionError("Stored-symbol selection left previous query results visible")
+    section.get_by_label("Instrument symbol").fill("QLPOLL")
     accelerate_market_data_timeout(page)
 
     with page.expect_response(

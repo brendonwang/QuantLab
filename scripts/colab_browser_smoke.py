@@ -607,11 +607,78 @@ def main() -> None:
                             has_text="QLSMOKE"
                         )
                         stored_symbol.wait_for(timeout=10000)
-                        stored_symbol.get_by_role("button", name="Use symbol").click()
-                        if page.get_by_label("Instrument symbol").input_value() != "QLSMOKE":
+                        market_panel.locator("svg.ohlcv-chart").wait_for(timeout=10000)
+
+                        page.get_by_label("Search stored symbols").fill("SP")
+                        with page.expect_response(
+                            lambda response: response_matches(
+                                response, "/api/market-data/search", "GET"
+                            ),
+                            timeout=30000,
+                        ) as benchmark_search_response:
+                            page.get_by_role("button", name="Search locally stored").click()
+                        if not benchmark_search_response.value.ok or not any(
+                            instrument.get("symbol") == "SPY"
+                            for instrument in benchmark_search_response.value.json()
+                        ):
+                            raise RuntimeError(
+                                "Synthetic SPY benchmark was not available to stored-symbol search."
+                            )
+                        benchmark_symbol = market_panel.get_by_role("row").filter(has_text="SPY")
+                        benchmark_symbol.wait_for(timeout=10000)
+                        benchmark_symbol.get_by_role("button", name="Use symbol").click()
+                        if page.get_by_label("Instrument symbol").input_value() != "SPY":
                             raise RuntimeError(
                                 "Stored-instrument search did not select the symbol."
                             )
+                        market_panel.locator("svg.ohlcv-chart").wait_for(
+                            state="detached", timeout=10000
+                        )
+                        if (
+                            market_panel.locator(".market-facts strong").all_text_contents()
+                            != ["Not loaded"] * 3
+                            or market_panel.locator(".market-reports strong").all_text_contents()
+                            != ["Not loaded"] * 3
+                        ):
+                            raise RuntimeError(
+                                "Selecting SPY left the previous symbol's coverage or quality visible."
+                            )
+
+                        page.get_by_label("Search stored symbols").fill("QL")
+                        with page.expect_response(
+                            lambda response: response_matches(
+                                response, "/api/market-data/search", "GET"
+                            ),
+                            timeout=30000,
+                        ) as restored_search_response:
+                            page.get_by_role("button", name="Search locally stored").click()
+                        if not restored_search_response.value.ok:
+                            raise RuntimeError("Could not restore the synthetic symbol search.")
+                        smoke_symbol = market_panel.get_by_role("row").filter(
+                            has_text="QLSMOKE"
+                        )
+                        smoke_symbol.wait_for(timeout=10000)
+                        smoke_symbol.get_by_role("button", name="Use symbol").click()
+                        if page.get_by_label("Instrument symbol").input_value() != "QLSMOKE":
+                            raise RuntimeError("Stored-instrument search did not restore QLSMOKE.")
+                        if market_panel.locator("svg.ohlcv-chart").count():
+                            raise RuntimeError(
+                                "Selecting QLSMOKE displayed data before history was retrieved."
+                            )
+                        with page.expect_response(
+                            lambda response: response_matches(
+                                response, "/api/market-data/QLSMOKE", "GET"
+                            ),
+                            timeout=30000,
+                        ) as restored_market_response:
+                            market_panel.get_by_role(
+                                "button", name="Retrieve history"
+                            ).click()
+                        if not restored_market_response.value.ok:
+                            raise RuntimeError("Could not retrieve QLSMOKE after selecting it.")
+                        market_panel.get_by_role(
+                            "img", name="Daily OHLC and volume for QLSMOKE"
+                        ).wait_for(timeout=10000)
 
                         page.get_by_role("link", name="Backtesting").click()
                         wait_for_main_heading(page, "Backtesting")

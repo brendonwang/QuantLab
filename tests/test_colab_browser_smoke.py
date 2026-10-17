@@ -319,14 +319,34 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         self.assertIn('response, "/api/market-data/search", "GET"', source)
         self.assertIn('has_text="QLSMOKE"', source)
 
-    def test_market_data_symbol_switch_is_disabled_during_requests(self):
+    def test_market_data_query_changes_clear_loaded_results_and_preserve_pending_jobs(self):
         panel = SCRIPT.parents[1] / "apps" / "web" / "app" / "market-data-panel.tsx"
         source = panel.read_text(encoding="utf-8")
+        clear_loaded_data = source.split("function clearLoadedData()", 1)[1].split("\n  }", 1)[0]
 
+        for statement in (
+            "setBars(null);",
+            "setQuality(null);",
+            'setError("");',
+            'setQualityError("");',
+        ):
+            self.assertIn(statement, clear_loaded_data)
+        self.assertNotIn("setPendingIngestion", clear_loaded_data)
+        self.assertNotIn("setIngestionStatus", clear_loaded_data)
         self.assertIn(
-            'disabled={!!busy} onClick={() => setSymbol(instrument.symbol)}>Use symbol',
+            'disabled={!!busy} onClick={() => { clearLoadedData(); setSymbol(instrument.symbol); }}>Use symbol',
             source,
         )
+        self.assertIn('clearLoadedData(); setStart(event.target.value);', source)
+        self.assertIn('clearLoadedData(); setEnd(event.target.value);', source)
+
+    def test_market_data_smoke_checks_selection_hides_stale_results(self):
+        source = SCRIPT.read_text(encoding="utf-8")
+
+        self.assertIn('name="Daily OHLC and volume for QLSMOKE"', source)
+        self.assertIn('state="detached", timeout=10000', source)
+        self.assertIn('!= ["Not loaded"] * 3', source)
+        self.assertIn('Selecting QLSMOKE displayed data before history was retrieved.', source)
 
     def test_market_data_targeted_browser_check_covers_poll_timeout_and_resume(self):
         targeted = SCRIPT.parents[1] / "scripts" / "colab_browser_targeted.py"
@@ -340,6 +360,8 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         self.assertIn('Check status for job #93', source)
         self.assertIn("waitForIngestion", panel.read_text(encoding="utf-8"))
         self.assertIn("INGESTION_WAIT_WINDOW_MS = 60_000", panel.read_text(encoding="utf-8"))
+        self.assertIn('Daily OHLC and volume for QLPOLL', source)
+        self.assertIn('Stored-symbol selection left previous query results visible', source)
 
     def test_synthetic_market_data_smoke_checks_quality_and_fingerprint_in_ui(self):
         source = SCRIPT.read_text(encoding="utf-8")

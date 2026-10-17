@@ -101,6 +101,13 @@ export default function MarketDataPanel({ onDemoCreated }: { onDemoCreated: (str
     }
   }, []);
 
+  function clearLoadedData() {
+    setBars(null);
+    setQuality(null);
+    setError("");
+    setQualityError("");
+  }
+
   async function searchStored(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const searchId = ++storedSearchId.current;
@@ -175,11 +182,8 @@ export default function MarketDataPanel({ onDemoCreated }: { onDemoCreated: (str
     let activeIngestion: PendingIngestion | null = null;
     let ingestionResolved = false;
     setBusy(ingest ? "ingest" : "read");
-    setError("");
-    setQualityError("");
+    clearLoadedData();
     if (ingest || !pendingIngestion) setIngestionStatus("");
-    setBars(null);
-    setQuality(null);
     try {
       if (ingest) {
         const submitted = await api.ingestMarketData(
@@ -260,7 +264,7 @@ export default function MarketDataPanel({ onDemoCreated }: { onDemoCreated: (str
       setError("Enter a symbol and a valid date range.");
       return;
     }
-    setBusy("demo"); setError(""); setQualityError(""); setIngestionStatus(""); setBars(null); setQuality(null);
+    setBusy("demo"); clearLoadedData(); setIngestionStatus("");
     try {
       const demo = await api.createSyntheticDemo(symbol.trim(), start, end);
       setIngestionStatus(`Generated ${demo.row_count} synthetic bars. This is not real market history.`);
@@ -288,9 +292,9 @@ export default function MarketDataPanel({ onDemoCreated }: { onDemoCreated: (str
     <SectionHeading index="04" title="Market Data" aside={<span className="count">PERSISTED DAILY BARS</span>} />
     <section className="market-panel" aria-label="Market data lookup">
       <form className="market-controls" onSubmit={submit}>
-        <label>INSTRUMENT SYMBOL<input aria-label="Instrument symbol" value={symbol} onChange={(event) => setSymbol(event.target.value)} maxLength={16} autoCapitalize="characters" placeholder="SPY" required disabled={!!busy} /></label>
-        <label>FROM<input aria-label="Start date" type="date" value={start} onChange={(event) => setStart(event.target.value)} required disabled={!!busy} /></label>
-        <label>TO<input aria-label="End date" type="date" value={end} onChange={(event) => setEnd(event.target.value)} required disabled={!!busy} /></label>
+        <label>INSTRUMENT SYMBOL<input aria-label="Instrument symbol" value={symbol} onChange={(event) => { clearLoadedData(); setSymbol(event.target.value); }} maxLength={16} autoCapitalize="characters" placeholder="SPY" required disabled={!!busy} /></label>
+        <label>FROM<input aria-label="Start date" type="date" value={start} onChange={(event) => { clearLoadedData(); setStart(event.target.value); }} required disabled={!!busy} /></label>
+        <label>TO<input aria-label="End date" type="date" value={end} onChange={(event) => { clearLoadedData(); setEnd(event.target.value); }} required disabled={!!busy} /></label>
         <button className="market-button secondary" type="submit" disabled={!!busy}>{busy === "read" ? "Loading…" : "Retrieve history"}</button>
         <button className="market-button" type="button" disabled={!!busy || !!pendingIngestion} onClick={() => void load(true)}>{busy === "ingest" ? "Updating…" : pendingIngestion ? `Job #${pendingIngestion.id} active` : "Download / update"}</button>
         <button className="market-button secondary" type="button" disabled={!!busy || !!pendingIngestion} onClick={() => void loadDemo()}>{busy === "demo" ? "Generating…" : "Create synthetic demo"}</button>
@@ -303,7 +307,7 @@ export default function MarketDataPanel({ onDemoCreated }: { onDemoCreated: (str
       <p className="market-help">Search covers symbols with locally persisted bars only (up to 20 prefix matches); unimported assets are not listed.</p>
       {searchError && <div className="error-banner" role="alert">{searchError}</div>}
       {didSearch && !searchError && <p className="market-help" role="status">{storedInstruments.length ? `${storedInstruments.length} locally stored symbols matched.` : "No locally stored symbols matched this search."}</p>}
-      {storedInstruments.length > 0 && <div className="table-scroll"><table><thead><tr><th>SYMBOL</th><th>FIRST SESSION</th><th>LAST SESSION</th><th>STORED BARS</th><th></th></tr></thead><tbody>{storedInstruments.map((instrument) => <tr key={instrument.symbol}><td>{instrument.symbol}</td><td>{instrument.first_session}</td><td>{instrument.last_session}</td><td>{instrument.bar_count}</td><td><button className="market-button secondary" type="button" disabled={!!busy} onClick={() => setSymbol(instrument.symbol)}>Use symbol</button></td></tr>)}</tbody></table></div>}
+      {storedInstruments.length > 0 && <div className="table-scroll"><table><thead><tr><th>SYMBOL</th><th>FIRST SESSION</th><th>LAST SESSION</th><th>STORED BARS</th><th></th></tr></thead><tbody>{storedInstruments.map((instrument) => <tr key={instrument.symbol}><td>{instrument.symbol}</td><td>{instrument.first_session}</td><td>{instrument.last_session}</td><td>{instrument.bar_count}</td><td><button className="market-button secondary" type="button" disabled={!!busy} onClick={() => { clearLoadedData(); setSymbol(instrument.symbol); }}>Use symbol</button></td></tr>)}</tbody></table></div>}
       <p className="market-help">Enter a ticker symbol and date range. Retrieval reads locally persisted records; download/update requests the configured Tiingo provider only when pressed. By default it fetches missing sessions and overlaps the latest one; enable full-range refresh to check older bars and actions for provider corrections. Create synthetic demo generates clearly labeled local-only bars and a baseline momentum strategy.</p>
       {error && <div className="error-banner" role="alert">{error}</div>}
       {(ingestionStatus || pendingIngestion) && <div className="market-help"><p role="status">{ingestionStatus || `Market data job #${pendingIngestion?.id} is waiting for a status check.`}{pendingIngestion ? " The persisted history and quality report will refresh when it finishes." : ""}</p>{pendingIngestion && <button className="market-button secondary" type="button" disabled={!!busy} onClick={() => void checkPendingIngestion()}>{busy === "ingest" ? "Checking…" : `Check status for job #${pendingIngestion.id}`}</button>}</div>}
