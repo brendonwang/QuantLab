@@ -69,6 +69,10 @@ def tier_for_path(path: str) -> str:
     normalized = PurePosixPath(path)
     if normalized.parts[:2] == ("artifacts", "colab"):
         return "docs"
+    if normalized.parts and normalized.parts[0] == "tests" and normalized.name.startswith(
+        "test_quantlab_core_"
+    ):
+        return "quant-core"
     if normalized.name.startswith("requirements") and normalized.suffix.lower() == ".txt":
         return "backend"
     if normalized.suffix.lower() in _DOC_SUFFIXES:
@@ -104,7 +108,9 @@ def make_plan(base_sha: str, source_sha: str, paths: list[str]) -> dict[str, Any
     if "quant-core" in tiers:
         checks.append("Colab: focused quantlab_core pytest files or node IDs")
     if tiers & {"backend", "quant-core"}:
-        checks.append("Colab: relevant API integration pytest node IDs or targeted browser flow")
+        checks.append(
+            "Colab: relevant integration test or browser flow for the changed boundary"
+        )
     if not paths:
         checks.append("No committed paths differ from the selected base SHA.")
     if "docs" in tiers and tiers == {"docs"}:

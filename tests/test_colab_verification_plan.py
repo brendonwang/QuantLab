@@ -65,7 +65,7 @@ class VerificationPlanTests(unittest.TestCase):
             plan["checks"],
             [
                 "Colab: focused backend pytest files or node IDs",
-                "Colab: relevant API integration pytest node IDs or targeted browser flow",
+                "Colab: relevant integration test or browser flow for the changed boundary",
             ],
         )
 
@@ -77,7 +77,7 @@ class VerificationPlanTests(unittest.TestCase):
             plan["checks"],
             [
                 "Colab: focused quantlab_core pytest files or node IDs",
-                "Colab: relevant API integration pytest node IDs or targeted browser flow",
+                "Colab: relevant integration test or browser flow for the changed boundary",
             ],
         )
 
@@ -94,7 +94,7 @@ class VerificationPlanTests(unittest.TestCase):
         self.assertIn("Colab: focused backend pytest files or node IDs", plan["checks"])
         self.assertIn("Colab: focused quantlab_core pytest files or node IDs", plan["checks"])
         self.assertIn(
-            "Colab: relevant API integration pytest node IDs or targeted browser flow",
+            "Colab: relevant integration test or browser flow for the changed boundary",
             plan["checks"],
         )
         self.assertEqual(plan["release_gates"], self.RELEASE_GATES)
@@ -105,6 +105,9 @@ class VerificationPlanTests(unittest.TestCase):
 
     def test_shared_quantitative_package_has_its_own_tier(self):
         self.assertEqual(tier_for_path("packages/quantlab_core/model.py"), "quant-core")
+        self.assertEqual(
+            tier_for_path("tests/test_quantlab_core_csv_market_data.py"), "quant-core"
+        )
 
     def test_requirements_file_is_not_misclassified_as_documentation(self):
         plan = make_plan("a" * 40, "b" * 40, ["requirements.txt", "requirements-dev.txt"])
