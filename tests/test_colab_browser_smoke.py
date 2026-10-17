@@ -249,6 +249,13 @@ class ColabBrowserSmokeTests(unittest.TestCase):
             r'previous peak data",\s*exact=True\s*\)\.click\(\)',
         )
         self.assertIn('"0.00%" not in drawdown_row.inner_text()', source)
+        self.assertIn('"QLTEST",\n                                    "side": "buy"', source)
+        self.assertRegex(
+            source,
+            r'fill_cells != \[\s*"2024-01-03",\s*"QLTEST",\s*"buy",\s*'
+            r'"2\.0000",\s*"2\.0000",\s*"101\.25",\s*"0\.02",\s*\]',
+        )
+        self.assertIn('"Fill history does not render its persisted synthetic trade"', source)
 
     def test_targeted_backtest_check_covers_slow_history_poll_without_overlap(self):
         targeted = SCRIPT.parents[1] / "scripts" / "colab_browser_targeted.py"
@@ -465,7 +472,8 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         self.assertIn('get_by_role("button", name="Job #93 active")', source)
         self.assertRegex(
             source,
-            r'"Stored operator-review metadata: 0 of 2 returned bars have an attestation; 2 have none\."\s*,\s*exact=False',
+            r'"Stored operator-review metadata: 0 of 2 returned bars have an attestation; '
+            r'2 have none\."\s*,\s*exact=False',
         )
         self.assertIn('Check status for job #93', source)
         self.assertIn("waitForIngestion", panel.read_text(encoding="utf-8"))
