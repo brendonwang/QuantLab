@@ -418,7 +418,22 @@ class ColabBrowserSmokeTests(unittest.TestCase):
                 encoding="utf-8",
             )
             diagnostics = TARGETED.build_paper_lifecycle_diagnostics(
-                session_id, sessions, uvicorn_log
+                session_id,
+                sessions,
+                uvicorn_log,
+                browser_poll_events=[
+                    {
+                        "method": "GET",
+                        "status": 503,
+                        "url": "/api/paper-trading/sessions?token=private-url-value",
+                    },
+                    {"method": "GET", "failure": "net::ERR_CONNECTION_REFUSED"},
+                    {"method": "GET", "failure": "token=private-poll-value"},
+                    {"method": "GET", "status": 200, "headers": {"Authorization": "secret"}},
+                ],
+                session_card_text=(
+                    "STATUS STALE · LAST KNOWN CONNECTED; token=private-card-value"
+                ),
             )
 
         self.assertEqual(diagnostics["session_id"], session_id)
@@ -441,6 +456,23 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         self.assertNotIn("must-not-be-included", repr(diagnostics))
         self.assertNotIn("private-test-value", repr(diagnostics))
         self.assertNotIn("private-bearer-value", repr(diagnostics))
+        self.assertEqual(
+            diagnostics["browser_session_poll_events"],
+            [
+                {"method": "GET", "status": 503},
+                {"method": "GET", "failure": "net::ERR_CONNECTION_REFUSED"},
+                {"method": "GET", "failure": "token=<redacted>"},
+                {"method": "GET", "status": 200},
+            ],
+        )
+        self.assertEqual(
+            diagnostics["session_card_text"],
+            "STATUS STALE · LAST KNOWN CONNECTED; token=<redacted>",
+        )
+        self.assertNotIn("private-url-value", repr(diagnostics))
+        self.assertNotIn("private-poll-value", repr(diagnostics))
+        self.assertNotIn("private-card-value", repr(diagnostics))
+        self.assertNotIn("secret", repr(diagnostics))
 
     def test_paper_trading_uses_shared_strategy_state(self):
         page = SCRIPT.parents[1] / "apps" / "web" / "app" / "page.tsx"

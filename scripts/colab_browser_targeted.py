@@ -287,8 +287,35 @@ def _redact_diagnostic_text(value: str) -> str:
     return value
 
 
+def _bounded_paper_poll_diagnostics(events: object) -> list[dict[str, object]]:
+    if not isinstance(events, list):
+        return []
+    bounded_events = []
+    for event in events[-12:]:
+        if not isinstance(event, dict):
+            continue
+        summary: dict[str, object] = {}
+        method = event.get("method")
+        if method in {"GET", "POST"}:
+            summary["method"] = method
+        status = event.get("status")
+        if isinstance(status, int) and 100 <= status <= 599:
+            summary["status"] = status
+        failure = event.get("failure")
+        if isinstance(failure, str):
+            summary["failure"] = _redact_diagnostic_text(failure)[:200]
+        if summary:
+            bounded_events.append(summary)
+    return bounded_events
+
+
 def build_paper_lifecycle_diagnostics(
-    session_id: str, sessions: object, uvicorn_log_path: Path
+    session_id: str,
+    sessions: object,
+    uvicorn_log_path: Path,
+    *,
+    browser_poll_events: object = None,
+    session_card_text: str = "",
 ) -> dict[str, object]:
     session_summary = None
     if isinstance(sessions, list):
@@ -321,11 +348,22 @@ def build_paper_lifecycle_diagnostics(
         "session_id": session_id,
         "session_summary": session_summary,
         "api_log_tail": api_log_tail,
+        "browser_session_poll_events": _bounded_paper_poll_diagnostics(
+            browser_poll_events
+        ),
+        "session_card_text": _redact_diagnostic_text(session_card_text)[:1000],
     }
 
 
 def collect_paper_lifecycle_diagnostics(
-    page, base_url: str, account_id: str, session_id: str, uvicorn_log_path: Path
+    page,
+    base_url: str,
+    account_id: str,
+    session_id: str,
+    uvicorn_log_path: Path,
+    *,
+    browser_poll_events: object = None,
+    session_card_text: str = "",
 ) -> dict[str, object]:
     try:
         response = page.request.get(
@@ -334,12 +372,20 @@ def collect_paper_lifecycle_diagnostics(
         )
         sessions = response.json() if response.status == 200 else []
         diagnostics = build_paper_lifecycle_diagnostics(
-            session_id, sessions, uvicorn_log_path
+            session_id,
+            sessions,
+            uvicorn_log_path,
+            browser_poll_events=browser_poll_events,
+            session_card_text=session_card_text,
         )
         diagnostics["session_list_http_status"] = response.status
     except Exception as error:
         diagnostics = build_paper_lifecycle_diagnostics(
-            session_id, [], uvicorn_log_path
+            session_id,
+            [],
+            uvicorn_log_path,
+            browser_poll_events=browser_poll_events,
+            session_card_text=session_card_text,
         )
         diagnostics["session_list_error"] = type(error).__name__
     return diagnostics
@@ -359,6 +405,34 @@ def check_supervised_paper_lifecycle(
     ).locator("select").input_value()
     if not account_id:
         raise AssertionError("Paper lifecycle requires the newly created simulated account")
+
+    browser_poll_events: list[dict[str, object]] = []
+
+    def is_supervised_session_poll(url: str, method: str) -> bool:
+        parsed = urlsplit(url)
+        return (
+            method == "GET"
+            and parsed.path == "/api/paper-trading/sessions"
+        )
+
+    def record_poll_event(event: dict[str, object]) -> None:
+        browser_poll_events.append(event)
+        del browser_poll_events[:-12]
+
+    def record_session_poll_response(response) -> None:
+        if is_supervised_session_poll(response.url, response.request.method):
+            record_poll_event(
+                {"method": response.request.method, "status": response.status}
+            )
+
+    def record_session_poll_failure(request) -> None:
+        if is_supervised_session_poll(request.url, request.method):
+            record_poll_event(
+                {"method": request.method, "failure": request.failure or "failed"}
+            )
+
+    page.on("response", record_session_poll_response)
+    page.on("requestfailed", record_session_poll_failure)
 
     signal_session = date(2025, 1, 3)
     sessions = xnys_sessions(signal_session - timedelta(days=365), signal_session)
@@ -441,8 +515,18 @@ def check_supervised_paper_lifecycle(
     try:
         session_card.get_by_text("ACTIVE · CONNECTED", exact=True).wait_for(timeout=10000)
     except Exception as error:
+        try:
+            session_card_text = session_card.inner_text(timeout=1000)
+        except Exception:
+            session_card_text = ""
         diagnostics = collect_paper_lifecycle_diagnostics(
-            page, base_url, account_id, session_id, uvicorn_log_path
+            page,
+            base_url,
+            account_id,
+            session_id,
+            uvicorn_log_path,
+            browser_poll_events=browser_poll_events,
+            session_card_text=session_card_text,
         )
         raise AssertionError(
             "Supervised session did not become ACTIVE · CONNECTED within 10 seconds; "
