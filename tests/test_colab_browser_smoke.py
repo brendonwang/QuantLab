@@ -460,6 +460,7 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         self.assertIn("def accelerate_market_data_timeout(page)", source)
         self.assertIn("def check_market_data_ingestion(page, state", source)
         self.assertIn('Market data job #93 is still running.', source)
+        self.assertIn('get_by_role("button", name="Job #93 active")', source)
         self.assertIn('Check status for job #93', source)
         self.assertIn("waitForIngestion", panel.read_text(encoding="utf-8"))
         self.assertIn("INGESTION_WAIT_WINDOW_MS = 60_000", panel.read_text(encoding="utf-8"))

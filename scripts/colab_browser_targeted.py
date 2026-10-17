@@ -607,7 +607,9 @@ def check_market_data_ingestion(page, state: dict[str, int | bool]) -> None:
 
     status = section.get_by_role("status")
     status.filter(has_text="Market data job #93 is still running.").wait_for(timeout=10000)
-    if section.get_by_role("button", name="Download / update").is_enabled():
+    active_ingestion = section.get_by_role("button", name="Job #93 active")
+    active_ingestion.wait_for(state="visible", timeout=10000)
+    if active_ingestion.is_enabled():
         raise AssertionError("A second ingestion must not be submitted while job #93 is pending")
 
     state["completed"] = True
