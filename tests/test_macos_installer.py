@@ -1,15 +1,28 @@
+import fcntl
 import hashlib
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "install-macos.sh"
 LAUNCHER = Path(__file__).resolve().parents[1] / "scripts" / "quantlab"
 RELEASE_SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "verify_macos_release.sh"
+
+
+def install_fixture(repo: Path) -> None:
+    scripts = repo / "scripts"
+    scripts.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(SCRIPT, scripts / SCRIPT.name)
+    shutil.copy2(SCRIPT.parent / "install_macos_copy.py", scripts / "install_macos_copy.py")
+    app = repo / "apps/api/app"
+    app.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(SCRIPT.parents[1] / "apps/api/app/instance_lock.py", app / "instance_lock.py")
 
 
 def write_release_manifest(root: Path) -> None:
@@ -95,7 +108,7 @@ class MacOSInstallerTests(unittest.TestCase):
             (repo / ".git").mkdir()
             (repo / "scripts").mkdir()
             script = repo / "scripts/install-macos.sh"
-            script.write_text(SCRIPT.read_text(encoding="utf-8"), encoding="utf-8")
+            install_fixture(repo)
             tools = repo / "tools"
             tools.mkdir()
             (tools / "uv").write_text("#!/bin/sh\nexit 99\n", encoding="utf-8")
@@ -164,7 +177,7 @@ class MacOSInstallerTests(unittest.TestCase):
             )
             uv.chmod(0o755)
             script = repo / "scripts/install-macos.sh"
-            script.write_text(SCRIPT.read_text(encoding="utf-8"), encoding="utf-8")
+            install_fixture(repo)
 
             bin_dir = root / "bin"
             bin_dir.mkdir()
@@ -200,6 +213,223 @@ class MacOSInstallerTests(unittest.TestCase):
             self.assertFalse(marker.exists())
             self.assertEqual(sentinel.read_text(encoding="utf-8"), "existing install")
 
+    def test_copy_waits_for_service_start_then_refuses_running_custom_data_dir(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            data_dir = root / "user-data"
+            config_dir = data_dir / "config"
+            config_dir.mkdir(parents=True)
+            (config_dir / "service.pid").write_text(f"{os.getpid()}\n", encoding="ascii")
+            home = root / "home"
+            app_dir = home / "Library/Application Support/QuantLab/app"
+            marker = root / "rsync-called"
+            bin_dir = root / "bin"
+            bin_dir.mkdir()
+            rsync = bin_dir / "rsync"
+            rsync.write_text('#!/bin/sh\ntouch "$RSYNC_MARKER"\n', encoding="utf-8")
+            rsync.chmod(0o755)
+
+            operation_lock = config_dir / "service-operation.lock"
+            instance_lock = config_dir / "instance.lock"
+            with operation_lock.open("a+") as operation, instance_lock.open("a+") as instance:
+                fcntl.flock(operation.fileno(), fcntl.LOCK_EX)
+                fcntl.flock(instance.fileno(), fcntl.LOCK_EX)
+                process = subprocess.Popen(
+                    [
+                        sys.executable,
+                        str(SCRIPT.parent / "install_macos_copy.py"),
+                        str(SCRIPT.parent.parent),
+                        str(app_dir),
+                        str(home / "Applications"),
+                        "/bin/true",
+                    ],
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                    env={
+                        **os.environ,
+                        "PATH": f"{bin_dir}:{os.environ['PATH']}",
+                        "HOME": str(home),
+                        "QUANTLAB_DATA_DIR": str(data_dir),
+                        "RSYNC_MARKER": str(marker),
+                    },
+                )
+                fcntl.flock(instance.fileno(), fcntl.LOCK_UN)
+                fcntl.flock(operation.fileno(), fcntl.LOCK_UN)
+            stdout, stderr = process.communicate(timeout=20)
+            self.assertNotEqual(process.returncode, 0, stdout + stderr)
+            self.assertIn("service PID", stderr)
+            self.assertFalse(marker.exists())
+            self.assertTrue(operation_lock.is_file())
+
+    def test_copy_fails_closed_for_relative_custom_data_dir(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            marker = root / "rsync-called"
+            result = subprocess.run(
+                [
+                    sys.executable,
+                    str(SCRIPT.parent / "install_macos_copy.py"),
+                    str(SCRIPT.parent.parent),
+                    str(root / "app"),
+                    str(root / "Applications"),
+                    "/bin/true",
+                ],
+                capture_output=True,
+                text=True,
+                env={
+                    **os.environ,
+                    "QUANTLAB_DATA_DIR": "relative-data",
+                    "RSYNC_MARKER": str(marker),
+                },
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("must be an absolute path", result.stderr)
+            self.assertFalse(marker.exists())
+
+    def test_copy_holds_operation_lock_through_complete_install(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "source"
+            home = root / "home"
+            data_dir = root / "custom-data"
+            config_dir = data_dir / "config"
+            config_dir.mkdir(parents=True)
+            app_dir = home / "Library/Application Support/QuantLab/app"
+            applications_dir = home / "Applications"
+            (source / "scripts").mkdir(parents=True)
+            (source / "apps/api/app").mkdir(parents=True)
+            (source / "apps/web/out").mkdir(parents=True)
+            shutil.copy2(
+                SCRIPT.parents[1] / "apps/api/app/instance_lock.py",
+                source / "apps/api/app/instance_lock.py",
+            )
+            (source / "apps/web/out/index.html").write_text("<html></html>")
+            (source / "scripts/validate_static_export.py").write_text("pass\n")
+            (source / "scripts/QuantLab.command").write_text("start\n")
+            (source / "scripts/QuantLab Stop.command").write_text("stop\n")
+            rsync_started = root / "rsync-started"
+            sync_started = root / "sync-started"
+            validation_started = root / "validation-started"
+            install_log = root / "install-log"
+            install_started = root / "install-started"
+            release = root / "rsync-release"
+            bin_dir = root / "bin"
+            bin_dir.mkdir()
+            rsync = bin_dir / "rsync"
+            rsync.write_text(
+                f"#!{sys.executable}\n"
+                "import shutil, sys\n"
+                "from pathlib import Path\n"
+                "shutil.copytree(Path(sys.argv[-2]), Path(sys.argv[-1]), dirs_exist_ok=True)\n"
+                "Path(__import__('os').environ['RSYNC_STARTED']).touch()\n",
+                encoding="utf-8",
+            )
+            rsync.chmod(0o755)
+            uv = bin_dir / "uv"
+            uv.write_text(
+                f"#!{sys.executable}\n"
+                "import os, sys\n"
+                "from pathlib import Path\n"
+                "if sys.argv[1] == 'sync':\n"
+                " Path(os.environ['SYNC_STARTED']).touch()\n"
+                " target = Path('.venv/bin/python')\n"
+                " target.parent.mkdir(parents=True, exist_ok=True)\n"
+                " target.write_text('#!/bin/sh\\ntouch \\\"$VALIDATION_STARTED\\\"\\n')\n"
+                " target.chmod(0o755)\n",
+                encoding="utf-8",
+            )
+            uv.chmod(0o755)
+            install = bin_dir / "install"
+            install.write_text(
+                '#!/bin/sh\nprintf "%s\\n" "$*" >> "$INSTALL_LOG"\n'
+                'if [ "$(wc -l < "$INSTALL_LOG")" -eq 2 ]; then\n'
+                '  touch "$INSTALL_STARTED"\n'
+                '  while [ ! -e "$INSTALL_RELEASE" ]; do sleep 0.01; done\n'
+                'fi\nexec /usr/bin/install "$@"\n',
+                encoding="utf-8",
+            )
+            install.chmod(0o755)
+            process = subprocess.Popen(
+                [
+                    sys.executable,
+                    str(SCRIPT.parent / "install_macos_copy.py"),
+                    str(source),
+                    str(app_dir),
+                    str(applications_dir),
+                    str(uv),
+                ],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                env={
+                    **os.environ,
+                    "HOME": str(home),
+                    "PATH": f"{bin_dir}:{os.environ['PATH']}",
+                    "QUANTLAB_DATA_DIR": str(data_dir),
+                    "RSYNC_STARTED": str(rsync_started),
+                    "SYNC_STARTED": str(sync_started),
+                    "VALIDATION_STARTED": str(validation_started),
+                    "INSTALL_LOG": str(install_log),
+                    "INSTALL_STARTED": str(install_started),
+                    "INSTALL_RELEASE": str(release),
+                },
+            )
+            deadline = time.monotonic() + 10
+            while (
+                not install_started.exists()
+                and process.poll() is None
+                and time.monotonic() < deadline
+            ):
+                time.sleep(0.01)
+            started = install_started.exists()
+            try:
+                self.assertTrue(started)
+                self.assertTrue(rsync_started.exists())
+                self.assertTrue(sync_started.exists())
+                self.assertTrue(validation_started.exists())
+                operation_lock = config_dir / "service-operation.lock"
+                with operation_lock.open("a+") as handle:
+                    with self.assertRaises(BlockingIOError):
+                        fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            finally:
+                release.touch()
+            stdout, stderr = process.communicate(timeout=10)
+            self.assertEqual(process.returncode, 0, stdout + stderr)
+            self.assertTrue((applications_dir / "QuantLab.command").is_file())
+            self.assertTrue((applications_dir / "QuantLab Stop.command").is_file())
+
+    def test_copy_refuses_instance_lock_without_pid_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            home = root / "home"
+            data_dir = root / "custom-data"
+            config_dir = data_dir / "config"
+            config_dir.mkdir(parents=True)
+            instance_lock = config_dir / "instance.lock"
+            with instance_lock.open("a+") as handle:
+                fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+                result = subprocess.run(
+                    [
+                        sys.executable,
+                        str(SCRIPT.parent / "install_macos_copy.py"),
+                        str(SCRIPT.parent.parent),
+                        str(home / "Library/Application Support/QuantLab/app"),
+                        str(home / "Applications"),
+                        "/bin/true",
+                    ],
+                    capture_output=True,
+                    text=True,
+                    env={
+                        **os.environ,
+                        "HOME": str(home),
+                        "QUANTLAB_DATA_DIR": str(data_dir),
+                    },
+                    timeout=10,
+                )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("service is running", result.stderr)
+
     def test_running_service_pid_prevents_app_replacement(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -230,7 +460,7 @@ class MacOSInstallerTests(unittest.TestCase):
             )
             uv.chmod(0o755)
             script = repo / "scripts/install-macos.sh"
-            script.write_text(SCRIPT.read_text(encoding="utf-8"), encoding="utf-8")
+            install_fixture(repo)
 
             bin_dir = root / "bin"
             bin_dir.mkdir()
@@ -263,10 +493,11 @@ class MacOSInstallerTests(unittest.TestCase):
                     "PATH": f"{bin_dir}:/usr/bin:/bin",
                     "RSYNC_MARKER": str(marker),
                     "SERVICE_PID": str(os.getpid()),
+                    "QUANTLAB_DATA_DIR": str(home / "Library/Application Support/QuantLab"),
                 },
             )
             self.assertNotEqual(result.returncode, 0)
-            self.assertIn("while service PID", result.stderr)
+            self.assertIn("service PID", result.stderr)
             self.assertFalse(marker.exists())
             self.assertEqual(sentinel.read_text(encoding="utf-8"), "existing install")
 
@@ -324,7 +555,7 @@ class MacOSInstallerTests(unittest.TestCase):
             )
             uv.chmod(0o755)
             script = repo / "scripts/install-macos.sh"
-            script.write_text(SCRIPT.read_text(encoding="utf-8"), encoding="utf-8")
+            install_fixture(repo)
 
             bin_dir = root / "bin"
             bin_dir.mkdir()
@@ -387,7 +618,7 @@ class MacOSInstallerTests(unittest.TestCase):
             )
             uv.chmod(0o755)
             script = repo / "scripts/install-macos.sh"
-            script.write_text(SCRIPT.read_text(encoding="utf-8"), encoding="utf-8")
+            install_fixture(repo)
 
             bin_dir = root / "bin"
             bin_dir.mkdir()

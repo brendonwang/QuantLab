@@ -140,6 +140,30 @@ class ServiceTests(unittest.TestCase):
                     with advisory_lock(lock_path, blocking=False):
                         pass
 
+    def test_advisory_lock_rejects_symlink_without_opening_target(self):
+        with tempfile.TemporaryDirectory() as data_dir:
+            root = Path(data_dir)
+            target = root / "target"
+            target.write_text("keep me")
+            lock_path = root / "instance.lock"
+            lock_path.symlink_to(target)
+            with self.assertRaises(OSError):
+                with advisory_lock(lock_path, blocking=False):
+                    self.fail("symlinked lock unexpectedly opened")
+            self.assertEqual(target.read_text(), "keep me")
+
+    def test_advisory_lock_rejects_hardlink_without_touching_target(self):
+        with tempfile.TemporaryDirectory() as data_dir:
+            root = Path(data_dir)
+            target = root / "target"
+            target.write_text("keep me")
+            lock_path = root / "instance.lock"
+            lock_path.hardlink_to(target)
+            with self.assertRaisesRegex(RuntimeError, "unsafe lock file"):
+                with advisory_lock(lock_path, blocking=False):
+                    self.fail("hardlinked lock unexpectedly opened")
+            self.assertEqual(target.read_text(), "keep me")
+
     def test_api_lifespan_allows_only_one_instance_and_releases_lock(self):
         with (
             tempfile.TemporaryDirectory() as data_dir,

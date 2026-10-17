@@ -1,0 +1,177 @@
+from __future__ import annotations
+
+import os
+import stat
+import subprocess
+import sys
+from contextlib import ExitStack
+from pathlib import Path
+
+
+def refuse(message: str) -> None:
+    raise SystemExit(f"Refusing to update app: {message}")
+
+
+def main() -> None:
+    if len(sys.argv) != 5:
+        raise SystemExit("usage: install_macos_copy.py SOURCE APP_DIR APPLICATIONS_DIR UV")
+    source, app_dir, applications_dir = map(Path, sys.argv[1:4])
+    uv_bin = sys.argv[4]
+    source = source.resolve(strict=True)
+    app_dir = Path(os.path.abspath(app_dir))
+    applications_dir = Path(os.path.abspath(applications_dir))
+
+    configured_data_dir = os.environ.get("QUANTLAB_DATA_DIR")
+    if configured_data_dir and not Path(configured_data_dir).expanduser().is_absolute():
+        refuse("QUANTLAB_DATA_DIR must be an absolute path")
+
+    sys.path.insert(0, str(source / "apps/api"))
+    from app.instance_lock import LockUnavailableError, advisory_lock
+
+    try:
+        home = Path(os.environ.get("HOME", str(Path.home()))).expanduser()
+        if not home.is_absolute() or home.is_symlink():
+            refuse(f"unsafe home directory: {home}")
+        if configured_data_dir:
+            data_dir = Path(os.path.abspath(Path(configured_data_dir).expanduser()))
+        else:
+            data_dir = Path(os.path.abspath(home / "Library/Application Support/QuantLab"))
+        symlink = data_dir if data_dir.is_symlink() else None
+        if data_dir.is_relative_to(home):
+            current = home
+            for component in data_dir.relative_to(home).parts:
+                current /= component
+                if current.is_symlink():
+                    symlink = current
+                    break
+        if symlink:
+            refuse(f"refusing symlinked data directory: {symlink}")
+        config_dir = data_dir / "config"
+        if config_dir.is_symlink():
+            refuse(f"unsafe service configuration directory: {config_dir}")
+        config_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    except (OSError, RuntimeError) as error:
+        refuse(f"cannot access service configuration: {error}")
+
+    home = Path(os.environ.get("HOME", str(Path.home()))).expanduser().absolute()
+    if (
+        home.is_symlink()
+        or not app_dir.is_relative_to(home)
+        or not applications_dir.is_relative_to(home)
+    ):
+        refuse(f"unsafe app destination: {app_dir}")
+    for destination in (app_dir, applications_dir):
+        current = destination
+        while current != home:
+            if current.is_symlink():
+                refuse(f"unsafe app destination: {current}")
+            current = current.parent
+
+    pid_file = config_dir / "service.pid"
+    operation_lock = config_dir / "service-operation.lock"
+    instance_lock = config_dir / "instance.lock"
+    try:
+        with advisory_lock(operation_lock), ExitStack() as locks:
+            try:
+                locks.enter_context(advisory_lock(instance_lock, blocking=False))
+            except LockUnavailableError:
+                refuse("the service is running; stop QuantLab first")
+
+            if pid_file.is_symlink():
+                refuse(f"unsafe service PID file: {pid_file}")
+            if pid_file.exists():
+                metadata = pid_file.stat()
+                if not stat.S_ISREG(metadata.st_mode) or metadata.st_nlink != 1:
+                    refuse(f"indeterminate service PID file: {pid_file}")
+                contents = pid_file.read_text(encoding="ascii").splitlines()
+                if len(contents) != 1 or not contents[0].isdigit() or int(contents[0]) <= 0:
+                    refuse(f"indeterminate service PID file: {pid_file}")
+                try:
+                    process_ids = subprocess.run(
+                        ["ps", "-axo", "pid="],
+                        check=True,
+                        capture_output=True,
+                        text=True,
+                    ).stdout.split()
+                except (OSError, subprocess.CalledProcessError) as error:
+                    refuse(f"cannot verify service PID {contents[0]}: {error}")
+                if contents[0] in process_ids:
+                    refuse(f"service PID {contents[0]} is running; stop QuantLab first")
+
+            app_dir.parent.mkdir(parents=True, exist_ok=True)
+            if app_dir.exists() and not app_dir.is_dir():
+                refuse(f"unsafe app destination: {app_dir}")
+            app_dir.mkdir(parents=True, exist_ok=True)
+            subprocess.run(
+                [
+                    "rsync",
+                    "-a",
+                    "--delete",
+                    "--exclude",
+                    ".git",
+                    "--exclude",
+                    ".env",
+                    "--exclude",
+                    ".env.*",
+                    "--exclude",
+                    "/tools/uv",
+                    "--exclude",
+                    ".venv",
+                    "--exclude",
+                    "node_modules",
+                    "--exclude",
+                    ".next",
+                    "--exclude",
+                    ".pnpm-store",
+                    "--exclude",
+                    ".pytest_cache",
+                    "--exclude",
+                    ".ruff_cache",
+                    "--exclude",
+                    "__pycache__",
+                    f"{source}/",
+                    f"{app_dir}/",
+                ],
+                check=True,
+            )
+            subprocess.run(
+                [uv_bin, "sync", "--locked", "--all-packages", "--no-dev"],
+                cwd=app_dir,
+                check=True,
+            )
+            subprocess.run(
+                [
+                    str(app_dir / ".venv/bin/python"),
+                    "scripts/validate_static_export.py",
+                    "apps/web/out",
+                ],
+                cwd=app_dir,
+                check=True,
+            )
+            applications_dir.mkdir(parents=True, exist_ok=True)
+            subprocess.run(
+                [
+                    "install",
+                    "-m",
+                    "755",
+                    str(app_dir / "scripts/QuantLab.command"),
+                    str(applications_dir / "QuantLab.command"),
+                ],
+                check=True,
+            )
+            subprocess.run(
+                [
+                    "install",
+                    "-m",
+                    "755",
+                    str(app_dir / "scripts/QuantLab Stop.command"),
+                    str(applications_dir / "QuantLab Stop.command"),
+                ],
+                check=True,
+            )
+    except (OSError, RuntimeError, subprocess.CalledProcessError) as error:
+        refuse(f"could not safely copy app files: {error}")
+
+
+if __name__ == "__main__":
+    main()
