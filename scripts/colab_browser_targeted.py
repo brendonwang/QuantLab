@@ -767,11 +767,11 @@ def mock_backtest_progress(page) -> dict[str, object]:
 
     def mock_backtests(route) -> None:
         path = route.request.url.split("?", 1)[0]
+        snapshots = state["submitted_snapshots"]
         if route.request.method == "POST" and path.endswith("/api/backtests"):
             payload = route.request.post_data_json
             if payload["strategy_id"] != strategy["id"]:
                 raise AssertionError("The submitted backtest did not use the chosen strategy")
-            snapshots = state["submitted_snapshots"]
             job_id = 4 + len(snapshots)
             snapshots[job_id] = {
                 "strategy_id": strategy["id"],

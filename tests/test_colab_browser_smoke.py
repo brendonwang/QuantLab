@@ -59,6 +59,24 @@ class FakeDatePage:
 
 
 class ColabBrowserSmokeTests(unittest.TestCase):
+    def test_targeted_backtest_mock_lists_jobs_before_any_submission(self):
+        routes = {}
+        page = SimpleNamespace(
+            route=lambda pattern, handler: routes.setdefault(pattern, handler)
+        )
+        TARGETED.mock_backtest_progress(page)
+        response = {}
+        route = SimpleNamespace(
+            request=SimpleNamespace(
+                url="http://127.0.0.1:8765/api/backtests", method="GET"
+            ),
+            fulfill=lambda **kwargs: response.update(kwargs),
+        )
+
+        routes["**/api/backtests**"](route)
+
+        self.assertEqual([row["id"] for row in response["json"]], [1, 2, 3])
+
     def test_targeted_browser_server_requests_an_ephemeral_listening_socket(self):
         with patch.object(TARGETED.socket, "socket") as create_socket:
             server = TARGETED.open_server_socket()
