@@ -4,6 +4,7 @@ import argparse
 import json
 import os
 import platform
+import re
 import socket
 import subprocess
 import sys
@@ -256,7 +257,97 @@ def check_paper_account_feedback_scope(page) -> None:
     stale_status.wait_for(state="detached", timeout=10000)
 
 
-def check_supervised_paper_lifecycle(page, base_url: str) -> None:
+_PAPER_SESSION_DIAGNOSTIC_FIELDS = (
+    "id",
+    "status",
+    "process_id",
+    "heartbeat_at",
+    "connection_state",
+    "last_signal_status",
+    "last_signal_order_ids",
+    "last_risk_outcome",
+    "last_error",
+    "started_at",
+    "stopped_at",
+)
+
+
+def _redact_diagnostic_text(value: str) -> str:
+    value = re.sub(r"(?i)(\bbearer\s+)[A-Za-z0-9._~+/=-]+", r"\1<redacted>", value)
+    value = re.sub(
+        r"(?i)(\b(?:authorization|proxy-authorization|access[_-]?token|refresh[_-]?token|token|api[_-]?key|password|secret)\b\s*[:=]\s*)(['\"]?)([^,\s;'\"]+)",
+        r"\1<redacted>",
+        value,
+    )
+    value = re.sub(
+        r"(?i)\b(?:gh[pousr]_[a-z0-9_]{20,}|github_pat_[a-z0-9_]{20,})\b",
+        "<redacted>",
+        value,
+    )
+    return value
+
+
+def build_paper_lifecycle_diagnostics(
+    session_id: str, sessions: object, uvicorn_log_path: Path
+) -> dict[str, object]:
+    session_summary = None
+    if isinstance(sessions, list):
+        matching_session = next(
+            (
+                row
+                for row in sessions
+                if isinstance(row, dict) and row.get("id") == session_id
+            ),
+            None,
+        )
+        if matching_session is not None:
+            session_summary = {
+                key: (
+                    _redact_diagnostic_text(value)[:500]
+                    if key == "last_error" and isinstance(value, str)
+                    else value
+                )
+                for key in _PAPER_SESSION_DIAGNOSTIC_FIELDS
+                if (value := matching_session.get(key)) is not None
+            }
+
+    try:
+        log_lines = uvicorn_log_path.read_text(encoding="utf-8", errors="replace").splitlines()
+        api_log_tail = [_redact_diagnostic_text(line)[:500] for line in log_lines[-30:]]
+    except OSError as error:
+        api_log_tail = [f"<unavailable: {type(error).__name__}>"]
+
+    return {
+        "session_id": session_id,
+        "session_summary": session_summary,
+        "api_log_tail": api_log_tail,
+    }
+
+
+def collect_paper_lifecycle_diagnostics(
+    page, base_url: str, account_id: str, session_id: str, uvicorn_log_path: Path
+) -> dict[str, object]:
+    try:
+        response = page.request.get(
+            f"{base_url}/api/paper-trading/sessions?account_id={account_id}",
+            timeout=5000,
+        )
+        sessions = response.json() if response.status == 200 else []
+        diagnostics = build_paper_lifecycle_diagnostics(
+            session_id, sessions, uvicorn_log_path
+        )
+        diagnostics["session_list_http_status"] = response.status
+    except Exception as error:
+        diagnostics = build_paper_lifecycle_diagnostics(
+            session_id, [], uvicorn_log_path
+        )
+        diagnostics["session_list_error"] = type(error).__name__
+    return diagnostics
+
+
+def check_supervised_paper_lifecycle(
+    page, base_url: str, uvicorn_log_path: Path
+) -> None:
     """Exercise a local supervised paper session with deterministic synthetic bars."""
     from datetime import date, timedelta
 
@@ -347,7 +438,16 @@ def check_supervised_paper_lifecycle(page, base_url: str) -> None:
     session_card = section.locator(".paper-state").filter(
         has=section.get_by_text("Synthetic supervised lifecycle", exact=False)
     )
-    session_card.get_by_text("ACTIVE · CONNECTED", exact=True).wait_for(timeout=10000)
+    try:
+        session_card.get_by_text("ACTIVE · CONNECTED", exact=True).wait_for(timeout=10000)
+    except Exception as error:
+        diagnostics = collect_paper_lifecycle_diagnostics(
+            page, base_url, account_id, session_id, uvicorn_log_path
+        )
+        raise AssertionError(
+            "Supervised session did not become ACTIVE · CONNECTED within 10 seconds; "
+            f"diagnostics={json.dumps(diagnostics, sort_keys=True)}"
+        ) from error
     signal_input = session_card.locator(f"#supervised-signal-session-{session_id}")
     signal_input.fill(signal_session.isoformat())
     with page.expect_response(
@@ -1373,7 +1473,8 @@ def main() -> None:
                 str(ROOT / "packages" / "quantlab_core" / "src"),
             )
         )
-        with (temporary_path / "uvicorn.log").open("wb") as log:
+        uvicorn_log_path = temporary_path / "uvicorn.log"
+        with uvicorn_log_path.open("wb") as log:
             server = open_server_socket()
             port = server.getsockname()[1]
             base_url = f"http://{HOST}:{port}"
@@ -1487,7 +1588,9 @@ def main() -> None:
                             check_dashboard_alerts(page)
                         if args.section == "paper-trading":
                             check_paper_account_feedback_scope(page)
-                            check_supervised_paper_lifecycle(page, base_url)
+                            check_supervised_paper_lifecycle(
+                                page, base_url, uvicorn_log_path
+                            )
                         if args.expect_text:
                             page.get_by_text(args.expect_text, exact=False).first.wait_for(
                                 timeout=10000

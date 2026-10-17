@@ -1,5 +1,6 @@
 import importlib.util
 import socket
+import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -390,7 +391,56 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         self.assertIn('STOPPED · DISCONNECTED', check)
         self.assertIn('page.reload(wait_until="domcontentloaded")', check)
         self.assertIn('state="attached", timeout=10000', check)
-        self.assertIn('check_supervised_paper_lifecycle(page, base_url)', source)
+        self.assertIn("check_supervised_paper_lifecycle(", source)
+        self.assertIn("page, base_url, uvicorn_log_path", source)
+
+    def test_paper_lifecycle_timeout_diagnostics_capture_safe_session_and_worker_state(self):
+        session_id = "synthetic-session-17"
+        sessions = [
+            {
+                "id": session_id,
+                "account_id": "must-not-be-included",
+                "status": "active",
+                "process_id": 42,
+                "heartbeat_at": "2025-01-03T15:00:00Z",
+                "connection_state": "disconnected",
+                "last_signal_status": "idle",
+                "last_signal_order_ids": [],
+                "last_risk_outcome": "not_run",
+                "last_error": "worker stopped; token=private-test-value",
+            }
+        ]
+        with tempfile.TemporaryDirectory() as directory:
+            uvicorn_log = Path(directory) / "uvicorn.log"
+            uvicorn_log.write_text(
+                "worker heartbeat stale; Authorization: Bearer private-bearer-value\n"
+                "paper session reconnect pending\n",
+                encoding="utf-8",
+            )
+            diagnostics = TARGETED.build_paper_lifecycle_diagnostics(
+                session_id, sessions, uvicorn_log
+            )
+
+        self.assertEqual(diagnostics["session_id"], session_id)
+        self.assertEqual(
+            diagnostics["session_summary"],
+            {
+                "id": session_id,
+                "status": "active",
+                "process_id": 42,
+                "heartbeat_at": "2025-01-03T15:00:00Z",
+                "connection_state": "disconnected",
+                "last_signal_status": "idle",
+                "last_signal_order_ids": [],
+                "last_risk_outcome": "not_run",
+                "last_error": "worker stopped; token=<redacted>",
+            },
+        )
+        self.assertIn("worker heartbeat stale", diagnostics["api_log_tail"][0])
+        self.assertIn("<redacted>", diagnostics["api_log_tail"][0])
+        self.assertNotIn("must-not-be-included", repr(diagnostics))
+        self.assertNotIn("private-test-value", repr(diagnostics))
+        self.assertNotIn("private-bearer-value", repr(diagnostics))
 
     def test_paper_trading_uses_shared_strategy_state(self):
         page = SCRIPT.parents[1] / "apps" / "web" / "app" / "page.tsx"
