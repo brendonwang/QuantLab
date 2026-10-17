@@ -91,9 +91,7 @@ class MacOSInstallerTests(unittest.TestCase):
             export = repo / "apps/web/out"
             export.mkdir(parents=True)
             (export / "index.html").write_text("<html></html>", encoding="utf-8")
-            (export / "quantlab-source-revision.txt").write_text(
-                "b" * 40 + "\n", encoding="ascii"
-            )
+            (export / "quantlab-source-revision.txt").write_text("b" * 40 + "\n", encoding="ascii")
             (repo / ".git").mkdir()
             (repo / "scripts").mkdir()
             script = repo / "scripts/install-macos.sh"
@@ -108,7 +106,7 @@ class MacOSInstallerTests(unittest.TestCase):
             for name, body in {
                 "uname": '#!/bin/sh\ncase "$1" in -s) echo Darwin;; -m) echo arm64;; esac\n',
                 "brew": '#!/bin/sh\n[ "$1" = list ] && echo "libomp 1.0"\n',
-                "git": '#!/bin/sh\necho ' + "a" * 40 + "\n",
+                "git": "#!/bin/sh\necho " + "a" * 40 + "\n",
                 "rsync": '#!/bin/sh\ntouch "$RSYNC_MARKER"\n',
             }.items():
                 tool = bin_dir / name
@@ -202,6 +200,76 @@ class MacOSInstallerTests(unittest.TestCase):
             self.assertFalse(marker.exists())
             self.assertEqual(sentinel.read_text(encoding="utf-8"), "existing install")
 
+    def test_running_service_pid_prevents_app_replacement(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            repo = root / "repo"
+            (repo / "scripts").mkdir(parents=True)
+            export = repo / "apps/web/out"
+            export.mkdir(parents=True)
+            (export / "index.html").write_text("<html></html>", encoding="utf-8")
+            (repo / "scripts/validate_static_export.py").write_text(
+                (SCRIPT.parents[0] / "validate_static_export.py").read_text(encoding="utf-8"),
+                encoding="utf-8",
+            )
+            (repo / "scripts/validate_macos_release_manifest.py").write_text(
+                (SCRIPT.parents[0] / "validate_macos_release_manifest.py").read_text(
+                    encoding="utf-8"
+                ),
+                encoding="utf-8",
+            )
+            write_release_manifest(repo)
+            tools = repo / "tools"
+            tools.mkdir()
+            uv = tools / "uv"
+            uv.write_text(
+                f"#!{sys.executable}\n"
+                "import subprocess, sys\n"
+                "raise SystemExit(subprocess.call([sys.executable, *sys.argv[6:]]))\n",
+                encoding="utf-8",
+            )
+            uv.chmod(0o755)
+            script = repo / "scripts/install-macos.sh"
+            script.write_text(SCRIPT.read_text(encoding="utf-8"), encoding="utf-8")
+
+            bin_dir = root / "bin"
+            bin_dir.mkdir()
+            for name, body in {
+                "uname": '#!/bin/sh\ncase "$1" in -s) echo Darwin;; -m) echo arm64;; esac\n',
+                "brew": '#!/bin/sh\n[ "$1" = list ] && echo "libomp 1.0"\n',
+                "ps": '#!/bin/sh\necho "$SERVICE_PID"\n',
+                "rsync": '#!/bin/sh\ntouch "$RSYNC_MARKER"\n',
+            }.items():
+                tool = bin_dir / name
+                tool.write_text(body, encoding="utf-8")
+                tool.chmod(0o755)
+
+            home = root / "home"
+            app = home / "Library/Application Support/QuantLab/app"
+            app.mkdir(parents=True)
+            sentinel = app / "keep.txt"
+            sentinel.write_text("existing install", encoding="utf-8")
+            pid_file = home / "Library/Application Support/QuantLab/config/service.pid"
+            pid_file.parent.mkdir(parents=True)
+            pid_file.write_text(f"{os.getpid()}\n", encoding="ascii")
+            marker = root / "rsync-called"
+            result = subprocess.run(
+                ["/bin/sh", script],
+                capture_output=True,
+                text=True,
+                env={
+                    **os.environ,
+                    "HOME": str(home),
+                    "PATH": f"{bin_dir}:/usr/bin:/bin",
+                    "RSYNC_MARKER": str(marker),
+                    "SERVICE_PID": str(os.getpid()),
+                },
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("while service PID", result.stderr)
+            self.assertFalse(marker.exists())
+            self.assertEqual(sentinel.read_text(encoding="utf-8"), "existing install")
+
     def test_missing_libomp_fails_before_installation(self):
         with tempfile.TemporaryDirectory() as directory:
             bin_dir = Path(directory)
@@ -287,9 +355,7 @@ class MacOSInstallerTests(unittest.TestCase):
                 },
             )
             self.assertNotEqual(result.returncode, 0)
-            self.assertIn(
-                "static export SHA-256 does not match release manifest", result.stderr
-            )
+            self.assertIn("static export SHA-256 does not match release manifest", result.stderr)
             self.assertFalse(marker.exists())
             self.assertEqual(sentinel.read_text(encoding="utf-8"), "existing install")
 

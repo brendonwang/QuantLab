@@ -191,6 +191,35 @@ def status(settings: Settings) -> bool:
     return bool(pid and _alive(pid) and _owns_service(pid) and _healthy())
 
 
+def backup_state(settings: Settings) -> str:
+    pid_path = _pid_path(settings)
+    try:
+        pid = _pid(pid_path)
+    except (OSError, RuntimeError):
+        return "unknown"
+    if pid is None:
+        try:
+            pid_path.lstat()
+        except FileNotFoundError:
+            return "unknown" if _healthy() else "stopped"
+        except OSError:
+            return "unknown"
+        return "unknown"
+    if not _alive(pid):
+        return "unknown" if _healthy() else "stopped"
+    return "running" if _owns_service(pid) else "unknown"
+
+
+def _backup_when_stopped(settings: Settings, archive: Path) -> None:
+    state = backup_state(settings)
+    if state != "stopped":
+        raise RuntimeError(f"refusing backup while service state is {state}")
+    from app.backup import backup
+
+    # backup() takes the operation and instance locks itself and rechecks that it is offline.
+    backup(settings, archive)
+
+
 def stop(settings: Settings) -> bool:
     with _operation_lock(settings):
         return _stop(settings)
@@ -233,7 +262,7 @@ def main() -> None:
 
     parser = argparse.ArgumentParser(description="Manage the local QuantLab API service")
     commands = parser.add_subparsers(dest="command", required=True)
-    for name in ("start", "status", "stop"):
+    for name in ("start", "status", "backup-state", "stop"):
         commands.add_parser(name)
     backup_parser = commands.add_parser("backup", help="create an offline data archive")
     backup_parser.add_argument("archive", type=Path)
@@ -251,12 +280,14 @@ def main() -> None:
             running = status(settings)
             print("running" if running else "stopped")
             raise SystemExit(0 if running else 1)
+        elif command == "backup-state":
+            state = backup_state(settings)
+            print(state)
+            raise SystemExit({"running": 0, "stopped": 1, "unknown": 2}[state])
         elif command == "stop":
             print("stopped" if stop(settings) else "already stopped")
         elif command == "backup":
-            from app.backup import backup
-
-            backup(settings, arguments.archive)
+            _backup_when_stopped(settings, arguments.archive)
             print(f"backup created: {arguments.archive}")
         elif command == "restore":
             from app.backup import restore

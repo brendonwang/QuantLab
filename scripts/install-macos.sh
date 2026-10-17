@@ -51,6 +51,30 @@ for path in "$HOME" "$HOME/Library" "$HOME/Library/Application Support" "$APP_PA
     exit 1
   fi
 done
+PID_FILE="$APP_PARENT/config/service.pid"
+if [ -L "$PID_FILE" ]; then
+  echo "Refusing to update app with an unsafe service PID file: $PID_FILE" >&2
+  exit 1
+fi
+if [ -e "$PID_FILE" ]; then
+  if [ ! -f "$PID_FILE" ] || ! IFS= read -r service_pid < "$PID_FILE" ||
+    ! expr "$service_pid" : '[1-9][0-9]*$' >/dev/null; then
+    echo "Refusing to update app with an indeterminate service PID file: $PID_FILE" >&2
+    exit 1
+  fi
+  if ! command -v ps >/dev/null 2>&1; then
+    echo "Refusing to update app; cannot verify service PID $service_pid." >&2
+    exit 1
+  fi
+  if ! process_ids=$(ps -axo pid=); then
+    echo "Refusing to update app; cannot verify service PID $service_pid." >&2
+    exit 1
+  fi
+  if printf '%s\n' "$process_ids" | awk -v pid="$service_pid" '$1 == pid { found=1 } END { exit !found }'; then
+    echo "Refusing to update app while service PID $service_pid is running; stop QuantLab first." >&2
+    exit 1
+  fi
+fi
 mkdir -p "$APP_PARENT" "$APPLICATIONS_DIR"
 if [ -e "$APP_DIR" ] && [ ! -d "$APP_DIR" ]; then
   echo "Refusing unsafe app destination: $APP_DIR" >&2

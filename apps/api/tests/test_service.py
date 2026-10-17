@@ -14,6 +14,76 @@ from fastapi.testclient import TestClient
 
 
 class ServiceTests(unittest.TestCase):
+    def test_backup_state_reports_owned_live_pid_running_when_unhealthy(self):
+        with tempfile.TemporaryDirectory() as data_dir:
+            settings = Settings(Path(data_dir))
+            settings.ensure_directories()
+            service._pid_path(settings).write_text("123\n")
+            with (
+                patch.object(service, "_alive", return_value=True),
+                patch.object(service, "_owns_service", return_value=True),
+                patch.object(service, "_healthy", return_value=False),
+            ):
+                self.assertEqual(service.backup_state(settings), "running")
+
+    def test_backup_state_is_unknown_for_live_unowned_pid(self):
+        with tempfile.TemporaryDirectory() as data_dir:
+            settings = Settings(Path(data_dir))
+            settings.ensure_directories()
+            service._pid_path(settings).write_text("123\n")
+            with (
+                patch.object(service, "_alive", return_value=True),
+                patch.object(service, "_owns_service", return_value=False),
+                patch.object(service, "_healthy", return_value=False),
+            ):
+                self.assertEqual(service.backup_state(settings), "unknown")
+
+    def test_backup_state_cli_reports_unknown_with_distinct_exit_code(self):
+        with tempfile.TemporaryDirectory() as data_dir:
+            settings = Settings(Path(data_dir))
+            settings.ensure_directories()
+            service._pid_path(settings).write_text("123\n")
+            stdout = io.StringIO()
+            with (
+                patch.object(service.sys, "argv", ["quantlab", "backup-state"]),
+                patch.object(service.Settings, "from_env", return_value=settings),
+                patch.object(service, "_alive", return_value=True),
+                patch.object(service, "_owns_service", return_value=False),
+                patch.object(service, "_healthy", return_value=False),
+                redirect_stdout(stdout),
+            ):
+                with self.assertRaises(SystemExit) as exit_code:
+                    service.main()
+            self.assertEqual(exit_code.exception.code, 2)
+            self.assertEqual(stdout.getvalue(), "unknown\n")
+
+    def test_backup_refuses_live_unhealthy_service_before_archiving(self):
+        with tempfile.TemporaryDirectory() as data_dir:
+            settings = Settings(Path(data_dir))
+            settings.ensure_directories()
+            service._pid_path(settings).write_text("123\n")
+            with (
+                patch.object(service, "_alive", return_value=True),
+                patch.object(service, "_owns_service", return_value=True),
+                patch.object(service, "_healthy", return_value=False),
+                patch("app.backup.backup") as create_backup,
+            ):
+                with self.assertRaisesRegex(RuntimeError, "service state is running"):
+                    service._backup_when_stopped(settings, Path(data_dir) / "backup.zip")
+            create_backup.assert_not_called()
+
+    def test_backup_succeeds_when_service_is_stopped(self):
+        with tempfile.TemporaryDirectory() as data_dir:
+            settings = Settings(Path(data_dir))
+            settings.ensure_directories()
+            archive = Path(data_dir).parent / f"{Path(data_dir).name}-backup.zip"
+            try:
+                with patch.object(service, "_healthy", return_value=False):
+                    service._backup_when_stopped(settings, archive)
+                self.assertTrue(archive.is_file())
+            finally:
+                archive.unlink(missing_ok=True)
+
     def test_owns_service_requires_the_exact_launcher_argument_vector(self):
         with patch.object(
             service.subprocess,
