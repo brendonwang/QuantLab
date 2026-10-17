@@ -89,6 +89,14 @@ def infer_five_session_return_series(
         raise ValueError("features must include session, symbol, and all supported features")
     if features.is_empty():
         raise ValueError("features must contain at least one row")
+    raw_symbols = features.get_column("symbol").to_list()
+    if any(not isinstance(symbol, str) for symbol in raw_symbols):
+        raise ValueError("features must contain valid ticker symbols")
+    try:
+        symbols = [_symbol(symbol) for symbol in raw_symbols]
+    except ValueError:
+        raise ValueError("features must contain valid ticker symbols") from None
+    features = features.with_columns(pl.Series("symbol", symbols, dtype=pl.String))
     if features.select(pl.struct("session", "symbol").is_duplicated().any()).item():
         raise ValueError("features must have unique session/symbol pairs")
     sessions = features.get_column("session").to_list()
@@ -97,9 +105,6 @@ def infer_five_session_return_series(
     unique_sessions = set(sessions)
     if not unique_sessions <= set(xnys_sessions(min(unique_sessions), max(unique_sessions))):
         raise ValueError("features must use XNYS session dates")
-    if features.get_column("symbol").null_count():
-        raise ValueError("features must have non-null symbols")
-
     ordered = features.select("session", "symbol", *FEATURE_COLUMNS).sort("session", "symbol")
     predictions = model.predict(ordered.select(FEATURE_COLUMNS))
     if not all(isfinite(float(value)) and float(value) >= -1 for value in predictions):

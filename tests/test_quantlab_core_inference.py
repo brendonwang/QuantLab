@@ -106,6 +106,25 @@ class LocalInferenceTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "invalid absolute-return forecast"):
                 infer_five_session_return_series(self.model, frame)
 
+    def test_series_normalizes_symbols_before_duplicate_validation(self):
+        eligible = {session: ("AAA",) for session in self.sessions}
+        frame = build_point_in_time_features(self.bars, eligible).tail(2)
+        lowercase = frame.head(1).with_columns(pl.lit("aaa").alias("symbol"))
+
+        result = infer_five_session_return_series(self.model, lowercase)
+        self.assertEqual(result["symbol"].to_list(), ["AAA"])
+
+        with self.assertRaisesRegex(ValueError, "unique session/symbol"):
+            infer_five_session_return_series(self.model, pl.concat([frame.head(1), lowercase]))
+
+    def test_series_rejects_invalid_ticker_symbols(self):
+        eligible = {session: ("AAA",) for session in self.sessions}
+        frame = build_point_in_time_features(self.bars, eligible).tail(1)
+        invalid = frame.with_columns(pl.lit("BAD/TICKER").alias("symbol"))
+
+        with self.assertRaisesRegex(ValueError, "valid ticker symbols"):
+            infer_five_session_return_series(self.model, invalid)
+
 
 if __name__ == "__main__":
     unittest.main()
