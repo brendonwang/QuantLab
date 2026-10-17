@@ -195,6 +195,17 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         self.assertIn('"Unlisted artifact" in registered_label', source)
         self.assertIn('check_strategy_model_list_race(page, strategy_model_artifact)', source)
 
+    def test_targeted_strategy_list_race_scopes_market_date_fields(self):
+        targeted = SCRIPT.parents[1] / "scripts" / "colab_browser_targeted.py"
+        source = targeted.read_text(encoding="utf-8")
+        check = source.split("def check_strategy_list_race(page)", 1)[1].split(
+            "\ndef mock_market_data_ingestion", 1
+        )[0]
+
+        self.assertIn('page.get_by_role("region", name="Market data lookup")', check)
+        self.assertIn('market_data.get_by_label("Start date")', check)
+        self.assertIn('market_data.get_by_label("End date")', check)
+
     def test_targeted_strategies_check_covers_model_catalog_failure_and_retry(self):
         targeted = SCRIPT.parents[1] / "scripts" / "colab_browser_targeted.py"
         source = targeted.read_text(encoding="utf-8")

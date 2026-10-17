@@ -854,9 +854,10 @@ def check_strategy_model_error_retry(
 
 def check_strategy_list_race(page) -> None:
     page.wait_for_function("window.__quantlabInitialStrategiesPending === true", timeout=10000)
-    page.get_by_label("Instrument symbol").fill("QLRACE")
-    page.get_by_label("Start date").fill("2024-01-02")
-    page.get_by_label("End date").fill("2024-02-02")
+    market_data = page.get_by_role("region", name="Market data lookup")
+    market_data.get_by_label("Instrument symbol").fill("QLRACE")
+    market_data.get_by_label("Start date").fill("2024-01-02")
+    market_data.get_by_label("End date").fill("2024-02-02")
     with page.expect_response(
         lambda response: (
             response.url.split("?", 1)[0].endswith("/api/market-data/demo")
@@ -864,7 +865,7 @@ def check_strategy_list_race(page) -> None:
         ),
         timeout=30000,
     ) as demo_response:
-        page.get_by_role("button", name="Create synthetic demo").click()
+        market_data.get_by_role("button", name="Create synthetic demo").click()
     response = demo_response.value
     if not response.ok:
         raise AssertionError(f"Synthetic demo returned HTTP {response.status}")
