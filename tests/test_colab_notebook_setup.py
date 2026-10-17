@@ -1,3 +1,4 @@
+import ast
 import json
 import unittest
 from pathlib import Path
@@ -122,6 +123,13 @@ class ColabNotebookSetupTests(unittest.TestCase):
         sync = cells[1]
         advance = next(cell for cell in cells if "next_sha = input(" in cell)
         recorder = next(cell for cell in cells if "def record_verification_check" in cell)
+        artifact_helper = next(cell for cell in cells if "def persist_artifact(source):" in cell)
+        persist_evidence = next(
+            cell for cell in cells if 'manifest.get("source_sha") != source_sha' in cell
+        )
+        persist_evidence_instructions = next(
+            cell for cell in cells if "## Persist Colab outputs" in cell
+        )
         full_suite = next(cell for cell in cells if '"pytest", "--durations=20"' in cell)
         duration_review = next(
             cell for cell in cells if "## Review the serial duration profile" in cell
@@ -194,6 +202,13 @@ class ColabNotebookSetupTests(unittest.TestCase):
         self.assertIn('"skipped_checks_status": "pending"', recorder)
         self.assertIn('"macOS ARM64 acceptance"', recorder)
         self.assertIn("manifest_path", recorder)
+        self.assertIn('manifest.get("source_sha") != source_sha', persist_evidence)
+        self.assertIn('archive.writestr(f"{source_sha}/{path.name}", content)', persist_evidence)
+        self.assertIn("files.download(str(archive_path))", persist_evidence)
+        self.assertIn("SHA256={archive_hash}", persist_evidence)
+        self.assertIn("before the runtime ends", persist_evidence_instructions)
+        self.assertIn("downloads it through the Colab browser", persist_evidence_instructions)
+        self.assertLess(cells.index(artifact_helper), cells.index(persist_evidence))
         self.assertIn("QUANTLAB_FOCUSED_PYTEST", focused_tests)
         self.assertIn("QUANTLAB_FOCUSED_NODE_TESTS", focused_node_tests)
         self.assertIn('"--experimental-strip-types", "--test"', focused_node_tests)
@@ -235,6 +250,39 @@ class ColabNotebookSetupTests(unittest.TestCase):
         )
         self.assertIn("setup-only gate", clean_gate)
         self.assertIn("Record full-suite, Ruff, browser-smoke", clean_gate)
+
+    def test_verification_evidence_index_is_written_before_zip_closes(self):
+        notebook = json.loads(NOTEBOOK.read_text(encoding="utf-8"))
+        persist = next(
+            "".join(cell.get("source", []))
+            for cell in notebook["cells"]
+            if 'manifest.get("source_sha") != source_sha' in "".join(cell.get("source", []))
+        )
+        tree = ast.parse(persist)
+        archive_context = next(
+            node
+            for node in ast.walk(tree)
+            if isinstance(node, ast.With)
+            and any(
+                isinstance(item.context_expr, ast.Call)
+                and isinstance(item.context_expr.func, ast.Attribute)
+                and item.context_expr.func.attr == "ZipFile"
+                for item in node.items
+            )
+        )
+        index_write = next(
+            node
+            for node in ast.walk(archive_context)
+            if isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and isinstance(node.func.value, ast.Name)
+            and node.func.value.id == "archive"
+            and node.func.attr == "writestr"
+            and node.args
+            and isinstance(node.args[0], ast.Constant)
+            and node.args[0].value == "index.json"
+        )
+        self.assertIsNotNone(index_write)
 
     def test_change_plan_cell_uses_full_base_sha_and_records_pinned_source(self):
         notebook = json.loads(NOTEBOOK.read_text(encoding="utf-8"))
