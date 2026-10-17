@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
+import { operatorRightsReviewCoverage } from "./market-data-provenance.mjs";
 
 const source = await readFile(new URL("./market-data-panel.tsx", import.meta.url), "utf8");
 
@@ -9,4 +10,14 @@ test("Market Data table headers declare their column scope", () => {
   assert.ok(headers.length > 0);
   assert.ok(headers.every(([, attributes]) => /\bscope="col"/.test(attributes)));
   assert.match(source, /<th scope="col" aria-label="ACTIONS"><\/th>/);
+});
+
+test("operator-review coverage counts attested and legacy bars without a rights claim", () => {
+  const coverage = operatorRightsReviewCoverage([
+    { operator_rights_attestation: { provider: "fixture" } },
+    { operator_rights_attestation: null },
+  ]);
+  assert.deepEqual(coverage, { reviewed: 1, total: 2, missing: 1 });
+  assert.match(source, /Stored operator-review metadata: \{reviewCoverage\.reviewed\} of \{reviewCoverage\.total\} returned bars have an attestation; \{reviewCoverage\.missing\} have none/);
+  assert.match(source, /This metadata does not establish legal clearance/);
 });

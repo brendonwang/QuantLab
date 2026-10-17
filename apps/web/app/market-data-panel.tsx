@@ -4,6 +4,7 @@ import { FormEvent, useEffect, useRef, useState } from "react";
 import { api, BackgroundJobStatus, DailyBar, MarketDataIngestion, MarketDataQuality, RightsReview, StoredInstrument, Strategy } from "./api-client";
 import { clearPendingIngestion, readPendingIngestion, savePendingIngestion } from "./market-data-pending.mjs";
 import { waitForIngestion } from "./market-data-polling.mjs";
+import { operatorRightsReviewCoverage } from "./market-data-provenance.mjs";
 import SectionHeading from "./section-heading";
 
 type PendingIngestion = { id: number; symbol: string; start: string; end: string };
@@ -291,6 +292,7 @@ export default function MarketDataPanel({ onDemoCreated }: { onDemoCreated: (str
       rightsReviews.set(JSON.stringify(bar.operator_rights_attestation), bar.operator_rights_attestation);
     }
   }
+  const reviewCoverage = operatorRightsReviewCoverage(bars ?? []);
   const actions = bars?.filter((bar) => bar.dividend_cash !== 0 || bar.split_factor !== 1) ?? [];
   const coverage = bars?.length ? `${bars[0].session} – ${bars[bars.length - 1].session} · ${bars.length} returned sessions` : bars ? "No records returned" : "Not loaded";
 
@@ -322,6 +324,7 @@ export default function MarketDataPanel({ onDemoCreated }: { onDemoCreated: (str
         <div><span>PROVIDER / LICENSE</span><strong>{providers.length ? providers.join("; ") : bars ? "Unavailable in returned records" : "Not loaded"}</strong></div>
         <div><span>DATA TYPE</span><strong>{bars?.length ? [...new Set(bars.map(dataOrigin))].join("; ") : bars ? "Unavailable in returned records" : "Not loaded"}</strong></div>
       </div>
+      {bars && bars.length > 0 && <p className="market-help" role="status">Stored operator-review metadata: {reviewCoverage.reviewed} of {reviewCoverage.total} returned bars have an attestation; {reviewCoverage.missing} have none. This metadata does not establish legal clearance.</p>}
       {rightsReviews.size > 0 && <div className="market-help" role="group" aria-label="Provider rights attestations">
         <div className="market-subhead">OPERATOR RIGHTS ATTESTATION</div>
         <p>Unverified operator attestation. This does not establish legal clearance.</p>
