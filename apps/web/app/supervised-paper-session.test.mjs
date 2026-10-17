@@ -26,12 +26,27 @@ test("session UI identifies replayed local execution and refreshes orders after 
 test("confirmed supervised mutations stay successful when follow-up refreshes fail", () => {
   const source = readFileSync(new URL("./paper-trading-panel.tsx", import.meta.url), "utf8");
   const refresh = source.slice(source.indexOf("async function refreshAfterSupervisedMutation"), source.indexOf("async function startSupervisedSession"));
-  assert.match(refresh, /await refreshSupervisedSessions\(\);[\s\S]*?if \(refreshAccount\) await loadDetail\(accountId\);/);
+  assert.match(refresh, /if \(accountIdAtStart !== supervisedAccountId\.current\) return;[\s\S]*?await refreshSupervisedSessions\(\);[\s\S]*?if \(refreshAccount\) await loadDetail\(accountIdAtStart\);/);
   assert.match(refresh, /setSupervisedNotice\(refreshAccount \? `\$\{success\} Local paper account orders refreshed\.` : success\);/);
   assert.match(refresh, /Follow-up refresh failed; check the latest session\/account state/);
   assert.doesNotMatch(refresh, /setSupervisedError/);
-  assert.match(source, /await api\.startSupervisedPaperSession\([\s\S]*?await refreshAfterSupervisedMutation\("Local supervised paper session started\."\)/);
-  assert.match(source, /await api\.generateSupervisedPaperSignal\([\s\S]*?await refreshAfterSupervisedMutation\(success, updated\.last_signal_status === "generated"\)/);
+  assert.match(source, /await api\.startSupervisedPaperSession\(accountIdAtStart,[\s\S]*?await refreshAfterSupervisedMutation\(accountIdAtStart, "Local supervised paper session started\."\)/);
+  assert.match(source, /await api\.generateSupervisedPaperSignal\([\s\S]*?await refreshAfterSupervisedMutation\(accountIdAtStart, success, updated\.last_signal_status === "generated"\)/);
   assert.match(source, /updated\.last_signal_status === "generated"\s*\? "Generated signal finished\."/);
-  assert.match(source, /await api\.stopSupervisedPaperSession\([\s\S]*?await refreshAfterSupervisedMutation\("Local supervised paper session stopped\."\)/);
+  assert.match(source, /await api\.stopSupervisedPaperSession\([\s\S]*?await refreshAfterSupervisedMutation\(accountIdAtStart, "Local supervised paper session stopped\."\)/);
+});
+
+test("supervised mutation responses and feedback are scoped to the account where they started", () => {
+  const source = readFileSync(new URL("./paper-trading-panel.tsx", import.meta.url), "utf8");
+  for (const name of ["startSupervisedSession", "generateSupervisedSignal", "stopSupervisedSession"]) {
+    const start = source.indexOf(`async function ${name}`);
+    const end = source.indexOf("\n  async function ", start + 1);
+    const handler = source.slice(start, end < 0 ? source.indexOf("\n  async function run<", start) : end);
+    assert.match(handler, /const accountIdAtStart = accountId/);
+    assert.match(handler, /if \(accountIdAtStart !== supervisedAccountId\.current\) return;/);
+    assert.match(handler, /if \(accountIdAtStart === supervisedAccountId\.current\) setSupervisedError/);
+    assert.match(handler, /if \(accountIdAtStart === supervisedAccountId\.current\) setSupervisedBusy\(false\)/);
+  }
+  assert.match(source, /if \(accountId === supervisedAccountId\.current\) setSupervisedError/);
+  assert.match(source, /setSupervisedBusy\(false\); setSupervisedError\(""\); setSupervisedNotice\(""\)/);
 });

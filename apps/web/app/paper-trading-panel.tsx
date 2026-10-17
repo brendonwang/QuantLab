@@ -220,7 +220,7 @@ export default function PaperTradingPanel() {
   }, [accountId, loadDetail]);
 
   useEffect(() => { refresh("").catch(e => setError(e instanceof Error ? e.message : "Could not load paper accounts.")).finally(() => setLoading(false)); }, [refresh]);
-  useEffect(() => { supervisedRequestId.current += 1; supervisedSessionsRef.current = []; setSupervisedSessions([]); setSupervisedError(""); setSupervisedNotice(""); void refreshSupervisedSessions().catch(e => setSupervisedError(e instanceof Error ? e.message : "Could not load supervised sessions.")); }, [accountId, refreshSupervisedSessions]);
+  useEffect(() => { supervisedRequestId.current += 1; supervisedSessionsRef.current = []; setSupervisedSessions([]); setSupervisedBusy(false); setSupervisedError(""); setSupervisedNotice(""); void refreshSupervisedSessions().catch(e => { if (accountId === supervisedAccountId.current) setSupervisedError(e instanceof Error ? e.message : "Could not load supervised sessions."); }); }, [accountId, refreshSupervisedSessions]);
   useEffect(() => { void api.listStrategies().then(setStrategies).catch(e => setSupervisedError(e instanceof Error ? e.message : "Could not load strategies.")); }, []);
   useEffect(() => { void refreshAlpaca(); }, [refreshAlpaca]);
 
@@ -231,12 +231,16 @@ export default function PaperTradingPanel() {
     return () => window.clearInterval(timer);
   }, [accountId, hasActiveSupervisedSession, refreshSupervisedSessions]);
 
-  async function refreshAfterSupervisedMutation(success: string, refreshAccount = false) {
+  async function refreshAfterSupervisedMutation(accountIdAtStart: string, success: string, refreshAccount = false) {
+    if (accountIdAtStart !== supervisedAccountId.current) return;
     try {
       await refreshSupervisedSessions();
-      if (refreshAccount) await loadDetail(accountId);
+      if (accountIdAtStart !== supervisedAccountId.current) return;
+      if (refreshAccount) await loadDetail(accountIdAtStart);
+      if (accountIdAtStart !== supervisedAccountId.current) return;
       setSupervisedNotice(refreshAccount ? `${success} Local paper account orders refreshed.` : success);
     } catch {
+      if (accountIdAtStart !== supervisedAccountId.current) return;
       setSupervisedNotice(`${success} Follow-up refresh failed; check the latest session/account state.`);
     }
   }
@@ -244,22 +248,27 @@ export default function PaperTradingPanel() {
   async function startSupervisedSession() {
     const selectedStrategy = strategies.find(strategy => String(strategy.id) === supervisedStrategyId && !strategy.archived);
     if (!accountId || !selectedStrategy || hasActiveSupervisedSession || supervisedBusy) return;
+    const accountIdAtStart = accountId;
     setSupervisedBusy(true); setSupervisedError(""); setSupervisedNotice("");
     try {
-      const session = await api.startSupervisedPaperSession(accountId, selectedStrategy.id);
+      const session = await api.startSupervisedPaperSession(accountIdAtStart, selectedStrategy.id);
+      if (accountIdAtStart !== supervisedAccountId.current) return;
       supervisedSessionsRef.current = [session, ...supervisedSessionsRef.current.filter(row => row.id !== session.id)];
       setSupervisedSessions(supervisedSessionsRef.current);
-      await refreshAfterSupervisedMutation("Local supervised paper session started.");
-    } catch (e) { setSupervisedError(e instanceof Error ? e.message : "Could not start supervised paper session."); }
-    finally { setSupervisedBusy(false); }
+      await refreshAfterSupervisedMutation(accountIdAtStart, "Local supervised paper session started.");
+    } catch (e) { if (accountIdAtStart === supervisedAccountId.current) setSupervisedError(e instanceof Error ? e.message : "Could not start supervised paper session."); }
+    finally { if (accountIdAtStart === supervisedAccountId.current) setSupervisedBusy(false); }
   }
 
   async function generateSupervisedSignal(event: FormEvent<HTMLFormElement>, session: SupervisedPaperSession) {
     event.preventDefault();
     if (!supervisedSignalSession || session.status !== "active" || session.last_signal_status === "queued" || supervisedBusy) return;
+    const accountIdAtStart = accountId;
+    if (!accountIdAtStart) return;
     setSupervisedBusy(true); setSupervisedError(""); setSupervisedNotice("");
     try {
       const updated = await api.generateSupervisedPaperSignal(session.id, supervisedSignalSession);
+      if (accountIdAtStart !== supervisedAccountId.current) return;
       supervisedSessionsRef.current = supervisedSessionsRef.current.map(row => row.id === updated.id ? updated : row);
       setSupervisedSessions(supervisedSessionsRef.current);
       const success = updated.last_signal_status === "generated"
@@ -267,21 +276,24 @@ export default function PaperTradingPanel() {
         : updated.last_signal_status === "queued"
           ? "Signal queued for the local worker using replayed historical bars."
           : `Signal ${updated.last_signal_status} on the local worker.`;
-      await refreshAfterSupervisedMutation(success, updated.last_signal_status === "generated");
-    } catch (e) { setSupervisedError(e instanceof Error ? e.message : "Could not queue supervised signal."); }
-    finally { setSupervisedBusy(false); }
+      await refreshAfterSupervisedMutation(accountIdAtStart, success, updated.last_signal_status === "generated");
+    } catch (e) { if (accountIdAtStart === supervisedAccountId.current) setSupervisedError(e instanceof Error ? e.message : "Could not queue supervised signal."); }
+    finally { if (accountIdAtStart === supervisedAccountId.current) setSupervisedBusy(false); }
   }
 
   async function stopSupervisedSession(session: SupervisedPaperSession) {
     if (session.status !== "active" || supervisedBusy) return;
+    const accountIdAtStart = accountId;
+    if (!accountIdAtStart) return;
     setSupervisedBusy(true); setSupervisedError(""); setSupervisedNotice("");
     try {
       const updated = await api.stopSupervisedPaperSession(session.id);
+      if (accountIdAtStart !== supervisedAccountId.current) return;
       supervisedSessionsRef.current = supervisedSessionsRef.current.map(row => row.id === updated.id ? updated : row);
       setSupervisedSessions(supervisedSessionsRef.current);
-      await refreshAfterSupervisedMutation("Local supervised paper session stopped.");
-    } catch (e) { setSupervisedError(e instanceof Error ? e.message : "Could not stop supervised paper session."); }
-    finally { setSupervisedBusy(false); }
+      await refreshAfterSupervisedMutation(accountIdAtStart, "Local supervised paper session stopped.");
+    } catch (e) { if (accountIdAtStart === supervisedAccountId.current) setSupervisedError(e instanceof Error ? e.message : "Could not stop supervised paper session."); }
+    finally { if (accountIdAtStart === supervisedAccountId.current) setSupervisedBusy(false); }
   }
 
   async function run<T>(action: () => Promise<T>, message: string | ((result: T) => string)) {
