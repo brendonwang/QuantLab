@@ -28,7 +28,12 @@ test("failed restore does not start the destination", () => {
     mkdirSync(join(home, "Library/Application Support/QuantLab/app/scripts"), { recursive: true });
     writeFileSync(
       cli,
-      '#!/bin/sh\nprintf "%s\\n" "$1" >> "$HOME/calls"\n[ "$1" != restore ] || exit 42\n',
+      [
+        "#!/bin/sh",
+        'printf "%s:%s\\n" "$1" "${QUANTLAB_DATA_DIR-<unset>}" >> "$HOME/calls"',
+        '[ "$1" != restore ] || exit 42',
+        "",
+      ].join("\n"),
     );
     chmodSync(cli, 0o755);
 
@@ -40,8 +45,8 @@ test("failed restore does not start the destination", () => {
       (error) => error.status === 42,
     );
     assert.deepEqual(readFileSync(join(home, "calls"), "utf8").trim().split("\n"), [
-      "stop",
-      "restore",
+      "stop:/custom/data",
+      "restore:/custom/data",
     ]);
   } finally {
     rmSync(home, { recursive: true, force: true });
