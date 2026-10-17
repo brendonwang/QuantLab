@@ -60,6 +60,7 @@ export default function PaperTradingPanel() {
   const [alpacaError, setAlpacaError] = useState("");
   const [alpacaNotice, setAlpacaNotice] = useState("");
   const [alpacaStatus, setAlpacaStatus] = useState<"loading" | "not_configured" | "misconfigured" | "unavailable" | "connected">("loading");
+  const [alpacaStateKnown, setAlpacaStateKnown] = useState(false);
   const [alpacaSnapshot, setAlpacaSnapshot] = useState<AlpacaPaperSnapshot | null>(null);
   const [alpacaIntents, setAlpacaIntents] = useState<AlpacaPaperSnapshotResponse["intents"]>([]);
   const [alpacaStoppedAccounts, setAlpacaStoppedAccounts] = useState<string[]>([]);
@@ -92,6 +93,7 @@ export default function PaperTradingPanel() {
     const requestId = ++alpacaRequestId.current;
     setAlpacaBusy(true);
     setAlpacaStatus("loading");
+    setAlpacaStateKnown(false);
     setAlpacaSnapshot(null);
     setAlpacaIntents([]);
     setAlpacaStoppedAccounts([]);
@@ -99,6 +101,7 @@ export default function PaperTradingPanel() {
       const result = await api.getAlpacaPaperSnapshot();
       if (requestId !== alpacaRequestId.current) return true;
       setAlpacaStatus(result.status);
+      setAlpacaStateKnown(true);
       setAlpacaSnapshot(result.snapshot);
       setAlpacaIntents(result.intents);
       setAlpacaStoppedAccounts(result.emergency_stopped_account_ids);
@@ -404,7 +407,7 @@ export default function PaperTradingPanel() {
       <>
         <h3 className="paper-subheading">Persisted Alpaca order intents</h3>
         {alpacaIntents.length ? <div className="table-scroll"><table><thead><tr><th>ACCOUNT</th><th>CLIENT ID</th><th>SYMBOL</th><th>SIDE</th><th>QUANTITY</th><th>STATUS</th></tr></thead><tbody>{alpacaIntents.map(intent => <tr key={`${intent.broker_account_id}:${intent.client_order_id}`}><td>{intent.broker_account_id}</td><td>{intent.client_order_id}</td><td>{intent.request.symbol}</td><td>{intent.request.side}</td><td>{quantity(intent.request.quantity)}</td><td>{intent.status}</td></tr>)}</tbody></table></div> : <p className="paper-muted">No persisted order intents.</p>}
-        <p className="paper-muted" role="status">Emergency stop · {alpacaStoppedAccounts.length ? `active for ${alpacaStoppedAccounts.join(", ")}` : "not active for any Alpaca paper account"}</p>
+        <p className="paper-muted" role="status">Emergency stop · {!alpacaStateKnown ? "state unavailable" : alpacaStoppedAccounts.length ? `active for ${alpacaStoppedAccounts.join(", ")}` : "not active for any Alpaca paper account"}</p>
       </>
       {alpacaStatus === "connected" && alpacaSnapshot && <>
         <div className="paper-controls"><button className="market-button secondary" disabled={alpacaBusy} onClick={() => void runAlpaca(() => api.reconcileAlpacaPaperAccount(alpacaSnapshot.account.account_id), reconciliationMessage)}>Reconcile Alpaca account</button><button className="market-button secondary" disabled={alpacaBusy || !alpacaStoppedAccounts.includes(alpacaSnapshot.account.account_id)} onClick={() => void runAlpaca(() => api.clearAlpacaPaperStop(alpacaSnapshot.account.account_id), "Alpaca emergency stop cleared after server checks.")}>Clear stop</button></div>
