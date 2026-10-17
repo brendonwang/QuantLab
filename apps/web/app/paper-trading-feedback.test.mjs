@@ -15,3 +15,25 @@ test("paper and Alpaca actions keep their feedback in separate regions", () => {
   assert.match(source, /\{alpacaError && <div className="bt-error" role="alert">\{alpacaError\}/);
   assert.match(source, /\{alpacaNotice && <p className="paper-notice" role="status">\{alpacaNotice\}/);
 });
+
+test("switching local accounts clears account-scoped feedback and session results", () => {
+  const source = readFileSync(new URL("./paper-trading-panel.tsx", import.meta.url), "utf8");
+  const selectorStart = source.indexOf("<label>ACCOUNT<select");
+  const selectorEnd = source.indexOf("</select>", selectorStart);
+  const accountSelector = source.slice(selectorStart, selectorEnd);
+
+  assert.notEqual(selectorStart, -1);
+  for (const statement of [
+    'setError("")',
+    'setNotice("")',
+    'setSupervisedSessions([])',
+    'setSupervisedError("")',
+    'setSupervisedNotice("")',
+  ]) {
+    assert.ok(accountSelector.includes(statement), `missing ${statement} on account switch`);
+  }
+  assert.match(
+    source,
+    /await loadDetail\(accountId\);\s*if \(requestId !== supervisedRequestId\.current \|\| accountId !== supervisedAccountId\.current\) return;/,
+  );
+});

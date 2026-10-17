@@ -215,6 +215,7 @@ export default function PaperTradingPanel() {
       session.last_signal_status === "queued" && next.last_signal_status !== "queued")).find(Boolean);
     if (completedSignal) {
       await loadDetail(accountId);
+      if (requestId !== supervisedRequestId.current || accountId !== supervisedAccountId.current) return;
       setSupervisedNotice(`Signal processing ${completedSignal.last_signal_status}; local paper account orders refreshed.`);
     }
   }, [accountId, loadDetail]);
@@ -414,7 +415,7 @@ export default function PaperTradingPanel() {
     </section>
     {error && <div className="bt-error" role="alert">{error}</div>}{notice && <p className="paper-notice" role="status">{notice}</p>}
     <div className="paper-toolbar">
-      <label>ACCOUNT<select value={accountId} onChange={e => { accountRefreshId.current += 1; setAccountId(e.target.value); setDetail(null); void loadDetail(e.target.value).catch(() => undefined); }} disabled={loading || busy}><option value="">Select account</option>{accounts.map(row => <option key={row.id} value={row.id}>{row.id} · {money(row.equity_usd)}</option>)}</select></label>
+      <label>ACCOUNT<select value={accountId} onChange={e => { const selectedId = e.target.value; accountRefreshId.current += 1; supervisedRequestId.current += 1; supervisedAccountId.current = selectedId; supervisedSessionsRef.current = []; setAccountId(selectedId); setDetail(null); setError(""); setNotice(""); setSupervisedSessions([]); setSupervisedError(""); setSupervisedNotice(""); void loadDetail(selectedId).catch(() => undefined); }} disabled={loading || busy}><option value="">Select account</option>{accounts.map(row => <option key={row.id} value={row.id}>{row.id} · {money(row.equity_usd)}</option>)}</select></label>
       <form className="paper-create" onSubmit={createAccount}><label htmlFor="paper-initial-cash">INITIAL CASH USD</label><input id="paper-initial-cash" type="number" min="0.01" step="0.01" value={cash} onChange={e => setCash(e.target.value)} required/><button className="market-button secondary" disabled={loading || busy || accountCreateUnconfirmed}>Create account</button>{accountCreateUnconfirmed && <span role="status">Reload before retrying account creation.</span>}</form>
       <div className="paper-controls"><button className="market-button secondary" disabled={!accountId || busy} onClick={() => void refresh(accountId).catch(e => setError(e instanceof Error ? e.message : "Could not refresh paper account."))}>Refresh account</button><button className="market-button secondary" disabled={!accountId || busy} onClick={() => void run(() => api.processPaperTradingOrders(accountId), "Due orders processed.")}>Process due orders</button><button className="market-button secondary" disabled={!accountId || busy} onClick={() => void run(() => api.reconcilePaperTradingAccount(accountId), reconciliationMessage)}>Reconcile</button></div>
     </div>

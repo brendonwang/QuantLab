@@ -107,6 +107,72 @@ def check_dashboard_alerts(page) -> None:
         raise AssertionError("The failed backtest alert does not navigate to Backtesting")
 
 
+def check_paper_account_feedback_scope(page) -> None:
+    section = page.locator("#paper-trading")
+    account_selector = section.locator(".paper-toolbar label").filter(
+        has_text="ACCOUNT"
+    ).locator("select")
+
+    def create_account(initial_cash: str) -> str:
+        page.locator("#paper-initial-cash").fill(initial_cash)
+        with page.expect_response(
+            lambda response: response.url.endswith("/api/paper-trading/accounts")
+            and response.request.method == "POST",
+            timeout=10000,
+        ) as account_response:
+            section.get_by_role("button", name="Create account").click()
+        if account_response.value.status != 201:
+            raise AssertionError(
+                f"Paper account creation returned HTTP {account_response.value.status}"
+            )
+        account_id = account_response.value.json()["id"]
+        section.get_by_text("ORDERS ENABLED", exact=True).wait_for(timeout=10000)
+        return account_id
+
+    first_id = create_account("10000")
+    second_id = create_account("5000")
+    account_notice = section.locator(":scope > p.paper-notice").filter(
+        has_text="Local simulated paper account created."
+    )
+    account_notice.wait_for(timeout=10000)
+    account_selector.select_option(first_id)
+    section.get_by_text("ORDERS ENABLED", exact=True).wait_for(timeout=10000)
+    account_notice.wait_for(state="detached", timeout=10000)
+
+    order_box = section.locator(".paper-box").filter(
+        has=page.get_by_role("heading", name="Submit market order")
+    )
+    inputs = order_box.locator("input")
+    inputs.nth(0).fill("QLACCOUNT")
+    order_box.locator("select").select_option("buy")
+    inputs.nth(1).fill("1")
+    inputs.nth(2).fill("2024-01-02")
+    order_path = f"/api/paper-trading/accounts/{first_id}/orders"
+
+    def fail_order(route) -> None:
+        if route.request.method == "POST":
+            route.fulfill(status=409, json={"detail": "synthetic account-scope failure"})
+        else:
+            route.continue_()
+
+    page.route(f"**{order_path}", fail_order)
+    with page.expect_response(
+        lambda response: response.url.endswith(order_path)
+        and response.request.method == "POST",
+        timeout=10000,
+    ) as failed_order:
+        order_box.get_by_role("button", name="Submit order").click()
+    if failed_order.value.status != 409:
+        raise AssertionError("The targeted paper-order failure was not injected")
+    account_error = section.locator(":scope > .bt-error").filter(
+        has_text="synthetic account-scope failure"
+    )
+    account_error.wait_for(timeout=10000)
+    account_selector.select_option(second_id)
+    section.get_by_text("ORDERS ENABLED", exact=True).wait_for(timeout=10000)
+    account_error.wait_for(state="detached", timeout=10000)
+
+
 def hold_initial_strategy_list(page) -> None:
     page.add_init_script(
         """(() => {
@@ -925,6 +991,8 @@ def main() -> None:
                             check_stale_inference_clears(page)
                         if args.section == "overview":
                             check_dashboard_alerts(page)
+                        if args.section == "paper-trading":
+                            check_paper_account_feedback_scope(page)
                         if args.expect_text:
                             page.get_by_text(args.expect_text, exact=False).first.wait_for(
                                 timeout=10000
