@@ -22,6 +22,7 @@ function metric(value: number | null | undefined, percent = false) {
 
 export default function BacktestOverview({ refreshKey }: { refreshKey: number }) {
   const [jobs, setJobs] = useState<BacktestJob[]>([]);
+  const [latestCompletedJob, setLatestCompletedJob] = useState<BacktestJob | undefined>();
   const [result, setResult] = useState<BacktestArtifact | null>(null);
   const [experiments, setExperiments] = useState<Experiment[] | null>(null);
   const [trainingResults, setTrainingResults] = useState<ImportedTrainingResult[] | null>(null);
@@ -37,6 +38,7 @@ export default function BacktestOverview({ refreshKey }: { refreshKey: number })
     setError("");
     setResult(null);
     setJobs([]);
+    setLatestCompletedJob(undefined);
     setExperiments(null);
     setTrainingResults(null);
     setActiveModels(null);
@@ -63,6 +65,7 @@ export default function BacktestOverview({ refreshKey }: { refreshKey: number })
       const latestCompleted = completedBacktests.status === "fulfilled"
         ? completedBacktests.value
         : undefined;
+      setLatestCompletedJob(latestCompleted);
       if (completedBacktests.status === "rejected") {
         setError("Could not load completed backtests. Refresh to try again.");
       }
@@ -100,7 +103,6 @@ export default function BacktestOverview({ refreshKey }: { refreshKey: number })
   const persistedPeriod = firstSession && lastSession ? `${firstSession} to ${lastSession}` : "Unavailable";
   const strategy = result?.performance.strategy;
   const benchmark = result?.performance.benchmark;
-  const latestCompletedJob = jobs.find(job => job.status === "completed");
   const recentFills = paperAccount?.orders.filter(order => order.filled_quantity > 0).slice(-3).reverse() ?? [];
   return <>
     <SectionHeading index="01" title="Latest backtest" aside={<span className="count">PERSISTED RESULTS</span>} />
