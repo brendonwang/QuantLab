@@ -30,7 +30,9 @@ test("dashboard backtest summary announces each asynchronously loaded state", ()
   const summary = overview.match(/<div className="equity-empty">([\s\S]*?)<button className="overview-refresh"/)?.[1];
 
   assert.ok(summary);
-  assert.equal([...summary.matchAll(/<strong role="status" aria-live="polite">/g)].length, 4);
+  assert.equal([...summary.matchAll(/<strong role="status" aria-live="polite">/g)].length, 5);
+  assert.match(overview, /loading \|\| \(latestCompletedJob && !result && !error\)/);
+  assert.match(overview, /completedBacktestsLoaded \? <><strong role="status" aria-live="polite">No completed backtest results yet/);
 });
 
 test("dashboard alerts list recent persisted backtest and experiment failures without details", () => {

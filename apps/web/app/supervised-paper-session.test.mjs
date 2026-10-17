@@ -34,6 +34,11 @@ test("a failed session poll keeps the last snapshot visible but pauses signal ge
   assert.doesNotMatch(source, /supervisedSessionsStale\) onClick=\{\(\) => void stopSupervisedSession/);
 });
 
+test("an old account poll cannot report its error in the newly selected account", () => {
+  const source = readFileSync(new URL("./paper-trading-panel.tsx", import.meta.url), "utf8");
+  assert.match(source, /setInterval\(\(\) => \{ void refreshSupervisedSessions\(\)\.catch\(e => \{ if \(accountId === supervisedAccountId\.current\) setSupervisedError\(/);
+});
+
 test("confirmed supervised mutations stay successful when follow-up refreshes fail", () => {
   const source = readFileSync(new URL("./paper-trading-panel.tsx", import.meta.url), "utf8");
   const refresh = source.slice(source.indexOf("async function refreshAfterSupervisedMutation"), source.indexOf("async function startSupervisedSession"));

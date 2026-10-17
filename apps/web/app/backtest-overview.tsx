@@ -24,6 +24,7 @@ function metric(value: number | null | undefined, percent = false) {
 export default function BacktestOverview({ refreshKey }: { refreshKey: number }) {
   const [jobs, setJobs] = useState<BacktestJob[]>([]);
   const [latestCompletedJob, setLatestCompletedJob] = useState<BacktestJob | undefined>();
+  const [completedBacktestsLoaded, setCompletedBacktestsLoaded] = useState(false);
   const [result, setResult] = useState<BacktestArtifact | null>(null);
   const [experiments, setExperiments] = useState<Experiment[] | null>(null);
   const [trainingResults, setTrainingResults] = useState<ImportedTrainingResult[] | null>(null);
@@ -41,6 +42,7 @@ export default function BacktestOverview({ refreshKey }: { refreshKey: number })
     setResult(null);
     setJobs([]);
     setLatestCompletedJob(undefined);
+    setCompletedBacktestsLoaded(false);
     setExperiments(null);
     setTrainingResults(null);
     setActiveModels(null);
@@ -83,6 +85,7 @@ export default function BacktestOverview({ refreshKey }: { refreshKey: number })
         ? completedBacktests.value
         : undefined;
       setLatestCompletedJob(latestCompleted);
+      setCompletedBacktestsLoaded(completedBacktests.status === "fulfilled");
       if (completedBacktests.status === "rejected") {
         setError("Could not load completed backtests. Refresh to try again.");
       }
@@ -125,7 +128,7 @@ export default function BacktestOverview({ refreshKey }: { refreshKey: number })
     <SectionHeading index="01" title="Latest backtest" aside={<span className="count">PERSISTED RESULTS</span>} />
     <section className="dashboard-panel" aria-label="Latest persisted backtest performance">
       <div className="equity-empty">
-        {loading ? <><strong role="status" aria-live="polite">Loading saved backtests…</strong><span>Reading persisted job and result records.</span></> : error ? <><strong role="status" aria-live="polite">Backtest summary unavailable</strong><span role="alert">{error}</span></> : result ? <><strong role="status" aria-live="polite">Latest completed backtest · run {result.run_id.slice(0, 10)}</strong><span>Persisted sessions: {persistedPeriod}. Final persisted equity ${lastEquity?.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) ?? "Unavailable"}. This is a historical simulation, not a live portfolio.</span><a href="#backtesting">Open backtest workspace</a></> : <><strong role="status" aria-live="polite">No completed backtest results yet</strong><span>Saved completed runs will appear here. This view does not represent a live portfolio.</span><a href="#backtesting">Run a backtest</a></>}
+        {loading || (latestCompletedJob && !result && !error) ? <><strong role="status" aria-live="polite">Loading saved backtests…</strong><span>Reading persisted job and result records.</span></> : error ? <><strong role="status" aria-live="polite">Backtest summary unavailable</strong><span role="alert">{error}</span></> : result ? <><strong role="status" aria-live="polite">Latest completed backtest · run {result.run_id.slice(0, 10)}</strong><span>Persisted sessions: {persistedPeriod}. Final persisted equity ${lastEquity?.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) ?? "Unavailable"}. This is a historical simulation, not a live portfolio.</span><a href="#backtesting">Open backtest workspace</a></> : completedBacktestsLoaded ? <><strong role="status" aria-live="polite">No completed backtest results yet</strong><span>Saved completed runs will appear here. This view does not represent a live portfolio.</span><a href="#backtesting">Run a backtest</a></> : <><strong role="status" aria-live="polite">Loading saved backtests…</strong><span>Reading persisted job and result records.</span></>}
         <button className="overview-refresh" type="button" disabled={loading} onClick={() => setManualRefreshKey(value => value + 1)}>{loading ? "Refreshing…" : "Refresh"}</button>
       </div>
       {result && <div className="overview-equity-chart"><h3>Persisted equity curve <span>Historical simulation · not live portfolio data</span></h3><div className="bt-legend"><span><i/>Portfolio</span><span><i className="benchmark-line"/>SPY benchmark</span></div><EquityChart portfolio={result.result.daily} benchmark={result.performance.benchmark_equity} /></div>}

@@ -238,7 +238,7 @@ export default function PaperTradingPanel() {
   const hasActiveSupervisedSession = supervisedSessions.some(session => session.status === "active");
   useEffect(() => {
     if (!accountId || !hasActiveSupervisedSession) return;
-    const timer = window.setInterval(() => { void refreshSupervisedSessions().catch(e => setSupervisedError(e instanceof Error ? e.message : "Could not refresh supervised session.")); }, 2500);
+    const timer = window.setInterval(() => { void refreshSupervisedSessions().catch(e => { if (accountId === supervisedAccountId.current) setSupervisedError(e instanceof Error ? e.message : "Could not refresh supervised session."); }); }, 2500);
     return () => window.clearInterval(timer);
   }, [accountId, hasActiveSupervisedSession, refreshSupervisedSessions]);
 
