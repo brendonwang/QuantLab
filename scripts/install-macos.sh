@@ -29,7 +29,9 @@ if [ ! -f "$ROOT/apps/web/out/index.html" ]; then
   echo "Missing apps/web/out/index.html; build and sync the static frontend from Colab first." >&2
   exit 1
 fi
+RELEASE_MANIFEST_REQUIRED=1
 if [ -e "$ROOT/.git" ]; then
+  RELEASE_MANIFEST_REQUIRED=0
   marker="$ROOT/apps/web/out/quantlab-source-revision.txt"
   revision=$(git -C "$ROOT" rev-parse HEAD)
   if [ -L "$marker" ] || [ ! -f "$marker" ] || ! printf '%s\n' "$revision" | cmp -s - "$marker"; then
@@ -38,7 +40,7 @@ if [ -e "$ROOT/.git" ]; then
   fi
 fi
 "$UV_BIN" run --no-project --python 3.12 python "$ROOT/scripts/validate_static_export.py" "$ROOT/apps/web/out"
-if [ ! -e "$ROOT/.git" ]; then
+if [ "$RELEASE_MANIFEST_REQUIRED" -eq 1 ]; then
   "$UV_BIN" run --no-project --python 3.12 python \
     "$ROOT/scripts/validate_macos_release_manifest.py" "$ROOT"
 fi
@@ -56,5 +58,6 @@ if [ -e "$APP_DIR" ] && [ ! -d "$APP_DIR" ]; then
   exit 1
 fi
 "$UV_BIN" run --no-project --python 3.12 python \
-  "$ROOT/scripts/install_macos_copy.py" "$ROOT" "$APP_DIR" "$APPLICATIONS_DIR" "$UV_BIN"
+  "$ROOT/scripts/install_macos_copy.py" "$ROOT" "$APP_DIR" \
+  "$APPLICATIONS_DIR" "$UV_BIN" "$RELEASE_MANIFEST_REQUIRED"
 printf 'Installed QuantLab. Launch with %s/QuantLab.command\n' "$APPLICATIONS_DIR"

@@ -85,6 +85,7 @@ class MacOSInstallerTests(unittest.TestCase):
                     str(app_dir),
                     str(home / "Applications"),
                     str(uv),
+                    "0",
                 ],
                 capture_output=True,
                 text=True,
@@ -160,6 +161,7 @@ class MacOSInstallerTests(unittest.TestCase):
                 str(app_dir),
                 str(applications_dir),
                 str(uv),
+                "0",
             ]
             environment = {
                 **os.environ,
@@ -384,6 +386,7 @@ class MacOSInstallerTests(unittest.TestCase):
                         str(app_dir),
                         str(home / "Applications"),
                         "/bin/true",
+                        "0",
                     ],
                     stdout=subprocess.PIPE,
                     stderr=subprocess.PIPE,
@@ -416,6 +419,7 @@ class MacOSInstallerTests(unittest.TestCase):
                     str(root / "app"),
                     str(root / "Applications"),
                     "/bin/true",
+                    "0",
                 ],
                 capture_output=True,
                 text=True,
@@ -500,6 +504,7 @@ class MacOSInstallerTests(unittest.TestCase):
                     str(app_dir),
                     str(applications_dir),
                     str(uv),
+                    "0",
                 ],
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
@@ -559,6 +564,7 @@ class MacOSInstallerTests(unittest.TestCase):
                         str(home / "Library/Application Support/QuantLab/app"),
                         str(home / "Applications"),
                         "/bin/true",
+                        "0",
                     ],
                     capture_output=True,
                     text=True,
@@ -731,6 +737,103 @@ class MacOSInstallerTests(unittest.TestCase):
             self.assertIn("static export SHA-256 does not match release manifest", result.stderr)
             self.assertFalse(marker.exists())
             self.assertEqual(sentinel.read_text(encoding="utf-8"), "existing install")
+
+    def test_release_manifest_rejects_export_changed_during_rsync(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            repo = root / "repo"
+            export = repo / "apps/web/out"
+            export.mkdir(parents=True)
+            (export / "index.html").write_text("<html>packaged</html>", encoding="utf-8")
+            (repo / "scripts").mkdir()
+            write_release_manifest(repo)
+            for name in ("validate_static_export.py", "validate_macos_release_manifest.py"):
+                source = SCRIPT.parents[0] / name
+                (repo / "scripts" / name).write_text(
+                    source.read_text(encoding="utf-8"), encoding="utf-8"
+                )
+            install_fixture(repo)
+            (repo / "scripts/QuantLab.command").write_text("start\n", encoding="utf-8")
+            (repo / "scripts/QuantLab Stop.command").write_text("stop\n", encoding="utf-8")
+
+            bin_dir = root / "bin"
+            bin_dir.mkdir()
+            uv = bin_dir / "uv"
+            uv.write_text(
+                f"#!{sys.executable}\n"
+                "import os, subprocess, sys\n"
+                "from pathlib import Path\n"
+                "if sys.argv[1] == 'run':\n"
+                " raise SystemExit(subprocess.call([sys.executable, *sys.argv[6:]]))\n"
+                "python = Path('.venv/bin/python')\n"
+                "python.parent.mkdir(parents=True, exist_ok=True)\n"
+                f"python.write_text('#!/bin/sh\\nexec {sys.executable} \"$@\"\\n')\n"
+                "python.chmod(0o755)\n",
+                encoding="utf-8",
+            )
+            uv.chmod(0o755)
+            rsync = bin_dir / "rsync"
+            rsync.write_text(
+                f"#!{sys.executable}\n"
+                "import os, shutil, sys\n"
+                "from pathlib import Path\n"
+                "source, destination = map(Path, sys.argv[-2:])\n"
+                "if os.environ.get('REMOVE_MANIFEST'):\n"
+                " (source / 'release-manifest.json').unlink()\n"
+                "else:\n"
+                " (source / 'apps/web/out/index.html').write_text("
+                "'<html>changed but valid</html>')\n"
+                "shutil.copytree(source, destination, dirs_exist_ok=True)\n",
+                encoding="utf-8",
+            )
+            rsync.chmod(0o755)
+            for name, body in {
+                "uname": '#!/bin/sh\ncase "$1" in -s) echo Darwin;; -m) echo arm64;; esac\n',
+                "brew": '#!/bin/sh\n[ "$1" = list ] && echo "libomp 1.0"\n',
+            }.items():
+                tool = bin_dir / name
+                tool.write_text(body, encoding="utf-8")
+                tool.chmod(0o755)
+            (repo / "tools").mkdir()
+            shutil.copy2(uv, repo / "tools/uv")
+
+            home = root / "home"
+            app = home / "Library/Application Support/QuantLab/app"
+            app.mkdir(parents=True)
+            sentinel = app / "keep.txt"
+            sentinel.write_text("existing install", encoding="utf-8")
+            result = subprocess.run(
+                ["/bin/sh", repo / "scripts/install-macos.sh"],
+                capture_output=True,
+                text=True,
+                env={**os.environ, "HOME": str(home), "PATH": f"{bin_dir}:/usr/bin:/bin"},
+            )
+
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("static export SHA-256 does not match release manifest", result.stderr)
+            self.assertEqual(sentinel.read_text(encoding="utf-8"), "existing install")
+            self.assertEqual(list(app.parent.glob(".app-install-*")), [])
+            self.assertEqual(list(app.parent.glob(".app-previous-*")), [])
+
+            (export / "index.html").write_text("<html>packaged</html>", encoding="utf-8")
+            write_release_manifest(repo)
+            result = subprocess.run(
+                ["/bin/sh", repo / "scripts/install-macos.sh"],
+                capture_output=True,
+                text=True,
+                env={
+                    **os.environ,
+                    "HOME": str(home),
+                    "PATH": f"{bin_dir}:/usr/bin:/bin",
+                    "REMOVE_MANIFEST": "1",
+                },
+            )
+
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("release manifest is missing or unreadable", result.stderr)
+            self.assertEqual(sentinel.read_text(encoding="utf-8"), "existing install")
+            self.assertEqual(list(app.parent.glob(".app-install-*")), [])
+            self.assertEqual(list(app.parent.glob(".app-previous-*")), [])
 
     def test_symlink_app_destination_fails_before_rsync(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -15,10 +15,13 @@ def refuse(message: str) -> None:
 
 
 def main() -> None:
-    if len(sys.argv) != 5:
-        raise SystemExit("usage: install_macos_copy.py SOURCE APP_DIR APPLICATIONS_DIR UV")
+    if len(sys.argv) != 6 or sys.argv[5] not in {"0", "1"}:
+        raise SystemExit(
+            "usage: install_macos_copy.py SOURCE APP_DIR APPLICATIONS_DIR UV REQUIRE_MANIFEST"
+        )
     source, app_dir, applications_dir = map(Path, sys.argv[1:4])
     uv_bin = sys.argv[4]
+    release_manifest_required = sys.argv[5] == "1"
     source = source.resolve(strict=True)
     app_dir = Path(os.path.abspath(app_dir))
     applications_dir = Path(os.path.abspath(applications_dir))
@@ -150,6 +153,30 @@ def main() -> None:
                     cwd=stage_dir,
                     check=True,
                 )
+                if release_manifest_required:
+                    subprocess.run(
+                        [
+                            str(stage_dir / ".venv/bin/python"),
+                            "scripts/validate_macos_release_manifest.py",
+                            ".",
+                        ],
+                        cwd=stage_dir,
+                        check=True,
+                    )
+                elif (source / ".git").exists():
+                    revision = subprocess.run(
+                        ["git", "-C", str(source), "rev-parse", "HEAD"],
+                        check=True,
+                        capture_output=True,
+                        text=True,
+                    ).stdout.strip()
+                    marker = stage_dir / "apps/web/out/quantlab-source-revision.txt"
+                    if (
+                        marker.is_symlink()
+                        or not marker.is_file()
+                        or marker.read_text() != f"{revision}\n"
+                    ):
+                        refuse("staged static frontend source revision does not match checkout")
                 subprocess.run(
                     [
                         str(stage_dir / ".venv/bin/python"),
