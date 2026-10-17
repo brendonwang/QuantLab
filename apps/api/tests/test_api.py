@@ -4006,6 +4006,18 @@ class ApiTest(unittest.TestCase):
             headers={"Content-Type": "application/octet-stream"},
         )
         self.assertEqual(imported.status_code, 201, imported.text)
+        artifact_id = imported.json()["artifact_id"]
+        inference_payload = {
+            "as_of": "2025-01-31",
+            "eligible_symbols": ["BBB", "AAA"],
+            "eligibility_source": "PIT fixture",
+        }
+        unregistered = self.client.post(
+            f"/api/models/{artifact_id}/predict", json=inference_payload
+        )
+        self.assertEqual(unregistered.status_code, 404, unregistered.text)
+        registration = self.client.post(f"/api/models/{artifact_id}/register")
+        self.assertEqual(registration.status_code, 201, registration.text)
 
         sessions = xnys_sessions(date(2024, 1, 2), date(2025, 2, 1))[-220:]
         bars = []
@@ -4018,12 +4030,8 @@ class ApiTest(unittest.TestCase):
             store.put(bars)
 
         response = self.client.post(
-            f"/api/models/{imported.json()['artifact_id']}/predict",
-            json={
-                "as_of": sessions[-1].isoformat(),
-                "eligible_symbols": ["BBB", "AAA"],
-                "eligibility_source": "PIT fixture",
-            },
+            f"/api/models/{artifact_id}/predict",
+            json={**inference_payload, "as_of": sessions[-1].isoformat()},
         )
         self.assertEqual(response.status_code, 200, response.text)
         result = response.json()
@@ -4038,6 +4046,16 @@ class ApiTest(unittest.TestCase):
         self.assertFalse(result["data_freshness_verified"])
         self.assertFalse(result["eligibility_source_verified"])
         self.assertNotIn("weights", result)
+
+        engine = _engines[str((Path(self.temp_dir.name) / "quantlab.db").resolve())]
+        with Session(engine) as session:
+            session.get(ModelRegistration, artifact_id).model_type = "lightgbm"
+            session.commit()
+        mismatch = self.client.post(
+            f"/api/models/{artifact_id}/predict",
+            json={**inference_payload, "as_of": sessions[-1].isoformat()},
+        )
+        self.assertEqual(mismatch.status_code, 409, mismatch.text)
 
     def test_local_inference_rejects_invalid_dates_duplicates_and_missing_model(self):
         payload = {

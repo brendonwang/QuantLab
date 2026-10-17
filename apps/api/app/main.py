@@ -5320,15 +5320,17 @@ def list_active_models(session: Session = Depends(get_session)):
 
 
 @app.post("/api/models/{artifact_id}/predict")
-def predict_with_model(artifact_id: str, payload: InferenceRequest):
+def predict_with_model(
+    artifact_id: str, payload: InferenceRequest, session: Session = Depends(get_session)
+):
     if not re.fullmatch(r"[0-9a-f]{64}", artifact_id):
         raise HTTPException(status_code=422, detail="artifact ID must be a SHA-256 digest")
-    try:
-        model, manifest = ModelBundleStore(Settings.from_env().models_dir).load(artifact_id)
-    except FileNotFoundError:
-        raise HTTPException(status_code=404, detail="model artifact not found") from None
-    except (OSError, ValueError, TypeError, KeyError):
-        raise HTTPException(status_code=409, detail="model artifact is invalid") from None
+    registration = session.get(ModelRegistration, artifact_id)
+    if registration is None:
+        raise HTTPException(status_code=404, detail="model is not registered")
+    model, manifest = _load_registered_bundle(artifact_id)
+    if not _model_registration_matches_manifest(registration, manifest):
+        raise HTTPException(status_code=409, detail="registered model metadata does not match")
 
     try:
         market_symbol = _symbol(manifest["training_job"]["strategy"]["market_symbol"])
