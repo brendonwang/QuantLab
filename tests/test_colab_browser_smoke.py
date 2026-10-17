@@ -371,6 +371,20 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         self.assertIn('Daily OHLC and volume for QLPOLL', source)
         self.assertIn('Stored-symbol selection left previous query results visible', source)
 
+    def test_market_data_targeted_browser_checks_unverified_rights_attestation(self):
+        targeted = SCRIPT.parents[1] / "scripts" / "colab_browser_targeted.py"
+        source = targeted.read_text(encoding="utf-8")
+
+        self.assertIn('"terms_url": "https://example.invalid/terms"', source)
+        self.assertIn('"operator_rights_attestation": rights_review', source)
+        self.assertIn('name="Provider rights attestations"', source)
+        self.assertIn(
+            "Unverified operator attestation. This does not establish legal clearance.",
+            source,
+        )
+        self.assertIn('attestation.get_by_text("Synthetic test plan", exact=False)', source)
+        self.assertIn('attestation.get_by_text("2026-10-17", exact=False)', source)
+
     def test_synthetic_market_data_smoke_checks_quality_and_fingerprint_in_ui(self):
         source = SCRIPT.read_text(encoding="utf-8")
 
