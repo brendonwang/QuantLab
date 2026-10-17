@@ -43,6 +43,51 @@ def validate_source_revision(source_revision: str | None) -> str | None:
     return source_revision
 
 
+def _check_zip_member_count(bundle: bytes) -> None:
+    # Reject excess entries from the small end record before ZipFile builds ZipInfo objects.
+    start = max(0, len(bundle) - (22 + 0xFFFF))
+    end = len(bundle)
+    while True:
+        eocd = bundle.rfind(b"PK\x05\x06", start, end)
+        if eocd < 0:
+            return
+        if (
+            eocd + 22 <= len(bundle)
+            and eocd + 22 + int.from_bytes(bundle[eocd + 20 : eocd + 22], "little")
+            == len(bundle)
+        ):
+            break
+        end = eocd
+    count = int.from_bytes(bundle[eocd + 10 : eocd + 12], "little")
+    directory_size = int.from_bytes(bundle[eocd + 12 : eocd + 16], "little")
+    directory_end = eocd
+    if count == 0xFFFF:
+        locator = eocd - 20
+        if locator < 0 or bundle[locator : locator + 4] != b"PK\x06\x07":
+            return
+        record = int.from_bytes(bundle[locator + 8 : locator + 16], "little")
+        if record + 56 > len(bundle) or bundle[record : record + 4] != b"PK\x06\x06":
+            return
+        count = int.from_bytes(bundle[record + 32 : record + 40], "little")
+        directory_size = int.from_bytes(bundle[record + 40 : record + 48], "little")
+        directory_end = record
+    if count != 4:
+        raise ValueError("bundle must contain exactly four members")
+    offset = directory_end - directory_size
+    end = directory_end
+    entries = 0
+    while offset < end:
+        if offset + 46 > end or bundle[offset : offset + 4] != b"PK\x01\x02":
+            return
+        name_length = int.from_bytes(bundle[offset + 28 : offset + 30], "little")
+        extra_length = int.from_bytes(bundle[offset + 30 : offset + 32], "little")
+        comment_length = int.from_bytes(bundle[offset + 32 : offset + 34], "little")
+        offset += 46 + name_length + extra_length + comment_length
+        entries += 1
+        if entries > 4:
+            raise ValueError("bundle must contain exactly four members")
+
+
 def export_model_bundle(
     model: RidgeRegressor | LightGBMRegressor,
     reference_features: pl.DataFrame,
@@ -125,6 +170,7 @@ def load_model_bundle(bundle: bytes) -> tuple[RidgeRegressor | LightGBMRegressor
         raise TypeError("bundle must be bytes")
     if not bundle or len(bundle) > MAX_MODEL_BUNDLE_BYTES:
         raise ValueError("bundle is empty or exceeds size limit")
+    _check_zip_member_count(bundle)
     try:
         with zipfile.ZipFile(io.BytesIO(bundle)) as archive:
             infos = archive.infolist()

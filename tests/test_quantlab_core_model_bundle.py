@@ -151,6 +151,33 @@ def training_job(model_config: dict) -> bytes:
 
 
 class ModelBundleTests(unittest.TestCase):
+    def test_rejects_excess_zip_members_before_zipfile_parsing(self) -> None:
+        zip64_end = bytearray(56)
+        zip64_end[:4] = b"PK\x06\x06"
+        zip64_end[4:12] = (44).to_bytes(8, "little")
+        zip64_end[32:40] = (1_000_000).to_bytes(8, "little")
+        locator = b"PK\x06\x07" + bytes(4) + bytes(8) + (1).to_bytes(4, "little")
+        eocd = bytearray(22)
+        eocd[:4] = b"PK\x05\x06"
+        eocd[10:12] = (0xFFFF).to_bytes(2, "little")
+        with patch("quantlab_core.model_bundle.zipfile.ZipFile") as open_zip:
+            with self.assertRaisesRegex(ValueError, "exactly four members"):
+                load_model_bundle(bytes(zip64_end) + locator + bytes(eocd))
+        open_zip.assert_not_called()
+
+    def test_rejects_unreported_excess_directory_members_before_zipfile_parsing(self) -> None:
+        output = io.BytesIO()
+        with zipfile.ZipFile(output, "w") as archive:
+            for name in ("one", "two", "three", "four", "five"):
+                archive.writestr(name, b"")
+        malformed = bytearray(output.getvalue())
+        eocd = malformed.rfind(b"PK\x05\x06")
+        malformed[eocd + 8 : eocd + 12] = (4).to_bytes(2, "little") * 2
+        with patch("quantlab_core.model_bundle.zipfile.ZipFile") as open_zip:
+            with self.assertRaisesRegex(ValueError, "exactly four members"):
+                load_model_bundle(bytes(malformed))
+        open_zip.assert_not_called()
+
     def test_unsupported_zip_compression_is_reported_as_invalid_bundle(self) -> None:
         model = RidgeRegressor().fit(features(), np.linspace(-0.02, 0.03, 12))
         bundle = export_model_bundle(
