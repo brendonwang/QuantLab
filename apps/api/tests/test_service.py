@@ -114,6 +114,22 @@ class ServiceTests(unittest.TestCase):
 
             self.assertEqual(list(external.iterdir()), [])
 
+    def test_start_rejects_symlinked_pid_file_without_overwriting_target(self):
+        with tempfile.TemporaryDirectory() as data_dir:
+            root = Path(data_dir)
+            settings = Settings(root / "data")
+            settings.ensure_directories()
+            external_pid = root / "external.pid"
+            external_pid.write_text("not a service pid\n")
+            service._pid_path(settings).symlink_to(external_pid)
+
+            with patch.object(service.subprocess, "Popen") as popen:
+                with self.assertRaisesRegex(RuntimeError, "refusing symlinked service PID file"):
+                    service.start(settings)
+
+            popen.assert_not_called()
+            self.assertEqual(external_pid.read_text(), "not a service pid\n")
+
     def test_start_is_idempotent_for_healthy_service_with_pid(self):
         with tempfile.TemporaryDirectory() as data_dir:
             settings = Settings(Path(data_dir))

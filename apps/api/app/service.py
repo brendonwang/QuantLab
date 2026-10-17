@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import errno
 import os
 import shlex
 import signal
@@ -36,9 +37,33 @@ def _healthy() -> bool:
 
 def _pid(path: Path) -> int | None:
     try:
-        return int(path.read_text().strip())
-    except (OSError, ValueError):
+        descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    except FileNotFoundError:
         return None
+    except OSError as error:
+        if error.errno == errno.ELOOP:
+            raise RuntimeError("refusing symlinked service PID file") from error
+        return None
+    with os.fdopen(descriptor, "r", encoding="utf-8") as pid_file:
+        try:
+            return int(pid_file.read().strip())
+        except ValueError:
+            return None
+
+
+def _write_pid(path: Path, pid: int) -> None:
+    try:
+        descriptor = os.open(
+            path,
+            os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW,
+            0o600,
+        )
+    except OSError as error:
+        if error.errno == errno.ELOOP:
+            raise RuntimeError("refusing symlinked service PID file") from error
+        raise
+    with os.fdopen(descriptor, "w", encoding="utf-8") as pid_file:
+        pid_file.write(f"{pid}\n")
 
 
 def _alive(pid: int) -> bool:
@@ -115,7 +140,7 @@ def _start(settings: Settings) -> bool:
             stderr=subprocess.STDOUT,
             start_new_session=True,
         )
-    pid_path.write_text(f"{process.pid}\n")
+    _write_pid(pid_path, process.pid)
     deadline = time.monotonic() + 60
     while time.monotonic() < deadline:
         if process.poll() is not None:
