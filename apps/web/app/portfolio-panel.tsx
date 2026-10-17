@@ -1,9 +1,10 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { api, BacktestArtifact, BacktestJob } from "./api-client";
+import { api, BacktestArtifact } from "./api-client";
 import SectionHeading from "./section-heading";
 import { endingShareState } from "./portfolio-holdings";
+import { loadLatestPortfolioResult } from "./portfolio-result.mjs";
 
 function money(value: number | undefined) {
   return value == null || !Number.isFinite(value) ? "Unavailable" : `$${value.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -13,22 +14,26 @@ export default function PortfolioPanel({ refreshKey }: { refreshKey: number }) {
   const [artifact, setArtifact] = useState<BacktestArtifact | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [latestJob, setLatestJob] = useState<{ refreshKey: number; id: number } | null>(null);
+  const [retryKey, setRetryKey] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
     setError("");
     setArtifact(null);
-    api.listBacktests("completed").then(async (jobs: BacktestJob[]) => {
-      const latest = jobs.find(job => job.status === "completed");
-      if (!latest) return;
-      const result = await api.getBacktestResult(latest.id);
-      if (!cancelled) setArtifact(result);
+    void loadLatestPortfolioResult(
+      () => api.listBacktests("completed"),
+      (id: number) => api.getBacktestResult(id),
+      (id: number) => { if (!cancelled) setLatestJob({ refreshKey, id }); },
+      latestJob?.refreshKey === refreshKey ? latestJob.id : null,
+    ).then(result => {
+      if (!cancelled && result) setArtifact(result);
     }).catch(() => {
       if (!cancelled) setError("Could not load the latest saved backtest result.");
     }).finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
-  }, [refreshKey]);
+  }, [refreshKey, retryKey]);
 
   const manifest = artifact?.manifest;
   const events = manifest?.events ?? [];
@@ -39,7 +44,7 @@ export default function PortfolioPanel({ refreshKey }: { refreshKey: number }) {
   return <section className="portfolio-section" id="portfolio" aria-labelledby="portfolio-title">
     <SectionHeading index="06" title="Portfolio" titleId="portfolio-title" aside={<span className="count">HISTORICAL SIMULATION</span>} />
     <p className="portfolio-disclaimer">Historical simulation data from the latest completed backtest. These are not live holdings or current portfolio weights.</p>
-    {loading ? <div className="state" role="status" aria-live="polite">Loading persisted backtest…</div> : error ? <div className="state empty" role="alert">{error}</div> : !artifact ? <div className="state empty" role="status" aria-live="polite">No completed backtest results yet.</div> : <>
+    {loading ? <div className="state" role="status" aria-live="polite">Loading persisted backtest…</div> : error ? <div className="state empty" role="alert">{error} <button type="button" className="market-button secondary" onClick={() => setRetryKey(value => value + 1)}>Retry</button></div> : !artifact ? <div className="state empty" role="status" aria-live="polite">No completed backtest results yet.</div> : <>
       <div className="portfolio-facts">
         <div><span>BACKTEST RUN</span><strong><code>{artifact.run_id}</code></strong></div>
         <div><span>FINAL SNAPSHOT DATE</span><strong>{final?.session ?? "Unavailable"}</strong></div>
