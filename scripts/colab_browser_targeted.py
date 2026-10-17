@@ -1102,6 +1102,7 @@ def main() -> None:
             server = open_server_socket()
             port = server.getsockname()[1]
             base_url = f"http://{HOST}:{port}"
+            env["QUANTLAB_DEV_FRONTEND_ORIGIN"] = base_url
             try:
                 process = subprocess.Popen(
                     [

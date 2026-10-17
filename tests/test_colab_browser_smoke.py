@@ -281,6 +281,7 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         source = TARGETED_SCRIPT.read_text(encoding="utf-8")
 
         self.assertIn("def check_paper_account_feedback_scope(page)", source)
+        self.assertIn('env["QUANTLAB_DEV_FRONTEND_ORIGIN"] = base_url', source)
         self.assertIn('account_notice.wait_for(state="detached", timeout=10000)', source)
         self.assertIn('account_error.wait_for(state="detached", timeout=10000)', source)
         self.assertIn('if args.section == "paper-trading":', source)
