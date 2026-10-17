@@ -10,7 +10,9 @@ from quantlab_core import (
 
 
 def bar(day, close=101):
-    return DailyOHLCV("SPY", date.fromisoformat(day), 100, max(102, close), 99, close, 10)
+    return DailyOHLCV(
+        "SPY", date.fromisoformat(day), 100, max(102, close), 99, close, 10, "fixture", "generated"
+    )
 
 
 class RecordingProvider:
@@ -74,7 +76,10 @@ def test_ingestion_attaches_operator_review_to_fetched_bars(tmp_path):
 def test_corporate_action_full_refetch_keeps_operator_review(tmp_path):
     review = '{"provider":"Tiingo","reviewed_on":"2026-10-17"}'
     first = bar("2024-01-02")
-    action = DailyOHLCV("SPY", date(2024, 1, 3), 100, 102, 99, 101, 10, dividend_cash=0.25)
+    action = DailyOHLCV(
+        "SPY", date(2024, 1, 3), 100, 102, 99, 101, 10, "fixture", "generated",
+        dividend_cash=0.25,
+    )
     last = bar("2024-01-04", 104)
     with ParquetMarketDataStore(tmp_path / "market.duckdb") as store:
         store.put([first, last])
@@ -92,7 +97,10 @@ def test_corporate_action_full_refetch_keeps_operator_review(tmp_path):
 def test_initial_range_with_corporate_actions_is_fetched_once(tmp_path):
     bars = [
         bar("2024-01-02"),
-        DailyOHLCV("SPY", date(2024, 1, 3), 100, 102, 99, 101, 10, dividend_cash=0.25),
+        DailyOHLCV(
+            "SPY", date(2024, 1, 3), 100, 102, 99, 101, 10, "fixture", "generated",
+            dividend_cash=0.25,
+        ),
     ]
     provider = RecordingProvider(bars)
     with ParquetMarketDataStore(tmp_path / "market.duckdb") as store:
@@ -142,6 +150,35 @@ def test_rejects_duplicate_provider_bars(tmp_path):
             )
 
 
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("provider", ""), ("provider", "  "), ("provider", None), ("provider", 1),
+        ("license", ""), ("license", "  "), ("license", None), ("license", 1),
+    ],
+)
+def test_rejects_provider_bars_without_string_provenance_before_writing(tmp_path, field, value):
+    existing = bar("2024-01-02")
+    valid_new = bar("2024-01-03", 103)
+    metadata = {"provider": "fixture", "license": "generated"}
+    metadata[field] = value
+    invalid_new = DailyOHLCV(
+        "SPY", date(2024, 1, 4), 100, 102, 99, 101, 10,
+        **metadata,
+    )
+    with ParquetMarketDataStore(tmp_path / "market.duckdb") as store:
+        store.put([existing])
+        with pytest.raises(ValueError, match="provider and license"):
+            ingest_daily(
+                RawProvider([valid_new, invalid_new]),
+                store,
+                "SPY",
+                existing.session,
+                invalid_new.session,
+            )
+        assert store.get_daily("SPY", existing.session, invalid_new.session) == (existing,)
+
+
 def test_ingestion_refreshes_corrected_provider_rows(tmp_path):
     existing = bar("2024-01-02")
     revised = bar("2024-01-02", 102)
@@ -155,10 +192,16 @@ def test_ingestion_refreshes_corrected_provider_rows(tmp_path):
 
 def test_explicit_refresh_reconciles_old_bars_and_actions(tmp_path):
     first = bar("2024-01-02")
-    old_action = DailyOHLCV("SPY", date(2024, 1, 3), 100, 102, 99, 101, 10, dividend_cash=0.25)
+    old_action = DailyOHLCV(
+        "SPY", date(2024, 1, 3), 100, 102, 99, 101, 10, "fixture", "generated",
+        dividend_cash=0.25,
+    )
     last = bar("2024-01-04", 104)
     refreshed_first = bar("2024-01-02", 102)
-    revised_action = DailyOHLCV("SPY", date(2024, 1, 3), 100, 102, 99, 101, 10, dividend_cash=0.5)
+    revised_action = DailyOHLCV(
+        "SPY", date(2024, 1, 3), 100, 102, 99, 101, 10, "fixture", "generated",
+        dividend_cash=0.5,
+    )
     refreshed_last = bar("2024-01-04", 105)
     provider = RecordingProvider([refreshed_first, revised_action, refreshed_last])
 
@@ -200,6 +243,8 @@ def test_new_action_refetches_full_range_once_and_stored_overlap_does_not(tmp_pa
         99,
         101,
         10,
+        "fixture",
+        "generated",
         dividend_cash=0.25,
         adjusted_open=99,
         adjusted_high=101,

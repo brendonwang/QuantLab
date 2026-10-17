@@ -57,6 +57,12 @@ def ingest_daily(
             raise ValueError(
                 "provider returned invalid bars or bars outside the requested symbol/range"
             )
+        if any(
+            not isinstance(label, str) or not label.strip()
+            for bar in bars
+            for label in (bar.provider, bar.license)
+        ):
+            raise ValueError("provider bars must identify their provider and license")
         if len({bar.session for bar in bars}) != len(bars):
             raise ValueError("provider returned duplicate daily bars")
         return bars
