@@ -1,0 +1,304 @@
+{
+  "base_sha": "2042bae38cfb9ccb892aea1127a4e90415658f88",
+  "changed_dependency_manifests": [],
+  "changed_paths": [
+    "DECISIONS.md",
+    "TASKS.md",
+    "apps/api/tests/test_api.py",
+    "artifacts/colab/2042bae-focused/quantlab-focused-2042bae-20261017T051310Z-928e76f6.json",
+    "artifacts/colab/2042bae-focused/quantlab-focused-2042bae-evidence.zip",
+    "colab/00_setup.ipynb",
+    "scripts/colab_browser_smoke.py",
+    "scripts/colab_browser_targeted.py",
+    "scripts/validate_macos_release_manifest.py",
+    "tests/test_colab_browser_smoke.py",
+    "tests/test_colab_notebook_setup.py"
+  ],
+  "checks": [
+    {
+      "check": "change-tier-plan",
+      "command": [
+        "uv",
+        "run",
+        "--project",
+        "/content/QuantLab",
+        "--python",
+        "3.12.10",
+        "python",
+        "scripts/colab_verification_plan.py",
+        "--base-sha",
+        "2042bae38cfb9ccb892aea1127a4e90415658f88",
+        "--source-sha",
+        "c589f5173473d7c4af5080826f440863d49b8e3f"
+      ],
+      "elapsed_seconds": 0.53,
+      "exit_code": 0,
+      "source_sha": "c589f5173473d7c4af5080826f440863d49b8e3f",
+      "status": "passed"
+    },
+    {
+      "check": "focused-python-workflow-and-api-integration",
+      "command": [
+        "uv",
+        "run",
+        "--project",
+        "/content/QuantLab",
+        "--python",
+        "3.12.10",
+        "pytest",
+        "-q",
+        "tests/test_colab_browser_smoke.py",
+        "tests/test_colab_notebook_setup.py",
+        "apps/api/tests/test_api.py::ApiTest::test_strategy_lifecycle_and_initial_version"
+      ],
+      "elapsed_seconds": 18.73,
+      "exit_code": 0,
+      "source_sha": "c589f5173473d7c4af5080826f440863d49b8e3f",
+      "status": "passed"
+    },
+    {
+      "check": "focused-node-22-tests",
+      "command": [
+        "/content/nodeenv/bin/node",
+        "--experimental-strip-types",
+        "--test",
+        "apps/web/app/dashboard-backtest.test.mjs",
+        "apps/web/app/settings-command.test.mjs"
+      ],
+      "elapsed_seconds": 1.02,
+      "exit_code": 0,
+      "source_sha": "c589f5173473d7c4af5080826f440863d49b8e3f",
+      "status": "passed"
+    },
+    {
+      "check": "focused-ruff",
+      "command": [
+        "uv",
+        "run",
+        "--project",
+        "/content/QuantLab",
+        "--python",
+        "3.12.10",
+        "ruff",
+        "check",
+        "apps/api/tests/test_api.py",
+        "scripts/colab_browser_smoke.py",
+        "scripts/colab_browser_targeted.py",
+        "scripts/validate_macos_release_manifest.py",
+        "tests/test_colab_browser_smoke.py",
+        "tests/test_colab_notebook_setup.py"
+      ],
+      "elapsed_seconds": 0.15,
+      "exit_code": 0,
+      "source_sha": "c589f5173473d7c4af5080826f440863d49b8e3f",
+      "status": "passed"
+    },
+    {
+      "check": "targeted-browser-overview",
+      "command": [
+        "uv",
+        "run",
+        "--project",
+        "/content/QuantLab",
+        "--python",
+        "3.12.10",
+        "--with",
+        "playwright==1.63.0",
+        "python",
+        "scripts/colab_browser_targeted.py",
+        "--section",
+        "overview"
+      ],
+      "elapsed_seconds": 17.62,
+      "exit_code": 0,
+      "source_sha": "c589f5173473d7c4af5080826f440863d49b8e3f",
+      "status": "passed"
+    },
+    {
+      "check": "targeted-browser-strategies",
+      "command": [
+        "uv",
+        "run",
+        "--project",
+        "/content/QuantLab",
+        "--python",
+        "3.12.10",
+        "--with",
+        "playwright==1.63.0",
+        "python",
+        "scripts/colab_browser_targeted.py",
+        "--section",
+        "strategies"
+      ],
+      "elapsed_seconds": 14.58,
+      "exit_code": 1,
+      "source_sha": "c589f5173473d7c4af5080826f440863d49b8e3f",
+      "status": "failed"
+    },
+    {
+      "check": "targeted-browser-market-data",
+      "command": [
+        "uv",
+        "run",
+        "--project",
+        "/content/QuantLab",
+        "--python",
+        "3.12.10",
+        "--with",
+        "playwright==1.63.0",
+        "python",
+        "scripts/colab_browser_targeted.py",
+        "--section",
+        "market-data"
+      ],
+      "elapsed_seconds": 42.04,
+      "exit_code": 1,
+      "source_sha": "c589f5173473d7c4af5080826f440863d49b8e3f",
+      "status": "failed"
+    },
+    {
+      "check": "targeted-browser-backtesting",
+      "command": [
+        "uv",
+        "run",
+        "--project",
+        "/content/QuantLab",
+        "--python",
+        "3.12.10",
+        "--with",
+        "playwright==1.63.0",
+        "python",
+        "scripts/colab_browser_targeted.py",
+        "--section",
+        "backtesting"
+      ],
+      "elapsed_seconds": 39.7,
+      "exit_code": 1,
+      "source_sha": "c589f5173473d7c4af5080826f440863d49b8e3f",
+      "status": "failed"
+    },
+    {
+      "check": "targeted-browser-portfolio",
+      "command": [
+        "uv",
+        "run",
+        "--project",
+        "/content/QuantLab",
+        "--python",
+        "3.12.10",
+        "--with",
+        "playwright==1.63.0",
+        "python",
+        "scripts/colab_browser_targeted.py",
+        "--section",
+        "portfolio"
+      ],
+      "elapsed_seconds": 7.31,
+      "exit_code": 0,
+      "source_sha": "c589f5173473d7c4af5080826f440863d49b8e3f",
+      "status": "passed"
+    },
+    {
+      "check": "targeted-browser-paper-trading",
+      "command": [
+        "uv",
+        "run",
+        "--project",
+        "/content/QuantLab",
+        "--python",
+        "3.12.10",
+        "--with",
+        "playwright==1.63.0",
+        "python",
+        "scripts/colab_browser_targeted.py",
+        "--section",
+        "paper-trading"
+      ],
+      "elapsed_seconds": 8.47,
+      "exit_code": 0,
+      "source_sha": "c589f5173473d7c4af5080826f440863d49b8e3f",
+      "status": "passed"
+    },
+    {
+      "check": "targeted-browser-research-models",
+      "command": [
+        "uv",
+        "run",
+        "--project",
+        "/content/QuantLab",
+        "--python",
+        "3.12.10",
+        "--with",
+        "playwright==1.63.0",
+        "python",
+        "scripts/colab_browser_targeted.py",
+        "--section",
+        "research-models"
+      ],
+      "elapsed_seconds": 12.61,
+      "exit_code": 0,
+      "source_sha": "c589f5173473d7c4af5080826f440863d49b8e3f",
+      "status": "passed"
+    },
+    {
+      "check": "targeted-browser-settings",
+      "command": [
+        "uv",
+        "run",
+        "--project",
+        "/content/QuantLab",
+        "--python",
+        "3.12.10",
+        "--with",
+        "playwright==1.63.0",
+        "python",
+        "scripts/colab_browser_targeted.py",
+        "--section",
+        "settings"
+      ],
+      "elapsed_seconds": 7.49,
+      "exit_code": 0,
+      "source_sha": "c589f5173473d7c4af5080826f440863d49b8e3f",
+      "status": "passed"
+    },
+    {
+      "check": "full-python-duration-profile",
+      "command": [
+        "uv",
+        "run",
+        "--project",
+        "/content/QuantLab",
+        "--python",
+        "3.12.10",
+        "pytest",
+        "--durations=20"
+      ],
+      "elapsed_seconds": 237.4,
+      "exit_code": 1,
+      "source_sha": "c589f5173473d7c4af5080826f440863d49b8e3f",
+      "status": "failed"
+    }
+  ],
+  "chromium_policy": "reused active Playwright Chromium v1243 cache",
+  "dependency_policy": "reused active runtime; changed dependency manifests: none",
+  "environment": {
+    "chromium_cached": true,
+    "node": "v22.14.0",
+    "python": "Python 3.12.10",
+    "static_export_available": true,
+    "uv": "uv 0.11.14 (x86_64-unknown-linux-gnu)"
+  },
+  "log_path": "/content/quantlab-c589f51-20261017T053445Z.log",
+  "platform": "Linux-6.6.122+-x86_64-with-glibc2.39",
+  "release_gates": {
+    "Ruff": "pending",
+    "deterministic synthetic historical backtest": "pending",
+    "full browser smoke": "pending",
+    "macOS ARM64 acceptance": "pending",
+    "serial full Python suite with pytest --durations=20": "failed",
+    "setup in a separate clean Colab runtime": "pending"
+  },
+  "runtime": "free Colab CPU; no paid runtime selected",
+  "skipped_checks_status": "pending",
+  "source_sha": "c589f5173473d7c4af5080826f440863d49b8e3f"
+}
