@@ -29,8 +29,13 @@ function LineChart({ values, label, color }: { values: { session: string; value:
 export function EquityChart({ portfolio, benchmark }: { portfolio: { session: string; equity: number }[]; benchmark: { session: string; equity: number }[] }) {
   if (!portfolio.length) return <div className="chart-empty">No persisted portfolio observations.</div>;
   const values = [...portfolio, ...benchmark].map(point => point.equity), min = Math.min(...values), max = Math.max(...values), span = max - min || 1;
-  const coordinates = (series: { session: string; equity: number }[]) => series.map((point, index) => ({
-    x: series.length === 1 ? 350 : 12 + index * 676 / (series.length - 1),
+  const sessions = [...new Set([...portfolio, ...benchmark].map(point => point.session))].sort();
+  const xBySession = new Map(sessions.map((session, index) => [
+    session,
+    sessions.length === 1 ? 350 : 12 + index * 676 / (sessions.length - 1),
+  ]));
+  const coordinates = (series: { session: string; equity: number }[]) => series.map(point => ({
+    x: xBySession.get(point.session) ?? 350,
     y: 164 - (point.equity - min) / span * 145,
     ...point,
   }));

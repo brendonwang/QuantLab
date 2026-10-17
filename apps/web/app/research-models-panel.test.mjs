@@ -10,6 +10,14 @@ test("active models show a loading state while refresh is pending", () => {
   assert.match(panel, /aria-label="Active models"><h3>Active models<\/h3>\{loading \? <p className="state">Loading active models…<\/p> : active\.length \?/);
 });
 
+test("Research / Models data tables expose explicit column headers", () => {
+  const panel = readFileSync(new URL("./research-models-panel.tsx", import.meta.url), "utf8");
+  const headers = [...panel.matchAll(/<th\b([^>]*)>/g)];
+
+  assert.ok(headers.length > 0);
+  assert.ok(headers.every(([, attributes]) => /\bscope="col"/.test(attributes)));
+});
+
 test("local inference rejects case-insensitive duplicate symbols before requesting a forecast", () => {
   assert.equal(hasInvalidInferenceSymbols(["SPY", "spy"]), true);
 });

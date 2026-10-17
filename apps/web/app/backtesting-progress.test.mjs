@@ -26,3 +26,11 @@ test("slow history requests do not overlap and invalidate every polling response
 
   assert.match(source, /if \(refreshInProgress\.current\) return; refreshInProgress\.current = true;[\s\S]*?await api\.listBacktests\(\)[\s\S]*?finally \{ refreshInProgress\.current = false;/);
 });
+
+test("equity chart aligns both series to shared session dates", () => {
+  const source = readFileSync(new URL("./backtesting-panel.tsx", import.meta.url), "utf8");
+
+  assert.match(source, /const sessions = \[\.\.\.new Set\(\[\.\.\.portfolio, \.\.\.benchmark\]\.map\(point => point\.session\)\)\]\.sort\(\);/);
+  assert.match(source, /const xBySession = new Map\(sessions\.map\(\(session, index\) => \[/);
+  assert.match(source, /x: xBySession\.get\(point\.session\) \?\? 350/);
+});
