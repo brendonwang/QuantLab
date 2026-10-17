@@ -38,6 +38,10 @@ if [ -e "$ROOT/.git" ]; then
   fi
 fi
 "$UV_BIN" run --no-project --python 3.12 python "$ROOT/scripts/validate_static_export.py" "$ROOT/apps/web/out"
+if [ ! -e "$ROOT/.git" ]; then
+  "$UV_BIN" run --no-project --python 3.12 python \
+    "$ROOT/scripts/validate_macos_release_manifest.py" "$ROOT"
+fi
 APP_PARENT="$HOME/Library/Application Support/QuantLab"
 APP_DIR="$APP_PARENT/app"
 APPLICATIONS_DIR="$HOME/Applications"
