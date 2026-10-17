@@ -25,6 +25,14 @@ test("dashboard strategy attribution uses the independently selected completed r
   assert.doesNotMatch(overview, /jobs\.find\(job => job\.status === "completed"\)/);
 });
 
+test("dashboard backtest summary announces each asynchronously loaded state", () => {
+  const overview = readFileSync(new URL("./backtest-overview.tsx", import.meta.url), "utf8");
+  const summary = overview.match(/<div className="equity-empty">([\s\S]*?)<button className="overview-refresh"/)?.[1];
+
+  assert.ok(summary);
+  assert.equal([...summary.matchAll(/<strong role="status" aria-live="polite">/g)].length, 4);
+});
+
 test("dashboard alerts list recent persisted backtest and experiment failures without details", () => {
   const alerts = recentDashboardAlerts(
     [
