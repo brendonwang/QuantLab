@@ -256,6 +256,131 @@ def check_paper_account_feedback_scope(page) -> None:
     stale_status.wait_for(state="detached", timeout=10000)
 
 
+def check_supervised_paper_lifecycle(page, base_url: str) -> None:
+    """Exercise a local supervised paper session with deterministic synthetic bars."""
+    from datetime import date, timedelta
+
+    from quantlab_core import xnys_sessions
+
+    section = page.locator("#paper-trading")
+    account_id = section.locator(".paper-toolbar label").filter(
+        has_text="ACCOUNT"
+    ).locator("select").input_value()
+    if not account_id:
+        raise AssertionError("Paper lifecycle requires the newly created simulated account")
+
+    signal_session = date(2025, 1, 3)
+    sessions = xnys_sessions(signal_session - timedelta(days=365), signal_session)
+    membership = {session.isoformat(): ["QLFLOW"] for session in sessions}
+    strategy_response = page.request.post(
+        f"{base_url}/api/strategies",
+        data={
+            "name": "Synthetic supervised lifecycle",
+            "description": "Local browser fixture only.",
+            "config": {
+                "eligibility_source": "synthetic browser fixture",
+                "eligible_symbols_by_session": membership,
+                "threshold": 0.0,
+                "max_weight": 0.2,
+            },
+        },
+    )
+    if strategy_response.status != 201:
+        raise AssertionError(
+            f"Synthetic strategy creation returned HTTP {strategy_response.status}"
+        )
+    strategy = strategy_response.json()
+
+    rows_by_symbol = {"QLFLOW": [], "SPY": []}
+    for index, session in enumerate(sessions):
+        day = session.isoformat()
+        spy = 100 + index * 0.05
+        flow = 10 + index * 0.05
+        rows_by_symbol["SPY"].append(f"{day},SPY,{spy},{spy},{spy},{spy},100000")
+        rows_by_symbol["QLFLOW"].append(
+            f"{day},QLFLOW,{flow},{flow},{flow},{flow},100000"
+        )
+    for symbol, rows in rows_by_symbol.items():
+        csv_text = "session,symbol,open,high,low,close,volume\n" + "\n".join(rows) + "\n"
+        response = page.request.post(
+            f"{base_url}/api/market-data/{symbol}/import-csv",
+            params={
+                "start": sessions[0].isoformat(),
+                "end": signal_session.isoformat(),
+                "provider": "Synthetic browser fixture",
+                "license": "Generated synthetic data; test only",
+            },
+            headers={"content-type": "text/csv"},
+            data=csv_text,
+        )
+        if response.status != 200:
+            raise AssertionError(
+                f"Synthetic {symbol} market data import returned HTTP {response.status}"
+            )
+
+    strategy_select = section.locator("#supervised-paper-strategy")
+    strategy_select.select_option(str(strategy["id"]))
+    with page.expect_response(
+        lambda response: response.url.endswith("/api/paper-trading/sessions")
+        and response.request.method == "POST",
+        timeout=10000,
+    ) as started:
+        section.get_by_role("button", name="Start session", exact=True).click()
+    if started.value.status != 201:
+        raise AssertionError(f"Supervised session start returned HTTP {started.value.status}")
+    session_id = started.value.json()["id"]
+    session_card = section.locator(".paper-state").filter(
+        has=section.get_by_text("Synthetic supervised lifecycle", exact=False)
+    )
+    session_card.get_by_text("ACTIVE · CONNECTED", exact=True).wait_for(timeout=10000)
+    signal_input = session_card.locator(f"#supervised-signal-session-{session_id}")
+    signal_input.fill(signal_session.isoformat())
+    with page.expect_response(
+        lambda response: response.url.endswith(f"/sessions/{session_id}/signals")
+        and response.request.method == "POST",
+        timeout=10000,
+    ) as generated:
+        session_card.get_by_role("button", name="Generate signal", exact=True).click()
+    if generated.value.status != 202:
+        raise AssertionError(f"Signal queue returned HTTP {generated.value.status}")
+    session_card.get_by_text("Last signal · generated", exact=False).wait_for(timeout=30000)
+    session_payload = page.request.get(
+        f"{base_url}/api/paper-trading/sessions?account_id={account_id}"
+    )
+    if session_payload.status != 200:
+        raise AssertionError(f"Supervised session refresh returned HTTP {session_payload.status}")
+    saved_session = next(
+        row for row in session_payload.json() if row["id"] == session_id
+    )
+    if saved_session["last_signal_status"] != "generated" or not saved_session[
+        "last_signal_order_ids"
+    ]:
+        raise AssertionError("Generated signal did not record its deterministic order ID")
+    order_id = saved_session["last_signal_order_ids"][0]
+    session_card.get_by_text(order_id, exact=False).wait_for(timeout=10000)
+    order_history = section.locator(".paper-orders").filter(
+        has=page.get_by_role("heading", name="Orders and history")
+    )
+    order_history.get_by_text("QLFLOW", exact=True).wait_for(timeout=10000)
+    order_history.get_by_text(order_id, exact=True).wait_for(timeout=10000)
+    order_row = order_history.locator("tbody tr").filter(has_text=order_id)
+    order_row.get_by_text("filled", exact=True).wait_for(timeout=10000)
+    fills = section.locator(".paper-orders").filter(
+        has=page.get_by_role("heading", name="Recorded fills")
+    )
+    fills.get_by_text("QLFLOW", exact=True).wait_for(timeout=10000)
+
+    with page.expect_response(
+        lambda response: response.url.endswith(f"/sessions/{session_id}/stop")
+        and response.request.method == "POST",
+        timeout=10000,
+    ) as stopped:
+        session_card.get_by_role("button", name="Stop session", exact=True).click()
+    if stopped.value.status != 200:
+        raise AssertionError(f"Supervised session stop returned HTTP {stopped.value.status}")
+    session_card.get_by_text("STOPPED · DISCONNECTED", exact=True).wait_for(timeout=10000)
+
+
 def hold_initial_strategy_list(page) -> None:
     page.add_init_script(
         """(() => {
@@ -1347,6 +1472,7 @@ def main() -> None:
                             check_dashboard_alerts(page)
                         if args.section == "paper-trading":
                             check_paper_account_feedback_scope(page)
+                            check_supervised_paper_lifecycle(page, base_url)
                         if args.expect_text:
                             page.get_by_text(args.expect_text, exact=False).first.wait_for(
                                 timeout=10000

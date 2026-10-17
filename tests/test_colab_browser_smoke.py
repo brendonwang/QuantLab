@@ -372,6 +372,24 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         self.assertIn('account_selector.select_option(first_id)', check)
         self.assertIn('stale_status.wait_for(state="detached", timeout=10000)', check)
 
+    def test_targeted_paper_trading_checks_supervised_order_lifecycle(self):
+        source = TARGETED_SCRIPT.read_text(encoding="utf-8")
+        check = source.split("def check_supervised_paper_lifecycle(", 1)[1].split(
+            "\ndef hold_initial_strategy_list(", 1
+        )[0]
+
+        self.assertIn('"Synthetic supervised lifecycle"', check)
+        self.assertIn('"eligible_symbols_by_session": membership', check)
+        self.assertIn('"Generated synthetic data; test only"', check)
+        self.assertIn('name="Start session", exact=True', check)
+        self.assertIn('name="Generate signal", exact=True', check)
+        self.assertIn('Last signal · generated', check)
+        self.assertIn('name="Orders and history"', check)
+        self.assertIn('name="Recorded fills"', check)
+        self.assertIn('name="Stop session", exact=True', check)
+        self.assertIn('STOPPED · DISCONNECTED', check)
+        self.assertIn('check_supervised_paper_lifecycle(page, base_url)', source)
+
     def test_select_option_readiness_waits_for_dom_attachment(self):
         source = SCRIPT.read_text(encoding="utf-8")
 
