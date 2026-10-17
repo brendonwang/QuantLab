@@ -175,8 +175,20 @@ def stop(settings: Settings) -> bool:
 def _stop(settings: Settings) -> bool:
     pid_path = _pid_path(settings)
     pid = _pid(pid_path)
-    if not pid or not _alive(pid):
+    if not pid:
+        if _healthy():
+            raise RuntimeError(
+                f"{HOST}:{PORT} is healthy but has no verifiable service PID; "
+                "refusing to stop an unowned process"
+            )
+        return False
+    if not _alive(pid):
         pid_path.unlink(missing_ok=True)
+        if _healthy():
+            raise RuntimeError(
+                f"{HOST}:{PORT} is healthy but its service PID is not alive; "
+                "refusing to stop an unowned process"
+            )
         return False
     if not _owns_service(pid):
         raise RuntimeError(

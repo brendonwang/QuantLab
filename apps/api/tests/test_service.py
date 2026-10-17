@@ -174,6 +174,34 @@ class ServiceTests(unittest.TestCase):
             kill.assert_not_called()
             self.assertEqual(pid_path.read_text(), "123\n")
 
+    def test_stop_refuses_healthy_listener_without_owned_pid(self):
+        with tempfile.TemporaryDirectory() as data_dir:
+            settings = Settings(Path(data_dir))
+            settings.ensure_directories()
+            with (
+                patch.object(service, "_healthy", return_value=True),
+                patch.object(service.os, "kill") as kill,
+            ):
+                with self.assertRaisesRegex(RuntimeError, "no verifiable service PID"):
+                    service.stop(settings)
+            kill.assert_not_called()
+
+    def test_stop_refuses_healthy_listener_after_removing_stale_pid(self):
+        with tempfile.TemporaryDirectory() as data_dir:
+            settings = Settings(Path(data_dir))
+            settings.ensure_directories()
+            pid_path = service._pid_path(settings)
+            pid_path.write_text("123\n")
+            with (
+                patch.object(service, "_alive", return_value=False),
+                patch.object(service, "_healthy", return_value=True),
+                patch.object(service.os, "kill") as kill,
+            ):
+                with self.assertRaisesRegex(RuntimeError, "service PID is not alive"):
+                    service.stop(settings)
+            kill.assert_not_called()
+            self.assertFalse(pid_path.exists())
+
     def test_start_allows_a_cold_import_to_become_healthy_after_30_seconds(self):
         with tempfile.TemporaryDirectory() as data_dir:
             settings = Settings(Path(data_dir))
