@@ -47,6 +47,13 @@ def main() -> None:
             for component in data_dir.relative_to(home).parts:
                 current /= component
                 if current.is_symlink():
+                    if (
+                        sys.platform == "darwin"
+                        and current in (Path("/var"), Path("/tmp"))
+                        and current.resolve() == Path("/private") / current.name
+                    ):
+                        current = current.resolve()
+                        continue
                     symlink = current
                     break
         else:
@@ -54,6 +61,13 @@ def main() -> None:
             for component in data_dir.parts[1:]:
                 current /= component
                 if current.is_symlink():
+                    if (
+                        sys.platform == "darwin"
+                        and current in (Path("/var"), Path("/tmp"))
+                        and current.resolve() == Path("/private") / current.name
+                    ):
+                        current = current.resolve()
+                        continue
                     symlink = current
                     break
         if symlink:

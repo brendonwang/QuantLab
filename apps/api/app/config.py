@@ -12,6 +12,13 @@ def _symlinked_path_component(path: Path, start: Path) -> Path | None:
     for part in path.relative_to(start).parts:
         current /= part
         if current.is_symlink():
+            if (
+                sys.platform == "darwin"
+                and current in (Path("/var"), Path("/tmp"))
+                and current.resolve() == Path("/private") / current.name
+            ):
+                current = current.resolve()
+                continue
             return current
     return None
 
