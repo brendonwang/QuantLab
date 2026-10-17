@@ -22,3 +22,16 @@ test("session UI identifies replayed local execution and refreshes orders after 
   assert.match(source, /last_reconciliation_at/);
   assert.match(source, /local_paper_max_symbol_weight/);
 });
+
+test("confirmed supervised mutations stay successful when follow-up refreshes fail", () => {
+  const source = readFileSync(new URL("./paper-trading-panel.tsx", import.meta.url), "utf8");
+  const refresh = source.slice(source.indexOf("async function refreshAfterSupervisedMutation"), source.indexOf("async function startSupervisedSession"));
+  assert.match(refresh, /await refreshSupervisedSessions\(\);[\s\S]*?if \(refreshAccount\) await loadDetail\(accountId\);/);
+  assert.match(refresh, /setSupervisedNotice\(refreshAccount \? `\$\{success\} Local paper account orders refreshed\.` : success\);/);
+  assert.match(refresh, /Follow-up refresh failed; check the latest session\/account state/);
+  assert.doesNotMatch(refresh, /setSupervisedError/);
+  assert.match(source, /await api\.startSupervisedPaperSession\([\s\S]*?await refreshAfterSupervisedMutation\("Local supervised paper session started\."\)/);
+  assert.match(source, /await api\.generateSupervisedPaperSignal\([\s\S]*?await refreshAfterSupervisedMutation\(success, updated\.last_signal_status === "generated"\)/);
+  assert.match(source, /updated\.last_signal_status === "generated"\s*\? "Generated signal finished\."/);
+  assert.match(source, /await api\.stopSupervisedPaperSession\([\s\S]*?await refreshAfterSupervisedMutation\("Local supervised paper session stopped\."\)/);
+});

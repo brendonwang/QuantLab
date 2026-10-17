@@ -231,6 +231,16 @@ export default function PaperTradingPanel() {
     return () => window.clearInterval(timer);
   }, [accountId, hasActiveSupervisedSession, refreshSupervisedSessions]);
 
+  async function refreshAfterSupervisedMutation(success: string, refreshAccount = false) {
+    try {
+      await refreshSupervisedSessions();
+      if (refreshAccount) await loadDetail(accountId);
+      setSupervisedNotice(refreshAccount ? `${success} Local paper account orders refreshed.` : success);
+    } catch {
+      setSupervisedNotice(`${success} Follow-up refresh failed; check the latest session/account state.`);
+    }
+  }
+
   async function startSupervisedSession() {
     const selectedStrategy = strategies.find(strategy => String(strategy.id) === supervisedStrategyId && !strategy.archived);
     if (!accountId || !selectedStrategy || hasActiveSupervisedSession || supervisedBusy) return;
@@ -239,8 +249,7 @@ export default function PaperTradingPanel() {
       const session = await api.startSupervisedPaperSession(accountId, selectedStrategy.id);
       supervisedSessionsRef.current = [session, ...supervisedSessionsRef.current.filter(row => row.id !== session.id)];
       setSupervisedSessions(supervisedSessionsRef.current);
-      await refreshSupervisedSessions();
-      setSupervisedNotice("Local supervised paper session started.");
+      await refreshAfterSupervisedMutation("Local supervised paper session started.");
     } catch (e) { setSupervisedError(e instanceof Error ? e.message : "Could not start supervised paper session."); }
     finally { setSupervisedBusy(false); }
   }
@@ -253,12 +262,12 @@ export default function PaperTradingPanel() {
       const updated = await api.generateSupervisedPaperSignal(session.id, supervisedSignalSession);
       supervisedSessionsRef.current = supervisedSessionsRef.current.map(row => row.id === updated.id ? updated : row);
       setSupervisedSessions(supervisedSessionsRef.current);
-      setSupervisedNotice(updated.last_signal_status === "queued" ? "Signal queued for the local worker using replayed historical bars." : `Signal ${updated.last_signal_status} on the local worker.`);
-      await refreshSupervisedSessions();
-      if (updated.last_signal_status === "generated") {
-        await loadDetail(accountId);
-        setSupervisedNotice("Generated signal finished; local paper account orders refreshed.");
-      }
+      const success = updated.last_signal_status === "generated"
+        ? "Generated signal finished."
+        : updated.last_signal_status === "queued"
+          ? "Signal queued for the local worker using replayed historical bars."
+          : `Signal ${updated.last_signal_status} on the local worker.`;
+      await refreshAfterSupervisedMutation(success, updated.last_signal_status === "generated");
     } catch (e) { setSupervisedError(e instanceof Error ? e.message : "Could not queue supervised signal."); }
     finally { setSupervisedBusy(false); }
   }
@@ -270,8 +279,7 @@ export default function PaperTradingPanel() {
       const updated = await api.stopSupervisedPaperSession(session.id);
       supervisedSessionsRef.current = supervisedSessionsRef.current.map(row => row.id === updated.id ? updated : row);
       setSupervisedSessions(supervisedSessionsRef.current);
-      await refreshSupervisedSessions();
-      setSupervisedNotice("Local supervised paper session stopped.");
+      await refreshAfterSupervisedMutation("Local supervised paper session stopped.");
     } catch (e) { setSupervisedError(e instanceof Error ? e.message : "Could not stop supervised paper session."); }
     finally { setSupervisedBusy(false); }
   }
