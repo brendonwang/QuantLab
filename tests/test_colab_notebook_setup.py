@@ -156,6 +156,7 @@ class ColabNotebookSetupTests(unittest.TestCase):
             "Set QUANTLAB_BROWSER_SECTION to the changed frontend section",
             targeted_browser,
         )
+        self.assertIn("Run this cell once per affected section", targeted_browser)
         self.assertIn("scripts/colab_browser_smoke.py", release_browser)
         self.assertIn("release-synthetic-historical-backtest", synthetic_backtest)
 

@@ -25,7 +25,7 @@ Before each implementation check, identify the changed paths locally with `git d
 After syncing a revision, run the notebook's **Build a change-based check plan** cell with `QUANTLAB_BASE_SHA` set to the full baseline commit. It calls `scripts/colab_verification_plan.py`, verifies that the baseline is an ancestor of the pinned source SHA, and prints changed paths plus the checks selected for their union of tiers. Notebook, scripts, tests, and Python workflow changes use the backend/workflow focused tier. The plan is guidance only: checks not run remain pending, and the listed release gates stay separate.
 
 - Documentation-only changes: run `git diff --check` locally.
-- Frontend changes: run `pnpm web:typecheck`, `pnpm web:build`, `scripts/validate_static_export.py`, then `scripts/colab_browser_targeted.py --section <changed-section>` against the built static app.
+- Frontend changes: run `pnpm web:typecheck`, `pnpm web:build`, `scripts/validate_static_export.py`, then `scripts/colab_browser_targeted.py --section <changed-section>` against the built static app. If multiple sections changed, run the targeted browser check once for each affected section.
 - Backend or `quantlab_core` changes: run focused pytest files or node IDs plus the relevant API/browser integration checks.
 - Release gates remain required before acceptance: the full Python suite with `pytest --durations=20`, Ruff, the full browser smoke, the deterministic synthetic historical backtest, setup from a separate clean runtime, and macOS ARM64 acceptance. The duration report must be reviewed before considering pytest parallelism; parallel execution requires verified test isolation. Change-based tiers do not replace these gates.
 
