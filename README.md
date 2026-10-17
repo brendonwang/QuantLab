@@ -12,14 +12,11 @@ QuantLab is a local-first quantitative research and paper-trading application. S
 - Implementation backlog: `TASKS.md`
 - Accepted constraints: `DECISIONS.md`
 
-## Local source checks
+## Change-based verification and release gates
 
-```sh
-git diff --check
-uv run ruff check .
-```
+Classify changed paths against the exact full base and source SHAs. For documentation-only changes, run only `git diff --check <full-base-sha>...<full-source-sha>` locally; no Colab sync is needed. For frontend changes, run typecheck, static build/export validation, and a targeted browser check for each affected UI section. For backend or `quantlab_core` changes, run focused tests for the changed code plus a focused API integration test or targeted browser flow for the affected boundary. Mixed changes use the union of their tiers. Use Colab for these checks and substantial compute; retain short macOS ARM64 CI and targeted local Mac acceptance for compatibility checks. See [`DECISIONS.md`](DECISIONS.md) and [`colab/README.md`](colab/README.md) for the full policy.
 
-Run the Python test suite, frontend typecheck/build, browser regression, Linux integration, large backtests, model training/tuning, and preprocessing in Colab. Use the manually dispatched macOS ARM64 workflow for platform checks only within included Actions usage; keep local Mac acceptance targeted to production startup, persistence, browser launch, and shutdown.
+Before release acceptance, separately pass serial `pytest --durations=20` with its duration report reviewed, Ruff, the full browser smoke, the deterministic synthetic historical backtest, setup in a separate clean free Colab runtime, and macOS ARM64 acceptance. Record checks against their exact full SHA; skipped or interrupted checks remain pending. Reuse compatible dependencies and Chromium on an active runtime, but do not interrupt a pinned run. Use free Colab resources only and stop before any billable CI runner usage. A fresh Colab setup was recorded at `e3d822cdcaeb1e6943afaa26505c8eb561379be1`; keep the separate clean-runtime release gate pending until its designated preflight, locked setup, Chromium, and package/kernel import checks are logged.
 
 ## Install and operate on macOS ARM64
 
@@ -79,7 +76,7 @@ Run this only after installing a package built from the current commit with its 
 
 Record the package source SHA, export SHA, app status, and any failed step. Keep T090 open until this walkthrough passes against the current-revision Colab export; a fixture-based release smoke or synthetic browser run alone is not production acceptance.
 
-The notebook's source-sync Secret was exposed during setup. Before any further Colab source sync, revoke the old GitHub token, create a replacement with access only to `QuantLab` and `Contents: Read-only`, and replace the Colab Secret `QUANTLAB_GITHUB_TOKEN`. Never put its value in the notebook, source, or chat. See [`colab/README.md`](colab/README.md#private-source-sync-and-secret-rotation).
+The GitHub token used during initial setup was exposed. The old token has since been revoked, and the user confirmed a replacement with repository-only `Contents: Read-only` access was saved as the Colab Secret `QUANTLAB_GITHUB_TOKEN` with Notebook access. Its value has not been inspected. Never print or copy the value into the notebook, source, or chat. If a future rotation is needed, follow the steps in [`colab/README.md`](colab/README.md#private-source-sync-and-secret-rotation).
 
 ## Alpaca paper snapshot
 
