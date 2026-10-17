@@ -615,21 +615,17 @@ class ColabSyntheticBacktestNotebookTests(unittest.TestCase):
         revision = "c" * 40
         captured = {}
 
-        def record_verification_check(check_name):
+        def run_verification_check(check_name, command, *, cwd=None):
             captured["check_name"] = check_name
-            return revision
-
-        def run(command, **kwargs):
             captured["command"] = command
-            captured.update(kwargs)
-            return SimpleNamespace(stdout="synthetic report saved")
+            captured["cwd"] = cwd
+            captured["check"] = True
 
         namespace = {
             "Path": Path,
-            "subprocess": SimpleNamespace(run=run),
             "DEST": Path("/content/QuantLab"),
             "SOURCE_REVISION": revision,
-            "record_verification_check": record_verification_check,
+            "run_verification_check": run_verification_check,
         }
         exec(compile(cell, "colab/00_setup.ipynb#synthetic-backtest", "exec"), namespace)
 
