@@ -397,7 +397,7 @@ def check_supervised_paper_lifecycle(
     """Exercise a local supervised paper session with deterministic synthetic bars."""
     from datetime import date, timedelta
 
-    from quantlab_core import xnys_sessions
+    from quantlab_core import next_xnys_session, xnys_sessions
 
     section = page.locator("#paper-trading")
     account_id = section.locator(".paper-toolbar label").filter(
@@ -436,6 +436,7 @@ def check_supervised_paper_lifecycle(
 
     signal_session = date(2025, 1, 3)
     sessions = xnys_sessions(signal_session - timedelta(days=365), signal_session)
+    execution_session = next_xnys_session(signal_session)
     membership = {session.isoformat(): ["QLFLOW"] for session in sessions}
     strategy_response = page.request.post(
         f"{base_url}/api/strategies",
@@ -465,13 +466,19 @@ def check_supervised_paper_lifecycle(
         rows_by_symbol["QLFLOW"].append(
             f"{day},QLFLOW,{flow},{flow},{flow},{flow},100000"
         )
+    execution_day = execution_session.isoformat()
+    execution_price = 10 + len(sessions) * 0.05
+    rows_by_symbol["QLFLOW"].append(
+        f"{execution_day},QLFLOW,{execution_price},{execution_price},"
+        f"{execution_price},{execution_price},100000"
+    )
     for symbol, rows in rows_by_symbol.items():
         csv_text = "session,symbol,open,high,low,close,volume\n" + "\n".join(rows) + "\n"
         response = page.request.post(
             f"{base_url}/api/market-data/{symbol}/import-csv",
             params={
                 "start": sessions[0].isoformat(),
-                "end": signal_session.isoformat(),
+                "end": execution_day,
                 "provider": "Synthetic browser fixture",
                 "license": "Generated synthetic data; test only",
             },

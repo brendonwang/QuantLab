@@ -382,6 +382,12 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         self.assertIn('"Synthetic supervised lifecycle"', check)
         self.assertIn('"eligible_symbols_by_session": membership', check)
         self.assertIn('"Generated synthetic data; test only"', check)
+        self.assertIn(
+            "from quantlab_core import next_xnys_session, xnys_sessions", check
+        )
+        self.assertIn("execution_session = next_xnys_session(signal_session)", check)
+        self.assertIn('rows_by_symbol["QLFLOW"].append(', check)
+        self.assertIn('"end": execution_day', check)
         self.assertIn('name="Start session", exact=True', check)
         self.assertIn('filter(\n        has_text="Synthetic supervised lifecycle"', check)
         self.assertIn('name="Generate signal", exact=True', check)
