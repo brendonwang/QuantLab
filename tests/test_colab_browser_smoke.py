@@ -224,6 +224,23 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         self.assertIn("setOperationError(safeMessage", panel_source)
         self.assertIn("operationError || refreshError", panel_source)
 
+    def test_targeted_backtest_flow_keeps_submission_time_strategy_versions(self):
+        targeted = SCRIPT.parents[1] / "scripts" / "colab_browser_targeted.py"
+        source = targeted.read_text(encoding="utf-8")
+
+        self.assertIn('"Targeted snapshot strategy"', source)
+        self.assertIn('"strategy_version": strategy["version"]', source)
+        self.assertIn('"strategy_config": dict(strategy["config"])', source)
+        self.assertIn('page.locator("#bt-strategy").select_option(strategy_id)', source)
+        self.assertIn('name="Edit Targeted snapshot strategy"', source)
+        self.assertIn('"threshold": 0.1', source)
+        self.assertIn('"max_weight": 0.3', source)
+        self.assertIn('name="Save changes"', source)
+        self.assertIn('job_status.get_by_text("Strategy 77 · version 1", exact=True)', source)
+        self.assertIn('job_status.get_by_text("Strategy 77 · version 2", exact=True)', source)
+        self.assertIn('snapshots[first_job_id]["strategy_config"]', source)
+        self.assertIn('snapshots[second_job_id]["strategy_config"]', source)
+
     def test_targeted_strategy_demo_check_releases_a_stale_initial_list(self):
         page = SCRIPT.parents[1] / "apps" / "web" / "app" / "page.tsx"
         targeted = SCRIPT.parents[1] / "scripts" / "colab_browser_targeted.py"

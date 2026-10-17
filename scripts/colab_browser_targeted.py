@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import platform
 import socket
@@ -613,12 +614,27 @@ def check_market_data_ingestion(page, state: dict[str, int | bool]) -> None:
 
 
 def mock_backtest_progress(page) -> dict[str, object]:
+    strategy = {
+        "id": 77,
+        "version": 1,
+        "name": "Targeted snapshot strategy",
+        "description": "Synthetic browser fixture.",
+        "config": {
+            "eligibility_source": "synthetic-targeted",
+            "eligible_symbols_by_session": {"2024-01-02": ["QLTEST"]},
+            "threshold": 0.0,
+            "max_weight": 0.2,
+        },
+        "archived": False,
+    }
     state: dict[str, object] = {
         "status": "queued",
         "phase": "queued",
         "completed_sessions": 0,
         "total_sessions": None,
         "delay_next_history": False,
+        "strategy": strategy,
+        "submitted_snapshots": {},
     }
 
     def mock_result(route) -> None:
@@ -663,6 +679,21 @@ def mock_backtest_progress(page) -> dict[str, object]:
         )
 
     def mock_backtests(route) -> None:
+        path = route.request.url.split("?", 1)[0]
+        if route.request.method == "POST" and path.endswith("/api/backtests"):
+            payload = route.request.post_data_json
+            if payload["strategy_id"] != strategy["id"]:
+                raise AssertionError("The submitted backtest did not use the chosen strategy")
+            snapshots = state["submitted_snapshots"]
+            job_id = 4 + len(snapshots)
+            snapshots[job_id] = {
+                "strategy_id": strategy["id"],
+                "strategy_version": strategy["version"],
+                "strategy_config": dict(strategy["config"]),
+                "payload": payload,
+            }
+            route.fulfill(status=202, json={"id": job_id, "status": "queued"})
+            return
         if route.request.url.split("?", 1)[0].endswith("/api/backtests/compare"):
             route.fulfill(status=503, json={"detail": "temporary comparison failure"})
             return
@@ -672,8 +703,7 @@ def mock_backtest_progress(page) -> dict[str, object]:
         if state["delay_next_history"]:
             state["delay_next_history"] = False
             time.sleep(2.2)
-        route.fulfill(
-            json=[
+        rows = [
                 {
                     "id": 1,
                     "status": state["status"],
@@ -717,16 +747,51 @@ def mock_backtest_progress(page) -> dict[str, object]:
                     "strategy_version": 1,
                 },
             ]
+        rows.extend(
+            {
+                "id": job_id,
+                "status": "queued",
+                "phase": "queued",
+                "completed_sessions": 0,
+                "total_sessions": None,
+                "created_at": "2026-01-01T00:00:03Z",
+                "started_at": None,
+                "finished_at": None,
+                "error": None,
+                "artifact_id": None,
+                "strategy_id": snapshot["strategy_id"],
+                "strategy_version": snapshot["strategy_version"],
+            }
+            for job_id, snapshot in snapshots.items()
         )
+        route.fulfill(json=rows)
 
     page.route("**/api/backtests**", mock_backtests)
     page.route("**/api/backtests/1/result", mock_result)
+    page.route("**/api/models", lambda route: route.fulfill(json=[]))
+
+    def mock_strategies(route) -> None:
+        if route.request.method == "GET":
+            route.fulfill(json=[strategy])
+            return
+        if route.request.method == "PATCH" and route.request.url.endswith(
+            f"/api/strategies/{strategy['id']}"
+        ):
+            payload = route.request.post_data_json
+            strategy.update(payload)
+            strategy["version"] += 1
+            route.fulfill(json=strategy)
+            return
+        raise AssertionError(f"Unexpected targeted strategy request: {route.request.method}")
+
+    page.route("**/api/strategies**", mock_strategies)
     return state
 
 
 def check_backtest_progress(page, state: dict[str, object]) -> None:
     section = page.get_by_role("region", name="Backtest jobs and results")
     status = page.get_by_role("status")
+    job_status = page.locator(".bt-status")
     progress = page.get_by_role("progressbar", name="Simulation session progress")
     status.filter(has_text="Backtest queued; waiting to start.").wait_for(timeout=10000)
     if progress.count() != 0:
@@ -841,6 +906,78 @@ def check_backtest_progress(page, state: dict[str, object]) -> None:
     drawdown_row = drawdown_table.get_by_role("row").filter(has_text="2024-01-02")
     if "0.00%" not in drawdown_row.inner_text():
         raise AssertionError("Drawdown data table does not expose its synthetic plotted value")
+
+    strategy_id = str(state["strategy"]["id"])
+    page.locator("#bt-strategy").select_option(strategy_id)
+    with page.expect_response(
+        lambda response: response.url.split("?", 1)[0].endswith("/api/backtests")
+        and response.request.method == "POST",
+        timeout=10000,
+    ) as first_submit:
+        page.get_by_role("button", name="Run backtest").click()
+    if first_submit.value.status != 202:
+        raise AssertionError("The original-version synthetic backtest was not queued")
+    first_job_id = first_submit.value.json()["id"]
+    job_status.locator("strong").filter(has_text=f"Run #{first_job_id} · queued").wait_for(
+        timeout=10000
+    )
+    job_status.get_by_text("Strategy 77 · version 1", exact=True).wait_for(timeout=10000)
+
+    page.get_by_role("navigation", name="Main navigation").get_by_role(
+        "link", name="Strategies"
+    ).click()
+    page.get_by_role("button", name="Edit Targeted snapshot strategy").click()
+    edited_config = {
+        **state["strategy"]["config"],
+        "threshold": 0.1,
+        "max_weight": 0.3,
+    }
+    page.locator("#strategy-config").fill(json.dumps(edited_config, indent=2))
+    with page.expect_response(
+        lambda response: response.url.endswith("/api/strategies/77")
+        and response.request.method == "PATCH",
+        timeout=10000,
+    ) as strategy_update:
+        page.get_by_role("button", name="Save changes").click()
+    if strategy_update.value.status != 200 or strategy_update.value.json()["version"] != 2:
+        raise AssertionError("The strategy edit did not create version 2")
+    page.get_by_text("v2 · #77", exact=True).wait_for(timeout=10000)
+
+    page.get_by_role("navigation", name="Main navigation").get_by_role(
+        "link", name="Backtesting"
+    ).click()
+    with page.expect_response(
+        lambda response: response.url.split("?", 1)[0].endswith("/api/backtests")
+        and response.request.method == "POST",
+        timeout=10000,
+    ) as second_submit:
+        page.get_by_role("button", name="Run backtest").click()
+    if second_submit.value.status != 202:
+        raise AssertionError("The edited-version synthetic backtest was not queued")
+    second_job_id = second_submit.value.json()["id"]
+    job_status.locator("strong").filter(has_text=f"Run #{second_job_id} · queued").wait_for(
+        timeout=10000
+    )
+    job_status.get_by_text("Strategy 77 · version 2", exact=True).wait_for(timeout=10000)
+
+    snapshots = state["submitted_snapshots"]
+    if (
+        snapshots[first_job_id]["strategy_version"] != 1
+        or snapshots[first_job_id]["strategy_config"] != {
+            "eligibility_source": "synthetic-targeted",
+            "eligible_symbols_by_session": {"2024-01-02": ["QLTEST"]},
+            "threshold": 0.0,
+            "max_weight": 0.2,
+        }
+        or snapshots[second_job_id]["strategy_version"] != 2
+        or snapshots[second_job_id]["strategy_config"] != edited_config
+    ):
+        raise AssertionError("Backtest submissions did not retain their strategy-version snapshots")
+    run_selector = page.get_by_label("SELECT RUN")
+    run_selector.select_option(str(first_job_id))
+    job_status.get_by_text("Strategy 77 · version 1", exact=True).wait_for(timeout=10000)
+    run_selector.select_option(str(second_job_id))
+    job_status.get_by_text("Strategy 77 · version 2", exact=True).wait_for(timeout=10000)
 
 
 def mock_research_models(page) -> None:
