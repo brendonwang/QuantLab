@@ -20,7 +20,10 @@ class VerificationPlanTests(unittest.TestCase):
         plan = make_plan("a" * 40, "b" * 40, ["TASKS.md", "DECISIONS.md"])
 
         self.assertEqual(plan["tiers"], ["docs-only"])
-        self.assertEqual(plan["checks"], ["Local: git diff --check"])
+        self.assertEqual(
+            plan["checks"],
+            [f"Local: git diff --check {'a' * 40}...{'b' * 40}"],
+        )
         self.assertEqual(plan["release_gates"], self.RELEASE_GATES)
         self.assertEqual(plan["skipped_checks_status"], "pending")
 

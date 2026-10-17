@@ -79,10 +79,12 @@ def tier_for_path(path: str) -> str:
 
 
 def make_plan(base_sha: str, source_sha: str, paths: list[str]) -> dict[str, Any]:
+    base_sha = _validate_sha(base_sha, "base SHA")
+    source_sha = _validate_sha(source_sha, "source SHA")
     tiers = {tier_for_path(path) for path in paths}
     checks: list[str] = []
     if "docs" in tiers:
-        checks.append("Local: git diff --check")
+        checks.append(f"Local: git diff --check {base_sha}...{source_sha}")
     if "frontend" in tiers:
         checks.extend(
             [
@@ -108,8 +110,8 @@ def make_plan(base_sha: str, source_sha: str, paths: list[str]) -> dict[str, Any
     else:
         tier_names = [name for name in _TIER_ORDER if name in tiers]
     return {
-        "base_sha": _validate_sha(base_sha, "base SHA"),
-        "source_sha": _validate_sha(source_sha, "source SHA"),
+        "base_sha": base_sha,
+        "source_sha": source_sha,
         "changed_paths": paths,
         "tiers": tier_names,
         "checks": checks,
