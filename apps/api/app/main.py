@@ -21,6 +21,7 @@ from threading import Event, Lock, RLock, Thread
 from typing import Any, Callable, Literal
 from urllib.parse import urlsplit
 from uuid import NAMESPACE_URL, uuid4, uuid5
+from zoneinfo import ZoneInfo
 
 import polars as pl
 from alembic import command
@@ -110,6 +111,7 @@ from app.credentials import clear_credential, credential_status, get_credential,
 from app.instance_lock import LockUnavailableError, advisory_lock
 
 logger = logging.getLogger(__name__)
+_NEW_YORK = ZoneInfo("America/New_York")
 
 
 class Base(DeclarativeBase):
@@ -2506,6 +2508,7 @@ def settings_diagnostics(session: Session = Depends(get_session)):
     if max_symbol_weight is None:
         raise HTTPException(503, "local_risk_settings_unavailable")
     settings = Settings.from_env()
+    _require_safe_configured_data_dir(settings)
     usage = shutil.disk_usage(settings.data_dir)
     storage_paths = {
         name: {"path": str(path), "exists": path.exists()}
@@ -2792,6 +2795,12 @@ def _paper_market_bars(symbol: str, start: date, end: date):
         return store.get_daily(symbol, start, end)
 
 
+def _paper_session_cutoff(now: datetime | None = None) -> date:
+    """Use the exchange-local date when selecting the prior completed session."""
+    current = now or datetime.now(timezone.utc)
+    return previous_xnys_session(current.astimezone(_NEW_YORK).date())
+
+
 def _local_paper_risk_context(
     session: Session,
     account_id: str,
@@ -2804,7 +2813,7 @@ def _local_paper_risk_context(
     if account is None:
         return None, "account_not_found"
     try:
-        if request.signal_session > previous_xnys_session(date.today()):
+        if request.signal_session > _paper_session_cutoff():
             raise ValueError("future_signal_session")
         rows = _paper_orders(session, account_id)
         if any(
@@ -2910,7 +2919,7 @@ def _paper_ledger(
     if not symbols:
         return PortfolioLedger(account.initial_cash_usd), [], None
     start = min(order.signal_session for order in filled)
-    last_completed = previous_xnys_session(date.today())
+    last_completed = _paper_session_cutoff()
     requested_end = min(through or last_completed, last_completed)
     histories = {symbol: _paper_market_bars(symbol, start, requested_end) for symbol in symbols}
     if any(not history for history in histories.values()):
@@ -3435,7 +3444,7 @@ def _process_local_paper_orders(
     rows = _paper_orders(session, account_id)
     if any(row.snapshot is None for row in rows):
         raise HTTPException(409, "paper_order_outcome_unresolved")
-    last_completed = previous_xnys_session(date.today())
+    last_completed = _paper_session_cutoff()
     due = sorted(
         (
             r
@@ -3831,7 +3840,7 @@ def _build_supervised_session_orders(
 ) -> list[MarketOrderRequest]:
     if not is_xnys_session(signal_session):
         raise ValueError("signal_session_not_xnys")
-    if signal_session > previous_xnys_session(date.today()):
+    if signal_session > _paper_session_cutoff():
         raise ValueError("future_signal_session")
     if weekly_rebalance_sessions(signal_session, signal_session) != (signal_session,):
         raise ValueError("signal_session_not_weekly_rebalance")
@@ -4367,7 +4376,7 @@ def queue_supervised_paper_signal(
     if _supervised_session_connection_state(row) == "disconnected":
         raise HTTPException(409, "supervised session worker is disconnected")
     signal_session = payload.signal_session
-    if not is_xnys_session(signal_session) or signal_session > previous_xnys_session(date.today()):
+    if not is_xnys_session(signal_session) or signal_session > _paper_session_cutoff():
         raise HTTPException(422, "signal_session must be a completed XNYS session")
     if weekly_rebalance_sessions(signal_session, signal_session) != (signal_session,):
         raise HTTPException(422, "signal_session must be a weekly rebalance session")

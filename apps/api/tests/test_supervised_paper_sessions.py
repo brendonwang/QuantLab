@@ -4,11 +4,12 @@ import os
 import tempfile
 import time
 import unittest
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from math import sin
 from pathlib import Path
 from threading import Event, Thread
 from unittest.mock import patch
+from zoneinfo import ZoneInfo
 
 import app.main as main
 from app.broker import MarketOrderRequest
@@ -110,6 +111,16 @@ class SupervisedPaperSessionTest(unittest.TestCase):
                     BrokerOrderIntent.broker_account_id == self.account["id"]
                 )
             ).all()
+
+    def test_paper_session_cutoff_uses_exchange_date_before_pacific_midnight(self):
+        now = datetime(2025, 1, 4, 5, 30, tzinfo=timezone.utc)
+        self.assertEqual(
+            now.astimezone(ZoneInfo("America/Los_Angeles")).date(), date(2025, 1, 3)
+        )
+        self.assertEqual(
+            now.astimezone(ZoneInfo("America/New_York")).date(), date(2025, 1, 4)
+        )
+        self.assertEqual(main._paper_session_cutoff(now), date(2025, 1, 3))
 
     def test_start_snapshots_strategy_version_and_configuration(self):
         created = self.start_session()

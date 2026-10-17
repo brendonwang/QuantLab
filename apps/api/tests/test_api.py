@@ -1249,9 +1249,15 @@ class ApiTest(unittest.TestCase):
         configured_settings = Settings(target, configured_data_dir=configured_link)
 
         with patch("app.main.Settings.from_env", return_value=configured_settings):
+            diagnostics = self.client.get("/api/settings/diagnostics")
             storage = self.client.get("/api/settings/storage-usage")
             cleared = self.client.post("/api/settings/logs/clear")
 
+        self.assertEqual(
+            (diagnostics.status_code, diagnostics.json()["detail"]),
+            (409, "managed_data_path_unsafe"),
+        )
+        self.assertNotIn("preserve external data", diagnostics.text)
         self.assertEqual(
             (storage.status_code, storage.json()["detail"]),
             (409, "managed_data_path_unsafe"),
