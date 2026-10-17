@@ -1481,14 +1481,26 @@ async def lifespan(_: FastAPI):
                 session.commit()
             _worker_stop = Event()
             _worker = Thread(target=_backtest_worker, args=(_worker_stop,), name="backtest-worker")
-            _worker.start()
             _supervised_session_worker_stop = Event()
             _supervised_session_worker = Thread(
                 target=_supervised_paper_session_worker,
                 args=(_supervised_session_worker_stop,),
                 name="supervised-paper-session-worker",
             )
-            _supervised_session_worker.start()
+            started_workers: list[Thread] = []
+            try:
+                _worker.start()
+                started_workers.append(_worker)
+                _supervised_session_worker.start()
+                started_workers.append(_supervised_session_worker)
+            except BaseException:
+                _worker_stop.set()
+                _supervised_session_worker_stop.set()
+                for worker in started_workers:
+                    worker.join()
+                _worker = _worker_stop = None
+                _supervised_session_worker = _supervised_session_worker_stop = None
+                raise
             try:
                 yield
             finally:

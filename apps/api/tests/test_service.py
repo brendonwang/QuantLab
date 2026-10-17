@@ -1,12 +1,14 @@
+import asyncio
 import io
 import os
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from threading import Event
 from unittest.mock import patch
 
-from app import service
+from app import main, service
 from app.config import Settings
 from app.instance_lock import LockUnavailableError, advisory_lock
 from app.main import app
@@ -178,6 +180,49 @@ class ServiceTests(unittest.TestCase):
                     with TestClient(app):
                         pass
             with TestClient(app):
+                pass
+
+    def test_api_lifespan_stops_first_worker_if_second_worker_fails_to_start(self):
+        with (
+            tempfile.TemporaryDirectory() as data_dir,
+            patch.dict(os.environ, {"QUANTLAB_DATA_DIR": data_dir}),
+        ):
+            stopped = Event()
+            stop_events = []
+
+            def first_worker(stop):
+                stop_events.append(stop)
+
+            starts = 0
+
+            def thread_factory(*args, **kwargs):
+                nonlocal starts
+                starts += 1
+                worker_number = starts
+
+                class FakeWorker:
+                    def start(self):
+                        if worker_number == 2:
+                            raise RuntimeError("worker start failed")
+                        first_worker(*kwargs["args"])
+
+                    def join(self):
+                        stopped.set()
+
+                return FakeWorker()
+
+            async def fail_startup():
+                with self.assertRaisesRegex(RuntimeError, "worker start failed"):
+                    async with main.lifespan(app):
+                        pass
+
+            with patch("app.main.Thread", side_effect=thread_factory):
+                asyncio.run(fail_startup())
+
+            self.assertTrue(stopped.is_set())
+            self.assertTrue(stop_events[0].is_set())
+            lock_path = Settings(Path(data_dir)).config_dir / "instance.lock"
+            with advisory_lock(lock_path, blocking=False):
                 pass
 
     def test_service_rejects_symlinked_managed_data_directory(self):
