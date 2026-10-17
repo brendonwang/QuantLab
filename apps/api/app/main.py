@@ -2132,7 +2132,13 @@ def _backtest_worker(stop: Event) -> None:
                         with Session(engine) as session:
                             job = session.get(BacktestJob, job_id)
                             if job is not None:
-                                job.status, job.phase, job.finished_at, job.artifact_id, job.error = (
+                                (
+                                    job.status,
+                                    job.phase,
+                                    job.finished_at,
+                                    job.artifact_id,
+                                    job.error,
+                                ) = (
                                     status,
                                     "completed" if status == "completed" else "failed",
                                     datetime.now(timezone.utc),
