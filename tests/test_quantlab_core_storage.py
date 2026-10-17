@@ -46,17 +46,37 @@ def test_rights_review_is_preserved_on_partial_updates_and_replaced_explicitly(t
     original_review = '{"provider":"Tiingo","reviewed_on":"2026-10-17"}'
     replacement_review = '{"provider":"Tiingo","reviewed_on":"2026-10-18"}'
     bar = DailyOHLCV(
-        "SPY", date(2024, 1, 2), 100, 102, 99, 101, 50,
-        "provider", "license", rights_review_json=original_review,
+        "SPY",
+        date(2024, 1, 2),
+        100,
+        102,
+        99,
+        101,
+        50,
+        "provider",
+        "license",
+        rights_review_json=original_review,
     )
     with ParquetMarketDataStore(database) as store:
         store.put([bar])
         store.put([DailyOHLCV("SPY", bar.session, 100, 102, 99, 101, 50, "provider", "license")])
         assert store.get_daily("SPY", bar.session, bar.session) == (bar,)
-        store.put([DailyOHLCV(
-            "SPY", bar.session, 100, 102, 99, 101, 50,
-            "provider", "license", rights_review_json=replacement_review,
-        )])
+        store.put(
+            [
+                DailyOHLCV(
+                    "SPY",
+                    bar.session,
+                    100,
+                    102,
+                    99,
+                    101,
+                    50,
+                    "provider",
+                    "license",
+                    rights_review_json=replacement_review,
+                )
+            ]
+        )
         stored = store.get_daily("SPY", bar.session, bar.session)[0]
         assert stored.rights_review_json == replacement_review
 

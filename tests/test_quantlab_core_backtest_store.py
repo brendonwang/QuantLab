@@ -214,35 +214,76 @@ class BacktestArtifactStoreTests(unittest.TestCase):
             store = BacktestArtifactStore(temporary)
             base = bar(provider="Tiingo", license="reviewed")
             reviewed = DailyOHLCV(
-                base.symbol, base.session, base.open, base.high, base.low, base.close,
-                base.volume, base.provider, base.license, base.adjusted_open,
-                base.adjusted_high, base.adjusted_low, base.adjusted_close,
-                base.adjusted_volume, base.dividend_cash, base.split_factor, first_review,
+                base.symbol,
+                base.session,
+                base.open,
+                base.high,
+                base.low,
+                base.close,
+                base.volume,
+                base.provider,
+                base.license,
+                base.adjusted_open,
+                base.adjusted_high,
+                base.adjusted_low,
+                base.adjusted_close,
+                base.adjusted_volume,
+                base.dividend_cash,
+                base.split_factor,
+                first_review,
             )
             duplicate = DailyOHLCV(
-                "QQQ", reviewed.session, reviewed.open, reviewed.high, reviewed.low,
-                reviewed.close, reviewed.volume, reviewed.provider, reviewed.license,
+                "QQQ",
+                reviewed.session,
+                reviewed.open,
+                reviewed.high,
+                reviewed.low,
+                reviewed.close,
+                reviewed.volume,
+                reviewed.provider,
+                reviewed.license,
                 rights_review_json=first_review,
             )
             first_id = store.write(
-                result(), performance(), code_revision=REVISION, parameters=PARAMETERS,
-                events=(), bars=[reviewed, duplicate],
+                result(),
+                performance(),
+                code_revision=REVISION,
+                parameters=PARAMETERS,
+                events=(),
+                bars=[reviewed, duplicate],
             )
             first = store.read(first_id)["manifest"]
-            self.assertEqual(first["operator_rights_attestations"], [
-                {"status": "unverified", "review": json.loads(first_review)}
-            ])
+            self.assertEqual(
+                first["operator_rights_attestations"],
+                [{"status": "unverified", "review": json.loads(first_review)}],
+            )
 
             changed = DailyOHLCV(
-                reviewed.symbol, reviewed.session, reviewed.open, reviewed.high,
-                reviewed.low, reviewed.close, reviewed.volume, reviewed.provider,
-                reviewed.license, reviewed.adjusted_open, reviewed.adjusted_high,
-                reviewed.adjusted_low, reviewed.adjusted_close, reviewed.adjusted_volume,
-                reviewed.dividend_cash, reviewed.split_factor, second_review,
+                reviewed.symbol,
+                reviewed.session,
+                reviewed.open,
+                reviewed.high,
+                reviewed.low,
+                reviewed.close,
+                reviewed.volume,
+                reviewed.provider,
+                reviewed.license,
+                reviewed.adjusted_open,
+                reviewed.adjusted_high,
+                reviewed.adjusted_low,
+                reviewed.adjusted_close,
+                reviewed.adjusted_volume,
+                reviewed.dividend_cash,
+                reviewed.split_factor,
+                second_review,
             )
             second_id = store.write(
-                result(), performance(), code_revision=REVISION, parameters=PARAMETERS,
-                events=(), bars=[changed, duplicate],
+                result(),
+                performance(),
+                code_revision=REVISION,
+                parameters=PARAMETERS,
+                events=(),
+                bars=[changed, duplicate],
             )
             second = store.read(second_id)["manifest"]
             self.assertNotEqual(first["input_bars_sha256"], second["input_bars_sha256"])
