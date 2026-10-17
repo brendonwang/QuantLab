@@ -510,13 +510,15 @@ def check_supervised_paper_lifecycle(
         raise AssertionError(f"Supervised session start returned HTTP {started.value.status}")
     session_id = started.value.json()["id"]
     session_card = section.locator(".paper-state").filter(
-        has=section.get_by_text("Synthetic supervised lifecycle", exact=False)
+        has_text="Synthetic supervised lifecycle"
     )
     try:
         session_card.get_by_text("ACTIVE · CONNECTED", exact=True).wait_for(timeout=10000)
     except Exception as error:
         try:
-            session_card_text = session_card.inner_text(timeout=1000)
+            session_card_text = "\n---\n".join(
+                section.locator(".paper-state").all_inner_texts()
+            )
         except Exception:
             session_card_text = ""
         diagnostics = collect_paper_lifecycle_diagnostics(

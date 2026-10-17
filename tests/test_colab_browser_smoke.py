@@ -383,6 +383,7 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         self.assertIn('"eligible_symbols_by_session": membership', check)
         self.assertIn('"Generated synthetic data; test only"', check)
         self.assertIn('name="Start session", exact=True', check)
+        self.assertIn('filter(\n        has_text="Synthetic supervised lifecycle"', check)
         self.assertIn('name="Generate signal", exact=True', check)
         self.assertIn('Last signal · generated', check)
         self.assertIn('name="Orders and history"', check)
@@ -391,6 +392,7 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         self.assertIn('STOPPED · DISCONNECTED', check)
         self.assertIn('page.reload(wait_until="domcontentloaded")', check)
         self.assertIn('state="attached", timeout=10000', check)
+        self.assertIn('section.locator(".paper-state").all_inner_texts()', check)
         self.assertIn("check_supervised_paper_lifecycle(", source)
         self.assertIn("page, base_url, uvicorn_log_path", source)
 
