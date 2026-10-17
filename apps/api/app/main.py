@@ -16,7 +16,7 @@ from importlib.metadata import version
 from math import fsum, isclose, isfinite, nextafter
 from pathlib import Path
 from threading import Event, Lock, RLock, Thread
-from typing import Any, Literal
+from typing import Any, Callable, Literal
 from urllib.parse import urlsplit
 from uuid import uuid4
 
@@ -145,6 +145,9 @@ class BacktestJob(Base):
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     error: Mapped[str | None] = mapped_column(String(200))
     artifact_id: Mapped[str | None] = mapped_column(String(64))
+    phase: Mapped[str] = mapped_column(String(20), nullable=False, default="queued")
+    completed_sessions: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    total_sessions: Mapped[int | None] = mapped_column(Integer)
 
 
 class MarketDataIngestionJob(Base):
@@ -1349,7 +1352,9 @@ async def lifespan(_: FastAPI):
                     select(BacktestJob).where(BacktestJob.status == "running")
                 )
                 for job in interrupted:
-                    job.status, job.finished_at, job.error = "failed", now, "interrupted by restart"
+                    job.status, job.phase, job.finished_at, job.error = (
+                        "failed", "failed", now, "interrupted by restart"
+                    )
                 ingestion_jobs = session.scalars(
                     select(MarketDataIngestionJob).where(MarketDataIngestionJob.status == "running")
                 )
@@ -1596,7 +1601,12 @@ def _validated_strategy_config(config: object) -> dict[str, Any]:
     return normalized
 
 
-def _execute_backtest(snapshot: dict[str, Any], settings: Settings) -> str:
+def _execute_backtest(
+    snapshot: dict[str, Any], settings: Settings,
+    progress_callback: Callable[[str, int, int | None], None] | None = None,
+) -> str:
+    if progress_callback is not None:
+        progress_callback("preparing", 0, None)
     params = snapshot["parameters"]
     config = _validated_strategy_config(snapshot["strategy_config"])
     if not isinstance(config.get("eligibility_source"), str) or not config.get(
@@ -1802,6 +1812,8 @@ def _execute_backtest(snapshot: dict[str, Any], settings: Settings) -> str:
     selected_bars = tuple(
         bar for bar in bars if min(feature_sessions) <= bar.session <= execution_end
     )
+    if progress_callback is not None:
+        progress_callback("simulating", 0, None)
     result = run_historical_backtest(
         selected_bars,
         events,
@@ -1809,7 +1821,11 @@ def _execute_backtest(snapshot: dict[str, Any], settings: Settings) -> str:
         TransactionCostModel(params["commission_bps"], params["slippage_bps"]),
         params["participation_rate"],
         target_allocator,
+        (lambda completed, total: progress_callback("simulating", completed, total))
+        if progress_callback is not None else None,
     )
+    if progress_callback is not None:
+        progress_callback("finalizing", 0, None)
     result = type(result)(
         tuple(s for s in result.daily if start <= s.session <= execution_end),
         result.final_ledger,
@@ -1886,7 +1902,11 @@ def _backtest_worker(stop: Event) -> None:
             if backtest is not None and (
                 ingestion is None or backtest.created_at <= ingestion.created_at
             ):
-                backtest.status, backtest.started_at = "running", datetime.now(timezone.utc)
+                backtest.status, backtest.phase, backtest.started_at = (
+                    "running",
+                    "preparing",
+                    datetime.now(timezone.utc),
+                )
                 session.commit()
                 job_kind, job_id, snapshot = "backtest", backtest.id, backtest.snapshot
             elif ingestion is not None:
@@ -1906,7 +1926,31 @@ def _backtest_worker(stop: Event) -> None:
             continue
         if job_kind == "backtest":
             try:
-                artifact_id = _execute_backtest(snapshot, settings)
+                last_persisted = -1
+
+                def report_progress(phase: str, completed: int, total: int | None) -> None:
+                    nonlocal last_persisted
+                    should_persist = phase != "simulating" or (
+                        total is not None
+                        and (
+                            last_persisted < 0
+                            or completed == total
+                            or completed - last_persisted >= 10
+                        )
+                    )
+                    if not should_persist:
+                        return
+                    with Session(engine) as progress_session:
+                        job = progress_session.get(BacktestJob, job_id)
+                        if job is not None:
+                            job.phase = phase
+                            if phase == "simulating":
+                                job.completed_sessions = completed
+                                job.total_sessions = total
+                            progress_session.commit()
+                    last_persisted = completed
+
+                artifact_id = _execute_backtest(snapshot, settings, report_progress)
                 status, error = "completed", None
             except Exception:
                 artifact_id, status, error = (
@@ -1917,8 +1961,12 @@ def _backtest_worker(stop: Event) -> None:
             with Session(engine) as session:
                 job = session.get(BacktestJob, job_id)
                 if job is not None:
-                    job.status, job.finished_at, job.artifact_id, job.error = (
-                        status, datetime.now(timezone.utc), artifact_id, error
+                    job.status, job.phase, job.finished_at, job.artifact_id, job.error = (
+                        status,
+                        "completed" if status == "completed" else "failed",
+                        datetime.now(timezone.utc),
+                        artifact_id,
+                        error,
                     )
                     session.commit()
             continue
@@ -3928,6 +3976,9 @@ def list_backtests(
                 "artifact_id": job.artifact_id,
                 "strategy_id": parameters.get("strategy_id"),
                 "strategy_version": parameters.get("strategy_version"),
+                "phase": job.phase,
+                "completed_sessions": job.completed_sessions,
+                "total_sessions": job.total_sessions,
             }
         )
     return output
@@ -3946,6 +3997,9 @@ def get_backtest(job_id: int, session: Session = Depends(get_session)):
         "finished_at": job.finished_at,
         "error": job.error,
         "artifact_id": job.artifact_id,
+        "phase": job.phase,
+        "completed_sessions": job.completed_sessions,
+        "total_sessions": job.total_sessions,
     }
 
 

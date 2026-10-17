@@ -3360,6 +3360,7 @@ class ApiTest(unittest.TestCase):
         with TestClient(app) as restarted:
             status = restarted.get(f"/api/backtests/{job_id}").json()
             self.assertEqual(status["status"], "failed")
+            self.assertEqual(status["phase"], "failed")
             self.assertEqual(status["error"], "interrupted by restart")
             ingestion_status = restarted.get(f"/api/market-data/ingestions/{ingestion_id}").json()
             self.assertEqual(ingestion_status["status"], "failed")
@@ -3385,7 +3386,10 @@ class ApiTest(unittest.TestCase):
                 artifact_id=artifact["run_id"],
             )
             pending = BacktestJob(
-                status="queued",
+                status="running",
+                phase="simulating",
+                completed_sessions=3,
+                total_sessions=10,
                 snapshot={"parameters": {"strategy_id": 8, "strategy_version": 1}},
                 created_at=datetime.now(timezone.utc),
             )
@@ -3403,6 +3407,17 @@ class ApiTest(unittest.TestCase):
         self.assertEqual([job["id"] for job in jobs[:3]], [failed_id, pending_id, completed_id])
         completed_job = next(job for job in jobs if job["id"] == completed_id)
         self.assertEqual(completed_job["strategy_version"], 2)
+        pending_job = next(job for job in jobs if job["id"] == pending_id)
+        self.assertEqual(
+            (
+                pending_job["phase"],
+                pending_job["completed_sessions"],
+                pending_job["total_sessions"],
+            ),
+            ("simulating", 3, 10),
+        )
+        pending_detail = self.client.get(f"/api/backtests/{pending_id}").json()
+        self.assertEqual(pending_detail["completed_sessions"], 3)
         completed_only = self.client.get("/api/backtests?status=completed&limit=1").json()
         self.assertEqual([job["id"] for job in completed_only], [completed_id])
         self.assertEqual(self.client.get("/api/backtests?status=unknown").status_code, 422)

@@ -183,8 +183,13 @@ def check_strategy_list_race(page) -> None:
         raise AssertionError("The retained synthetic strategy is not selectable for backtesting")
 
 
-def mock_backtest_progress(page) -> dict[str, str]:
-    state = {"status": "queued"}
+def mock_backtest_progress(page) -> dict[str, object]:
+    state: dict[str, object] = {
+        "status": "queued",
+        "phase": "queued",
+        "completed_sessions": 0,
+        "total_sessions": None,
+    }
 
     def mock_result(route) -> None:
         route.fulfill(
@@ -193,10 +198,25 @@ def mock_backtest_progress(page) -> dict[str, str]:
                 "manifest": {},
                 "result": {
                     "daily": [
-                        {"session": "2024-01-02", "equity": 100000, "cash": 100000, "positions": {}},
-                        {"session": "2024-01-03", "equity": 101250, "cash": 101250, "positions": {}},
+                        {
+                            "session": "2024-01-02",
+                            "equity": 100000,
+                            "cash": 100000,
+                            "positions": {},
+                        },
+                        {
+                            "session": "2024-01-03",
+                            "equity": 101250,
+                            "cash": 101250,
+                            "positions": {},
+                        },
                     ],
-                    "final_ledger": {"cash": 101250, "positions": {}, "fills": [], "corporate_actions": []},
+                    "final_ledger": {
+                        "cash": 101250,
+                        "positions": {},
+                        "fills": [],
+                        "corporate_actions": [],
+                    },
                 },
                 "performance": {
                     "strategy": {},
@@ -224,6 +244,9 @@ def mock_backtest_progress(page) -> dict[str, str]:
                 {
                     "id": 1,
                     "status": state["status"],
+                    "phase": state["phase"],
+                    "completed_sessions": state["completed_sessions"],
+                    "total_sessions": state["total_sessions"],
                     "created_at": "2026-01-01T00:00:00Z",
                     "started_at": None,
                     "finished_at": None,
@@ -235,6 +258,9 @@ def mock_backtest_progress(page) -> dict[str, str]:
                 {
                     "id": 2,
                     "status": "completed",
+                    "phase": "completed",
+                    "completed_sessions": 0,
+                    "total_sessions": None,
                     "created_at": "2026-01-01T00:00:00Z",
                     "started_at": "2026-01-01T00:00:01Z",
                     "finished_at": "2026-01-01T00:00:02Z",
@@ -246,6 +272,9 @@ def mock_backtest_progress(page) -> dict[str, str]:
                 {
                     "id": 3,
                     "status": "completed",
+                    "phase": "completed",
+                    "completed_sessions": 0,
+                    "total_sessions": None,
                     "created_at": "2026-01-01T00:00:00Z",
                     "started_at": "2026-01-01T00:00:01Z",
                     "finished_at": "2026-01-01T00:00:02Z",
@@ -262,16 +291,13 @@ def mock_backtest_progress(page) -> dict[str, str]:
     return state
 
 
-def check_backtest_progress(page, state: dict[str, str]) -> None:
+def check_backtest_progress(page, state: dict[str, object]) -> None:
     section = page.get_by_role("region", name="Backtest jobs and results")
     status = page.get_by_role("status")
-    progress = page.get_by_role(
-        "progressbar", name="Backtest progress; amount completed is unavailable"
-    )
+    progress = page.get_by_role("progressbar", name="Simulation session progress")
     status.filter(has_text="Backtest queued; waiting to start.").wait_for(timeout=10000)
-    progress.wait_for(timeout=10000)
-    if progress.count() != 1 or progress.get_attribute("value") is not None:
-        raise AssertionError("Queued backtest progress must be accessible and indeterminate")
+    if progress.count() != 0:
+        raise AssertionError("Queued backtests must not show simulation progress")
 
     section.get_by_role("checkbox", name="Run #2").check()
     section.get_by_role("checkbox", name="Run #3").check()
@@ -304,15 +330,31 @@ def check_backtest_progress(page, state: dict[str, str]) -> None:
         timeout=10000
     )
 
-    state["status"] = "running"
+    state.update(status="running", phase="preparing")
     section.get_by_role("button", name="Refresh", exact=True).click()
-    status.filter(has_text="Backtest running; exact progress is unavailable.").wait_for(
-        timeout=10000
-    )
-    if progress.count() != 1 or progress.get_attribute("value") is not None:
-        raise AssertionError("Running backtest progress must remain accessible and indeterminate")
+    status.filter(has_text="Preparing market data and strategy inputs.").wait_for(timeout=10000)
+    if progress.count() != 0:
+        raise AssertionError("Backtest preparation must not claim measurable simulation progress")
 
-    state["status"] = "completed"
+    state.update(phase="simulating", completed_sessions=3, total_sessions=10)
+    section.get_by_role("button", name="Refresh", exact=True).click()
+    status.filter(has_text="Simulating 3 of 10 XNYS sessions.").wait_for(timeout=10000)
+    if (
+        progress.count() != 1
+        or progress.get_attribute("value") != "3"
+        or progress.get_attribute("max") != "10"
+    ):
+        raise AssertionError(
+            "Simulation progress must report the persisted completed and total sessions"
+        )
+
+    state.update(phase="finalizing")
+    section.get_by_role("button", name="Refresh", exact=True).click()
+    status.filter(has_text="Finalizing results and saving the backtest.").wait_for(timeout=10000)
+    if progress.count() != 0:
+        raise AssertionError("Backtest finalization must not claim measurable simulation progress")
+
+    state.update(status="completed", phase="completed")
     section.get_by_role("button", name="Refresh", exact=True).click()
     page.get_by_role("heading", name="Performance", exact=False).wait_for(timeout=10000)
     equity = page.locator(".bt-chart").filter(
@@ -404,9 +446,9 @@ def check_stale_inference_clears(page) -> None:
     )
     for change in changes:
         submit.click()
-        result.get_by_text("Forecast only · provenance, eligibility, and freshness unverified").wait_for(
-            timeout=10000
-        )
+        result.get_by_text(
+            "Forecast only · provenance, eligibility, and freshness unverified"
+        ).wait_for(timeout=10000)
         change()
         if result.count():
             raise AssertionError("Changing inference inputs left a stale forecast visible")

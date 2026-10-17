@@ -153,6 +153,7 @@ def run_historical_backtest(
     cost_model: TransactionCostModel,
     participation_rate: float = 0.01,
     target_allocator: TargetAllocator | None = None,
+    progress_callback: Callable[[int, int], None] | None = None,
 ) -> HistoricalBacktestResult:
     """Execute close-sized target weights at next-session raw opens."""
     if not isinstance(cost_model, TransactionCostModel):
@@ -212,7 +213,9 @@ def run_historical_backtest(
     pending: dict[str, tuple[date, float]] = {}
     daily = []
     effective_events: dict[date, RebalanceEvent] = {}
-    for session in sessions:
+    if progress_callback is not None:
+        progress_callback(0, len(sessions))
+    for completed_sessions, session in enumerate(sessions, 1):
         session_bars = by_session.get(session, {})
 
         # All session actions precede every fill, regardless of symbol.
@@ -322,6 +325,8 @@ def run_historical_backtest(
                 for symbol in sorted(set(ledger.positions) | set(targets))
                 if targets.get(symbol, 0.0) != ledger.positions.get(symbol, 0.0)
             }
+        if progress_callback is not None:
+            progress_callback(completed_sessions, len(sessions))
 
     for event in by_execution.values():
         if event.execution_session not in by_session:

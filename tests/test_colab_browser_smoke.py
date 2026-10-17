@@ -117,18 +117,22 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         self.assertIn("setStrategiesLoaded(true)", page)
         self.assertIn("strategiesLoaded={strategiesLoaded}", page)
 
-    def test_targeted_backtest_check_covers_mocked_queued_and_running_accessibility(self):
+    def test_targeted_backtest_check_covers_measurable_session_progress(self):
         targeted = SCRIPT.parents[1] / "scripts" / "colab_browser_targeted.py"
         source = targeted.read_text(encoding="utf-8")
 
         self.assertIn('page.route("**/api/backtests**", mock_backtests)', source)
         self.assertIn('"Backtest queued; waiting to start."', source)
-        self.assertIn('"Backtest running; exact progress is unavailable."', source)
+        self.assertIn('"Preparing market data and strategy inputs."', source)
+        self.assertIn('"Simulating 3 of 10 XNYS sessions."', source)
+        self.assertIn('"Finalizing results and saving the backtest."', source)
+        self.assertIn('name="Simulation session progress"', source)
+        self.assertIn('progress.get_attribute("value") != "3"', source)
+        self.assertIn('progress.get_attribute("max") != "10"', source)
         self.assertIn(
-            '"progressbar", name="Backtest progress; amount completed is unavailable"',
+            'state.update(phase="simulating", completed_sessions=3, total_sessions=10)',
             source,
         )
-        self.assertIn('progress.get_attribute("value") is not None', source)
         self.assertIn('page.route("**/api/backtests/1/result", mock_result)', source)
         self.assertLess(
             source.index('page.route("**/api/backtests**", mock_backtests)'),

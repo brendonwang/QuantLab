@@ -34,6 +34,20 @@ def event(signal, targets):
 
 
 class HistoricalBacktestTests(unittest.TestCase):
+    def test_progress_callback_reports_xnys_sessions_without_changing_result(self):
+        bars = [bar("SPY", date(2024, 4, 1)), bar("SPY", date(2024, 4, 2))]
+        expected = run_historical_backtest(bars, [], 1000, TransactionCostModel(0, 0))
+        progress = []
+        actual = run_historical_backtest(
+            bars,
+            [],
+            1000,
+            TransactionCostModel(0, 0),
+            progress_callback=lambda done, total: progress.append((done, total)),
+        )
+        self.assertEqual(progress, [(0, 2), (1, 2), (2, 2)])
+        self.assertEqual(actual, expected)
+
     def test_validates_bar_sessions_with_one_range_and_cached_lookup(self):
         calendar._is_xnys_session.cache_clear()
         calendar._year_calendar.cache_clear()
