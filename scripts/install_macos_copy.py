@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import os
+import shutil
 import stat
 import subprocess
 import sys
+import tempfile
 from contextlib import ExitStack
 from pathlib import Path
 
@@ -101,74 +103,103 @@ def main() -> None:
             app_dir.parent.mkdir(parents=True, exist_ok=True)
             if app_dir.exists() and not app_dir.is_dir():
                 refuse(f"unsafe app destination: {app_dir}")
-            app_dir.mkdir(parents=True, exist_ok=True)
-            subprocess.run(
-                [
-                    "rsync",
-                    "-a",
-                    "--delete",
-                    "--exclude",
-                    ".git",
-                    "--exclude",
-                    ".env",
-                    "--exclude",
-                    ".env.*",
-                    "--exclude",
-                    "/tools/uv",
-                    "--exclude",
-                    ".venv",
-                    "--exclude",
-                    "node_modules",
-                    "--exclude",
-                    ".next",
-                    "--exclude",
-                    ".pnpm-store",
-                    "--exclude",
-                    ".pytest_cache",
-                    "--exclude",
-                    ".ruff_cache",
-                    "--exclude",
-                    "__pycache__",
-                    f"{source}/",
-                    f"{app_dir}/",
-                ],
-                check=True,
-            )
-            subprocess.run(
-                [uv_bin, "sync", "--locked", "--all-packages", "--no-dev"],
-                cwd=app_dir,
-                check=True,
-            )
-            subprocess.run(
-                [
-                    str(app_dir / ".venv/bin/python"),
-                    "scripts/validate_static_export.py",
-                    "apps/web/out",
-                ],
-                cwd=app_dir,
-                check=True,
-            )
-            applications_dir.mkdir(parents=True, exist_ok=True)
-            subprocess.run(
-                [
-                    "install",
-                    "-m",
-                    "755",
-                    str(app_dir / "scripts/QuantLab.command"),
-                    str(applications_dir / "QuantLab.command"),
-                ],
-                check=True,
-            )
-            subprocess.run(
-                [
-                    "install",
-                    "-m",
-                    "755",
-                    str(app_dir / "scripts/QuantLab Stop.command"),
-                    str(applications_dir / "QuantLab Stop.command"),
-                ],
-                check=True,
-            )
+            backup_dir = app_dir.with_name(f".{app_dir.name}-previous-{os.getpid()}")
+            if backup_dir.exists() or backup_dir.is_symlink():
+                refuse(f"unsafe app backup destination: {backup_dir}")
+            stage_dir = Path(tempfile.mkdtemp(prefix=".app-install-", dir=app_dir.parent))
+            try:
+                subprocess.run(
+                    [
+                        "rsync",
+                        "-a",
+                        "--delete",
+                        "--exclude",
+                        ".git",
+                        "--exclude",
+                        ".env",
+                        "--exclude",
+                        ".env.*",
+                        "--exclude",
+                        "/tools/uv",
+                        "--exclude",
+                        ".venv",
+                        "--exclude",
+                        "node_modules",
+                        "--exclude",
+                        ".next",
+                        "--exclude",
+                        ".pnpm-store",
+                        "--exclude",
+                        ".pytest_cache",
+                        "--exclude",
+                        ".ruff_cache",
+                        "--exclude",
+                        "__pycache__",
+                        f"{source}/",
+                        f"{stage_dir}/",
+                    ],
+                    check=True,
+                )
+                subprocess.run(
+                    [uv_bin, "sync", "--locked", "--all-packages", "--no-dev"],
+                    cwd=stage_dir,
+                    check=True,
+                )
+                subprocess.run(
+                    [
+                        str(stage_dir / ".venv/bin/python"),
+                        "scripts/validate_static_export.py",
+                        "apps/web/out",
+                    ],
+                    cwd=stage_dir,
+                    check=True,
+                )
+                if app_dir.exists():
+                    os.replace(app_dir, backup_dir)
+                try:
+                    os.replace(stage_dir, app_dir)
+                except BaseException:
+                    if backup_dir.exists():
+                        os.replace(backup_dir, app_dir)
+                    raise
+                applications_dir.mkdir(parents=True, exist_ok=True)
+                subprocess.run(
+                    [
+                        "install",
+                        "-m",
+                        "755",
+                        str(app_dir / "scripts/QuantLab.command"),
+                        str(applications_dir / "QuantLab.command"),
+                    ],
+                    check=True,
+                )
+                subprocess.run(
+                    [
+                        "install",
+                        "-m",
+                        "755",
+                        str(app_dir / "scripts/QuantLab Stop.command"),
+                        str(applications_dir / "QuantLab Stop.command"),
+                    ],
+                    check=True,
+                )
+            except BaseException:
+                if backup_dir.exists():
+                    if app_dir.exists():
+                        os.replace(app_dir, stage_dir)
+                    os.replace(backup_dir, app_dir)
+                raise
+            finally:
+                shutil.rmtree(stage_dir, ignore_errors=True)
+            if backup_dir.exists():
+                try:
+                    shutil.rmtree(backup_dir)
+                except OSError as error:
+                    print(
+                        f"Installed QuantLab, but could not remove previous app backup "
+                        f"{backup_dir}: {error}",
+                        file=sys.stderr,
+                    )
     except (OSError, RuntimeError, subprocess.CalledProcessError) as error:
         refuse(f"could not safely copy app files: {error}")
 

@@ -48,6 +48,129 @@ def write_release_manifest(root: Path) -> None:
 
 
 class MacOSInstallerTests(unittest.TestCase):
+    def test_failed_uv_sync_preserves_previous_app_and_cleans_stage(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "source"
+            (source / "apps/api/app").mkdir(parents=True)
+            (source / "apps/web/out").mkdir(parents=True)
+            shutil.copy2(
+                SCRIPT.parents[1] / "apps/api/app/instance_lock.py",
+                source / "apps/api/app/instance_lock.py",
+            )
+            (source / "apps/web/out/index.html").write_text("new app")
+            home = root / "home"
+            app_dir = home / "Library/Application Support/QuantLab/app"
+            app_dir.mkdir(parents=True)
+            (app_dir / "keep.txt").write_text("previous app")
+            bin_dir = root / "bin"
+            bin_dir.mkdir()
+            rsync = bin_dir / "rsync"
+            rsync.write_text(
+                f"#!{sys.executable}\n"
+                "import shutil, sys\n"
+                "shutil.copytree(sys.argv[-2], sys.argv[-1], dirs_exist_ok=True)\n",
+                encoding="utf-8",
+            )
+            rsync.chmod(0o755)
+            uv = bin_dir / "uv"
+            uv.write_text("#!/bin/sh\nexit 17\n", encoding="utf-8")
+            uv.chmod(0o755)
+
+            result = subprocess.run(
+                [
+                    sys.executable,
+                    str(SCRIPT.parent / "install_macos_copy.py"),
+                    str(source),
+                    str(app_dir),
+                    str(home / "Applications"),
+                    str(uv),
+                ],
+                capture_output=True,
+                text=True,
+                env={**os.environ, "HOME": str(home), "PATH": f"{bin_dir}:{os.environ['PATH']}"},
+            )
+
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual((app_dir / "keep.txt").read_text(), "previous app")
+            self.assertFalse(list(app_dir.parent.glob(".app-install-*")))
+            self.assertFalse(list(app_dir.parent.glob(".app-previous-*")))
+
+    def test_launcher_install_failure_restores_previous_app(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "source"
+            (source / "apps/api/app").mkdir(parents=True)
+            (source / "apps/web/out").mkdir(parents=True)
+            (source / "scripts").mkdir()
+            shutil.copy2(
+                SCRIPT.parents[1] / "apps/api/app/instance_lock.py",
+                source / "apps/api/app/instance_lock.py",
+            )
+            (source / "apps/web/out/index.html").write_text("new app")
+            (source / "scripts/validate_static_export.py").write_text("pass\n")
+            (source / "scripts/QuantLab.command").write_text("start\n")
+            (source / "scripts/QuantLab Stop.command").write_text("stop\n")
+            home = root / "home"
+            app_dir = home / "Library/Application Support/QuantLab/app"
+            app_dir.mkdir(parents=True)
+            (app_dir / "keep.txt").write_text("previous app")
+            bin_dir = root / "bin"
+            bin_dir.mkdir()
+            rsync = bin_dir / "rsync"
+            rsync.write_text(
+                f"#!{sys.executable}\n"
+                "import shutil, sys\n"
+                "shutil.copytree(sys.argv[-2], sys.argv[-1], dirs_exist_ok=True)\n",
+                encoding="utf-8",
+            )
+            rsync.chmod(0o755)
+            uv = bin_dir / "uv"
+            uv.write_text(
+                f"#!{sys.executable}\n"
+                "from pathlib import Path\n"
+                "p = Path('.venv/bin/python')\n"
+                "p.parent.mkdir(parents=True, exist_ok=True)\n"
+                "p.write_text('#!/bin/sh\\nexit 0\\n')\n"
+                "p.chmod(0o755)\n",
+                encoding="utf-8",
+            )
+            uv.chmod(0o755)
+            install = bin_dir / "install"
+            install.write_text(
+                "#!/bin/sh\n"
+                "count=0; [ ! -f \"$INSTALL_COUNT\" ] || count=$(cat \"$INSTALL_COUNT\")\n"
+                "count=$((count + 1)); echo \"$count\" > \"$INSTALL_COUNT\"\n"
+                "[ \"$count\" -lt 2 ] || exit 17\n"
+                "exec /usr/bin/install \"$@\"\n",
+                encoding="utf-8",
+            )
+            install.chmod(0o755)
+
+            result = subprocess.run(
+                [
+                    sys.executable,
+                    str(SCRIPT.parent / "install_macos_copy.py"),
+                    str(source),
+                    str(app_dir),
+                    str(home / "Applications"),
+                    str(uv),
+                ],
+                capture_output=True,
+                text=True,
+                env={
+                    **os.environ,
+                    "HOME": str(home),
+                    "PATH": f"{bin_dir}:{os.environ['PATH']}",
+                    "INSTALL_COUNT": str(root / "install-count"),
+                },
+            )
+
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual((app_dir / "keep.txt").read_text(), "previous app")
+            self.assertFalse(list(app_dir.parent.glob(".app-install-*")))
+            self.assertFalse(list(app_dir.parent.glob(".app-previous-*")))
+
     def test_release_python_discovery_includes_uv_sync_system_path_and_rejects_venvs(self):
         source = RELEASE_SCRIPT.read_text(encoding="utf-8")
         self.assertIn('SYSTEM_BIN_PATH="$(brew --prefix)/bin:/usr/local/bin:', source)
