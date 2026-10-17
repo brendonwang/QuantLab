@@ -46,6 +46,7 @@ class MarketDataTests(unittest.TestCase):
             {"adjusted_volume": False},
             {"dividend_cash": True},
             {"split_factor": True},
+            {"data_origin": "provider-label-is-not-origin"},
             {"close": 10**1000},
         ):
             values = dict(
@@ -162,6 +163,7 @@ class MarketDataTests(unittest.TestCase):
             (1, 1, 999),
         )
         self.assertEqual((result[0].dividend_cash, result[0].split_factor), (0.5, 2))
+        self.assertEqual(result[0].data_origin, "provider_api")
         self.assertEqual(
             (result[0].provider, result[0].license),
             ("Tiingo", "Tiingo EOD API; rights depend on plan and remain unverified"),

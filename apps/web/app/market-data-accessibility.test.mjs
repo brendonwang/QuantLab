@@ -40,3 +40,10 @@ test("CSV import exposes provenance labels and the local retention boundary", ()
   assert.match(source, /labels are operator supplied and do not establish legal clearance/);
   assert.match(source, /api\.importMarketDataCsv\(/);
 });
+
+test("data origin uses persisted path metadata rather than operator labels", () => {
+  assert.match(source, /if \(bar\.data_origin === "operator_csv"\) return "Operator-supplied CSV \(unverified\)"/);
+  assert.match(source, /if \(bar\.data_origin === "provider_api"\) return "Provider API path \(source and rights not independently validated\)"/);
+  assert.match(source, /if \(bar\.data_origin === "synthetic_generated"\) return "Synthetic \/ test data"/);
+  assert.doesNotMatch(source, /\btiingo\b.*Provider-reported historical data/i);
+});

@@ -29,6 +29,7 @@ def bar(
     license="internal",
     symbol="SPY",
     session=date(2024, 4, 1),
+    data_origin="unspecified",
 ):
     return DailyOHLCV(
         symbol,
@@ -44,6 +45,7 @@ def bar(
         adjusted_close=close,
         provider=provider,
         license=license,
+        data_origin=data_origin,
     )
 
 
@@ -191,6 +193,7 @@ class BacktestArtifactStoreTests(unittest.TestCase):
             tiingo_bar = bar(
                 provider="Tiingo",
                 license="Tiingo EOD API — personal/internal use only",
+                data_origin="provider_api",
             )
             run_id = store.write(
                 result(),
@@ -202,10 +205,29 @@ class BacktestArtifactStoreTests(unittest.TestCase):
             )
             manifest = json.loads((Path(temporary) / f"{run_id}.json").read_text())["manifest"]
             self.assertEqual(manifest["provider_labels"], ["Tiingo"])
+            self.assertEqual(manifest["data_origins"], ["provider_api"])
             self.assertEqual(
                 manifest["license_labels"],
                 ["Tiingo EOD API — personal/internal use only"],
             )
+
+    def test_data_origin_changes_input_fingerprint_and_manifest(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            store = BacktestArtifactStore(temporary)
+            common = {
+                "result": result(),
+                "performance": performance(),
+                "code_revision": REVISION,
+                "parameters": PARAMETERS,
+                "events": (),
+            }
+            unspecified_id = store.write(bars=[bar()], **common)
+            api_id = store.write(bars=[bar(data_origin="provider_api")], **common)
+            unspecified = store.read(unspecified_id)["manifest"]
+            api = store.read(api_id)["manifest"]
+            self.assertEqual(unspecified["data_origins"], ["unspecified"])
+            self.assertEqual(api["data_origins"], ["provider_api"])
+            self.assertNotEqual(unspecified["input_bars_sha256"], api["input_bars_sha256"])
 
     def test_manifest_records_deduplicated_unverified_operator_attestations(self):
         first_review = '{"plan_tier":"Team","provider":"Tiingo","reviewed_on":"2026-10-17"}'

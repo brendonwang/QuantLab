@@ -184,21 +184,33 @@ class TrainingRunTests(unittest.TestCase):
 
     def test_training_accepts_legacy_bars_and_keeps_review_metadata_out_of_features(self):
         bars_path = self.directory / "bars.parquet"
-        pl.read_parquet(bars_path).drop("rights_review_json").write_parquet(bars_path)
-        manifest = make_training_dataset_manifest(
-            self.directory,
-            provider="tiingo",
-            provider_plan="eligible test plan",
-            eligibility_source="point-in-time fixture membership",
-            terms_url="https://app.tiingo.com/tos/",
-            reviewed_on=date.today(),
-            source_retention_allowed=True,
-            derived_artifacts_allowed=True,
-            cloud_processing_allowed=True,
-        )
-        _, _, bars, _ = _load_training_inputs(_job(manifest), manifest, self.directory)
-        self.assertTrue(bars)
-        self.assertTrue(all(bar.rights_review_json is None for bar in bars))
+        current_bars = pl.read_parquet(bars_path)
+        review = '{"provider":"Tiingo","reviewed_on":"2026-10-17"}'
+        for dropped_fields, expected_review in (
+            (("data_origin",), review),
+            (("rights_review_json", "data_origin"), None),
+        ):
+            legacy_bars = current_bars
+            if "rights_review_json" not in dropped_fields:
+                legacy_bars = legacy_bars.with_columns(
+                    pl.lit(review, dtype=pl.String).alias("rights_review_json")
+                )
+            legacy_bars.drop(*dropped_fields).write_parquet(bars_path)
+            manifest = make_training_dataset_manifest(
+                self.directory,
+                provider="tiingo",
+                provider_plan="eligible test plan",
+                eligibility_source="point-in-time fixture membership",
+                terms_url="https://app.tiingo.com/tos/",
+                reviewed_on=date.today(),
+                source_retention_allowed=True,
+                derived_artifacts_allowed=True,
+                cloud_processing_allowed=True,
+            )
+            _, _, bars, _ = _load_training_inputs(_job(manifest), manifest, self.directory)
+            self.assertTrue(bars)
+            self.assertTrue(all(bar.data_origin == "unspecified" for bar in bars))
+            self.assertTrue(all(bar.rights_review_json == expected_review for bar in bars))
         self.assertNotIn("rights_review_json", FEATURE_COLUMNS)
 
     def test_training_validates_new_per_bar_review_metadata(self):

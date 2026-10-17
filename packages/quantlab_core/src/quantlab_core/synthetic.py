@@ -48,6 +48,7 @@ def synthetic_daily_bars(
                     volume,
                     "synthetic",
                     "generated",
+                    data_origin="synthetic_generated",
                 )
             )
             price = closing

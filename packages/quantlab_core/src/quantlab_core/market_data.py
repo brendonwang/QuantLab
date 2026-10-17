@@ -95,6 +95,7 @@ class DailyOHLCV:
     split_factor: float = 1
     # Opaque operator attestation metadata; it does not establish legal clearance.
     rights_review_json: str | None = None
+    data_origin: str = "unspecified"
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "symbol", _symbol(self.symbol))
@@ -129,6 +130,10 @@ class DailyOHLCV:
         if not _finite_number(self.split_factor) or self.split_factor <= 0:
             raise ValueError("split factor must be finite and positive")
         _validate_rights_review_json(self.rights_review_json)
+        if not isinstance(self.data_origin, str) or self.data_origin not in {
+            "provider_api", "operator_csv", "synthetic_generated", "unspecified"
+        }:
+            raise ValueError("data_origin must be a supported origin value")
 
 
 class FixtureMarketDataProvider:
@@ -235,6 +240,7 @@ class CsvDailyMarketDataProvider:
                         adjusted_volume=number("adjusted_volume"),
                         dividend_cash=number("dividend_cash", 0),
                         split_factor=number("split_factor", 1),
+                        data_origin="operator_csv",
                     )
                     if row_symbol == ticker and start <= session <= end:
                         bars.append(bar)
@@ -316,6 +322,7 @@ class TiingoMarketDataProvider:
                     float(record["adjVolume"]) if "adjVolume" in record else None,
                     float(record.get("divCash", 0)),
                     float(record.get("splitFactor", 1)),
+                    data_origin="provider_api",
                 )
                 bars.append(bar)
         except (KeyError, TypeError, ValueError, OverflowError):

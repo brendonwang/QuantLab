@@ -40,6 +40,7 @@ class ParquetMarketDataStore:
                     dividend_cash DOUBLE NOT NULL DEFAULT 0,
                     split_factor DOUBLE NOT NULL DEFAULT 1,
                     rights_review_json VARCHAR,
+                    data_origin VARCHAR NOT NULL DEFAULT 'unspecified',
                     PRIMARY KEY (symbol, session)
                 )"""
             )
@@ -56,6 +57,7 @@ class ParquetMarketDataStore:
                 ("dividend_cash", "DOUBLE", "DEFAULT 0"),
                 ("split_factor", "DOUBLE", "DEFAULT 1"),
                 ("rights_review_json", "VARCHAR", ""),
+                ("data_origin", "VARCHAR", "DEFAULT 'unspecified'"),
             ):
                 if name not in columns:
                     self._connection.execute(
@@ -88,6 +90,7 @@ class ParquetMarketDataStore:
                     "dividend_cash",
                     "split_factor",
                     "rights_review_json",
+                    "data_origin",
                 )
                 defaults = {
                     "adjusted_open": "NULL",
@@ -98,6 +101,7 @@ class ParquetMarketDataStore:
                     "dividend_cash": "0",
                     "split_factor": "1",
                     "rights_review_json": "NULL",
+                    "data_origin": "'unspecified'",
                 }
                 select_fields = ", ".join(
                     field if field in snapshot_columns else defaults[field] for field in fields
@@ -149,6 +153,7 @@ class ParquetMarketDataStore:
                 b.dividend_cash,
                 b.split_factor,
                 b.rights_review_json,
+                b.data_origin,
             )
             for b in records
         ]
@@ -157,13 +162,19 @@ class ParquetMarketDataStore:
         self._connection.execute("CREATE TEMP TABLE incoming AS SELECT * FROM daily_bars LIMIT 0")
         try:
             self._connection.executemany(
-                "INSERT INTO incoming VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "INSERT INTO incoming VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, "
+                "?, ?)",
                 rows,
             )
             conflict = self._connection.execute(
                 """SELECT 1 FROM incoming i JOIN daily_bars d USING (symbol, session)
                    WHERE i.provider IS DISTINCT FROM d.provider
-                      OR i.license IS DISTINCT FROM d.license LIMIT 1"""
+                      OR i.license IS DISTINCT FROM d.license
+                      OR (
+                          i.data_origin <> 'unspecified'
+                          AND d.data_origin <> 'unspecified'
+                          AND i.data_origin IS DISTINCT FROM d.data_origin
+                      ) LIMIT 1"""
             ).fetchone()
             if conflict:
                 raise ValueError(
@@ -184,7 +195,10 @@ class ParquetMarketDataStore:
                    dividend_cash = excluded.dividend_cash,
                    split_factor = excluded.split_factor,
                    rights_review_json = COALESCE(excluded.rights_review_json,
-                                                 daily_bars.rights_review_json)"""
+                                                 daily_bars.rights_review_json),
+                   data_origin = CASE WHEN excluded.data_origin = 'unspecified'
+                                      THEN daily_bars.data_origin
+                                      ELSE excluded.data_origin END"""
             )
         finally:
             self._connection.execute("DROP TABLE incoming")
@@ -228,7 +242,7 @@ class ParquetMarketDataStore:
         rows = self._connection.execute(
             """SELECT symbol, session, open, high, low, close, volume, provider, license,
                       adjusted_open, adjusted_high, adjusted_low, adjusted_close, adjusted_volume,
-                      dividend_cash, split_factor, rights_review_json
+                      dividend_cash, split_factor, rights_review_json, data_origin
                FROM daily_bars WHERE symbol = ? AND session BETWEEN ? AND ? ORDER BY session""",
             [ticker, start, end],
         ).fetchall()

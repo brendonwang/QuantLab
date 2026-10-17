@@ -104,6 +104,45 @@ def test_provider_revisions_replace_snapshot_but_missing_adjusted_fields_are_pre
             store.put([DailyOHLCV("SPY", raw.session, 100, 102, 99, 101, 50, "other", "l")])
 
 
+def test_data_origin_upgrades_from_unspecified_and_unspecified_updates_do_not_downgrade(tmp_path):
+    database = tmp_path / "market.duckdb"
+    session = date(2024, 1, 2)
+    with ParquetMarketDataStore(database) as store:
+        unspecified = DailyOHLCV("SPY", session, 100, 102, 99, 101, 50, "p", "l")
+        store.put([unspecified])
+        api_bar = DailyOHLCV(
+            "SPY", session, 100, 102, 99, 101, 50, "p", "l", data_origin="provider_api"
+        )
+        store.put([api_bar])
+        assert store.get_daily("SPY", session, session)[0].data_origin == "provider_api"
+
+        store.put([unspecified])
+        assert store.get_daily("SPY", session, session)[0].data_origin == "provider_api"
+
+
+def test_data_origin_conflicting_known_values_still_fail(tmp_path):
+    database = tmp_path / "market.duckdb"
+    session = date(2024, 1, 2)
+    with ParquetMarketDataStore(database) as store:
+        store.put(
+            [
+                DailyOHLCV(
+                    "SPY", session, 100, 102, 99, 101, 50, "p", "l",
+                    data_origin="provider_api",
+                )
+            ]
+        )
+        with pytest.raises(ValueError, match="conflicts"):
+            store.put(
+                [
+                    DailyOHLCV(
+                        "SPY", session, 100, 102, 99, 101, 50, "p", "l",
+                        data_origin="operator_csv",
+                    )
+                ]
+            )
+
+
 def test_migrates_legacy_database_and_parquet_snapshot(tmp_path):
     database = tmp_path / "market.duckdb"
     connection = duckdb.connect(str(database))
@@ -138,6 +177,7 @@ def test_migrates_legacy_database_and_parquet_snapshot(tmp_path):
         recovered = store.get_daily("QQQ", date(2024, 1, 3), date(2024, 1, 3))[0]
         assert recovered.split_factor == 1
         assert recovered.rights_review_json is None
+        assert recovered.data_origin == "unspecified"
 
 
 def test_parquet_store_rejects_duplicate_batch_keys(tmp_path):

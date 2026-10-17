@@ -3053,6 +3053,7 @@ class ApiTest(unittest.TestCase):
                     "volume": 100,
                     "provider": "Fixture",
                     "license": "local only",
+                    "data_origin": "unspecified",
                     "adjusted_open": 9.5,
                     "adjusted_high": 11.5,
                     "adjusted_low": 8.5,
@@ -3093,7 +3094,7 @@ class ApiTest(unittest.TestCase):
             params={
                 "start": "2024-01-02",
                 "end": "2024-01-03",
-                "provider": "User supplied CSV",
+                "provider": "Tiingo",
                 "license": "Personal data",
             },
             content=csv_body.encode(),
@@ -3107,7 +3108,7 @@ class ApiTest(unittest.TestCase):
                 "start": "2024-01-02",
                 "end": "2024-01-03",
                 "row_count": 2,
-                "provider": "User supplied CSV",
+                "provider": "Tiingo",
                 "license": "Personal data",
             },
         )
@@ -3115,7 +3116,8 @@ class ApiTest(unittest.TestCase):
             "/api/market-data/SPY?start=2024-01-02&end=2024-01-03"
         ).json()
         self.assertEqual([row["session"] for row in stored], ["2024-01-02", "2024-01-03"])
-        self.assertTrue(all(row["provider"] == "User supplied CSV" for row in stored))
+        self.assertTrue(all(row["provider"] == "Tiingo" for row in stored))
+        self.assertTrue(all(row["data_origin"] == "operator_csv" for row in stored))
         self.assertTrue(all(row["license"] == "Personal data" for row in stored))
         self.assertEqual(stored[0]["adjusted_close"], 10.5)
         self.assertEqual(stored[0]["dividend_cash"], 0.25)
@@ -3490,6 +3492,7 @@ class ApiTest(unittest.TestCase):
         self.assertTrue(
             all((bar["provider"], bar["license"]) == ("synthetic", "generated") for bar in bars)
         )
+        self.assertTrue(all(bar["data_origin"] == "synthetic_generated" for bar in bars))
         benchmark_bars = self.client.get(
             "/api/market-data/SPY?start=2024-01-08&end=2024-01-12"
         ).json()

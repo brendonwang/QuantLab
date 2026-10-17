@@ -2283,6 +2283,7 @@ def _bar_payload(bar):
         "volume": bar.volume,
         "provider": bar.provider,
         "license": bar.license,
+        "data_origin": bar.data_origin,
         "adjusted_open": bar.adjusted_open,
         "adjusted_high": bar.adjusted_high,
         "adjusted_low": bar.adjusted_low,

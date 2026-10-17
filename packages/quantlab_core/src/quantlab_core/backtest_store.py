@@ -399,6 +399,7 @@ class BacktestArtifactStore:
             raise ValueError("events must match the effective events in the backtest result")
         provider_labels = sorted({_safe_label(bar.provider, "bar provider") for bar in bars})
         license_labels = sorted({_safe_label(bar.license, "bar license") for bar in bars})
+        data_origins = sorted({bar.data_origin for bar in bars})
         rights_reviews = sorted(
             {bar.rights_review_json for bar in bars if bar.rights_review_json is not None}
         )
@@ -412,6 +413,7 @@ class BacktestArtifactStore:
             "input_bars_sha256": fingerprint,
             "provider_labels": provider_labels,
             "license_labels": license_labels,
+            "data_origins": data_origins,
             "operator_rights_attestations": [
                 {"status": "unverified", "review": json.loads(review)}
                 for review in rights_reviews

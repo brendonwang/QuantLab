@@ -25,6 +25,7 @@ def test_csv_provider_sorts_filters_and_ingests_validated_bars(tmp_path):
     assert bars[1].dividend_cash == 0.5
     assert bars[1].split_factor == 2
     assert all(bar.provider == "My export" and bar.license == "User supplied" for bar in bars)
+    assert all(bar.data_origin == "operator_csv" for bar in bars)
 
     with ParquetMarketDataStore(tmp_path / "market.duckdb") as store:
         stored = ingest_daily(provider, store, "SPY", bars[0].session, bars[-1].session)

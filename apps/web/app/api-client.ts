@@ -1,7 +1,9 @@
 export type Strategy = { id: number; version: number; name: string; description: string | null; config: Record<string, unknown>; archived: boolean };
 export type DailyBar = {
   symbol: string; session: string; open: number; high: number; low: number; close: number;
-  volume: number; provider: string; license: string; adjusted_open: number | null;
+  volume: number; provider: string; license: string;
+  data_origin: "provider_api" | "operator_csv" | "synthetic_generated" | "unspecified";
+  adjusted_open: number | null;
   adjusted_high: number | null; adjusted_low: number | null; adjusted_close: number | null;
   adjusted_volume: number | null; dividend_cash: number; split_factor: number;
   operator_rights_attestation: RightsReview | null;
@@ -14,6 +16,7 @@ export type BacktestManifest = {
   input_bars_sha256: string;
   provider_labels: string[];
   license_labels: string[];
+  data_origins?: ("provider_api" | "operator_csv" | "synthetic_generated" | "unspecified")[];
   parameters: { allocation_method?: string; [key: string]: unknown };
   events: { signal_session: string; execution_session: string; weights: Record<string, number>; cash_weight: number; signals: { symbol: string; expected_absolute_return_5d: number; expected_benchmark_return_5d: number; expected_excess_return_5d: number }[] }[];
 };

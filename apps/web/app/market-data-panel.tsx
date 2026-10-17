@@ -25,9 +25,9 @@ function localDate(date: Date) {
 }
 
 function dataOrigin(bar: DailyBar) {
-  const labels = `${bar.provider} ${bar.license}`;
-  if (/\b(synthetic|fixture|mock|test)\b/i.test(labels)) return "Synthetic / test data";
-  if (/\btiingo\b/i.test(bar.provider)) return "Provider-reported historical data";
+  if (bar.data_origin === "operator_csv") return "Operator-supplied CSV (unverified)";
+  if (bar.data_origin === "provider_api") return "Provider API path (source and rights not independently validated)";
+  if (bar.data_origin === "synthetic_generated") return "Synthetic / test data";
   return "Origin unspecified";
 }
 
