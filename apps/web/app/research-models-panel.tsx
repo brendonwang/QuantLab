@@ -182,6 +182,11 @@ export default function ResearchModelsPanel() {
     }
   }
 
+  function clearInference() {
+    setInference(null);
+    setInferenceError("");
+  }
+
   return <section id="research-models" className="research-models-section" aria-labelledby="research-models-title">
     <SectionHeading index="08" title="Research / Models" titleId="research-models-title" aside={<button type="button" className="bt-refresh" onClick={() => void refresh()}>Refresh</button>} />
     <p className="market-help">Experiments and imported model artifacts are unverified for provenance. Bundle integrity validation confirms file contents match the bundle digest; it does not verify who produced them or how.</p>
@@ -240,10 +245,10 @@ export default function ResearchModelsPanel() {
     <section className="bt-results" aria-label="Active models"><h3>Active models</h3>{active.length ? active.map(model => <div className="bt-status" key={model.target}><strong>{model.target} · active · Unverified</strong><span>Artifact ID: <code>{model.artifact_id}</code></span><span>{model.model_type} · bundle {model.bundle_version} · registry v{model.registry_version}</span></div>) : <p className="state empty">No active models.</p>}</section>
     <section className="bt-results bt-form" aria-label="Local model inference"><h3>Forecast with a registered model</h3>
       <p className="market-help">Forecast only. This uses local point-in-time data and creates no orders. Data freshness, eligibility, and model provenance remain unverified.</p>
-      <label htmlFor="inference-model">REGISTERED MODEL</label><select id="inference-model" value={inferenceArtifactId} onChange={event => setInferenceArtifactId(event.target.value)} disabled={inferenceBusy}><option value="">Choose a model</option>{models.map(model => <option key={model.artifact_id} value={model.artifact_id}>{model.model_type} · v{model.registry_version} · {model.artifact_id.slice(0, 12)}</option>)}</select>
-      <label htmlFor="inference-date">SIGNAL SESSION (XNYS)</label><input id="inference-date" type="date" value={inferenceDate} onChange={event => setInferenceDate(event.target.value)} disabled={inferenceBusy} />
-      <label htmlFor="inference-symbols">ELIGIBLE SYMBOLS (comma or space separated)</label><textarea id="inference-symbols" value={inferenceSymbols} onChange={event => setInferenceSymbols(event.target.value)} disabled={inferenceBusy} rows={3} />
-      <label htmlFor="eligibility-source">ELIGIBILITY SOURCE</label><input id="eligibility-source" value={eligibilitySource} onChange={event => setEligibilitySource(event.target.value)} disabled={inferenceBusy} maxLength={64} />
+      <label htmlFor="inference-model">REGISTERED MODEL</label><select id="inference-model" value={inferenceArtifactId} onChange={event => { clearInference(); setInferenceArtifactId(event.target.value); }} disabled={inferenceBusy}><option value="">Choose a model</option>{models.map(model => <option key={model.artifact_id} value={model.artifact_id}>{model.model_type} · v{model.registry_version} · {model.artifact_id.slice(0, 12)}</option>)}</select>
+      <label htmlFor="inference-date">SIGNAL SESSION (XNYS)</label><input id="inference-date" type="date" value={inferenceDate} onChange={event => { clearInference(); setInferenceDate(event.target.value); }} disabled={inferenceBusy} />
+      <label htmlFor="inference-symbols">ELIGIBLE SYMBOLS (comma or space separated)</label><textarea id="inference-symbols" value={inferenceSymbols} onChange={event => { clearInference(); setInferenceSymbols(event.target.value); }} disabled={inferenceBusy} rows={3} />
+      <label htmlFor="eligibility-source">ELIGIBILITY SOURCE</label><input id="eligibility-source" value={eligibilitySource} onChange={event => { clearInference(); setEligibilitySource(event.target.value); }} disabled={inferenceBusy} maxLength={64} />
       <button type="button" className="market-button" onClick={() => void runInference()} disabled={inferenceBusy || models.length === 0}>{inferenceBusy ? "Forecasting…" : "Run local forecast"}</button>
       {inferenceError && <p className="bt-error" role="alert">{inferenceError}</p>}
       {inference && <div className="bt-status" role="status"><strong>Forecast only · provenance, eligibility, and freshness unverified</strong><span>Signal session {inference.signal_session} · {inference.model_type} {inference.model_version} · target {inference.target}</span><span>Artifact ID: <code>{inference.artifact_id}</code></span><span>Eligibility source: {inference.eligibility_source} · no orders created</span><div className="table-scroll"><table><thead><tr><th>SYMBOL</th><th>EXPECTED ABSOLUTE RETURN · 5 SESSIONS</th></tr></thead><tbody>{inference.predictions.map(row => <tr key={row.symbol}><td>{row.symbol}</td><td>{(row.expected_absolute_return_5d * 100).toFixed(3)}%</td></tr>)}</tbody></table></div></div>}

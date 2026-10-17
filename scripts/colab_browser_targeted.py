@@ -144,6 +144,86 @@ def check_backtest_progress(page, state: dict[str, str]) -> None:
         raise AssertionError("Drawdown data table does not expose its synthetic plotted value")
 
 
+def mock_research_models(page) -> None:
+    artifact_ids = ["a" * 64, "b" * 64]
+    models = [
+        {
+            "artifact_id": artifact_id,
+            "model_type": "ridge",
+            "registry_version": index,
+            "target": "five_session_absolute_return",
+            "bundle_version": 1,
+            "validation_mse": 0.01,
+            "feature_columns": [],
+        }
+        for index, artifact_id in enumerate(artifact_ids, start=1)
+    ]
+
+    def mock_models(route) -> None:
+        route.fulfill(json=models)
+
+    def mock_forecast(route) -> None:
+        artifact_id = route.request.url.rsplit("/", 2)[-2]
+        route.fulfill(
+            json={
+                "artifact_id": artifact_id,
+                "model_type": "ridge",
+                "model_version": "1",
+                "target": "five_session_absolute_return",
+                "signal_session": "2024-01-02",
+                "market_symbol": "SPY",
+                "eligibility_source": "synthetic-test",
+                "eligibility_source_verified": False,
+                "data_freshness_verified": False,
+                "provenance_verified": False,
+                "forecast_only": True,
+                "orders_created": False,
+                "predictions": [{"symbol": "AAA", "expected_absolute_return_5d": 0.01}],
+            }
+        )
+
+    page.route("**/api/models", mock_models)
+    page.route("**/api/models/*/predict", mock_forecast)
+    page.route("**/api/models/active", lambda route: route.fulfill(json=[]))
+    page.route("**/api/experiments", lambda route: route.fulfill(json=[]))
+    page.route("**/api/model-comparisons", lambda route: route.fulfill(json={"reports": []}))
+    page.route("**/api/training-results", lambda route: route.fulfill(json=[]))
+
+
+def check_stale_inference_clears(page) -> None:
+    section = page.get_by_role("region", name="Local model inference")
+    section.get_by_label("REGISTERED MODEL").select_option("a" * 64)
+    section.get_by_label("SIGNAL SESSION (XNYS)").fill("2024-01-02")
+    section.get_by_label("ELIGIBLE SYMBOLS (comma or space separated)").fill("AAA")
+    section.get_by_label("ELIGIBILITY SOURCE").fill("synthetic-test")
+    submit = section.get_by_role("button", name="Run local forecast")
+    result = section.get_by_role("status")
+
+    changes = (
+        lambda: section.get_by_label("REGISTERED MODEL").select_option("b" * 64),
+        lambda: section.get_by_label("SIGNAL SESSION (XNYS)").fill("2024-01-03"),
+        lambda: section.get_by_label("ELIGIBLE SYMBOLS (comma or space separated)").fill("BBB"),
+        lambda: section.get_by_label("ELIGIBILITY SOURCE").fill("changed-source"),
+    )
+    for change in changes:
+        submit.click()
+        result.get_by_text("Forecast only · provenance, eligibility, and freshness unverified").wait_for(
+            timeout=10000
+        )
+        change()
+        if result.count():
+            raise AssertionError("Changing inference inputs left a stale forecast visible")
+
+    date = section.get_by_label("SIGNAL SESSION (XNYS)")
+    date.fill("")
+    submit.click()
+    error = section.get_by_role("alert")
+    error.get_by_text("Choose a registered model, signal date", exact=False).wait_for()
+    date.fill("2024-01-02")
+    if error.count():
+        raise AssertionError("Changing inference inputs left a stale validation error visible")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(
         description="Check one QuantLab section in the Linux static app with Playwright."
@@ -231,11 +311,15 @@ def main() -> None:
                             if args.section == "backtesting"
                             else None
                         )
+                        if args.section == "research-models":
+                            mock_research_models(page)
                         page.goto(f"{BASE_URL}/#{args.section}", wait_until="domcontentloaded")
                         check_navigation(page, args.section, SECTIONS[args.section], mobile=False)
                         if args.section == "backtesting":
                             assert backtest_state is not None
                             check_backtest_progress(page, backtest_state)
+                        if args.section == "research-models":
+                            check_stale_inference_clears(page)
                         if args.expect_text:
                             page.get_by_text(args.expect_text, exact=False).first.wait_for(
                                 timeout=10000
