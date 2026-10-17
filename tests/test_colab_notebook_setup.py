@@ -211,6 +211,9 @@ class ColabNotebookSetupTests(unittest.TestCase):
             targeted_browser,
         )
         self.assertIn("Run this cell once per affected section", targeted_browser_instructions)
+        self.assertIn("uploads two synthetic bars through the UI", targeted_browser_instructions)
+        self.assertIn("provider/license labels remain unverified", targeted_browser_instructions)
+        self.assertIn("does not contact an external data provider", targeted_browser_instructions)
         self.assertIn("scripts/colab_browser_smoke.py", release_browser)
         self.assertIn("release-synthetic-historical-backtest", synthetic_backtest)
         preflight = next(

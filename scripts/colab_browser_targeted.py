@@ -613,6 +613,93 @@ def check_market_data_ingestion(page, state: dict[str, int | bool]) -> None:
         )
 
 
+def check_market_data_csv_import(page, base_url: str) -> None:
+    section = page.get_by_role("region", name="Market data lookup")
+    symbol, start, end = "QLCSV", "2024-01-02", "2024-01-03"
+    provider, license_label = "Synthetic browser fixture", "Generated synthetic data; test only"
+    csv_text = (
+        "session,symbol,open,high,low,close,volume\n"
+        "2024-01-02,QLCSV,10,12,9,11,100\n"
+        "2024-01-03,QLCSV,11,13,10,12,120\n"
+    )
+    section.get_by_label("Instrument symbol").fill(symbol)
+    section.get_by_label("Start date").fill(start)
+    section.get_by_label("End date").fill(end)
+    section.get_by_label("Daily market data CSV").set_input_files(
+        {"name": "synthetic-qlcsv.csv", "mimeType": "text/csv", "buffer": csv_text.encode()}
+    )
+    section.get_by_label("CSV provider label").fill(provider)
+    section.get_by_label("CSV license label").fill(license_label)
+
+    with page.expect_response(
+        lambda response: "/api/market-data/QLCSV/import-csv" in response.url
+        and response.request.method == "POST",
+        timeout=10000,
+    ) as upload_response:
+        section.get_by_role("button", name="Import CSV locally").click()
+    response = upload_response.value
+    if response.status != 200:
+        raise AssertionError(f"Synthetic CSV import returned HTTP {response.status}")
+    if response.request.headers.get("content-type") != "text/csv":
+        raise AssertionError("CSV import did not send a text/csv request")
+    if response.request.post_data != csv_text:
+        raise AssertionError("CSV upload body differed from the synthetic fixture")
+    upload_url = urlsplit(response.url)
+    query = parse_qs(upload_url.query)
+    if query != {
+        "start": [start],
+        "end": [end],
+        "provider": [provider],
+        "license": [license_label],
+    }:
+        raise AssertionError("CSV import request did not include the selected range and labels")
+    result = response.json()
+    if result.get("row_count") != 2 or result.get("symbol") != symbol:
+        raise AssertionError("CSV import did not report the two selected synthetic bars")
+
+    bars_response = page.request.get(
+        f"{base_url}/api/market-data/{symbol}?start={start}&end={end}"
+    )
+    if bars_response.status != 200:
+        raise AssertionError(f"Stored bars read returned HTTP {bars_response.status}")
+    bars = bars_response.json()
+    if len(bars) != 2 or [bar["session"] for bar in bars] != [start, end]:
+        raise AssertionError("Imported synthetic bars were not persisted for the selected range")
+    if any(
+        bar["provider"] != provider
+        or bar["license"] != license_label
+        or bar["operator_rights_attestation"] is not None
+        for bar in bars
+    ):
+        raise AssertionError("Stored provenance labels or unverified status changed")
+
+    quality_response = page.request.get(
+        f"{base_url}/api/market-data/{symbol}/quality?start={start}&end={end}"
+    )
+    if quality_response.status != 200:
+        raise AssertionError(f"Quality report read returned HTTP {quality_response.status}")
+    quality = quality_response.json()
+    if not quality["valid"] or quality["observed_sessions"] != 2:
+        raise AssertionError("Persisted synthetic CSV bars did not pass the quality report")
+
+    status = section.get_by_role("status")
+    status.filter(has_text="These labels do not establish legal clearance.").wait_for(
+        timeout=10000
+    )
+    section.get_by_text(
+        f"{provider} / {license_label}", exact=True
+    ).wait_for(timeout=10000)
+    section.get_by_text(
+        "Stored operator-review metadata: 0 of 2 returned bars have an attestation; 2 have none.",
+        exact=True,
+    ).wait_for(timeout=10000)
+    section.get_by_text("Valid · 0 duplicate · 0 unexpected", exact=True).wait_for(
+        timeout=10000
+    )
+    if section.get_by_role("group", name="Provider rights attestations").count():
+        raise AssertionError("Operator-supplied CSV labels appeared as a rights attestation")
+
+
 def mock_backtest_progress(page) -> dict[str, object]:
     strategy = {
         "id": 77,
@@ -1196,6 +1283,7 @@ def main() -> None:
                         if args.section == "market-data":
                             assert market_data_state is not None
                             check_market_data_ingestion(page, market_data_state)
+                            check_market_data_csv_import(page, base_url)
                         if args.section == "backtesting":
                             assert backtest_state is not None
                             check_backtest_progress(page, backtest_state)

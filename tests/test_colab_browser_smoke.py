@@ -420,6 +420,18 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         self.assertIn('attestation.get_by_text("Synthetic test plan", exact=False)', source)
         self.assertIn('attestation.get_by_text("2026-10-17", exact=False)', source)
 
+    def test_market_data_targeted_browser_checks_csv_import_persistence_and_unverified_labels(self):
+        source = TARGETED_SCRIPT.read_text(encoding="utf-8")
+
+        self.assertIn("def check_market_data_csv_import(page, base_url:", source)
+        self.assertIn('/api/market-data/{symbol}/quality?start={start}&end={end}', source)
+        self.assertIn('"operator_rights_attestation"] is not None', source)
+        self.assertIn('"These labels do not establish legal clearance."', source)
+        self.assertIn("0 of 2 returned bars have an attestation; 2 have none", source)
+        self.assertIn("check_market_data_csv_import(page, base_url)", source)
+        self.assertIn('"Synthetic browser fixture"', source)
+        self.assertIn('"Generated synthetic data; test only"', source)
+
     def test_synthetic_market_data_smoke_checks_quality_and_fingerprint_in_ui(self):
         source = SCRIPT.read_text(encoding="utf-8")
 
