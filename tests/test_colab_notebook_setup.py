@@ -123,6 +123,12 @@ class ColabNotebookSetupTests(unittest.TestCase):
         advance = next(cell for cell in cells if "next_sha = input(" in cell)
         recorder = next(cell for cell in cells if "def record_verification_check" in cell)
         full_suite = next(cell for cell in cells if '"pytest", "--durations=20"' in cell)
+        duration_review = next(
+            cell for cell in cells if "## Review the serial duration profile" in cell
+        )
+        release_ruff = next(
+            cell for cell in cells if '"release-ruff"' in cell and '"ruff", "check"' in cell
+        )
         focused_tests = next(cell for cell in cells if '"focused-python-tests"' in cell)
         focused_node_tests = next(
             cell for cell in cells if '"focused-frontend-unit-tests"' in cell
@@ -167,6 +173,13 @@ class ColabNotebookSetupTests(unittest.TestCase):
         self.assertIn("tracked or untracked changes", recorder)
         self.assertIn("COLAB_CHECK_SOURCE_SHA={actual}", recorder)
         self.assertIn('"pytest", "--durations=20"', full_suite)
+        self.assertNotIn('"release-ruff"', full_suite)
+        self.assertIn("serial full-suite log", duration_review)
+        self.assertIn("Keep pytest serial", duration_review)
+        self.assertIn('"release-ruff"', release_ruff)
+        self.assertNotIn('"pytest"', release_ruff)
+        self.assertLess(cells.index(full_suite), cells.index(duration_review))
+        self.assertLess(cells.index(duration_review), cells.index(release_ruff))
         self.assertIn("run_verification_check", recorder)
         self.assertIn('"status": "pending"', recorder)
         self.assertIn("_RELEASE_GATE_CHECKS", recorder)
@@ -175,7 +188,6 @@ class ColabNotebookSetupTests(unittest.TestCase):
         self.assertIn('"skipped_checks_status": "pending"', recorder)
         self.assertIn('"macOS ARM64 acceptance"', recorder)
         self.assertIn("manifest_path", recorder)
-        self.assertIn("ruff", full_suite)
         self.assertIn("QUANTLAB_FOCUSED_PYTEST", focused_tests)
         self.assertIn("QUANTLAB_FOCUSED_NODE_TESTS", focused_node_tests)
         self.assertIn('"--experimental-strip-types", "--test"', focused_node_tests)
