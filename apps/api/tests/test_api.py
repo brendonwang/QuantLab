@@ -4086,6 +4086,52 @@ class ApiTest(unittest.TestCase):
             self.assertEqual(unavailable.json(), {"detail": "backtest result is unavailable"})
             self.assertNotIn("/Users/private", unavailable.text)
 
+    def test_backtest_progress_metadata_is_sanitized(self):
+        engine = _engines[str((Path(self.temp_dir.name) / "quantlab.db").resolve())]
+        valid_unknown_total = BacktestJob(
+            status="running",
+            phase="simulating",
+            completed_sessions=0,
+            total_sessions=None,
+            snapshot={},
+            created_at=datetime.now(timezone.utc),
+        )
+        invalid_progress = [
+            BacktestJob(
+                status="running",
+                phase="simulating",
+                completed_sessions=completed,
+                total_sessions=total,
+                snapshot={},
+                created_at=datetime.now(timezone.utc),
+            )
+            for completed, total in ((-1, 10), (11, 10), (1, None), (0, 0))
+        ]
+        with Session(engine) as session:
+            session.add_all([valid_unknown_total, *invalid_progress])
+            session.commit()
+            valid_id = valid_unknown_total.id
+            invalid_ids = [job.id for job in invalid_progress]
+
+        jobs_by_id = {job["id"]: job for job in self.client.get("/api/backtests").json()}
+        valid_list_job = jobs_by_id[valid_id]
+        self.assertEqual(
+            (valid_list_job["completed_sessions"], valid_list_job["total_sessions"]),
+            (0, None),
+        )
+        for job_id in invalid_ids:
+            with self.subTest(job_id=job_id):
+                list_job = jobs_by_id[job_id]
+                detail_job = self.client.get(f"/api/backtests/{job_id}").json()
+                self.assertEqual(
+                    (list_job["completed_sessions"], list_job["total_sessions"]),
+                    (None, None),
+                )
+                self.assertEqual(
+                    (detail_job["completed_sessions"], detail_job["total_sessions"]),
+                    (None, None),
+                )
+
     def test_backtest_comparison_requires_matched_completed_runs(self):
         engine = _engines[str((Path(self.temp_dir.name) / "quantlab.db").resolve())]
         params = {

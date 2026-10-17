@@ -5174,11 +5174,25 @@ def list_backtests(
                 "strategy_id": parameters.get("strategy_id"),
                 "strategy_version": parameters.get("strategy_version"),
                 "phase": job.phase,
-                "completed_sessions": job.completed_sessions,
-                "total_sessions": job.total_sessions,
+                **_backtest_progress_fields(job),
             }
         )
     return output
+
+
+def _backtest_progress_fields(job: BacktestJob) -> dict[str, int | None]:
+    completed = job.completed_sessions
+    total = job.total_sessions
+    if type(completed) is not int or completed < 0:
+        return {"completed_sessions": None, "total_sessions": None}
+    if total is None:
+        return {
+            "completed_sessions": 0 if completed == 0 else None,
+            "total_sessions": None,
+        }
+    if type(total) is not int or total <= 0 or completed > total:
+        return {"completed_sessions": None, "total_sessions": None}
+    return {"completed_sessions": completed, "total_sessions": total}
 
 
 @app.get("/api/backtests/{job_id}")
@@ -5195,8 +5209,7 @@ def get_backtest(job_id: int, session: Session = Depends(get_session)):
         "error": job.error,
         "artifact_id": job.artifact_id,
         "phase": job.phase,
-        "completed_sessions": job.completed_sessions,
-        "total_sessions": job.total_sessions,
+        **_backtest_progress_fields(job),
     }
 
 

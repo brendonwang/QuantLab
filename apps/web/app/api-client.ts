@@ -9,7 +9,7 @@ export type DailyBar = {
   operator_rights_attestation: RightsReview | null;
 };
 export type BackgroundJobStatus = "queued" | "running" | "completed" | "failed";
-export type BacktestJob = { id: number; status: BackgroundJobStatus; phase: "queued" | "preparing" | "simulating" | "finalizing" | "completed" | "failed"; completed_sessions: number; total_sessions: number | null; created_at: string; started_at: string | null; finished_at: string | null; error: string | null; artifact_id: string | null; strategy_id: number | null; strategy_version: number | null };
+export type BacktestJob = { id: number; status: BackgroundJobStatus; phase: "queued" | "preparing" | "simulating" | "finalizing" | "completed" | "failed"; completed_sessions: number | null; total_sessions: number | null; created_at: string; started_at: string | null; finished_at: string | null; error: string | null; artifact_id: string | null; strategy_id: number | null; strategy_version: number | null };
 export type BacktestManifest = {
   code_revision: string;
   shared_core_version: string;

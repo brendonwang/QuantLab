@@ -12,6 +12,8 @@ test("backtest progress distinguishes preparation and measurable simulation sess
   assert.match(source, /phase === "preparing"[\s\S]*?Preparing market data and strategy inputs/);
   assert.match(source, /phase === "simulating"[\s\S]*?Simulation session progress[\s\S]*?value=\{job\.completed_sessions\}[\s\S]*?max=\{job\.total_sessions\}/);
   assert.match(source, /Simulating \{job\.completed_sessions\} of \{job\.total_sessions/);
+  assert.match(source, /job\.completed_sessions === null \? <span role="status" aria-live="polite">Simulation session progress is unavailable/);
+  assert.match(readFileSync(new URL("./api-client.ts", import.meta.url), "utf8"), /completed_sessions: number \| null/);
   assert.doesNotMatch(source, /overall percentage|overall progress/i);
 });
 
