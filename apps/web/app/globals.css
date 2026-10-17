@@ -30,3 +30,4 @@
 .error-banner,.bt-error{overflow-wrap:anywhere}
 .portfolio-facts code{font:inherit;overflow-wrap:anywhere}
 .market-controls label.market-refresh-option{grid-column:1/-1;display:flex;align-items:center;gap:8px;color:#8a9692;font:10px Arial,sans-serif;letter-spacing:0}.market-controls .market-refresh-option input{width:14px;min-height:14px;margin:0;padding:0;accent-color:var(--green)}
+.sidebar{overflow-y:auto}
