@@ -131,9 +131,17 @@ class ColabNotebookSetupTests(unittest.TestCase):
         targeted_browser_instructions = next(
             cell for cell in cells if "## Targeted browser check" in cell
         )
-        release_browser = next(cell for cell in cells if "release-full-browser-smoke" in cell)
+        release_browser = next(
+            cell
+            for cell in cells
+            if '"release-full-browser-smoke"' in cell
+            and "scripts/colab_browser_smoke.py" in cell
+        )
         synthetic_backtest = next(
-            cell for cell in cells if "release-synthetic-historical-backtest" in cell
+            cell
+            for cell in cells
+            if '"release-synthetic-historical-backtest"' in cell
+            and '"scripts/colab_workflows.py"' in cell
         )
 
         self.assertIn('os.environ.get("QUANTLAB_REF", "")', sync)
@@ -155,6 +163,11 @@ class ColabNotebookSetupTests(unittest.TestCase):
         self.assertIn('"pytest", "--durations=20"', full_suite)
         self.assertIn("run_verification_check", recorder)
         self.assertIn('"status": "pending"', recorder)
+        self.assertIn("_RELEASE_GATE_CHECKS", recorder)
+        self.assertIn("_VERIFICATION_RELEASE_GATES[source_sha]", recorder)
+        self.assertIn('"release_gates": _VERIFICATION_RELEASE_GATES[source_sha]', recorder)
+        self.assertIn('"skipped_checks_status": "pending"', recorder)
+        self.assertIn('"macOS ARM64 acceptance"', recorder)
         self.assertIn("manifest_path", recorder)
         self.assertIn("ruff", full_suite)
         self.assertIn("QUANTLAB_FOCUSED_PYTEST", focused_tests)
@@ -176,7 +189,12 @@ class ColabNotebookSetupTests(unittest.TestCase):
         preflight = next(
             cell for cell in cells if "CLEAN_RUNTIME_PREFLIGHT_SHA = clean_sha" in cell
         )
-        clean_setup = next(cell for cell in cells if '"release-clean-runtime-setup"' in cell)
+        clean_setup = next(
+            cell
+            for cell in cells
+            if '"release-clean-runtime-setup"' in cell
+            and "COLAB_CLEAN_RUNTIME_SETUP=PASS" in cell
+        )
         self.assertIn("Playwright browser cache", preflight)
         self.assertIn("run_verification_check", clean_setup)
         self.assertIn("COLAB_CLEAN_RUNTIME_SETUP=PASS", clean_setup)
