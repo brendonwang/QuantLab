@@ -32,7 +32,7 @@ def check_navigation(page, section: str, heading: str, *, mobile: bool) -> None:
     nav_name = "Mobile navigation" if mobile else "Main navigation"
     nav = page.get_by_role("navigation", name=nav_name)
     nav.wait_for(state="visible", timeout=10000)
-    active = nav.locator('a[aria-current="location"]')
+    active = nav.locator(f'a[aria-current="location"][href="#{section}"]')
     active.wait_for(state="visible", timeout=10000)
     if active.count() != 1 or active.get_attribute("href") != f"#{section}":
         raise AssertionError(f"{nav_name} does not mark #{section} as current")

@@ -92,6 +92,41 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         self.assertIn('pass_fds=(server.fileno(),)', source)
         self.assertNotIn("PORT = 8766", source)
 
+    def test_targeted_navigation_waits_for_requested_active_link(self):
+        calls = []
+        active = SimpleNamespace(
+            wait_for=lambda **kwargs: calls.append(("active.wait_for", kwargs)),
+            count=lambda: 1,
+            get_attribute=lambda name: "#paper-trading",
+        )
+        nav = SimpleNamespace(
+            wait_for=lambda **kwargs: calls.append(("nav.wait_for", kwargs)),
+            locator=lambda selector: calls.append(("selector", selector)) or active,
+        )
+        heading = SimpleNamespace(
+            wait_for=lambda **kwargs: calls.append(("heading.wait_for", kwargs))
+        )
+
+        def get_by_role(role, *, name, **kwargs):
+            calls.append(("get_by_role", role, name, kwargs))
+            return nav if role == "navigation" else heading
+
+        TARGETED.check_navigation(
+            SimpleNamespace(get_by_role=get_by_role),
+            "paper-trading",
+            "Paper Trading",
+            mobile=False,
+        )
+
+        self.assertIn(
+            (
+                "selector",
+                'a[aria-current="location"][href="#paper-trading"]',
+            ),
+            calls,
+        )
+        self.assertIn(("active.wait_for", {"state": "visible", "timeout": 10000}), calls)
+
     def test_targeted_dashboard_check_covers_persisted_failure_alerts(self):
         targeted = SCRIPT.parents[1] / "scripts" / "colab_browser_targeted.py"
         source = targeted.read_text(encoding="utf-8")
