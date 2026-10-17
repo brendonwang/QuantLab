@@ -27,6 +27,7 @@ test("switching local accounts clears account-scoped feedback and session result
     'setError("")',
     'setNotice("")',
     'setSupervisedSessions([])',
+    'setSupervisedSessionsStale(false)',
     'setSupervisedError("")',
     'setSupervisedNotice("")',
   ]) {
