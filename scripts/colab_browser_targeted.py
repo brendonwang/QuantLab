@@ -100,7 +100,7 @@ def hold_initial_strategy_models(page) -> None:
     )
 
 
-def mock_strategy_models(page) -> str:
+def mock_strategy_models(page) -> tuple[str, dict[str, int | bool]]:
     artifact_id = "c" * 64
     model = {
         "artifact_id": artifact_id,
@@ -111,14 +111,18 @@ def mock_strategy_models(page) -> str:
         "validation_mse": 0.01,
         "feature_columns": [],
     }
-    requests = {"count": 0}
+    requests: dict[str, int | bool] = {"count": 0, "fail_next": False}
 
     def mock_models(route) -> None:
         requests["count"] += 1
-        route.fulfill(json=[] if requests["count"] == 1 else [model])
+        if requests["fail_next"]:
+            requests["fail_next"] = False
+            route.fulfill(status=503, json={"detail": "temporary model catalog failure"})
+        else:
+            route.fulfill(json=[] if requests["count"] == 1 else [model])
 
     page.route("**/api/models", mock_models)
-    return artifact_id
+    return artifact_id, requests
 
 
 def check_strategy_model_list_race(page, artifact_id: str) -> None:
@@ -143,6 +147,40 @@ def check_strategy_model_list_race(page, artifact_id: str) -> None:
     registered_label = registered_option.inner_text()
     if model_select.input_value() != artifact_id or "Unlisted artifact" in registered_label:
         raise AssertionError("The stale model response replaced the newer registered model")
+
+
+def check_strategy_model_error_retry(
+    page, artifact_id: str, requests: dict[str, int | bool]
+) -> None:
+    requests["fail_next"] = True
+    nav = page.get_by_role("navigation", name="Main navigation")
+    nav.get_by_role("link", name="Overview").click()
+    page.get_by_role("heading", name="Overview", exact=True, level=1).wait_for(
+        timeout=10000
+    )
+    with page.expect_response(
+        lambda response: response.url.split("?", 1)[0].endswith("/api/models")
+        and response.request.method == "GET"
+        and response.status == 503,
+        timeout=10000,
+    ):
+        nav.get_by_role("link", name="Strategies").click()
+
+    alert = page.get_by_role("alert").filter(has_text="Could not load registered models.")
+    alert.wait_for(timeout=10000)
+    retry = alert.get_by_role("button", name="Retry model list")
+    with page.expect_response(
+        lambda response: response.url.split("?", 1)[0].endswith("/api/models")
+        and response.request.method == "GET"
+        and response.status == 200,
+        timeout=10000,
+    ):
+        retry.click()
+
+    page.locator("#strategy-model").locator(f'option[value="{artifact_id}"]').wait_for(
+        timeout=10000
+    )
+    alert.wait_for(state="hidden", timeout=10000)
 
 
 def check_strategy_list_race(page) -> None:
@@ -685,7 +723,10 @@ def main() -> None:
                         if args.section == "strategies":
                             hold_initial_strategy_list(page)
                             hold_initial_strategy_models(page)
-                            strategy_model_artifact = mock_strategy_models(page)
+                            (
+                                strategy_model_artifact,
+                                strategy_model_requests,
+                            ) = mock_strategy_models(page)
                         backtest_state = (
                             mock_backtest_progress(page)
                             if args.section == "backtesting"
@@ -709,6 +750,9 @@ def main() -> None:
                         if args.section == "strategies":
                             check_strategy_list_race(page)
                             check_strategy_model_list_race(page, strategy_model_artifact)
+                            check_strategy_model_error_retry(
+                                page, strategy_model_artifact, strategy_model_requests
+                            )
                         if args.section == "research-models":
                             check_stale_inference_clears(page)
                         if args.expect_text:

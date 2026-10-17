@@ -16,6 +16,7 @@ export default function Home() {
   const [strategies, setStrategies] = useState<Strategy[]>([]);
   const [strategiesLoaded, setStrategiesLoaded] = useState(false);
   const [models, setModels] = useState<RegisteredModel[] | null>(null);
+  const [modelsError, setModelsError] = useState("");
   const [demoBacktest, setDemoBacktest] = useState<{ strategyId: number; start: string; end: string } | null>(null);
   const [backtestRefreshKey, setBacktestRefreshKey] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -61,11 +62,16 @@ export default function Home() {
 
   const loadModels = useCallback(async () => {
     const requestId = ++modelRequest.current;
+    setModels(null);
+    setModelsError("");
     try {
       const rows = await api.listModels();
       if (requestId === modelRequest.current) setModels(rows);
     } catch {
-      if (requestId === modelRequest.current) setModels([]);
+      if (requestId === modelRequest.current) {
+        setModels([]);
+        setModelsError("Could not load registered models.");
+      }
     }
   }, []);
 
@@ -209,6 +215,7 @@ export default function Home() {
                   {modelArtifactId && !models?.some((model) => model.artifact_id === modelArtifactId) && <option value={modelArtifactId}>Unlisted artifact · {modelArtifactId}</option>}
                   {(models ?? []).filter((model) => model.target === "absolute_five_session_open_to_open_return").map((model) => <option key={model.artifact_id} value={model.artifact_id}>{model.artifact_id} · {model.model_type} · registry v{model.registry_version}</option>)}
                 </select>
+                {modelsError && <div className="form-error" role="alert">{modelsError} <button type="button" className="market-button secondary" onClick={() => void loadModels()}>Retry model list</button></div>}
                 <p className="config-help">Selected models use the exact registered artifact SHA-256. Model provenance is unverified; selection is explicit and does not follow the active model.</p>
                 <label htmlFor="strategy-config">CONFIGURATION JSON <span>OBJECT</span></label>
                 <textarea id="strategy-config" className="config-editor" value={configText} onChange={(event) => setConfigText(event.target.value)} rows={7} spellCheck={false} aria-describedby="strategy-config-help" />

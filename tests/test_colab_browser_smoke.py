@@ -106,6 +106,17 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         self.assertIn('"Unlisted artifact" in registered_label', source)
         self.assertIn('check_strategy_model_list_race(page, strategy_model_artifact)', source)
 
+    def test_targeted_strategies_check_covers_model_catalog_failure_and_retry(self):
+        targeted = SCRIPT.parents[1] / "scripts" / "colab_browser_targeted.py"
+        source = targeted.read_text(encoding="utf-8")
+
+        self.assertIn('"fail_next": False', source)
+        self.assertIn('route.fulfill(status=503, json={"detail": "temporary model catalog failure"})', source)
+        self.assertIn("def check_strategy_model_error_retry(", source)
+        self.assertIn('has_text="Could not load registered models."', source)
+        self.assertIn('name="Retry model list"', source)
+        self.assertIn('check_strategy_model_error_retry(', source)
+
     def test_backtesting_empty_state_links_to_strategy_creation(self):
         app = SCRIPT.parents[1] / "apps" / "web" / "app"
         source = (app / "backtesting-panel.tsx").read_text(encoding="utf-8")
