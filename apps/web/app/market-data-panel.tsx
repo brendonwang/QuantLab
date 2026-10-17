@@ -1,8 +1,22 @@
 "use client";
 
 import { FormEvent, useRef, useState } from "react";
-import { api, DailyBar, MarketDataQuality, StoredInstrument, Strategy } from "./api-client";
+import { api, BackgroundJobStatus, DailyBar, MarketDataIngestion, MarketDataQuality, StoredInstrument, Strategy } from "./api-client";
+import { waitForIngestion } from "./market-data-polling.mjs";
 import SectionHeading from "./section-heading";
+
+type PendingIngestion = { id: number; symbol: string; start: string; end: string };
+
+const INGESTION_WAIT_WINDOW_MS = 60_000;
+const INGESTION_POLL_INTERVAL_MS = 1_000;
+const INGESTION_STATUS_REQUEST_TIMEOUT_MS = 15_000;
+
+function marketDataErrorMessage(error: unknown, fallback: string) {
+  if (error instanceof DOMException && error.name === "AbortError") {
+    return "The market data status request timed out.";
+  }
+  return error instanceof Error ? error.message : fallback;
+}
 
 function localDate(date: Date) {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
@@ -68,6 +82,7 @@ export default function MarketDataPanel({ onDemoCreated }: { onDemoCreated: (str
   const [qualityError, setQualityError] = useState("");
   const [busy, setBusy] = useState<"read" | "ingest" | "demo" | "">("");
   const [ingestionStatus, setIngestionStatus] = useState("");
+  const [pendingIngestion, setPendingIngestion] = useState<PendingIngestion | null>(null);
   const [refreshExisting, setRefreshExisting] = useState(false);
   const [instrumentQuery, setInstrumentQuery] = useState("");
   const [storedInstruments, setStoredInstruments] = useState<StoredInstrument[]>([]);
@@ -97,39 +112,125 @@ export default function MarketDataPanel({ onDemoCreated }: { onDemoCreated: (str
     }
   }
 
+  async function loadStoredData(query: Pick<PendingIngestion, "symbol" | "start" | "end">) {
+    const retrieved = await api.getMarketData(query.symbol, query.start, query.end);
+    setBars(retrieved);
+    try {
+      setQuality(await api.getMarketDataQuality(query.symbol, query.start, query.end));
+    } catch (err) {
+      setQualityError(err instanceof Error ? err.message : "Could not load the data quality report.");
+    }
+  }
+
+  async function pollIngestion(pending: PendingIngestion): Promise<MarketDataIngestion | null> {
+    let latestStatus: BackgroundJobStatus = "queued";
+    const job = await waitForIngestion(
+      pending.id,
+      async (id) => {
+        const controller = new AbortController();
+        const timeout = window.setTimeout(
+          () => controller.abort(),
+          INGESTION_STATUS_REQUEST_TIMEOUT_MS,
+        );
+        try {
+          return await api.getMarketDataIngestion(id, controller.signal);
+        } finally {
+          window.clearTimeout(timeout);
+        }
+      },
+      (status) => {
+        latestStatus = status;
+        setIngestionStatus(`Market data job #${pending.id} is ${status}.`);
+      },
+      {
+        timeoutMs: INGESTION_WAIT_WINDOW_MS,
+        pollIntervalMs: INGESTION_POLL_INTERVAL_MS,
+      },
+    );
+    if (!job) {
+      setIngestionStatus(
+        `Market data job #${pending.id} is still ${latestStatus}. Waiting stopped after 60 seconds; check its status to continue.`,
+      );
+    }
+    return job;
+  }
+
   async function load(ingest: boolean) {
     if (!symbol.trim() || !start || !end || start > end) {
       setError("Enter a symbol and a valid date range.");
       return;
     }
+    const query = { symbol: symbol.trim(), start, end };
+    let activeIngestion: PendingIngestion | null = null;
+    let ingestionResolved = false;
     setBusy(ingest ? "ingest" : "read");
     setError("");
     setQualityError("");
-    setIngestionStatus("");
+    if (ingest || !pendingIngestion) setIngestionStatus("");
     setBars(null);
     setQuality(null);
     try {
       if (ingest) {
-        const submitted = await api.ingestMarketData(symbol.trim(), start, end, refreshExisting);
-        let job = await api.getMarketDataIngestion(submitted.id);
-        while (job.status === "queued" || job.status === "running") {
-          setIngestionStatus(`Download ${job.status}…`);
-          await new Promise((resolve) => setTimeout(resolve, 1000));
-          job = await api.getMarketDataIngestion(submitted.id);
-        }
+        const submitted = await api.ingestMarketData(
+          query.symbol,
+          query.start,
+          query.end,
+          refreshExisting,
+        );
+        activeIngestion = { id: submitted.id, ...query };
+        setPendingIngestion(activeIngestion);
+        const job = await pollIngestion(activeIngestion);
+        if (!job) return;
+        ingestionResolved = true;
+        setPendingIngestion(null);
         if (job.status === "failed") throw new Error(job.error || "Market data download failed.");
         setIngestionStatus("");
       }
-      const retrieved = await api.getMarketData(symbol.trim(), start, end);
-      setBars(retrieved);
-      try {
-        setQuality(await api.getMarketDataQuality(symbol.trim(), start, end));
-      } catch (err) {
-        setQualityError(err instanceof Error ? err.message : "Could not load the data quality report.");
+      await loadStoredData(query);
+    } catch (err) {
+      setError(marketDataErrorMessage(err, "Market data request failed."));
+      if (activeIngestion && !ingestionResolved) {
+        setIngestionStatus(
+          `Could not confirm the status of market data job #${activeIngestion.id}. It may still be active; check its status to continue.`,
+        );
+      } else if (!pendingIngestion) {
+        setIngestionStatus("");
+      }
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function checkPendingIngestion() {
+    if (!pendingIngestion) return;
+    const pending = pendingIngestion;
+    let ingestionResolved = false;
+    setBusy("ingest");
+    setError("");
+    setQualityError("");
+    try {
+      const job = await pollIngestion(pending);
+      if (!job) return;
+      ingestionResolved = true;
+      setPendingIngestion(null);
+      if (job.status === "failed") throw new Error(job.error || "Market data download failed.");
+      setIngestionStatus("");
+      if (symbol.trim() === pending.symbol && start === pending.start && end === pending.end) {
+        await loadStoredData(pending);
+      } else {
+        setIngestionStatus(
+          `Market data job #${pending.id} completed for ${pending.symbol} (${pending.start} to ${pending.end}). Retrieve history to load the current selection.`,
+        );
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Market data request failed.");
-      setIngestionStatus("");
+      setError(marketDataErrorMessage(err, "Market data status request failed."));
+      if (!ingestionResolved) {
+        setIngestionStatus(
+          `Could not confirm the status of market data job #${pending.id}. It may still be active; check its status to retry.`,
+        );
+      } else {
+        setIngestionStatus("");
+      }
     } finally {
       setBusy("");
     }
@@ -177,8 +278,8 @@ export default function MarketDataPanel({ onDemoCreated }: { onDemoCreated: (str
         <label>FROM<input aria-label="Start date" type="date" value={start} onChange={(event) => setStart(event.target.value)} required disabled={!!busy} /></label>
         <label>TO<input aria-label="End date" type="date" value={end} onChange={(event) => setEnd(event.target.value)} required disabled={!!busy} /></label>
         <button className="market-button secondary" type="submit" disabled={!!busy}>{busy === "read" ? "Loading…" : "Retrieve history"}</button>
-        <button className="market-button" type="button" disabled={!!busy} onClick={() => void load(true)}>{busy === "ingest" ? "Updating…" : "Download / update"}</button>
-        <button className="market-button secondary" type="button" disabled={!!busy} onClick={() => void loadDemo()}>{busy === "demo" ? "Generating…" : "Create synthetic demo"}</button>
+        <button className="market-button" type="button" disabled={!!busy || !!pendingIngestion} onClick={() => void load(true)}>{busy === "ingest" ? "Updating…" : pendingIngestion ? `Job #${pendingIngestion.id} active` : "Download / update"}</button>
+        <button className="market-button secondary" type="button" disabled={!!busy || !!pendingIngestion} onClick={() => void loadDemo()}>{busy === "demo" ? "Generating…" : "Create synthetic demo"}</button>
         <label className="market-refresh-option"><input type="checkbox" aria-label="Refresh the full selected date range" checked={refreshExisting} disabled={!!busy} onChange={(event) => setRefreshExisting(event.target.checked)} />Re-fetch the full selected range to check for older bar or action corrections; slower.</label>
       </form>
       <form className="market-controls" onSubmit={searchStored}>
@@ -191,7 +292,7 @@ export default function MarketDataPanel({ onDemoCreated }: { onDemoCreated: (str
       {storedInstruments.length > 0 && <div className="table-scroll"><table><thead><tr><th>SYMBOL</th><th>FIRST SESSION</th><th>LAST SESSION</th><th>STORED BARS</th><th></th></tr></thead><tbody>{storedInstruments.map((instrument) => <tr key={instrument.symbol}><td>{instrument.symbol}</td><td>{instrument.first_session}</td><td>{instrument.last_session}</td><td>{instrument.bar_count}</td><td><button className="market-button secondary" type="button" disabled={!!busy} onClick={() => setSymbol(instrument.symbol)}>Use symbol</button></td></tr>)}</tbody></table></div>}
       <p className="market-help">Enter a ticker symbol and date range. Retrieval reads locally persisted records; download/update requests the configured Tiingo provider only when pressed. By default it fetches missing sessions and overlaps the latest one; enable full-range refresh to check older bars and actions for provider corrections. Create synthetic demo generates clearly labeled local-only bars and a baseline momentum strategy.</p>
       {error && <div className="error-banner" role="alert">{error}</div>}
-      {ingestionStatus && <div className="market-help" role="status">{ingestionStatus} The persisted history and quality report will refresh when it finishes.</div>}
+      {(ingestionStatus || pendingIngestion) && <div className="market-help"><p role="status">{ingestionStatus || `Market data job #${pendingIngestion?.id} is waiting for a status check.`}{pendingIngestion ? " The persisted history and quality report will refresh when it finishes." : ""}</p>{pendingIngestion && <button className="market-button secondary" type="button" disabled={!!busy} onClick={() => void checkPendingIngestion()}>{busy === "ingest" ? "Checking…" : `Check status for job #${pendingIngestion.id}`}</button>}</div>}
       <div className="market-facts">
         <div><span>COVERAGE</span><strong>{coverage}</strong></div>
         <div><span>PROVIDER / LICENSE</span><strong>{providers.length ? providers.join("; ") : bars ? "Unavailable in returned records" : "Not loaded"}</strong></div>

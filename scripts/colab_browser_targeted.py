@@ -183,6 +183,143 @@ def check_strategy_list_race(page) -> None:
         raise AssertionError("The retained synthetic strategy is not selectable for backtesting")
 
 
+def mock_market_data_ingestion(page) -> dict[str, int | bool]:
+    state: dict[str, int | bool] = {"status_checks": 0, "completed": False}
+    symbol, start, end, job_id = "QLPOLL", "2024-01-02", "2024-01-02", 93
+
+    def mock_market_data(route) -> None:
+        path = route.request.url.split("?", 1)[0]
+        if path.endswith("/ingest") and route.request.method == "POST":
+            route.fulfill(
+                status=202,
+                json={
+                    "id": job_id,
+                    "status": "queued",
+                    "symbol": symbol,
+                    "start": start,
+                    "end": end,
+                    "refresh_existing": False,
+                },
+            )
+        elif path.endswith("/quality"):
+            route.fulfill(
+                json={
+                    "symbol": symbol,
+                    "start": start,
+                    "end": end,
+                    "expected_sessions": 1,
+                    "observed_sessions": 1,
+                    "valid": True,
+                    "missing_sessions": [],
+                    "duplicate_sessions": [],
+                    "unexpected_sessions": [],
+                    "snapshot_sha256": "a" * 64,
+                }
+            )
+        else:
+            route.fulfill(
+                json=[
+                    {
+                        "symbol": symbol,
+                        "session": start,
+                        "open": 10,
+                        "high": 12,
+                        "low": 9,
+                        "close": 11,
+                        "volume": 100,
+                        "provider": "Fixture",
+                        "license": "local only",
+                        "adjusted_open": 10,
+                        "adjusted_high": 12,
+                        "adjusted_low": 9,
+                        "adjusted_close": 11,
+                        "adjusted_volume": 100,
+                        "dividend_cash": 0,
+                        "split_factor": 1,
+                    }
+                ]
+            )
+
+    def mock_ingestion_status(route) -> None:
+        state["status_checks"] += 1
+        completed = bool(state["completed"])
+        route.fulfill(
+            json={
+                "id": job_id,
+                "status": "completed" if completed else "running",
+                "symbol": symbol,
+                "start": start,
+                "end": end,
+                "refresh_existing": False,
+                "created_at": "2026-01-01T00:00:00Z",
+                "started_at": "2026-01-01T00:00:01Z",
+                "finished_at": "2026-01-01T00:00:02Z" if completed else None,
+                "error": None,
+                "row_count": 1 if completed else None,
+                "rights_review": None,
+            }
+        )
+
+    page.route("**/api/market-data/QLPOLL**", mock_market_data)
+    page.route("**/api/market-data/ingestions/93", mock_ingestion_status)
+    return state
+
+
+def accelerate_market_data_timeout(page) -> None:
+    page.evaluate(
+        """() => {
+          let elapsed = 0;
+          const currentTime = Date.now.bind(Date);
+          Date.now = () => currentTime() + elapsed;
+          const nativeTimeout = window.setTimeout.bind(window);
+          window.setTimeout = (callback, delay, ...args) => {
+            if (delay !== 1000) return nativeTimeout(callback, delay, ...args);
+            return nativeTimeout(() => {
+              elapsed += 60000;
+              callback(...args);
+            }, 0);
+          };
+        }"""
+    )
+
+
+def check_market_data_ingestion(page, state: dict[str, int | bool]) -> None:
+    section = page.get_by_role("region", name="Market data lookup")
+    section.get_by_label("Instrument symbol").fill("QLPOLL")
+    section.get_by_label("Start date").fill("2024-01-02")
+    section.get_by_label("End date").fill("2024-01-02")
+    accelerate_market_data_timeout(page)
+
+    with page.expect_response(
+        lambda response: response.url.split("?", 1)[0].endswith(
+            "/api/market-data/QLPOLL/ingest"
+        )
+        and response.request.method == "POST",
+        timeout=10000,
+    ) as submit_response:
+        section.get_by_role("button", name="Download / update").click()
+    if submit_response.value.status != 202:
+        raise AssertionError("The synthetic ingestion was not queued")
+
+    status = section.get_by_role("status")
+    status.filter(has_text="Market data job #93 is still running.").wait_for(timeout=10000)
+    if section.get_by_role("button", name="Download / update").is_enabled():
+        raise AssertionError("A second ingestion must not be submitted while job #93 is pending")
+
+    state["completed"] = True
+    section.get_by_role("button", name="Check status for job #93").click()
+    section.get_by_text("1 returned sessions", exact=False).wait_for(timeout=10000)
+    section.get_by_text("Valid · 0 duplicate · 0 unexpected", exact=True).wait_for(
+        timeout=10000
+    )
+    if not section.get_by_role("button", name="Download / update").is_enabled():
+        raise AssertionError("The download control must unlock after the job is confirmed complete")
+    if state["status_checks"] != 2:
+        raise AssertionError(
+            "The UI should poll once initially and once after the user resumes status checks"
+        )
+
+
 def mock_backtest_progress(page) -> dict[str, object]:
     state: dict[str, object] = {
         "status": "queued",
@@ -556,8 +693,16 @@ def main() -> None:
                         )
                         if args.section == "research-models":
                             mock_research_models(page)
+                        market_data_state = (
+                            mock_market_data_ingestion(page)
+                            if args.section == "market-data"
+                            else None
+                        )
                         page.goto(f"{BASE_URL}/#{args.section}", wait_until="domcontentloaded")
                         check_navigation(page, args.section, SECTIONS[args.section], mobile=False)
+                        if args.section == "market-data":
+                            assert market_data_state is not None
+                            check_market_data_ingestion(page, market_data_state)
                         if args.section == "backtesting":
                             assert backtest_state is not None
                             check_backtest_progress(page, backtest_state)

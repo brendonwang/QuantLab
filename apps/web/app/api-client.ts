@@ -123,7 +123,8 @@ export const api = {
   listActiveModels: () => request<ActiveModel[]>("/api/models/active"),
   ingestMarketData: (symbol: string, start: string, end: string, refreshExisting = false) =>
     request<MarketDataIngestionRequest>(`/api/market-data/${encodeURIComponent(symbol)}/ingest?start=${start}&end=${end}&refresh_existing=${refreshExisting}`, { method: "POST" }),
-  getMarketDataIngestion: (id: number) => request<MarketDataIngestion>(`/api/market-data/ingestions/${id}`),
+  getMarketDataIngestion: (id: number, signal?: AbortSignal) =>
+    request<MarketDataIngestion>(`/api/market-data/ingestions/${id}`, { signal }),
   listBacktests: (status?: BackgroundJobStatus) => request<BacktestJob[]>(`/api/backtests${status ? `?status=${status}` : ""}`),
   submitBacktest: (payload: { strategy_id: number; start: string; end: string; initial_cash: number; participation_rate: number; commission_bps: number; slippage_bps: number }) => request<{ id: number; status: "queued" }>("/api/backtests", { method: "POST", body: JSON.stringify(payload) }),
   getBacktestResult: (id: number) => request<BacktestArtifact>(`/api/backtests/${id}/result`),

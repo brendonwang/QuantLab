@@ -265,6 +265,19 @@ class ColabBrowserSmokeTests(unittest.TestCase):
             source,
         )
 
+    def test_market_data_targeted_browser_check_covers_poll_timeout_and_resume(self):
+        targeted = SCRIPT.parents[1] / "scripts" / "colab_browser_targeted.py"
+        source = targeted.read_text(encoding="utf-8")
+        panel = SCRIPT.parents[1] / "apps" / "web" / "app" / "market-data-panel.tsx"
+
+        self.assertIn("def mock_market_data_ingestion(page)", source)
+        self.assertIn("def accelerate_market_data_timeout(page)", source)
+        self.assertIn("def check_market_data_ingestion(page, state", source)
+        self.assertIn('Market data job #93 is still running.', source)
+        self.assertIn('Check status for job #93', source)
+        self.assertIn("waitForIngestion", panel.read_text(encoding="utf-8"))
+        self.assertIn("INGESTION_WAIT_WINDOW_MS = 60_000", panel.read_text(encoding="utf-8"))
+
     def test_synthetic_market_data_smoke_checks_quality_and_fingerprint_in_ui(self):
         source = SCRIPT.read_text(encoding="utf-8")
 
