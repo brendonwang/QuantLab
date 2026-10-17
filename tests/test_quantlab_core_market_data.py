@@ -61,6 +61,39 @@ class MarketDataTests(unittest.TestCase):
             with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):
                 DailyOHLCV(**values)
 
+    def test_rights_review_must_be_a_small_canonical_json_object(self):
+        review = '{"provider":"Tiingo","reviewed_on":"2026-10-17"}'
+        bar = DailyOHLCV(
+            "SPY",
+            date(2024, 1, 2),
+            100,
+            102,
+            99,
+            101,
+            5,
+            rights_review_json=review,
+        )
+        self.assertEqual(bar.rights_review_json, review)
+
+        for invalid in (
+            1,
+            "[]",
+            '{"reviewed_on":"2026-10-17", "provider":"Tiingo"}',
+            '{"provider":NaN}',
+            '{"provider":"' + ("x" * 16_384) + '"}',
+        ):
+            with self.subTest(invalid_type=type(invalid).__name__), self.assertRaises(ValueError):
+                DailyOHLCV(
+                    "SPY",
+                    date(2024, 1, 2),
+                    100,
+                    102,
+                    99,
+                    101,
+                    5,
+                    rights_review_json=invalid,
+                )
+
     def test_fixture_is_stable_and_filters_inclusive_range(self):
         provider = FixtureMarketDataProvider(self.bars)
         result = provider.get_daily("spy", date(2024, 1, 2), date(2024, 1, 3))

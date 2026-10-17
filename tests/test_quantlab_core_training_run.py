@@ -21,6 +21,7 @@ from quantlab_core import (
     synthetic_daily_bars,
     xnys_sessions,
 )
+from quantlab_core.training_run import _load_training_inputs
 from quantlab_core.training_job import SYNTHETIC_RETRIEVAL
 
 WORKFLOWS_SPEC = importlib.util.spec_from_file_location(
@@ -180,6 +181,64 @@ class TrainingRunTests(unittest.TestCase):
                 self.directory / "missing-data",
                 source_revision="short",
             )
+
+    def test_training_accepts_legacy_bars_and_keeps_review_metadata_out_of_features(self):
+        bars_path = self.directory / "bars.parquet"
+        pl.read_parquet(bars_path).drop("rights_review_json").write_parquet(bars_path)
+        manifest = make_training_dataset_manifest(
+            self.directory,
+            provider="tiingo",
+            provider_plan="eligible test plan",
+            eligibility_source="point-in-time fixture membership",
+            terms_url="https://app.tiingo.com/tos/",
+            reviewed_on=date.today(),
+            source_retention_allowed=True,
+            derived_artifacts_allowed=True,
+            cloud_processing_allowed=True,
+        )
+        _, _, bars, _ = _load_training_inputs(_job(manifest), manifest, self.directory)
+        self.assertTrue(bars)
+        self.assertTrue(all(bar.rights_review_json is None for bar in bars))
+        self.assertNotIn("rights_review_json", FEATURE_COLUMNS)
+
+    def test_training_validates_new_per_bar_review_metadata(self):
+        review = '{"plan_tier":"Team","provider":"Tiingo","reviewed_on":"2026-10-17"}'
+        bars_path = self.directory / "bars.parquet"
+        pl.read_parquet(bars_path).with_columns(
+            pl.lit(review, dtype=pl.String).alias("rights_review_json")
+        ).write_parquet(bars_path)
+        manifest = make_training_dataset_manifest(
+            self.directory,
+            provider="tiingo",
+            provider_plan="eligible test plan",
+            eligibility_source="point-in-time fixture membership",
+            terms_url="https://app.tiingo.com/tos/",
+            reviewed_on=date.today(),
+            source_retention_allowed=True,
+            derived_artifacts_allowed=True,
+            cloud_processing_allowed=True,
+        )
+        _, _, bars, _ = _load_training_inputs(_job(manifest), manifest, self.directory)
+        self.assertTrue(bars)
+        self.assertTrue(all(bar.rights_review_json == review for bar in bars))
+        self.assertNotIn("rights_review_json", FEATURE_COLUMNS)
+
+        pl.read_parquet(bars_path).with_columns(
+            pl.lit('{"provider": NaN}', dtype=pl.String).alias("rights_review_json")
+        ).write_parquet(bars_path)
+        invalid_manifest = make_training_dataset_manifest(
+            self.directory,
+            provider="tiingo",
+            provider_plan="eligible test plan",
+            eligibility_source="point-in-time fixture membership",
+            terms_url="https://app.tiingo.com/tos/",
+            reviewed_on=date.today(),
+            source_retention_allowed=True,
+            derived_artifacts_allowed=True,
+            cloud_processing_allowed=True,
+        )
+        with self.assertRaisesRegex(ValueError, "invalid OHLCV records"):
+            _load_training_inputs(_job(invalid_manifest), invalid_manifest, self.directory)
 
     def test_synthetic_smoke_job_cannot_run_through_training_pipeline(self):
         job = json.loads(_job(self.manifest))

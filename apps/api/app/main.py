@@ -2191,6 +2191,13 @@ def _backtest_worker(stop: Event) -> None:
                     start,
                     end,
                     refresh_existing=refresh_existing,
+                    rights_review_json=json.dumps(
+                        review,
+                        sort_keys=True,
+                        separators=(",", ":"),
+                        ensure_ascii=True,
+                        allow_nan=False,
+                    ),
                 )
             status, error, row_count = "completed", None, len(bars)
         except Exception:
@@ -2225,6 +2232,9 @@ def _bar_payload(bar):
         "adjusted_volume": bar.adjusted_volume,
         "dividend_cash": bar.dividend_cash,
         "split_factor": bar.split_factor,
+        "operator_rights_attestation": (
+            json.loads(bar.rights_review_json) if bar.rights_review_json is not None else None
+        ),
     }
 
 

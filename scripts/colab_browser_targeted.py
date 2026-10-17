@@ -358,6 +358,15 @@ def check_strategy_list_race(page) -> None:
 def mock_market_data_ingestion(page) -> dict[str, int | bool]:
     state: dict[str, int | bool] = {"status_checks": 0, "completed": False}
     symbol, start, end, job_id = "QLPOLL", "2024-01-02", "2024-01-02", 93
+    rights_review = {
+        "provider": "Fixture",
+        "plan_tier": "Synthetic test plan",
+        "terms_url": "https://example.invalid/terms",
+        "reviewed_on": "2026-10-17",
+        "local_retention_allowed": True,
+        "derived_artifacts_allowed": True,
+        "cloud_processing_allowed": True,
+    }
 
     def mock_market_data(route) -> None:
         path = route.request.url.split("?", 1)[0]
@@ -408,6 +417,7 @@ def mock_market_data_ingestion(page) -> dict[str, int | bool]:
                         "adjusted_volume": 100,
                         "dividend_cash": 0,
                         "split_factor": 1,
+                        "operator_rights_attestation": rights_review,
                     }
                 ]
             )
@@ -482,6 +492,12 @@ def check_market_data_ingestion(page, state: dict[str, int | bool]) -> None:
     section.get_by_role("img", name="Daily OHLC and volume for QLPOLL").wait_for(
         timeout=10000
     )
+    attestation = section.get_by_role("group", name="Provider rights attestations")
+    attestation.get_by_text(
+        "Unverified operator attestation. This does not establish legal clearance."
+    ).wait_for(timeout=10000)
+    attestation.get_by_text("Synthetic test plan", exact=False).wait_for(timeout=10000)
+    attestation.get_by_text("2026-10-17", exact=False).wait_for(timeout=10000)
     section.get_by_label("Search stored symbols").fill("SP")
     with page.expect_response(
         lambda response: response.url.split("?", 1)[0].endswith("/api/market-data/search")

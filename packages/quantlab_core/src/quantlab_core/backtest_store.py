@@ -399,6 +399,9 @@ class BacktestArtifactStore:
             raise ValueError("events must match the effective events in the backtest result")
         provider_labels = sorted({_safe_label(bar.provider, "bar provider") for bar in bars})
         license_labels = sorted({_safe_label(bar.license, "bar license") for bar in bars})
+        rights_reviews = sorted(
+            {bar.rights_review_json for bar in bars if bar.rights_review_json is not None}
+        )
         result_data = _result_data(result)
         performance_data = _performance_data(performance)
         manifest = {
@@ -409,6 +412,10 @@ class BacktestArtifactStore:
             "input_bars_sha256": fingerprint,
             "provider_labels": provider_labels,
             "license_labels": license_labels,
+            "operator_rights_attestations": [
+                {"status": "unverified", "review": json.loads(review)}
+                for review in rights_reviews
+            ],
             "result_payload_sha256": hashlib.sha256(
                 _canonical({"result": result_data, "performance": performance_data})
             ).hexdigest(),

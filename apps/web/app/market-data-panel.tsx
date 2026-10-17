@@ -1,7 +1,7 @@
 "use client";
 
 import { FormEvent, useEffect, useRef, useState } from "react";
-import { api, BackgroundJobStatus, DailyBar, MarketDataIngestion, MarketDataQuality, StoredInstrument, Strategy } from "./api-client";
+import { api, BackgroundJobStatus, DailyBar, MarketDataIngestion, MarketDataQuality, RightsReview, StoredInstrument, Strategy } from "./api-client";
 import { clearPendingIngestion, readPendingIngestion, savePendingIngestion } from "./market-data-pending.mjs";
 import { waitForIngestion } from "./market-data-polling.mjs";
 import SectionHeading from "./section-heading";
@@ -285,6 +285,12 @@ export default function MarketDataPanel({ onDemoCreated }: { onDemoCreated: (str
   }
 
   const providers = bars ? [...new Set(bars.map((bar) => `${bar.provider || "Unspecified provider"} / ${bar.license || "license unspecified"}`))] : [];
+  const rightsReviews = new Map<string, RightsReview>();
+  for (const bar of bars ?? []) {
+    if (bar.operator_rights_attestation) {
+      rightsReviews.set(JSON.stringify(bar.operator_rights_attestation), bar.operator_rights_attestation);
+    }
+  }
   const actions = bars?.filter((bar) => bar.dividend_cash !== 0 || bar.split_factor !== 1) ?? [];
   const coverage = bars?.length ? `${bars[0].session} – ${bars[bars.length - 1].session} · ${bars.length} returned sessions` : bars ? "No records returned" : "Not loaded";
 
@@ -316,6 +322,13 @@ export default function MarketDataPanel({ onDemoCreated }: { onDemoCreated: (str
         <div><span>PROVIDER / LICENSE</span><strong>{providers.length ? providers.join("; ") : bars ? "Unavailable in returned records" : "Not loaded"}</strong></div>
         <div><span>DATA TYPE</span><strong>{bars?.length ? [...new Set(bars.map(dataOrigin))].join("; ") : bars ? "Unavailable in returned records" : "Not loaded"}</strong></div>
       </div>
+      {rightsReviews.size > 0 && <div className="market-help" role="group" aria-label="Provider rights attestations">
+        <div className="market-subhead">OPERATOR RIGHTS ATTESTATION</div>
+        <p>Unverified operator attestation. This does not establish legal clearance.</p>
+        <ul>{[...rightsReviews.values()].map((review) => <li key={JSON.stringify(review)}>
+          {review.provider} · {review.plan_tier} · reviewed {review.reviewed_on} · local retention {review.local_retention_allowed ? "permitted by operator review" : "not permitted by operator review"} · derived artifacts {review.derived_artifacts_allowed ? "permitted by operator review" : "not permitted by operator review"} · cloud processing {review.cloud_processing_allowed ? "permitted by operator review" : "not permitted by operator review"} · terms: {review.terms_url}
+        </li>)}</ul>
+      </div>}
       {bars && bars.length > 0 && <div className="chart-wrap"><div className="market-subhead">DAILY OHLC · PRICE CURRENCY UNSPECIFIED · VOLUME (SHARES)</div>{priceChart(bars)}<details><summary>View daily OHLCV records</summary><div className="table-scroll"><table><caption>Persisted daily bars · price currency unspecified · volume in shares</caption><thead><tr><th scope="col">Session</th><th scope="col">Open</th><th scope="col">High</th><th scope="col">Low</th><th scope="col">Close</th><th scope="col">Volume (shares)</th></tr></thead><tbody>{bars.map((bar) => <tr key={bar.session}><td>{bar.session}</td><td>{bar.open}</td><td>{bar.high}</td><td>{bar.low}</td><td>{bar.close}</td><td>{bar.volume}</td></tr>)}</tbody></table></div></details></div>}
       {bars?.length === 0 && <div className="market-empty">No persisted bars were returned for this symbol and date range.</div>}
       <div className="market-reports">

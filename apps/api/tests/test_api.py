@@ -3008,6 +3008,7 @@ class ApiTest(unittest.TestCase):
                     "adjusted_volume": 95,
                     "dividend_cash": 0.25,
                     "split_factor": 2,
+                    "operator_rights_attestation": None,
                 }
             ],
         )
@@ -3119,6 +3120,13 @@ class ApiTest(unittest.TestCase):
                 self.assertEqual(completed.json()["row_count"], 1)
                 self.assertFalse(completed.json()["refresh_existing"])
                 self.assertNotIn(token, completed.text)
+                bars_response = self.client.get(
+                    "/api/market-data/SPY?start=2024-01-01&end=2024-01-03"
+                )
+                self.assertEqual(bars_response.status_code, 200)
+                self.assertEqual(
+                    bars_response.json()[0]["operator_rights_attestation"], local_only_review
+                )
         provider_type.assert_called_once_with(token)
 
         with patch.dict(os.environ, {}, clear=False):
@@ -3175,6 +3183,16 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(completed.json()["status"], "completed", completed.text)
         self.assertTrue(completed.json()["refresh_existing"])
         self.assertTrue(ingest.call_args.kwargs["refresh_existing"])
+        self.assertEqual(
+            ingest.call_args.kwargs["rights_review_json"],
+            json.dumps(
+                json.loads(TIINGO_REVIEW),
+                sort_keys=True,
+                separators=(",", ":"),
+                ensure_ascii=True,
+                allow_nan=False,
+            ),
+        )
         self.assertNotIn(token, response.text + completed.text)
 
     def test_market_data_ingestion_failure_is_generic_and_status_route_is_safe(self):

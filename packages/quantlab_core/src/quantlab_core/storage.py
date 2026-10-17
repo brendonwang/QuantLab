@@ -39,6 +39,7 @@ class ParquetMarketDataStore:
                     adjusted_close DOUBLE, adjusted_volume DOUBLE,
                     dividend_cash DOUBLE NOT NULL DEFAULT 0,
                     split_factor DOUBLE NOT NULL DEFAULT 1,
+                    rights_review_json VARCHAR,
                     PRIMARY KEY (symbol, session)
                 )"""
             )
@@ -54,6 +55,7 @@ class ParquetMarketDataStore:
                 ("adjusted_volume", "DOUBLE", ""),
                 ("dividend_cash", "DOUBLE", "DEFAULT 0"),
                 ("split_factor", "DOUBLE", "DEFAULT 1"),
+                ("rights_review_json", "VARCHAR", ""),
             ):
                 if name not in columns:
                     self._connection.execute(
@@ -85,6 +87,7 @@ class ParquetMarketDataStore:
                     "adjusted_volume",
                     "dividend_cash",
                     "split_factor",
+                    "rights_review_json",
                 )
                 defaults = {
                     "adjusted_open": "NULL",
@@ -94,6 +97,7 @@ class ParquetMarketDataStore:
                     "adjusted_volume": "NULL",
                     "dividend_cash": "0",
                     "split_factor": "1",
+                    "rights_review_json": "NULL",
                 }
                 select_fields = ", ".join(
                     field if field in snapshot_columns else defaults[field] for field in fields
@@ -144,6 +148,7 @@ class ParquetMarketDataStore:
                 b.adjusted_volume,
                 b.dividend_cash,
                 b.split_factor,
+                b.rights_review_json,
             )
             for b in records
         ]
@@ -152,7 +157,8 @@ class ParquetMarketDataStore:
         self._connection.execute("CREATE TEMP TABLE incoming AS SELECT * FROM daily_bars LIMIT 0")
         try:
             self._connection.executemany(
-                "INSERT INTO incoming VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", rows
+                "INSERT INTO incoming VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                rows,
             )
             conflict = self._connection.execute(
                 """SELECT 1 FROM incoming i JOIN daily_bars d USING (symbol, session)
@@ -176,7 +182,9 @@ class ParquetMarketDataStore:
                    adjusted_volume = COALESCE(excluded.adjusted_volume,
                                               daily_bars.adjusted_volume),
                    dividend_cash = excluded.dividend_cash,
-                   split_factor = excluded.split_factor"""
+                   split_factor = excluded.split_factor,
+                   rights_review_json = COALESCE(excluded.rights_review_json,
+                                                 daily_bars.rights_review_json)"""
             )
         finally:
             self._connection.execute("DROP TABLE incoming")
@@ -220,7 +228,7 @@ class ParquetMarketDataStore:
         rows = self._connection.execute(
             """SELECT symbol, session, open, high, low, close, volume, provider, license,
                       adjusted_open, adjusted_high, adjusted_low, adjusted_close, adjusted_volume,
-                      dividend_cash, split_factor
+                      dividend_cash, split_factor, rights_review_json
                FROM daily_bars WHERE symbol = ? AND session BETWEEN ? AND ? ORDER BY session""",
             [ticker, start, end],
         ).fetchall()

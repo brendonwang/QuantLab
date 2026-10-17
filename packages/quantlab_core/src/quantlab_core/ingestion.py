@@ -1,10 +1,11 @@
 """Incremental ingestion of daily market data."""
 
+from dataclasses import replace
 from datetime import date
 from typing import Protocol
 
 from .calendar import xnys_sessions
-from .market_data import DailyOHLCV, _symbol
+from .market_data import DailyOHLCV, _symbol, _validate_rights_review_json
 from .storage import ParquetMarketDataStore
 
 
@@ -20,14 +21,18 @@ def ingest_daily(
     end: date,
     *,
     refresh_existing: bool = False,
+    rights_review_json: str | None = None,
 ) -> tuple[DailyOHLCV, ...]:
     """Fetch missing sessions or explicitly refresh the full requested range.
 
     This low-level helper does not enforce provider terms or require a rights
-    attestation before writing fetched bars to the supplied store.
+    attestation before writing fetched bars to the supplied store. When supplied,
+    the canonical review JSON is copied as opaque provenance metadata; it does
+    not establish legal clearance.
     """
     if not isinstance(refresh_existing, bool):
         raise ValueError("refresh_existing must be a boolean")
+    _validate_rights_review_json(rights_review_json)
     existing = store.get_daily(symbol, start, end)
     ticker = _symbol(symbol)
     latest = existing[-1].session if existing else None
@@ -57,6 +62,8 @@ def ingest_daily(
         return bars
 
     bars = fetch(fetch_start)
+    if rights_review_json is not None:
+        bars = tuple(replace(bar, rights_review_json=rights_review_json) for bar in bars)
     revised_actions = False
     for bar in bars:
         stored = by_session.get(bar.session)
@@ -72,5 +79,7 @@ def ingest_daily(
             )
     if latest is not None and revised_actions and fetch_start > start:
         bars = fetch(start)
+        if rights_review_json is not None:
+            bars = tuple(replace(bar, rights_review_json=rights_review_json) for bar in bars)
     store.put(bars)
     return store.get_daily(symbol, start, end)

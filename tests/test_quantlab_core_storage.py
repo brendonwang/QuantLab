@@ -7,6 +7,7 @@ from quantlab_core import DailyOHLCV, ParquetMarketDataStore
 
 def test_parquet_store_round_trips_metadata_and_rejects_provenance_conflicts(tmp_path):
     database = tmp_path / "market.duckdb"
+    rights_review = '{"plan_tier":"Team","provider":"Tiingo"}'
     bar = DailyOHLCV(
         "spy",
         date(2024, 1, 2),
@@ -24,6 +25,7 @@ def test_parquet_store_round_trips_metadata_and_rejects_provenance_conflicts(tmp
         51,
         0.25,
         2,
+        rights_review,
     )
 
     with ParquetMarketDataStore(database) as store:
@@ -37,6 +39,25 @@ def test_parquet_store_round_trips_metadata_and_rejects_provenance_conflicts(tmp
     database.unlink()
     with ParquetMarketDataStore(database) as store:
         assert store.get_daily("SPY", bar.session, bar.session) == (bar,)
+
+
+def test_rights_review_is_preserved_on_partial_updates_and_replaced_explicitly(tmp_path):
+    database = tmp_path / "market.duckdb"
+    original_review = '{"provider":"Tiingo","reviewed_on":"2026-10-17"}'
+    replacement_review = '{"provider":"Tiingo","reviewed_on":"2026-10-18"}'
+    bar = DailyOHLCV(
+        "SPY", date(2024, 1, 2), 100, 102, 99, 101, 50,
+        "provider", "license", rights_review_json=original_review,
+    )
+    with ParquetMarketDataStore(database) as store:
+        store.put([bar])
+        store.put([DailyOHLCV("SPY", bar.session, 100, 102, 99, 101, 50, "provider", "license")])
+        assert store.get_daily("SPY", bar.session, bar.session) == (bar,)
+        store.put([DailyOHLCV(
+            "SPY", bar.session, 100, 102, 99, 101, 50,
+            "provider", "license", rights_review_json=replacement_review,
+        )])
+        assert store.get_daily("SPY", bar.session, bar.session)[0].rights_review_json == replacement_review
 
 
 def test_provider_revisions_replace_snapshot_but_missing_adjusted_fields_are_preserved(tmp_path):
@@ -93,7 +114,9 @@ def test_migrates_legacy_database_and_parquet_snapshot(tmp_path):
     connection.close()
     legacy_db.unlink()
     with ParquetMarketDataStore(legacy_db) as store:
-        assert store.get_daily("QQQ", date(2024, 1, 3), date(2024, 1, 3))[0].split_factor == 1
+        recovered = store.get_daily("QQQ", date(2024, 1, 3), date(2024, 1, 3))[0]
+        assert recovered.split_factor == 1
+        assert recovered.rights_review_json is None
 
 
 def test_parquet_store_rejects_duplicate_batch_keys(tmp_path):

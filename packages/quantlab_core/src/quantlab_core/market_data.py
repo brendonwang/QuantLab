@@ -29,6 +29,23 @@ def _symbol(value: str) -> str:
     return value.upper()
 
 
+def _validate_rights_review_json(value: str | None) -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, str) or not value or len(value.encode("utf-8")) > 16_384:
+        raise ValueError("rights review must be a canonical JSON object no larger than 16 KiB")
+    try:
+        review = json.loads(value)
+        canonical = json.dumps(
+            review, sort_keys=True, separators=(",", ":"), ensure_ascii=True, allow_nan=False
+        )
+    except (json.JSONDecodeError, TypeError, ValueError) as error:
+        raise ValueError("rights review must be a canonical JSON object") from error
+    if not isinstance(review, dict) or canonical != value:
+        raise ValueError("rights review must be a canonical JSON object")
+    return value
+
+
 @dataclass(frozen=True)
 class Instrument:
     symbol: str
@@ -74,6 +91,8 @@ class DailyOHLCV:
     adjusted_volume: float | None = None
     dividend_cash: float = 0
     split_factor: float = 1
+    # Opaque operator attestation metadata; it does not establish legal clearance.
+    rights_review_json: str | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "symbol", _symbol(self.symbol))
@@ -107,6 +126,7 @@ class DailyOHLCV:
             raise ValueError("dividend cash must be finite and nonnegative")
         if not _finite_number(self.split_factor) or self.split_factor <= 0:
             raise ValueError("split factor must be finite and positive")
+        _validate_rights_review_json(self.rights_review_json)
 
 
 class FixtureMarketDataProvider:

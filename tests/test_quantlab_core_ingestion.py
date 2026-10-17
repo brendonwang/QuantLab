@@ -56,6 +56,39 @@ def test_empty_store_fetches_from_requested_start(tmp_path):
     assert provider.calls == [("SPY", bars[0].session, bars[-1].session)]
 
 
+def test_ingestion_attaches_operator_review_to_fetched_bars(tmp_path):
+    review = '{"provider":"Tiingo","reviewed_on":"2026-10-17"}'
+    bars = [bar("2024-01-02"), bar("2024-01-03", 103)]
+    with ParquetMarketDataStore(tmp_path / "market.duckdb") as store:
+        actual = ingest_daily(
+            RecordingProvider(bars),
+            store,
+            "SPY",
+            bars[0].session,
+            bars[-1].session,
+            rights_review_json=review,
+        )
+    assert [item.rights_review_json for item in actual] == [review, review]
+
+
+def test_corporate_action_full_refetch_keeps_operator_review(tmp_path):
+    review = '{"provider":"Tiingo","reviewed_on":"2026-10-17"}'
+    first = bar("2024-01-02")
+    action = DailyOHLCV("SPY", date(2024, 1, 3), 100, 102, 99, 101, 10, dividend_cash=0.25)
+    last = bar("2024-01-04", 104)
+    with ParquetMarketDataStore(tmp_path / "market.duckdb") as store:
+        store.put([first, last])
+        actual = ingest_daily(
+            RecordingProvider([first, action, last]),
+            store,
+            "SPY",
+            first.session,
+            last.session,
+            rights_review_json=review,
+        )
+    assert [item.rights_review_json for item in actual] == [review, review, review]
+
+
 def test_initial_range_with_corporate_actions_is_fetched_once(tmp_path):
     bars = [
         bar("2024-01-02"),
