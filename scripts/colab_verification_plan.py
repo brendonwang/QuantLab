@@ -66,6 +66,8 @@ def changed_paths(repo: Path, base_sha: str, source_sha: str) -> list[str]:
 
 def tier_for_path(path: str) -> str:
     normalized = PurePosixPath(path)
+    if normalized.name.startswith("requirements") and normalized.suffix.lower() == ".txt":
+        return "backend-core"
     if normalized.suffix.lower() in _DOC_SUFFIXES:
         return "docs"
     if path in _FRONTEND_ROOT_FILES or normalized.parts[:2] == ("apps", "web"):

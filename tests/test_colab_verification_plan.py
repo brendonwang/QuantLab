@@ -23,3 +23,9 @@ class VerificationPlanTests(unittest.TestCase):
     def test_notebook_workflow_defaults_to_backend_core_tier(self):
         self.assertEqual(tier_for_path("colab/00_setup.ipynb"), "backend-core")
         self.assertEqual(tier_for_path("scripts/colab_verification_plan.py"), "backend-core")
+
+    def test_requirements_file_is_not_misclassified_as_documentation(self):
+        plan = make_plan("a" * 40, "b" * 40, ["requirements.txt", "requirements-dev.txt"])
+
+        self.assertEqual(plan["tiers"], ["backend-core"])
+        self.assertIn("Colab: focused pytest files or node IDs", plan["checks"])
