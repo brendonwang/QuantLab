@@ -69,7 +69,6 @@ export default function Home() {
       if (requestId === modelRequest.current) setModels(rows);
     } catch {
       if (requestId === modelRequest.current) {
-        setModels([]);
         setModelsError("Could not load registered models.");
       }
     }

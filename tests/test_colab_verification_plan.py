@@ -7,12 +7,59 @@ from scripts.colab_verification_plan import make_plan, tier_for_path
 
 
 class VerificationPlanTests(unittest.TestCase):
+    RELEASE_GATES = [
+        "serial full Python suite with pytest --durations=20",
+        "Ruff",
+        "full browser smoke",
+        "deterministic synthetic historical backtest",
+        "setup in a separate clean Colab runtime",
+        "macOS ARM64 acceptance",
+    ]
+
     def test_documentation_only_change_runs_only_diff_check(self):
         plan = make_plan("a" * 40, "b" * 40, ["TASKS.md", "DECISIONS.md"])
 
         self.assertEqual(plan["tiers"], ["docs-only"])
         self.assertEqual(plan["checks"], ["Local: git diff --check"])
+        self.assertEqual(plan["release_gates"], self.RELEASE_GATES)
         self.assertEqual(plan["skipped_checks_status"], "pending")
+
+    def test_frontend_change_gets_frontend_checks(self):
+        plan = make_plan("a" * 40, "b" * 40, ["apps/web/app/page.tsx"])
+
+        self.assertEqual(plan["tiers"], ["frontend"])
+        self.assertEqual(
+            plan["checks"],
+            [
+                "Colab: pnpm web:typecheck",
+                "Colab: pnpm web:build and scripts/validate_static_export.py",
+                "Colab: targeted browser check for each changed section",
+            ],
+        )
+
+    def test_backend_change_gets_backend_and_boundary_checks(self):
+        plan = make_plan("a" * 40, "b" * 40, ["apps/api/app.py"])
+
+        self.assertEqual(plan["tiers"], ["backend"])
+        self.assertEqual(
+            plan["checks"],
+            [
+                "Colab: focused backend pytest files or node IDs",
+                "Colab: relevant API integration pytest node IDs or targeted browser flow",
+            ],
+        )
+
+    def test_quant_core_change_gets_core_and_boundary_checks(self):
+        plan = make_plan("a" * 40, "b" * 40, ["packages/quantlab_core/model.py"])
+
+        self.assertEqual(plan["tiers"], ["quant-core"])
+        self.assertEqual(
+            plan["checks"],
+            [
+                "Colab: focused quantlab_core pytest files or node IDs",
+                "Colab: relevant API integration pytest node IDs or targeted browser flow",
+            ],
+        )
 
     def test_mixed_changes_union_frontend_backend_and_quant_core_tiers(self):
         paths = [
@@ -30,7 +77,7 @@ class VerificationPlanTests(unittest.TestCase):
             "Colab: relevant API integration pytest node IDs or targeted browser flow",
             plan["checks"],
         )
-        self.assertIn("full browser smoke", plan["release_gates"][2])
+        self.assertEqual(plan["release_gates"], self.RELEASE_GATES)
 
     def test_notebook_workflow_defaults_to_backend_tier(self):
         self.assertEqual(tier_for_path("colab/00_setup.ipynb"), "backend")

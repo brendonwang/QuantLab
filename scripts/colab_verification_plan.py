@@ -13,6 +13,7 @@ from typing import Any
 _FULL_SHA = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})\Z")
 _DOC_SUFFIXES = {".md", ".mdx", ".rst", ".txt"}
 _FRONTEND_ROOT_FILES = {"package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"}
+_TIER_ORDER = ("docs", "frontend", "backend", "quant-core")
 _RELEASE_GATES = [
     "serial full Python suite with pytest --durations=20",
     "Ruff",
@@ -105,16 +106,14 @@ def make_plan(base_sha: str, source_sha: str, paths: list[str]) -> dict[str, Any
     if "docs" in tiers and tiers == {"docs"}:
         tier_names = ["docs-only"]
     else:
-        tier_names = [
-            name for name in ("docs", "frontend", "backend", "quant-core") if name in tiers
-        ]
+        tier_names = [name for name in _TIER_ORDER if name in tiers]
     return {
         "base_sha": _validate_sha(base_sha, "base SHA"),
         "source_sha": _validate_sha(source_sha, "source SHA"),
         "changed_paths": paths,
         "tiers": tier_names,
         "checks": checks,
-        "release_gates": _RELEASE_GATES,
+        "release_gates": _RELEASE_GATES.copy(),
         "skipped_checks_status": "pending",
     }
 
