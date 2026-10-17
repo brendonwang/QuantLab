@@ -14,8 +14,6 @@ from urllib.request import urlopen
 
 ROOT = Path(__file__).resolve().parents[1]
 HOST = "127.0.0.1"
-PORT = 8766
-BASE_URL = f"http://{HOST}:{PORT}"
 SECTIONS = {
     "overview": "Overview",
     "strategies": "Strategies",
@@ -37,6 +35,13 @@ def check_navigation(page, section: str, heading: str, *, mobile: bool) -> None:
     if active.count() != 1 or active.get_attribute("href") != f"#{section}":
         raise AssertionError(f"{nav_name} does not mark #{section} as current")
     page.get_by_role("heading", name=heading, exact=True, level=1).wait_for(timeout=10000)
+
+
+def open_server_socket() -> socket.socket:
+    server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    server.bind((HOST, 0))
+    server.listen(128)
+    return server
 
 
 def mock_dashboard_alerts(page) -> None:
@@ -716,14 +721,6 @@ def main() -> None:
     if not (static_dir / "index.html").is_file():
         raise SystemExit("Build the static frontend first; apps/web/out/index.html is missing.")
 
-    with socket.socket() as check:
-        try:
-            check.bind((HOST, PORT))
-        except OSError as error:
-            raise SystemExit(
-                f"{HOST}:{PORT} is already in use; refusing to start another service."
-            ) from error
-
     from playwright.sync_api import sync_playwright
 
     with tempfile.TemporaryDirectory(prefix="quantlab-targeted-browser-") as temporary:
@@ -748,30 +745,35 @@ def main() -> None:
             )
         )
         with (temporary_path / "uvicorn.log").open("wb") as log:
-            process = subprocess.Popen(
-                [
-                    sys.executable,
-                    "-m",
-                    "uvicorn",
-                    "app.main:app",
-                    "--host",
-                    HOST,
-                    "--port",
-                    str(PORT),
-                ],
-                cwd=ROOT,
-                env=env,
-                stdin=subprocess.DEVNULL,
-                stdout=log,
-                stderr=subprocess.STDOUT,
-            )
+            server = open_server_socket()
+            port = server.getsockname()[1]
+            base_url = f"http://{HOST}:{port}"
+            try:
+                process = subprocess.Popen(
+                    [
+                        sys.executable,
+                        "-m",
+                        "uvicorn",
+                        "app.main:app",
+                        "--fd",
+                        str(server.fileno()),
+                    ],
+                    cwd=ROOT,
+                    env=env,
+                    stdin=subprocess.DEVNULL,
+                    stdout=log,
+                    stderr=subprocess.STDOUT,
+                    pass_fds=(server.fileno(),),
+                )
+            finally:
+                server.close()
             try:
                 deadline = time.monotonic() + 60
                 while time.monotonic() < deadline:
                     if process.poll() is not None:
                         raise RuntimeError("QuantLab API exited during startup; see uvicorn.log.")
                     try:
-                        with urlopen(f"{BASE_URL}/api/health", timeout=1) as response:
+                        with urlopen(f"{base_url}/api/health", timeout=1) as response:
                             if response.status == 200:
                                 break
                     except (OSError, URLError):
@@ -804,7 +806,7 @@ def main() -> None:
                             if args.section == "market-data"
                             else None
                         )
-                        page.goto(f"{BASE_URL}/#{args.section}", wait_until="domcontentloaded")
+                        page.goto(f"{base_url}/#{args.section}", wait_until="domcontentloaded")
                         check_navigation(page, args.section, SECTIONS[args.section], mobile=False)
                         if args.section == "market-data":
                             assert market_data_state is not None

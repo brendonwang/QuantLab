@@ -1,4 +1,5 @@
 import importlib.util
+import socket
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -9,6 +10,11 @@ SPEC = importlib.util.spec_from_file_location("colab_browser_smoke", SCRIPT)
 assert SPEC is not None and SPEC.loader is not None
 SMOKE = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(SMOKE)
+TARGETED_SCRIPT = SCRIPT.parents[1] / "scripts" / "colab_browser_targeted.py"
+TARGETED_SPEC = importlib.util.spec_from_file_location("colab_browser_targeted", TARGETED_SCRIPT)
+assert TARGETED_SPEC is not None and TARGETED_SPEC.loader is not None
+TARGETED = importlib.util.module_from_spec(TARGETED_SPEC)
+TARGETED_SPEC.loader.exec_module(TARGETED)
 
 
 class FakeStatus:
@@ -53,6 +59,21 @@ class FakeDatePage:
 
 
 class ColabBrowserSmokeTests(unittest.TestCase):
+    def test_targeted_browser_server_requests_an_ephemeral_listening_socket(self):
+        with patch.object(TARGETED.socket, "socket") as create_socket:
+            server = TARGETED.open_server_socket()
+
+        create_socket.assert_called_once_with(socket.AF_INET, socket.SOCK_STREAM)
+        server.bind.assert_called_once_with(("127.0.0.1", 0))
+        server.listen.assert_called_once_with(128)
+
+    def test_targeted_browser_hands_reserved_socket_to_uvicorn(self):
+        source = TARGETED_SCRIPT.read_text(encoding="utf-8")
+
+        self.assertIn('"--fd",\n                        str(server.fileno())', source)
+        self.assertIn('pass_fds=(server.fileno(),)', source)
+        self.assertNotIn("PORT = 8766", source)
+
     def test_targeted_dashboard_check_covers_persisted_failure_alerts(self):
         targeted = SCRIPT.parents[1] / "scripts" / "colab_browser_targeted.py"
         source = targeted.read_text(encoding="utf-8")

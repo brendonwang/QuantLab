@@ -37,7 +37,9 @@ def _static_export_digest(export: Path) -> str:
         if not stat.S_ISDIR(export.lstat().st_mode):
             raise ManifestValidationError(f"static export must be a regular directory: {export}")
     except OSError as error:
-        raise ManifestValidationError(f"static export is missing or unreadable: {export}") from error
+        raise ManifestValidationError(
+            f"static export is missing or unreadable: {export}"
+        ) from error
 
     digest = hashlib.sha256()
     try:
@@ -65,9 +67,13 @@ def validate_release_manifest(package_root: Path) -> dict[str, str]:
     package_root = Path(package_root)
     try:
         if not stat.S_ISDIR(package_root.lstat().st_mode):
-            raise ManifestValidationError(f"package root must be a regular directory: {package_root}")
+            raise ManifestValidationError(
+                f"package root must be a regular directory: {package_root}"
+            )
     except OSError as error:
-        raise ManifestValidationError(f"package root is missing or unreadable: {package_root}") from error
+        raise ManifestValidationError(
+            f"package root is missing or unreadable: {package_root}"
+        ) from error
 
     raw_manifest = _regular_file(package_root / "release-manifest.json", "release manifest")
     try:
@@ -77,17 +83,23 @@ def validate_release_manifest(package_root: Path) -> dict[str, str]:
     if not isinstance(manifest, dict) or set(manifest) != MANIFEST_FIELDS:
         raise ManifestValidationError("release manifest fields do not match format v1")
     if manifest["format"] != FORMAT:
-        raise ManifestValidationError(f"unsupported release manifest format: {manifest['format']!r}")
+        raise ManifestValidationError(
+            f"unsupported release manifest format: {manifest['format']!r}"
+        )
     if not isinstance(manifest["source_commit"], str) or not SOURCE_COMMIT.fullmatch(
         manifest["source_commit"]
     ):
-        raise ManifestValidationError("source_commit must be a full lowercase 40- or 64-character SHA")
+        raise ManifestValidationError(
+            "source_commit must be a full lowercase 40- or 64-character SHA"
+        )
     if manifest["uv_version"] != UV_VERSION:
         raise ManifestValidationError(f"uv_version must be {UV_VERSION}")
     if not isinstance(manifest["static_export_sha256"], str) or not SHA256.fullmatch(
         manifest["static_export_sha256"]
     ):
-        raise ManifestValidationError("static_export_sha256 must be a full lowercase SHA-256 digest")
+        raise ManifestValidationError(
+            "static_export_sha256 must be a full lowercase SHA-256 digest"
+        )
 
     export = package_root / "apps" / "web" / "out"
     for directory in (package_root / "apps", package_root / "apps" / "web", export):

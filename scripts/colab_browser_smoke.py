@@ -688,7 +688,9 @@ def main() -> None:
                         ).wait_for()
                         if equity_data.get_by_role("row").count() < 2:
                             raise RuntimeError("Equity chart data table has no plotted sessions.")
-                        drawdown_chart.get_by_text("View Portfolio drawdown from previous peak data", exact=True).click()
+                        drawdown_chart.get_by_text(
+                            "View Portfolio drawdown from previous peak data", exact=True
+                        ).click()
                         drawdown_data = drawdown_chart.get_by_role("table")
                         drawdown_data.get_by_role("columnheader", name="Drawdown").wait_for()
                         if drawdown_data.get_by_role("row").count() < 2:

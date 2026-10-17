@@ -124,6 +124,9 @@ class ColabNotebookSetupTests(unittest.TestCase):
         recorder = next(cell for cell in cells if "def record_verification_check" in cell)
         full_suite = next(cell for cell in cells if '"pytest", "--durations=20"' in cell)
         focused_tests = next(cell for cell in cells if '"focused-python-tests"' in cell)
+        focused_node_tests = next(
+            cell for cell in cells if '"focused-frontend-unit-tests"' in cell
+        )
         focused_integration = next(cell for cell in cells if '"focused-api-integration"' in cell)
         targeted_browser = next(
             cell for cell in cells if "scripts/colab_browser_targeted.py" in cell
@@ -171,6 +174,9 @@ class ColabNotebookSetupTests(unittest.TestCase):
         self.assertIn("manifest_path", recorder)
         self.assertIn("ruff", full_suite)
         self.assertIn("QUANTLAB_FOCUSED_PYTEST", focused_tests)
+        self.assertIn("QUANTLAB_FOCUSED_NODE_TESTS", focused_node_tests)
+        self.assertIn('"--experimental-strip-types", "--test"', focused_node_tests)
+        self.assertIn('target.endswith(".mjs")', focused_node_tests)
         self.assertIn("QUANTLAB_FOCUSED_INTEGRATION_PYTEST", focused_integration)
         self.assertIn('"focused-api-integration"', focused_integration)
         self.assertIn("run_verification_check", focused_integration)
