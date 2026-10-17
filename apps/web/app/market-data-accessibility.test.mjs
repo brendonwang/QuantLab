@@ -17,6 +17,11 @@ test("Market Data table headers declare their column scope", () => {
   assert.match(source, /<th scope="col" aria-label="ACTIONS"><\/th>/);
 });
 
+test("stored-symbol and corporate-action tables have identifying captions", () => {
+  assert.match(source, /<caption>Locally stored symbols matching the search<\/caption>/);
+  assert.match(source, /<caption>Corporate actions reported in persisted daily bars<\/caption>/);
+});
+
 test("operator-review coverage counts attested and legacy bars without a rights claim", () => {
   const coverage = operatorRightsReviewCoverage([
     { operator_rights_attestation: { provider: "fixture" } },
