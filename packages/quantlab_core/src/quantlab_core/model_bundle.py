@@ -64,10 +64,12 @@ def _check_zip_member_count(bundle: bytes) -> None:
     if count == 0xFFFF:
         locator = eocd - 20
         if locator < 0 or bundle[locator : locator + 4] != b"PK\x06\x07":
-            return
-        record = int.from_bytes(bundle[locator + 8 : locator + 16], "little")
-        if record + 56 > len(bundle) or bundle[record : record + 4] != b"PK\x06\x06":
-            return
+            raise ValueError("bundle must contain exactly four members")
+        # Match ZipFile's ZIP64 handling: it locates the fixed-size record immediately
+        # before the locator, which also accounts for prepended self-extracting stubs.
+        record = locator - 56
+        if record < 0 or bundle[record : record + 4] != b"PK\x06\x06":
+            raise ValueError("bundle must contain exactly four members")
         count = int.from_bytes(bundle[record + 32 : record + 40], "little")
         directory_size = int.from_bytes(bundle[record + 40 : record + 48], "little")
         directory_end = record

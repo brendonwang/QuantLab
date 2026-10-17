@@ -165,6 +165,30 @@ class ModelBundleTests(unittest.TestCase):
                 load_model_bundle(bytes(zip64_end) + locator + bytes(eocd))
         open_zip.assert_not_called()
 
+    def test_rejects_zip64_sentinel_without_locator_before_zipfile_parsing(self) -> None:
+        eocd = bytearray(22)
+        eocd[:4] = b"PK\x05\x06"
+        eocd[10:12] = (0xFFFF).to_bytes(2, "little")
+        with patch("quantlab_core.model_bundle.zipfile.ZipFile") as open_zip:
+            with self.assertRaisesRegex(ValueError, "exactly four members"):
+                load_model_bundle(bytes(eocd))
+        open_zip.assert_not_called()
+
+    def test_rejects_excess_prefixed_zip64_members_before_zipfile_parsing(self) -> None:
+        prefix = b"stub"
+        zip64_end = bytearray(56)
+        zip64_end[:4] = b"PK\x06\x06"
+        zip64_end[4:12] = (44).to_bytes(8, "little")
+        zip64_end[32:40] = (1_000_000).to_bytes(8, "little")
+        locator = b"PK\x06\x07" + bytes(4) + bytes(8) + (1).to_bytes(4, "little")
+        eocd = bytearray(22)
+        eocd[:4] = b"PK\x05\x06"
+        eocd[10:12] = (0xFFFF).to_bytes(2, "little")
+        with patch("quantlab_core.model_bundle.zipfile.ZipFile") as open_zip:
+            with self.assertRaisesRegex(ValueError, "exactly four members"):
+                load_model_bundle(prefix + bytes(zip64_end) + locator + bytes(eocd))
+        open_zip.assert_not_called()
+
     def test_rejects_unreported_excess_directory_members_before_zipfile_parsing(self) -> None:
         output = io.BytesIO()
         with zipfile.ZipFile(output, "w") as archive:
