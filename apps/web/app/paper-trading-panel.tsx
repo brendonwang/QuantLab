@@ -32,7 +32,7 @@ function clearPendingClientOrderId(storageKey: string) {
   try { localStorage.removeItem(storageKey); } catch { /* Keep the ID if browser storage cannot be updated. */ }
 }
 
-export default function PaperTradingPanel() {
+export default function PaperTradingPanel({ strategies }: { strategies: Strategy[] }) {
   const [accounts, setAccounts] = useState<PaperTradingAccount[]>([]);
   const [accountId, setAccountId] = useState("");
   const [detail, setDetail] = useState<PaperTradingAccountDetail | null>(null);
@@ -46,7 +46,6 @@ export default function PaperTradingPanel() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
-  const [strategies, setStrategies] = useState<Strategy[]>([]);
   const [supervisedSessions, setSupervisedSessions] = useState<SupervisedPaperSession[]>([]);
   const [supervisedSessionsStale, setSupervisedSessionsStale] = useState(false);
   const [supervisedStrategyId, setSupervisedStrategyId] = useState("");
@@ -237,7 +236,6 @@ export default function PaperTradingPanel() {
     const requestId = supervisedRequestId.current;
     void request.catch(e => { if (requestId === supervisedRequestId.current && accountId === supervisedAccountId.current) setSupervisedError(e instanceof Error ? e.message : "Could not load supervised sessions."); });
   }, [accountId, refreshSupervisedSessions]);
-  useEffect(() => { void api.listStrategies().then(setStrategies).catch(e => setSupervisedError(e instanceof Error ? e.message : "Could not load strategies.")); }, []);
   useEffect(() => { void refreshAlpaca(); }, [refreshAlpaca]);
 
   const hasActiveSupervisedSession = supervisedSessions.some(session => session.status === "active");

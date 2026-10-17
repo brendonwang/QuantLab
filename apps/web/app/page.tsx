@@ -236,7 +236,7 @@ export default function Home() {
           }} />
           <BacktestingPanel strategies={strategies} strategiesLoaded={strategiesLoaded} demoBacktest={demoBacktest} onCompleted={() => setBacktestRefreshKey(value => value + 1)} />
           <PortfolioPanel refreshKey={backtestRefreshKey} />
-          <PaperTradingPanel />
+          <PaperTradingPanel strategies={strategies} />
           <ResearchModelsPanel />
           <SettingsPanel />
           <footer>TRADING RESEARCH <span>·</span> DATA FROM CONFIGURED API</footer>

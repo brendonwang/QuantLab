@@ -318,7 +318,22 @@ def check_supervised_paper_lifecycle(page, base_url: str) -> None:
                 f"Synthetic {symbol} market data import returned HTTP {response.status}"
             )
 
+    # This strategy is a server-side fixture, so reload to refresh the shared page state.
+    page.reload(wait_until="domcontentloaded")
+    section = page.locator("#paper-trading")
+    account_select = section.locator(".paper-toolbar label").filter(
+        has_text="ACCOUNT"
+    ).locator("select")
+    account_select.locator(f'option[value="{account_id}"]').wait_for(
+        state="attached", timeout=10000
+    )
+    account_select.select_option(account_id)
+    section.get_by_text("ORDERS ENABLED", exact=True).wait_for(timeout=10000)
+
     strategy_select = section.locator("#supervised-paper-strategy")
+    strategy_select.locator(f'option[value="{strategy["id"]}"]').wait_for(
+        state="attached", timeout=10000
+    )
     strategy_select.select_option(str(strategy["id"]))
     with page.expect_response(
         lambda response: response.url.endswith("/api/paper-trading/sessions")

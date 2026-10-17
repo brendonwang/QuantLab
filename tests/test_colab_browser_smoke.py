@@ -388,7 +388,21 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         self.assertIn('name="Recorded fills"', check)
         self.assertIn('name="Stop session", exact=True', check)
         self.assertIn('STOPPED · DISCONNECTED', check)
+        self.assertIn('page.reload(wait_until="domcontentloaded")', check)
+        self.assertIn('state="attached", timeout=10000', check)
         self.assertIn('check_supervised_paper_lifecycle(page, base_url)', source)
+
+    def test_paper_trading_uses_shared_strategy_state(self):
+        page = SCRIPT.parents[1] / "apps" / "web" / "app" / "page.tsx"
+        panel = SCRIPT.parents[1] / "apps" / "web" / "app" / "paper-trading-panel.tsx"
+
+        self.assertIn('<PaperTradingPanel strategies={strategies} />', page.read_text())
+        panel_source = panel.read_text()
+        self.assertIn(
+            'function PaperTradingPanel({ strategies }: { strategies: Strategy[] })',
+            panel_source,
+        )
+        self.assertNotIn('api.listStrategies().then(setStrategies)', panel_source)
 
     def test_select_option_readiness_waits_for_dom_attachment(self):
         source = SCRIPT.read_text(encoding="utf-8")
