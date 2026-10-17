@@ -15,12 +15,12 @@ from dataclasses import replace
 from datetime import date, datetime, timedelta, timezone
 from functools import wraps
 from importlib.metadata import version
-from math import fsum, isclose, isfinite, nextafter
+from math import floor, fsum, isclose, isfinite, nextafter
 from pathlib import Path
 from threading import Event, Lock, RLock, Thread
 from typing import Any, Callable, Literal
 from urllib.parse import urlsplit
-from uuid import uuid4
+from uuid import NAMESPACE_URL, uuid4, uuid5
 
 import polars as pl
 from alembic import command
@@ -216,6 +216,55 @@ class LocalPaperRiskSettings(Base):
     max_symbol_weight: Mapped[float] = mapped_column(Float, nullable=False)
 
 
+class SupervisedPaperSession(Base):
+    __tablename__ = "supervised_paper_sessions"
+    __table_args__ = (
+        Index("ix_supervised_paper_sessions_account_status", "account_id", "status"),
+        CheckConstraint("mode = 'local_simulated'", name="ck_supervised_paper_sessions_mode"),
+        CheckConstraint(
+            "data_source = 'replayed_bars'",
+            name="ck_supervised_paper_sessions_data_source",
+        ),
+        CheckConstraint(
+            "status IN ('active', 'stopped', 'interrupted', 'failed')",
+            name="ck_supervised_paper_sessions_status",
+        ),
+        CheckConstraint(
+            "last_signal_status IN ('idle', 'queued', 'generated', 'blocked', 'failed')",
+            name="ck_supervised_paper_sessions_signal_status",
+        ),
+        CheckConstraint(
+            "last_risk_outcome IN ('not_run', 'passed', 'blocked', 'not_applicable')",
+            name="ck_supervised_paper_sessions_risk_outcome",
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    account_id: Mapped[str] = mapped_column(ForeignKey("simulated_accounts.id"), nullable=False)
+    strategy_id: Mapped[int] = mapped_column(ForeignKey("strategies.id"), nullable=False)
+    strategy_version: Mapped[int] = mapped_column(Integer, nullable=False)
+    strategy_name: Mapped[str] = mapped_column(String(200), nullable=False)
+    strategy_config: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False)
+    model_registration: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+    mode: Mapped[str] = mapped_column(String(32), nullable=False)
+    data_source: Mapped[str] = mapped_column(String(32), nullable=False)
+    status: Mapped[str] = mapped_column(String(20), nullable=False)
+    process_id: Mapped[int | None] = mapped_column(Integer)
+    heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    connection_state: Mapped[str] = mapped_column(String(20), nullable=False)
+    risk_limits: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False)
+    last_reconciliation_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    pending_signal_session: Mapped[date | None] = mapped_column(Date)
+    last_signal_session: Mapped[date | None] = mapped_column(Date)
+    last_signal_status: Mapped[str] = mapped_column(String(20), nullable=False)
+    last_signal_order_ids: Mapped[list[str]] = mapped_column(JSON, nullable=False)
+    last_signal_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_risk_outcome: Mapped[str] = mapped_column(String(20), nullable=False)
+    last_error: Mapped[str | None] = mapped_column(String(500))
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    stopped_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
 class ImportedTrainingResult(Base):
     __tablename__ = "imported_training_results"
 
@@ -293,6 +342,44 @@ class LocalPaperRiskLimitsUpdate(BaseModel):
     local_paper_max_symbol_weight: float = Field(
         ge=0, le=MAX_SYMBOL_WEIGHT, allow_inf_nan=False, strict=True
     )
+
+
+class SupervisedPaperSessionCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    account_id: str = Field(min_length=1, max_length=36)
+    strategy_id: int = Field(gt=0, strict=True)
+
+
+class SupervisedPaperSignalCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    signal_session: date
+
+
+class SupervisedPaperSessionOut(BaseModel):
+    id: str
+    account_id: str
+    strategy_id: int
+    strategy_version: int
+    strategy_name: str
+    mode: Literal["local_simulated"]
+    data_source: Literal["replayed_bars"]
+    status: Literal["active", "stopped", "interrupted", "failed"]
+    process_id: int | None
+    heartbeat_at: datetime | None
+    connection_state: Literal["connected", "disconnected"]
+    risk_limits: dict[str, Any]
+    last_reconciliation_at: datetime | None
+    pending_signal_session: date | None
+    last_signal_session: date | None
+    last_signal_status: Literal["idle", "queued", "generated", "blocked", "failed"]
+    last_signal_order_ids: list[str]
+    last_signal_at: datetime | None
+    last_risk_outcome: Literal["not_run", "passed", "blocked", "not_applicable"]
+    last_error: str | None
+    started_at: datetime
+    stopped_at: datetime | None
 
 
 class ProviderCredentialUpdate(BaseModel):
@@ -817,6 +904,8 @@ _model_registry_lock = Lock()
 _order_submission_lock = RLock()
 _worker: Thread | None = None
 _worker_stop: Event | None = None
+_supervised_session_worker: Thread | None = None
+_supervised_session_worker_stop: Event | None = None
 
 
 class OrderIntentConflict(ValueError):
@@ -1342,9 +1431,29 @@ def _local_paper_max_symbol_weight(session: Session) -> float | None:
     return float(weight)
 
 
+def _interrupt_supervised_sessions(
+    session: Session, now: datetime, process_id: int | None = None
+) -> None:
+    query = select(SupervisedPaperSession).where(SupervisedPaperSession.status == "active")
+    if process_id is not None:
+        query = query.where(SupervisedPaperSession.process_id == process_id)
+    for row in session.scalars(query):
+        row.status = "interrupted"
+        row.process_id = None
+        row.connection_state = "disconnected"
+        row.heartbeat_at = now
+        row.stopped_at = now
+        if row.pending_signal_session is not None:
+            row.pending_signal_session = None
+            row.last_signal_status = "failed"
+            row.last_risk_outcome = "not_applicable"
+            row.last_signal_at = now
+            row.last_error = "worker interrupted before signal completion"
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    global _worker, _worker_stop
+    global _worker, _worker_stop, _supervised_session_worker, _supervised_session_worker_stop
     settings = Settings.from_env()
     settings.ensure_directories()
     try:
@@ -1364,16 +1473,32 @@ async def lifespan(_: FastAPI):
                 )
                 for job in ingestion_jobs:
                     job.status, job.finished_at, job.error = "failed", now, "interrupted by restart"
+                _interrupt_supervised_sessions(session, now)
                 session.commit()
             _worker_stop = Event()
             _worker = Thread(target=_backtest_worker, args=(_worker_stop,), name="backtest-worker")
             _worker.start()
+            _supervised_session_worker_stop = Event()
+            _supervised_session_worker = Thread(
+                target=_supervised_paper_session_worker,
+                args=(_supervised_session_worker_stop,),
+                name="supervised-paper-session-worker",
+            )
+            _supervised_session_worker.start()
             try:
                 yield
             finally:
                 _worker_stop.set()
+                _supervised_session_worker_stop.set()
                 _worker.join()
+                _supervised_session_worker.join()
+                with Session(_engines[str(settings.database_path)]) as session:
+                    _interrupt_supervised_sessions(
+                        session, datetime.now(timezone.utc), process_id=os.getpid()
+                    )
+                    session.commit()
                 _worker = _worker_stop = None
+                _supervised_session_worker = _supervised_session_worker_stop = None
     except LockUnavailableError as error:
         raise RuntimeError("another QuantLab API process already owns the instance lock") from error
 
@@ -2600,6 +2725,106 @@ def _paper_market_bars(symbol: str, start: date, end: date):
         return store.get_daily(symbol, start, end)
 
 
+def _local_paper_risk_context(
+    session: Session,
+    account_id: str,
+    request: MarketOrderRequest,
+    *,
+    session_max_symbol_weight: float | None = None,
+    additional_symbols: set[str] | None = None,
+) -> tuple[PreTradeRiskContext | None, str | None]:
+    account = session.get(SimulatedAccount, account_id)
+    if account is None:
+        return None, "account_not_found"
+    try:
+        if request.signal_session > previous_xnys_session(date.today()):
+            raise ValueError("future_signal_session")
+        rows = _paper_orders(session, account_id)
+        if any(
+            row.snapshot and _paper_snapshot(row).signal_session > request.signal_session
+            for row in rows
+        ):
+            raise ValueError("backdated_order")
+        max_symbol_weight = _local_paper_max_symbol_weight(session)
+        if max_symbol_weight is None:
+            raise ValueError("local_risk_settings_unavailable")
+        if session_max_symbol_weight is not None:
+            if (
+                isinstance(session_max_symbol_weight, bool)
+                or not isinstance(session_max_symbol_weight, (int, float))
+                or not isfinite(session_max_symbol_weight)
+                or not 0 <= session_max_symbol_weight <= MAX_SYMBOL_WEIGHT
+            ):
+                raise ValueError("local_risk_settings_unavailable")
+            max_symbol_weight = min(max_symbol_weight, float(session_max_symbol_weight))
+        signal_bar = next(
+            (
+                bar
+                for bar in _paper_market_bars(
+                    request.symbol, request.signal_session, request.signal_session
+                )
+                if bar.session == request.signal_session
+            ),
+            None,
+        )
+        if signal_bar is None:
+            raise ValueError("missing_exact_signal_bar")
+        view, _, _ = _paper_account_view(account, rows, request.signal_session)
+        positions = {position["symbol"]: position["quantity"] for position in view["positions"]}
+        pending: list[PendingOrder] = []
+        reference_symbols = {request.symbol, *positions, *(additional_symbols or set())}
+        for row in rows:
+            if row.snapshot is None:
+                raise ValueError("paper_order_outcome_unresolved")
+            order = _paper_snapshot(row)
+            if order.status not in ("accepted", "partially_filled"):
+                continue
+            pending.append(
+                PendingOrder(order.symbol, order.side, order.quantity - order.filled_quantity)
+            )
+            if order.side == "buy":
+                reference_symbols.add(order.symbol)
+        reference_bars = {request.symbol: signal_bar}
+        for symbol in sorted(reference_symbols - set(reference_bars)):
+            exact = next(
+                (
+                    bar
+                    for bar in _paper_market_bars(
+                        symbol, request.signal_session, request.signal_session
+                    )
+                    if bar.session == request.signal_session
+                ),
+                None,
+            )
+            if exact is None:
+                raise ValueError("missing_exact_held_symbol_bar")
+            reference_bars[symbol] = exact
+        return (
+            PreTradeRiskContext(
+                mode=ExecutionMode.LOCAL_SIMULATED.value,
+                account_id=account_id,
+                signal_session=request.signal_session,
+                cash_usd=view["cash_usd"],
+                equity_usd=view["equity_usd"],
+                positions=positions,
+                pending_orders=pending,
+                reference_bars=list(reference_bars.values()),
+                symbol_max_weight=max_symbol_weight,
+            ),
+            None,
+        )
+    except (OSError, ValueError, TypeError, KeyError) as error:
+        code = str(error)
+        known = {
+            "future_signal_session",
+            "missing_exact_signal_bar",
+            "backdated_order",
+            "local_risk_settings_unavailable",
+            "paper_order_outcome_unresolved",
+        }
+        return None, code if code in known else "signal_data_unavailable"
+
+
 def _paper_snapshot(row: BrokerOrderIntent) -> OrderSnapshot:
     return OrderSnapshot.model_validate(row.snapshot)
 
@@ -3115,80 +3340,7 @@ def paper_submit(
                 raise HTTPException(409, snapshot.rejection_reason)
             return snapshot.model_dump(mode="json")
 
-        risk_rejection = None
-        risk = None
-        try:
-            if request.signal_session > previous_xnys_session(date.today()):
-                raise ValueError("future_signal_session")
-            if any(
-                _paper_snapshot(row).signal_session > request.signal_session
-                for row in _paper_orders(session, account_id)
-                if row.snapshot
-            ):
-                raise ValueError("backdated_order")
-            max_symbol_weight = _local_paper_max_symbol_weight(session)
-            if max_symbol_weight is None:
-                raise ValueError("local_risk_settings_unavailable")
-            signal_bars = _paper_market_bars(
-                request.symbol, request.signal_session, request.signal_session
-            )
-            signal_bar = next(
-                (bar for bar in signal_bars if bar.session == request.signal_session), None
-            )
-            if signal_bar is None:
-                raise ValueError("missing_exact_signal_bar")
-            view, _, data_session = _paper_account_view(
-                account, _paper_orders(session, account_id), request.signal_session
-            )
-            positions = {position["symbol"]: position["quantity"] for position in view["positions"]}
-            reference_bars = {request.symbol: signal_bar}
-            for symbol in positions:
-                exact = _paper_market_bars(symbol, request.signal_session, request.signal_session)
-                bar = next((item for item in exact if item.session == request.signal_session), None)
-                if bar is None:
-                    raise ValueError("missing_exact_held_symbol_bar")
-                reference_bars[symbol] = bar
-            pending = []
-            for row in _paper_orders(session, account_id):
-                order = _paper_snapshot(row)
-                if order.status not in ("accepted", "partially_filled"):
-                    continue
-                pending.append(
-                    PendingOrder(order.symbol, order.side, order.quantity - order.filled_quantity)
-                )
-                if order.side == "buy" and order.symbol not in reference_bars:
-                    exact = _paper_market_bars(
-                        order.symbol, request.signal_session, request.signal_session
-                    )
-                    bar = next(
-                        (item for item in exact if item.session == request.signal_session), None
-                    )
-                    if bar is None:
-                        raise ValueError("missing_exact_pending_symbol_bar")
-                    reference_bars[order.symbol] = bar
-            risk = PreTradeRiskContext(
-                mode=broker.mode.value,
-                account_id=account_id,
-                signal_session=request.signal_session,
-                cash_usd=view["cash_usd"],
-                equity_usd=view["equity_usd"],
-                positions=positions,
-                pending_orders=pending,
-                reference_bars=list(reference_bars.values()),
-                symbol_max_weight=max_symbol_weight,
-            )
-        except (OSError, ValueError, TypeError, KeyError) as error:
-            risk_rejection = (
-                str(error)
-                if str(error)
-                in {
-                    "future_signal_session",
-                    "missing_exact_signal_bar",
-                    "backdated_order",
-                    "local_risk_settings_unavailable",
-                }
-                else "signal_data_unavailable"
-            )
+        risk, risk_rejection = _local_paper_risk_context(session, account_id, request)
 
         snapshot = submit_idempotent_order(
             session, broker, account_id, request, risk, risk_rejection=risk_rejection
@@ -3206,9 +3358,9 @@ def paper_submit(
         raise HTTPException(409, "paper_order_validation_failed") from None
 
 
-@app.post("/api/paper-trading/accounts/{account_id}/process")
-@_paper_serialized
-def paper_process(account_id: str, session: Session = Depends(get_session)):
+def _process_local_paper_orders(
+    account_id: str, session: Session, only_client_order_ids: set[str] | None = None
+):
     if session.get(SimulatedAccount, account_id) is None:
         raise HTTPException(404, "account not found")
     if session.get(BrokerEmergencyStop, ("local_simulated", account_id)):
@@ -3223,6 +3375,7 @@ def paper_process(account_id: str, session: Session = Depends(get_session)):
             for r in rows
             if _paper_snapshot(r).status in ("accepted", "partially_filled")
             and _paper_snapshot(r).eligible_session <= last_completed
+            and (only_client_order_ids is None or r.client_order_id in only_client_order_ids)
         ),
         key=lambda r: (
             _paper_snapshot(r).eligible_session,
@@ -3382,6 +3535,12 @@ def paper_process(account_id: str, session: Session = Depends(get_session)):
     return _paper_detail(account_id, session)
 
 
+@app.post("/api/paper-trading/accounts/{account_id}/process")
+@_paper_serialized
+def paper_process(account_id: str, session: Session = Depends(get_session)):
+    return _process_local_paper_orders(account_id, session)
+
+
 @app.post("/api/paper-trading/accounts/{account_id}/orders/{client_order_id}/cancel")
 @_paper_serialized
 def paper_cancel(account_id: str, client_order_id: str, session: Session = Depends(get_session)):
@@ -3468,6 +3627,649 @@ class _PaperBrokerFacade:
             row.snapshot = order.model_dump(mode="json")
             self.session.commit()
         return order
+
+
+class _SupervisedSignalBlocked(Exception):
+    pass
+
+
+def _supervised_session_payload(row: SupervisedPaperSession) -> dict[str, Any]:
+    return SupervisedPaperSessionOut.model_validate(
+        {
+            "id": row.id,
+            "account_id": row.account_id,
+            "strategy_id": row.strategy_id,
+            "strategy_version": row.strategy_version,
+            "strategy_name": row.strategy_name,
+            "mode": row.mode,
+            "data_source": row.data_source,
+            "status": row.status,
+            "process_id": row.process_id,
+            "heartbeat_at": row.heartbeat_at,
+            "connection_state": row.connection_state,
+            "risk_limits": row.risk_limits,
+            "last_reconciliation_at": row.last_reconciliation_at,
+            "pending_signal_session": row.pending_signal_session,
+            "last_signal_session": row.last_signal_session,
+            "last_signal_status": row.last_signal_status,
+            "last_signal_order_ids": row.last_signal_order_ids or [],
+            "last_signal_at": row.last_signal_at,
+            "last_risk_outcome": row.last_risk_outcome,
+            "last_error": row.last_error,
+            "started_at": row.started_at,
+            "stopped_at": row.stopped_at,
+        }
+    ).model_dump(mode="python")
+
+
+def _supervised_model_snapshot(
+    session: Session, config: dict[str, Any], settings: Settings
+) -> dict[str, Any] | None:
+    artifact_id = config.get("model_artifact_id")
+    if artifact_id is None:
+        return None
+    registration = session.get(ModelRegistration, artifact_id)
+    if registration is None:
+        raise ValueError("selected model is not registered")
+    _, manifest = ModelBundleStore(settings.models_dir).load(artifact_id)
+    if (
+        registration.target != "absolute_five_session_open_to_open_return"
+        or not _model_registration_matches_manifest(registration, manifest)
+        or manifest["feature_columns"] != list(FEATURE_COLUMNS)
+    ):
+        raise ValueError("selected model is invalid")
+    return {
+        "artifact_id": registration.artifact_id,
+        "target": registration.target,
+        "model_type": registration.model_type,
+        "bundle_version": registration.bundle_version,
+        "feature_columns": registration.feature_columns,
+        "validation_mse": registration.validation_mse,
+        "registry_version": registration.registry_version,
+        "provenance_verified": False,
+    }
+
+
+def _build_supervised_session_orders(
+    session: Session,
+    supervised: SupervisedPaperSession,
+    signal_session: date,
+    settings: Settings,
+) -> list[MarketOrderRequest]:
+    if not is_xnys_session(signal_session):
+        raise ValueError("signal_session_not_xnys")
+    if signal_session > previous_xnys_session(date.today()):
+        raise ValueError("future_signal_session")
+    if weekly_rebalance_sessions(signal_session, signal_session) != (signal_session,):
+        raise ValueError("signal_session_not_weekly_rebalance")
+    account = session.get(SimulatedAccount, supervised.account_id)
+    if account is None:
+        raise ValueError("account_not_found")
+    existing_orders = _paper_orders(session, supervised.account_id)
+    for row in existing_orders:
+        if row.snapshot is None:
+            raise ValueError("paper_order_outcome_unresolved")
+        order = _paper_snapshot(row)
+        if order.status in ("accepted", "partially_filled"):
+            raise ValueError("pending_orders_exist")
+        if order.signal_session > signal_session:
+            raise ValueError("backdated_order")
+
+    config = _validated_strategy_config(supervised.strategy_config)
+    raw_membership = config["eligible_symbols_by_session"]
+    prior_session = previous_xnys_session(signal_session)
+    warmup_sessions = xnys_sessions(
+        prior_session - timedelta(days=365), signal_session - timedelta(days=1)
+    )[-200:]
+    if not warmup_sessions:
+        raise ValueError("feature_history_unavailable")
+    feature_sessions = (*warmup_sessions, signal_session)
+    membership: dict[date, tuple[str, ...]] = {}
+    for day in feature_sessions:
+        symbols = raw_membership.get(day.isoformat())
+        if not isinstance(symbols, list):
+            raise ValueError("missing_eligibility_session")
+        membership[day] = tuple(_symbol(symbol) for symbol in symbols)
+    symbols = {symbol for values in membership.values() for symbol in values} | {"SPY"}
+    needs_covariance = config["allocation_method"] == "mean_variance"
+    history_start = (
+        date(max(1900, signal_session.year - 7), 1, 1)
+        if needs_covariance
+        else min(feature_sessions)
+    )
+    bars = []
+    with ParquetMarketDataStore(settings.market_data_dir / "market.duckdb") as store:
+        for symbol in sorted(symbols):
+            bars.extend(store.get_daily(symbol, history_start, signal_session))
+    feature_start = min(feature_sessions)
+    feature_bars = tuple(
+        bar for bar in bars if feature_start <= bar.session <= signal_session
+    )
+    features = build_point_in_time_features(feature_bars, membership)
+    signal_features = features.filter(pl.col("session") == signal_session)
+    benchmark_predictions = momentum_baseline_predictions(features).filter(
+        pl.col("session") == signal_session
+    )
+    predictions = benchmark_predictions
+    if supervised.model_registration is not None:
+        registration = supervised.model_registration
+        if registration.get("artifact_id") != config.get("model_artifact_id"):
+            raise ValueError("model_snapshot_mismatch")
+        model, manifest = ModelBundleStore(settings.models_dir).load(registration["artifact_id"])
+        if (
+            registration.get("target") != "absolute_five_session_open_to_open_return"
+            or registration.get("model_type") != manifest.get("model_type")
+            or registration.get("bundle_version") != manifest.get("model_version")
+            or registration.get("feature_columns") != list(FEATURE_COLUMNS)
+            or registration.get("validation_mse") != manifest.get("validation_mse")
+            or registration.get("provenance_verified") is not False
+            or manifest.get("target") != "absolute_five_session_open_to_open_return"
+            or manifest.get("feature_columns") != list(FEATURE_COLUMNS)
+        ):
+            raise ValueError("model_snapshot_invalid")
+        holdout_start = date.fromisoformat(manifest["training_job"]["dataset"]["holdout_start"])
+        if signal_session < holdout_start:
+            raise ValueError("signal_session_before_model_holdout")
+        model_predictions = infer_five_session_return_series(model, signal_features)
+        predictions = model_predictions.join(
+            benchmark_predictions.select(
+                "session", "symbol", "expected_benchmark_return_5d"
+            ),
+            on=["session", "symbol"],
+            how="left",
+        ).with_columns(
+            (pl.col("expected_absolute_return_5d") - pl.col("expected_benchmark_return_5d")).alias(
+                "expected_excess_return_5d"
+            )
+        )
+    eligible_symbols = set(membership[signal_session])
+    predicted_symbols = set(predictions.select("symbol").to_series().to_list())
+    if not eligible_symbols <= predicted_symbols:
+        raise ValueError("signal_forecasts_incomplete")
+    events = build_rebalance_events(
+        predictions,
+        signal_session,
+        signal_session,
+        config["threshold"],
+        config["max_weight"],
+    )
+    if len(events) != 1:
+        raise ValueError("signal_session_not_weekly_rebalance")
+    event = events[0]
+    view, _, _ = _paper_account_view(
+        account, existing_orders, through=signal_session
+    )
+    equity = view["equity_usd"]
+    if not isfinite(equity) or equity <= 0:
+        raise ValueError("invalid_account_equity")
+    current_positions = {
+        position["symbol"]: position["quantity"] for position in view["positions"]
+    }
+    if config["allocation_method"] == "mean_variance":
+        forecasts = {
+            row["symbol"]: SymbolSignal(
+                row["symbol"],
+                row["expected_absolute_return_5d"],
+                row["expected_benchmark_return_5d"],
+                row["expected_excess_return_5d"],
+            )
+            for row in predictions.iter_rows(named=True)
+        }
+        if set(current_positions) - set(forecasts):
+            raise ValueError("held_positions_lack_point_in_time_forecasts")
+        selected = {
+            symbol: signal
+            for symbol, signal in forecasts.items()
+            if signal.expected_absolute_return_5d > config["threshold"]
+            or symbol in current_positions
+        }
+        if not selected:
+            event = RebalanceEvent(signal_session, next_xnys_session(signal_session), (), {}, 1.0)
+        else:
+            expected = ExpectedReturns(
+                signal_session,
+                signal_session,
+                {symbol: signal.expected_absolute_return_5d for symbol, signal in selected.items()},
+            )
+            covariance, _ = estimate_5d_covariance_with_inputs(bars, expected)
+            sector_exposures = config.get("sector_exposures_by_session", {}).get(
+                signal_session.isoformat()
+            )
+            if config.get("max_sector_exposure") is not None:
+                if not isinstance(sector_exposures, dict) or not set(expected.values) <= set(
+                    sector_exposures
+                ):
+                    raise ValueError("point_in_time_sector_exposures_incomplete")
+                sector_exposures = {
+                    symbol: sector_exposures[symbol] for symbol in expected.values
+                }
+            raw_caps = config.get("symbol_max_weights")
+            symbol_max_weights = (
+                None
+                if raw_caps is None
+                else {symbol: raw_caps[symbol] for symbol in expected.values if symbol in raw_caps}
+            )
+            if config["max_weight"] > MAX_SYMBOL_WEIGHT and set(symbol_max_weights or {}) != set(
+                expected.values
+            ):
+                raise ValueError("complete_optimizer_symbol_caps_required")
+            feature_symbols = tuple(expected.values)
+            constraints = PortfolioConstraints(
+                signal_session=signal_session,
+                current_weights={
+                    symbol: current_positions.get(symbol, 0.0)
+                    * next(
+                        bar.close
+                        for bar in feature_bars
+                        if bar.symbol == symbol and bar.session == signal_session
+                    )
+                    / equity
+                    for symbol in feature_symbols
+                },
+                turnover_penalty=config["turnover_penalty"],
+                transaction_cost_model=TransactionCostModel(0, 0),
+                min_cash_weight=config["min_cash_weight"],
+                symbol_max_weights=symbol_max_weights,
+                average_daily_dollar_volume=average_daily_dollar_volume(
+                    feature_bars, feature_symbols, signal_session
+                ),
+                portfolio_equity=equity,
+                participation_rate=0.01,
+                sector_exposures=sector_exposures,
+                max_sector_exposure=config.get("max_sector_exposure"),
+            )
+            targets = optimize_portfolio(
+                expected,
+                covariance,
+                risk_aversion=config["risk_aversion"],
+                max_weight=config["max_weight"],
+                constraints=constraints,
+            )
+            event = RebalanceEvent(
+                signal_session,
+                next_xnys_session(signal_session),
+                tuple(selected[symbol] for symbol in sorted(selected)),
+                dict(targets.weights),
+                targets.cash_weight,
+            )
+
+    target_weights = event.weights
+    target_symbols = set(current_positions) | set(target_weights)
+    signal_bars = {
+        bar.symbol: bar for bar in feature_bars if bar.session == signal_session
+    }
+    for symbol in sorted(target_symbols - set(signal_bars)):
+        exact = next(
+            (
+                bar
+                for bar in _paper_market_bars(symbol, signal_session, signal_session)
+                if bar.session == signal_session
+            ),
+            None,
+        )
+        if exact is None:
+            raise ValueError("missing_exact_signal_bar")
+        signal_bars[symbol] = exact
+    target_quantities = {}
+    for symbol in target_symbols:
+        bar = signal_bars[symbol]
+        weight = target_weights.get(symbol, 0.0)
+        target_quantities[symbol] = floor((equity * weight / bar.close) * 1_000_000) / 1_000_000
+    request_rows = []
+    for symbol in sorted(target_symbols):
+        delta = target_quantities[symbol] - current_positions.get(symbol, 0.0)
+        if abs(delta) <= 1e-8:
+            continue
+        side = "buy" if delta > 0 else "sell"
+        quantity = floor(abs(delta) * 1_000_000) / 1_000_000
+        if quantity <= 0:
+            continue
+        client_order_id = str(
+            uuid5(
+                NAMESPACE_URL,
+                f"quantlab:{supervised.id}:{signal_session.isoformat()}:{symbol}:{side}",
+            )
+        )
+        request_rows.append(
+            MarketOrderRequest(
+                client_order_id=client_order_id,
+                symbol=symbol,
+                side=side,
+                quantity=quantity,
+                signal_session=signal_session,
+            )
+        )
+    return sorted(request_rows, key=lambda request: (request.side != "sell", request.symbol))
+
+
+def _finish_supervised_signal(
+    row: SupervisedPaperSession,
+    *,
+    status: Literal["generated", "blocked", "failed"],
+    risk_outcome: Literal["passed", "blocked", "not_applicable"],
+    signal_session: date,
+    order_ids: list[str],
+    error: str | None,
+) -> None:
+    now = datetime.now(timezone.utc)
+    row.pending_signal_session = None
+    row.last_signal_session = signal_session
+    row.last_signal_status = status
+    row.last_risk_outcome = risk_outcome
+    row.last_signal_order_ids = order_ids
+    row.last_signal_at = now
+    row.last_error = error
+    row.heartbeat_at = now
+
+
+def _process_supervised_signal(
+    session: Session, row: SupervisedPaperSession, signal_session: date, settings: Settings
+) -> None:
+    order_ids: list[str] = []
+    try:
+        if session.get(BrokerEmergencyStop, (ExecutionMode.LOCAL_SIMULATED.value, row.account_id)):
+            raise _SupervisedSignalBlocked("emergency_stop_active")
+        requests = _build_supervised_session_orders(session, row, signal_session, settings)
+        if not requests:
+            _finish_supervised_signal(
+                row,
+                status="generated",
+                risk_outcome="not_applicable",
+                signal_session=signal_session,
+                order_ids=[],
+                error=None,
+            )
+            session.commit()
+            return
+        additional_symbols = {request.symbol for request in requests}
+        base_context, rejection = _local_paper_risk_context(
+            session,
+            row.account_id,
+            requests[0],
+            session_max_symbol_weight=float(
+                row.risk_limits["local_paper_max_symbol_weight"]
+            ),
+            additional_symbols=additional_symbols,
+        )
+        if rejection or base_context is None:
+            raise _SupervisedSignalBlocked(rejection or "signal_data_unavailable")
+        pending = list(base_context.pending_orders)
+        for request in requests:
+            context = replace(base_context, pending_orders=tuple(pending))
+            reason = evaluate_pretrade_risk(
+                context=context,
+                mode=ExecutionMode.LOCAL_SIMULATED.value,
+                account_id=row.account_id,
+                signal_session=request.signal_session,
+                symbol=request.symbol,
+                side=request.side,
+                quantity=request.quantity,
+            )
+            if reason is not None:
+                raise _SupervisedSignalBlocked(reason)
+            pending.append(PendingOrder(request.symbol, request.side, request.quantity))
+        row.last_risk_outcome = "passed"
+        broker = _PaperBrokerFacade(row.account_id, session)
+        for request in requests:
+            context, rejection = _local_paper_risk_context(
+                session,
+                row.account_id,
+                request,
+                session_max_symbol_weight=float(
+                    row.risk_limits["local_paper_max_symbol_weight"]
+                ),
+                additional_symbols=additional_symbols,
+            )
+            if rejection or context is None:
+                raise _SupervisedSignalBlocked(rejection or "signal_data_unavailable")
+            snapshot = submit_idempotent_order(
+                session, broker, row.account_id, request, risk_context=context
+            )
+            if snapshot.status == "rejected":
+                raise _SupervisedSignalBlocked(snapshot.rejection_reason or "order_rejected")
+            order_ids.append(snapshot.client_order_id)
+            row.last_signal_order_ids = list(order_ids)
+            session.commit()
+        _process_local_paper_orders(row.account_id, session, set(order_ids))
+        _paper_detail(row.account_id, session)
+        _finish_supervised_signal(
+            row,
+            status="generated",
+            risk_outcome="passed",
+            signal_session=signal_session,
+            order_ids=order_ids,
+            error=None,
+        )
+        session.commit()
+    except _SupervisedSignalBlocked as error:
+        _finish_supervised_signal(
+            row,
+            status="blocked",
+            risk_outcome="blocked",
+            signal_session=signal_session,
+            order_ids=order_ids,
+            error=str(error)[:500],
+        )
+        session.commit()
+    except (OSError, ValueError, TypeError, KeyError, HTTPException):
+        _finish_supervised_signal(
+            row,
+            status="blocked",
+            risk_outcome=("passed" if order_ids else "not_applicable"),
+            signal_session=signal_session,
+            order_ids=order_ids,
+            error="signal_data_unavailable" if not order_ids else "paper_order_processing_failed",
+        )
+        session.commit()
+    except Exception:
+        session.rollback()
+        row = session.get(SupervisedPaperSession, row.id)
+        if row is None:
+            return
+        _finish_supervised_signal(
+            row,
+            status="failed",
+            risk_outcome=("passed" if order_ids else "not_applicable"),
+            signal_session=signal_session,
+            order_ids=order_ids,
+            error="signal_generation_failed",
+        )
+        session.commit()
+
+
+def _supervised_paper_session_worker(stop: Event) -> None:
+    settings = Settings.from_env()
+    engine = _ensure_database(settings)
+    process_id = os.getpid()
+    while not stop.wait(1.0):
+        try:
+            with _order_submission_lock, Session(engine) as session:
+                rows = list(
+                    session.scalars(
+                        select(SupervisedPaperSession).where(
+                            SupervisedPaperSession.status == "active",
+                            SupervisedPaperSession.process_id == process_id,
+                        )
+                    )
+                )
+                now = datetime.now(timezone.utc)
+                for row in rows:
+                    row.heartbeat_at = now
+                    row.connection_state = "connected"
+                session.commit()
+                queued = next((row for row in rows if row.pending_signal_session is not None), None)
+                if queued is not None:
+                    _process_supervised_signal(
+                        session, queued, queued.pending_signal_session, settings
+                    )
+        except Exception as error:
+            logger.warning(
+                "Supervised paper session worker failed with %s", type(error).__name__
+            )
+
+
+@app.get(
+    "/api/paper-trading/sessions",
+    response_model=list[SupervisedPaperSessionOut],
+)
+def list_supervised_paper_sessions(
+    account_id: str = Query(min_length=1, max_length=36),
+    session: Session = Depends(get_session),
+):
+    if session.get(SimulatedAccount, account_id) is None:
+        raise HTTPException(404, "account not found")
+    rows = session.scalars(
+        select(SupervisedPaperSession)
+        .where(SupervisedPaperSession.account_id == account_id)
+        .order_by(SupervisedPaperSession.started_at.desc())
+    )
+    return [_supervised_session_payload(row) for row in rows]
+
+
+@app.post(
+    "/api/paper-trading/sessions",
+    response_model=SupervisedPaperSessionOut,
+    status_code=201,
+)
+@_paper_serialized
+def start_supervised_paper_session(
+    payload: SupervisedPaperSessionCreate, session: Session = Depends(get_session)
+):
+    account = session.get(SimulatedAccount, payload.account_id)
+    if account is None:
+        raise HTTPException(404, "account not found")
+    if session.get(BrokerEmergencyStop, (ExecutionMode.LOCAL_SIMULATED.value, account.id)):
+        raise HTTPException(409, "emergency_stop_active")
+    if _local_paper_max_symbol_weight(session) is None:
+        raise HTTPException(503, "local_risk_settings_unavailable")
+    active = session.scalar(
+        select(SupervisedPaperSession.id).where(
+            SupervisedPaperSession.account_id == account.id,
+            SupervisedPaperSession.status == "active",
+        )
+    )
+    if active is not None:
+        raise HTTPException(409, "active_supervised_session_exists")
+    strategy = session.get(Strategy, payload.strategy_id)
+    if strategy is None or strategy.archived:
+        raise HTTPException(404, "strategy not found")
+    version = session.scalar(
+        select(StrategyVersion)
+        .where(StrategyVersion.strategy_id == strategy.id)
+        .order_by(StrategyVersion.version.desc())
+        .limit(1)
+    )
+    if version is None:
+        raise HTTPException(404, "strategy version not found")
+    try:
+        strategy_config = _validated_strategy_config(version.config)
+        model_registration = _supervised_model_snapshot(
+            session, strategy_config, Settings.from_env()
+        )
+    except (OSError, ValueError, TypeError, KeyError):
+        raise HTTPException(422, "strategy configuration or selected model is invalid") from None
+    now = datetime.now(timezone.utc)
+    row = SupervisedPaperSession(
+        id=str(uuid4()),
+        account_id=account.id,
+        strategy_id=strategy.id,
+        strategy_version=version.version,
+        strategy_name=strategy.name,
+        strategy_config=strategy_config,
+        model_registration=model_registration,
+        mode=ExecutionMode.LOCAL_SIMULATED.value,
+        data_source="replayed_bars",
+        status="active",
+        process_id=os.getpid(),
+        heartbeat_at=now,
+        connection_state="connected",
+        risk_limits={
+            "local_paper_max_symbol_weight": _local_paper_max_symbol_weight(session)
+        },
+        last_reconciliation_at=None,
+        pending_signal_session=None,
+        last_signal_session=None,
+        last_signal_status="idle",
+        last_signal_order_ids=[],
+        last_signal_at=None,
+        last_risk_outcome="not_run",
+        last_error=None,
+        started_at=now,
+        stopped_at=None,
+    )
+    session.add(row)
+    session.commit()
+    session.refresh(row)
+    return _supervised_session_payload(row)
+
+
+@app.post(
+    "/api/paper-trading/sessions/{session_id}/signals",
+    response_model=SupervisedPaperSessionOut,
+    status_code=202,
+)
+@_paper_serialized
+def queue_supervised_paper_signal(
+    session_id: str,
+    payload: SupervisedPaperSignalCreate,
+    session: Session = Depends(get_session),
+):
+    row = session.get(SupervisedPaperSession, session_id)
+    if row is None:
+        raise HTTPException(404, "supervised session not found")
+    if row.status != "active" or row.process_id != os.getpid():
+        raise HTTPException(409, "supervised session is not active in this process")
+    signal_session = payload.signal_session
+    if not is_xnys_session(signal_session) or signal_session > previous_xnys_session(date.today()):
+        raise HTTPException(422, "signal_session must be a completed XNYS session")
+    if weekly_rebalance_sessions(signal_session, signal_session) != (signal_session,):
+        raise HTTPException(422, "signal_session must be a weekly rebalance session")
+    if row.pending_signal_session is not None:
+        raise HTTPException(409, "signal_already_queued")
+    if row.last_signal_session == signal_session and row.last_signal_status in (
+        "generated",
+        "failed",
+    ):
+        raise HTTPException(409, "signal_session_already_processed")
+    row.pending_signal_session = signal_session
+    row.last_signal_session = signal_session
+    row.last_signal_status = "queued"
+    row.last_signal_order_ids = []
+    row.last_risk_outcome = "not_run"
+    row.last_error = None
+    row.heartbeat_at = datetime.now(timezone.utc)
+    session.commit()
+    session.refresh(row)
+    return _supervised_session_payload(row)
+
+
+@app.post(
+    "/api/paper-trading/sessions/{session_id}/stop",
+    response_model=SupervisedPaperSessionOut,
+)
+@_paper_serialized
+def stop_supervised_paper_session(
+    session_id: str, session: Session = Depends(get_session)
+):
+    row = session.get(SupervisedPaperSession, session_id)
+    if row is None:
+        raise HTTPException(404, "supervised session not found")
+    if row.status == "active":
+        now = datetime.now(timezone.utc)
+        if row.pending_signal_session is not None:
+            row.pending_signal_session = None
+            row.last_signal_status = "blocked"
+            row.last_risk_outcome = "not_applicable"
+            row.last_error = "signal canceled because session stopped"
+            row.last_signal_at = now
+        row.status = "stopped"
+        row.process_id = None
+        row.heartbeat_at = now
+        row.connection_state = "disconnected"
+        row.stopped_at = now
+        session.commit()
+        session.refresh(row)
+    return _supervised_session_payload(row)
 
 
 @app.delete("/api/paper-trading/accounts/{account_id}/emergency-stop")

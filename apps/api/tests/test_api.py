@@ -1482,7 +1482,7 @@ class ApiTest(unittest.TestCase):
             revision = connection.execute(
                 text("SELECT version_num FROM alembic_version")
             ).scalar_one()
-        self.assertEqual(revision, "0013_backtest_progress")
+        self.assertEqual(revision, "0014_supervised_paper_sessions")
         archived = self.client.post(f"/api/strategies/{strategy['id']}/archive")
         self.assertTrue(archived.json()["archived"])
         self.assertEqual(self.client.post("/api/strategies/999/archive").status_code, 404)

@@ -1,12 +1,13 @@
 "use client";
 
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api, AlpacaPaperSnapshot, AlpacaPaperSnapshotResponse, PaperOrderActionResult, PaperOrderReconciliation, PaperTradingAccount, PaperTradingAccountDetail, PaperTradingOrder } from "./api-client";
+import { api, AlpacaPaperSnapshot, AlpacaPaperSnapshotResponse, PaperOrderActionResult, PaperOrderReconciliation, PaperTradingAccount, PaperTradingAccountDetail, PaperTradingOrder, Strategy, SupervisedPaperSession } from "./api-client";
 import { EquityChart } from "./backtesting-panel";
 import SectionHeading from "./section-heading";
 
 const money = (value: number | null | undefined) => value == null || !Number.isFinite(value) ? "Unavailable" : `$${value.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const quantity = (value: number) => value.toLocaleString(undefined, { maximumFractionDigits: 6 });
+const localTime = (value: string | null) => value ? new Date(value).toLocaleString() : "Not recorded";
 const terminal = new Set(["filled", "canceled", "rejected"]);
 const reconciliationMessage = (result: PaperOrderReconciliation) => `Reconciliation · ${result.updated_order_ids.length} updated · ${result.canceled_order_ids.length} canceled${result.discrepancies.length ? ` · discrepancies: ${result.discrepancies.join(", ")}` : " · no discrepancies"}${result.failures.length ? ` · failures: ${result.failures.map(failure => `${failure.order_id}: ${failure.code}`).join(", ")}` : ""}`;
 const emergencyStopMessage = (result: PaperOrderActionResult) => `Emergency stop active · ${result.canceled_order_ids.length} orders canceled${result.failures.length ? ` · cancellation failures: ${result.failures.map(failure => `${failure.order_id}: ${failure.code}`).join(", ")}` : ""}`;
@@ -45,6 +46,17 @@ export default function PaperTradingPanel() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [strategies, setStrategies] = useState<Strategy[]>([]);
+  const [supervisedSessions, setSupervisedSessions] = useState<SupervisedPaperSession[]>([]);
+  const [supervisedStrategyId, setSupervisedStrategyId] = useState("");
+  const [supervisedSignalSession, setSupervisedSignalSession] = useState("");
+  const [supervisedBusy, setSupervisedBusy] = useState(false);
+  const [supervisedError, setSupervisedError] = useState("");
+  const [supervisedNotice, setSupervisedNotice] = useState("");
+  const supervisedSessionsRef = useRef<SupervisedPaperSession[]>([]);
+  const supervisedRequestId = useRef(0);
+  const supervisedAccountId = useRef(accountId);
+  supervisedAccountId.current = accountId;
   const [alpacaError, setAlpacaError] = useState("");
   const [alpacaNotice, setAlpacaNotice] = useState("");
   const [alpacaStatus, setAlpacaStatus] = useState<"loading" | "not_configured" | "misconfigured" | "unavailable" | "connected">("loading");
@@ -190,8 +202,79 @@ export default function PaperTradingPanel() {
     await loadDetail(selected?.id ?? "");
   }, [loadDetail]);
 
+  const refreshSupervisedSessions = useCallback(async () => {
+    if (!accountId) { supervisedSessionsRef.current = []; setSupervisedSessions([]); return; }
+    const requestId = ++supervisedRequestId.current;
+    const rows = await api.listSupervisedPaperSessions(accountId);
+    if (requestId !== supervisedRequestId.current || accountId !== supervisedAccountId.current) return;
+    const previous = supervisedSessionsRef.current;
+    supervisedSessionsRef.current = rows;
+    setSupervisedSessions(rows);
+    setSupervisedError("");
+    const completedSignal = previous.map(session => rows.find(next => next.id === session.id &&
+      session.last_signal_status === "queued" && next.last_signal_status !== "queued")).find(Boolean);
+    if (completedSignal) {
+      await loadDetail(accountId);
+      setSupervisedNotice(`Signal processing ${completedSignal.last_signal_status}; local paper account orders refreshed.`);
+    }
+  }, [accountId, loadDetail]);
+
   useEffect(() => { refresh("").catch(e => setError(e instanceof Error ? e.message : "Could not load paper accounts.")).finally(() => setLoading(false)); }, [refresh]);
+  useEffect(() => { supervisedRequestId.current += 1; supervisedSessionsRef.current = []; setSupervisedSessions([]); setSupervisedError(""); setSupervisedNotice(""); void refreshSupervisedSessions().catch(e => setSupervisedError(e instanceof Error ? e.message : "Could not load supervised sessions.")); }, [accountId, refreshSupervisedSessions]);
+  useEffect(() => { void api.listStrategies().then(setStrategies).catch(e => setSupervisedError(e instanceof Error ? e.message : "Could not load strategies.")); }, []);
   useEffect(() => { void refreshAlpaca(); }, [refreshAlpaca]);
+
+  const hasActiveSupervisedSession = supervisedSessions.some(session => session.status === "active");
+  useEffect(() => {
+    if (!accountId || !hasActiveSupervisedSession) return;
+    const timer = window.setInterval(() => { void refreshSupervisedSessions().catch(e => setSupervisedError(e instanceof Error ? e.message : "Could not refresh supervised session.")); }, 2500);
+    return () => window.clearInterval(timer);
+  }, [accountId, hasActiveSupervisedSession, refreshSupervisedSessions]);
+
+  async function startSupervisedSession() {
+    const selectedStrategy = strategies.find(strategy => String(strategy.id) === supervisedStrategyId && !strategy.archived);
+    if (!accountId || !selectedStrategy || hasActiveSupervisedSession || supervisedBusy) return;
+    setSupervisedBusy(true); setSupervisedError(""); setSupervisedNotice("");
+    try {
+      const session = await api.startSupervisedPaperSession(accountId, selectedStrategy.id);
+      supervisedSessionsRef.current = [session, ...supervisedSessionsRef.current.filter(row => row.id !== session.id)];
+      setSupervisedSessions(supervisedSessionsRef.current);
+      await refreshSupervisedSessions();
+      setSupervisedNotice("Local supervised paper session started.");
+    } catch (e) { setSupervisedError(e instanceof Error ? e.message : "Could not start supervised paper session."); }
+    finally { setSupervisedBusy(false); }
+  }
+
+  async function generateSupervisedSignal(event: FormEvent<HTMLFormElement>, session: SupervisedPaperSession) {
+    event.preventDefault();
+    if (!supervisedSignalSession || session.status !== "active" || session.last_signal_status === "queued" || supervisedBusy) return;
+    setSupervisedBusy(true); setSupervisedError(""); setSupervisedNotice("");
+    try {
+      const updated = await api.generateSupervisedPaperSignal(session.id, supervisedSignalSession);
+      supervisedSessionsRef.current = supervisedSessionsRef.current.map(row => row.id === updated.id ? updated : row);
+      setSupervisedSessions(supervisedSessionsRef.current);
+      setSupervisedNotice(updated.last_signal_status === "queued" ? "Signal queued for the local worker using replayed historical bars." : `Signal ${updated.last_signal_status} on the local worker.`);
+      await refreshSupervisedSessions();
+      if (updated.last_signal_status === "generated") {
+        await loadDetail(accountId);
+        setSupervisedNotice("Generated signal finished; local paper account orders refreshed.");
+      }
+    } catch (e) { setSupervisedError(e instanceof Error ? e.message : "Could not queue supervised signal."); }
+    finally { setSupervisedBusy(false); }
+  }
+
+  async function stopSupervisedSession(session: SupervisedPaperSession) {
+    if (session.status !== "active" || supervisedBusy) return;
+    setSupervisedBusy(true); setSupervisedError(""); setSupervisedNotice("");
+    try {
+      const updated = await api.stopSupervisedPaperSession(session.id);
+      supervisedSessionsRef.current = supervisedSessionsRef.current.map(row => row.id === updated.id ? updated : row);
+      setSupervisedSessions(supervisedSessionsRef.current);
+      await refreshSupervisedSessions();
+      setSupervisedNotice("Local supervised paper session stopped.");
+    } catch (e) { setSupervisedError(e instanceof Error ? e.message : "Could not stop supervised paper session."); }
+    finally { setSupervisedBusy(false); }
+  }
 
   async function run<T>(action: () => Promise<T>, message: string | ((result: T) => string)) {
     if (!accountId || busy) return;
@@ -315,6 +398,39 @@ export default function PaperTradingPanel() {
       <form className="paper-create" onSubmit={createAccount}><label htmlFor="paper-initial-cash">INITIAL CASH USD</label><input id="paper-initial-cash" type="number" min="0.01" step="0.01" value={cash} onChange={e => setCash(e.target.value)} required/><button className="market-button secondary" disabled={loading || busy || accountCreateUnconfirmed}>Create account</button>{accountCreateUnconfirmed && <span role="status">Reload before retrying account creation.</span>}</form>
       <div className="paper-controls"><button className="market-button secondary" disabled={!accountId || busy} onClick={() => void refresh(accountId).catch(e => setError(e instanceof Error ? e.message : "Could not refresh paper account."))}>Refresh account</button><button className="market-button secondary" disabled={!accountId || busy} onClick={() => void run(() => api.processPaperTradingOrders(accountId), "Due orders processed.")}>Process due orders</button><button className="market-button secondary" disabled={!accountId || busy} onClick={() => void run(() => api.reconcilePaperTradingAccount(accountId), reconciliationMessage)}>Reconcile</button></div>
     </div>
+    <section className="paper-box paper-orders" aria-labelledby="supervised-paper-title" aria-busy={supervisedBusy}>
+      <h3 id="supervised-paper-title">Supervised local paper session</h3>
+      <p className="paper-muted">A local worker generates signals from replayed historical bars. This session does not use live market data or send broker orders.</p>
+      <div className="paper-toolbar">
+        <label htmlFor="supervised-paper-strategy">STRATEGY<select id="supervised-paper-strategy" value={supervisedStrategyId} onChange={event => setSupervisedStrategyId(event.target.value)} disabled={supervisedBusy || hasActiveSupervisedSession}><option value="">Choose a saved strategy</option>{strategies.filter(strategy => !strategy.archived).map(strategy => <option key={strategy.id} value={strategy.id}>{strategy.name} · v{strategy.version}</option>)}</select></label>
+        <button type="button" className="market-button" disabled={!accountId || !supervisedStrategyId || hasActiveSupervisedSession || supervisedBusy} onClick={() => void startSupervisedSession()}>Start session</button>
+      </div>
+      {!accountId && <p className="paper-muted" role="status">Select or create a local simulated account to start a session.</p>}
+      {accountId && !supervisedSessions.length && <p className="paper-muted" role="status">No supervised sessions for this account.</p>}
+      {supervisedSessions.map(session => <div className="paper-state" key={session.id}>
+        <strong className={session.status === "active" && session.connection_state === "connected" ? "running" : "stopped"}>{session.status.toUpperCase()} · {session.connection_state.toUpperCase()}</strong>
+        <span>Strategy · {session.strategy_name} · version {session.strategy_version}</span>
+        <span>Execution · local worker · replayed historical bars</span>
+        <span>Worker PID · {session.process_id ?? "Not running"}</span>
+        <span>Heartbeat · {localTime(session.heartbeat_at)}</span>
+        <span>Maximum symbol weight · {(session.risk_limits.local_paper_max_symbol_weight * 100).toFixed(1)}% of equity</span>
+        <span>Last reconciliation · {localTime(session.last_reconciliation_at)}</span>
+        <span>Last signal · {session.last_signal_status}{session.last_signal_session ? ` · ${session.last_signal_session}` : ""}{session.pending_signal_session ? ` · queued for ${session.pending_signal_session}` : ""}</span>
+        <span>Last risk check · {session.last_risk_outcome}</span>
+        {session.last_signal_order_ids.length > 0 && <span>Generated order IDs · {session.last_signal_order_ids.join(", ")}</span>}
+        {session.last_signal_at && <span>Signal updated · {localTime(session.last_signal_at)}</span>}
+        {session.last_error && <p className="bt-error" role="alert">{session.last_error}</p>}
+        {session.status === "active" && <>
+          <form className="paper-order-form" onSubmit={event => void generateSupervisedSignal(event, session)}>
+            <label htmlFor={`supervised-signal-session-${session.id}`}>SIGNAL SESSION<input id={`supervised-signal-session-${session.id}`} type="date" value={supervisedSignalSession} onChange={event => setSupervisedSignalSession(event.target.value)} required disabled={supervisedBusy || session.last_signal_status === "queued"}/></label>
+            <button type="submit" className="market-button" disabled={supervisedBusy || session.last_signal_status === "queued" || !supervisedSignalSession}>Generate signal</button>
+          </form>
+          <button type="button" className="market-button stop-button" disabled={supervisedBusy} onClick={() => void stopSupervisedSession(session)}>Stop session</button>
+        </>}
+        <span>Started · {localTime(session.started_at)}{session.stopped_at ? ` · stopped ${localTime(session.stopped_at)}` : ""}</span>
+      </div>)}
+      {supervisedError && <div className="bt-error" role="alert">{supervisedError}</div>}{supervisedNotice && <p className="paper-notice" role="status">{supervisedNotice}</p>}
+    </section>
     {detail && <>
       <div className="paper-state"><strong className={detail.emergency_stop ? "stopped" : "running"}>{detail.emergency_stop ? "EMERGENCY STOP ACTIVE" : "ORDERS ENABLED"}</strong><span>Session · {sessionStatus}</span><span>Data · {detail.data_status === "available" ? `replayed bars${detail.data_session ? ` · ${detail.data_session}` : ""}` : "unavailable"}</span><span>Active strategy · manual orders</span><span>Risk check · {riskStatus}</span><div className="paper-stop-actions"><button className="market-button stop-button" disabled={busy || detail.emergency_stop} onClick={() => void run(() => api.stopPaperTradingAccount(accountId), emergencyStopMessage)}>Emergency stop</button><button className="market-button secondary" disabled={busy || !detail.emergency_stop} onClick={() => void run(() => api.clearPaperTradingStop(accountId), "Emergency stop cleared after server checks.")}>Clear stop</button></div></div>
       <div className="paper-metrics"><div><span>CASH</span><strong>{money(detail.account.cash_usd)}</strong></div><div><span>EQUITY</span><strong>{money(detail.account.equity_usd)}</strong></div><div><span>POSITIONS</span><strong>{detail.account.positions.length}</strong></div><div><span>MODE</span><strong>LOCAL SIMULATED</strong></div></div>

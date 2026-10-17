@@ -20,6 +20,17 @@ export type BacktestArtifact = { run_id: string; manifest: BacktestManifest; res
 export type PaperTradingAccount = { id: string; mode: "local_simulated"; currency: "USD"; cash_usd: number; equity_usd: number; positions: { symbol: string; quantity: number; market_value_usd: number }[] };
 export type PaperTradingOrder = { mode: "local_simulated"; client_order_id: string; broker_order_id: string | null; symbol: string; side: "buy" | "sell"; quantity: number; signal_session: string; eligible_session: string; status: "accepted" | "partially_filled" | "filled" | "canceled" | "rejected"; rejection_reason: string | null; filled_quantity: number; average_fill_price_usd: number | null };
 export type PaperTradingAccountDetail = { account: PaperTradingAccount; orders: PaperTradingOrder[]; emergency_stop: boolean; data_session: string | null; data_status: "available" | "missing"; equity_curve: { session: string; equity_usd: number; cash_usd: number }[]; execution_assumptions: { commission_bps: 0; slippage_bps: 0; participation_rate: number } };
+export type SupervisedPaperSession = {
+  id: string; account_id: string; strategy_id: number; strategy_version: number; strategy_name: string;
+  mode: "local_simulated"; data_source: "replayed_bars"; status: "active" | "stopped" | "interrupted" | "failed";
+  process_id: number | null; heartbeat_at: string | null; connection_state: "connected" | "disconnected";
+  risk_limits: { local_paper_max_symbol_weight: number }; last_reconciliation_at: string | null;
+  pending_signal_session: string | null; last_signal_session: string | null;
+  last_signal_status: "idle" | "queued" | "generated" | "blocked" | "failed";
+  last_signal_order_ids: string[]; last_signal_at: string | null;
+  last_risk_outcome: "not_run" | "passed" | "blocked" | "not_applicable"; last_error: string | null;
+  started_at: string; stopped_at: string | null;
+};
 export type PaperOrderActionResult = { canceled_order_ids: string[]; failures: { order_id: string; code: string }[] };
 export type PaperOrderReconciliation = PaperOrderActionResult & { updated_order_ids: string[]; discrepancies: string[] };
 export type AlpacaPaperOrder = Omit<PaperTradingOrder, "mode"> & { mode: "alpaca_paper" };
@@ -132,6 +143,10 @@ export const api = {
   listPaperTradingAccounts: () => request<PaperTradingAccount[]>("/api/paper-trading/accounts"),
   createPaperTradingAccount: (initial_cash_usd: number) => request<PaperTradingAccount>("/api/paper-trading/accounts", { method: "POST", body: JSON.stringify({ initial_cash_usd }) }),
   getPaperTradingAccount: (id: string) => request<PaperTradingAccountDetail>(`/api/paper-trading/accounts/${encodeURIComponent(id)}`),
+  listSupervisedPaperSessions: (accountId: string) => request<SupervisedPaperSession[]>(`/api/paper-trading/sessions?account_id=${encodeURIComponent(accountId)}`),
+  startSupervisedPaperSession: (account_id: string, strategy_id: number) => request<SupervisedPaperSession>("/api/paper-trading/sessions", { method: "POST", body: JSON.stringify({ account_id, strategy_id }) }),
+  generateSupervisedPaperSignal: (sessionId: string | number, signal_session: string) => request<SupervisedPaperSession>(`/api/paper-trading/sessions/${encodeURIComponent(sessionId)}/signals`, { method: "POST", body: JSON.stringify({ signal_session }) }),
+  stopSupervisedPaperSession: (sessionId: string | number) => request<SupervisedPaperSession>(`/api/paper-trading/sessions/${encodeURIComponent(sessionId)}/stop`, { method: "POST" }),
   getAlpacaPaperSnapshot: () => request<AlpacaPaperSnapshotResponse>("/api/paper-trading/alpaca/snapshot"),
   submitAlpacaPaperOrder: (id: string, payload: { client_order_id: string; symbol: string; side: "buy" | "sell"; quantity: number; signal_session: string }) => request<AlpacaPaperOrder>(`/api/paper-trading/alpaca/accounts/${encodeURIComponent(id)}/orders`, { method: "POST", body: JSON.stringify(payload) }),
   cancelAlpacaPaperOrder: (id: string, clientOrderId: string) => request<AlpacaPaperOrder>(`/api/paper-trading/alpaca/accounts/${encodeURIComponent(id)}/orders/${encodeURIComponent(clientOrderId)}/cancel`, { method: "POST" }),
