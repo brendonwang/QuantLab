@@ -1419,6 +1419,14 @@ def check_backtest_progress(page, state: dict[str, object]) -> None:
             "Simulation progress must report the persisted completed and total sessions"
         )
 
+    state.update(phase="simulating", completed_sessions=None, total_sessions=None)
+    section.get_by_role("button", name="Refresh", exact=True).click()
+    status.filter(has_text="Simulation session progress is unavailable.").wait_for(
+        timeout=10000
+    )
+    if progress.count() != 0:
+        raise AssertionError("Unavailable simulation progress must not render a progress bar")
+
     state.update(phase="finalizing")
     section.get_by_role("button", name="Refresh", exact=True).click()
     status.filter(has_text="Finalizing results and saving the backtest.").wait_for(timeout=10000)

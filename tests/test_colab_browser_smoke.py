@@ -236,6 +236,11 @@ class ColabBrowserSmokeTests(unittest.TestCase):
             'state.update(phase="simulating", completed_sessions=3, total_sessions=10)',
             source,
         )
+        self.assertIn('"Simulation session progress is unavailable."', source)
+        self.assertIn(
+            'state.update(phase="simulating", completed_sessions=None, total_sessions=None)',
+            source,
+        )
         self.assertIn('page.route("**/api/backtests/1/result", mock_result)', source)
         self.assertLess(
             source.index('page.route("**/api/backtests**", mock_backtests)'),
