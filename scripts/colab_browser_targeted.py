@@ -802,7 +802,7 @@ def check_strategy_model_list_race(page, artifact_id: str) -> None:
 
     model_select = page.locator("#strategy-model")
     registered_option = model_select.locator(f'option[value="{artifact_id}"]')
-    registered_option.wait_for(timeout=10000)
+    registered_option.wait_for(state="attached", timeout=10000)
     model_select.select_option(artifact_id)
     registered_label = registered_option.inner_text()
     if model_select.input_value() != artifact_id or "Unlisted artifact" in registered_label:

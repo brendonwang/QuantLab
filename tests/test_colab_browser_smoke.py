@@ -186,6 +186,7 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         self.assertIn("def mock_strategy_models(page)", source)
         self.assertIn('route.fulfill(json=[] if requests["count"] == 1 else [model])', source)
         self.assertIn("def check_strategy_model_list_race(page, artifact_id: str)", source)
+        self.assertIn('registered_option.wait_for(state="attached", timeout=10000)', source)
         self.assertIn('nav.get_by_role("link", name="Overview").click()', source)
         self.assertIn('nav.get_by_role("link", name="Strategies").click()', source)
         self.assertIn(
