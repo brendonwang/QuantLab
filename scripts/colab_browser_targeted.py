@@ -121,6 +121,101 @@ def check_dashboard_alerts(page) -> None:
         raise AssertionError("The failed backtest alert does not navigate to Backtesting")
 
 
+def mock_dashboard_paper_account_details(page) -> dict:
+    account = {
+        "id": "overview-delayed-account",
+        "mode": "local_simulated",
+        "currency": "USD",
+        "cash_usd": 10000.0,
+        "equity_usd": 10000.0,
+        "positions": [],
+    }
+    detail = {
+        "account": account,
+        "orders": [
+            {
+                "mode": "local_simulated",
+                "client_order_id": "overview-test-fill",
+                "broker_order_id": None,
+                "symbol": "QLTEST",
+                "side": "buy",
+                "quantity": 1.0,
+                "signal_session": "2025-01-02",
+                "eligible_session": "2025-01-03",
+                "status": "filled",
+                "rejection_reason": None,
+                "filled_quantity": 1.0,
+                "average_fill_price_usd": 100.0,
+            }
+        ],
+        "emergency_stop": False,
+        "data_session": None,
+        "data_status": "missing",
+        "equity_curve": [],
+        "execution_assumptions": {
+            "commission_bps": 0,
+            "slippage_bps": 0,
+            "participation_rate": 0.1,
+        },
+    }
+    state = {"account": account, "detail": detail, "pending_details": []}
+
+    def accounts(route) -> None:
+        path = urlsplit(route.request.url).path
+        if route.request.method == "GET" and path == "/api/paper-trading/accounts":
+            route.fulfill(json=[account])
+        elif (
+            route.request.method == "GET"
+            and path == f"/api/paper-trading/accounts/{account['id']}"
+        ):
+            state["pending_details"].append(route)
+        else:
+            route.continue_()
+
+    page.route("**/api/paper-trading/accounts**", accounts)
+    return state
+
+
+def check_dashboard_paper_account_loading(page, state: dict) -> None:
+    activity = page.get_by_role(
+        "region", name="Recent research and paper-trading activity"
+    )
+    account_loading = activity.get_by_role("status").filter(
+        has_text="Loading account detail…"
+    )
+    fills_loading = activity.get_by_role("status").filter(
+        has_text="Loading simulated fills…"
+    )
+    account_loading.wait_for(timeout=10000)
+    fills_loading.wait_for(timeout=10000)
+    if not state["pending_details"]:
+        raise AssertionError("The Dashboard did not request its paper-account detail")
+
+    delayed_panels = (
+        "Loading saved jobs…",
+        "Loading training records…",
+        "Loading model registry…",
+        "Loading saved backtests…",
+        "Loading recent alerts…",
+    )
+    still_loading = [
+        label for label in delayed_panels if activity.get_by_text(label, exact=True).count()
+    ]
+    if still_loading:
+        raise AssertionError(
+            "Unrelated Dashboard panels remained blocked by paper-account detail: "
+            + ", ".join(still_loading)
+        )
+
+    for route in state["pending_details"]:
+        route.fulfill(json=state["detail"])
+    page.get_by_text("First listed account · overview-delayed-account", exact=False).wait_for(
+        timeout=10000
+    )
+    fills = activity.get_by_role("list", name="Recent local simulated order fills")
+    fills.get_by_text("QLTEST buy · 1 @ $100.00", exact=False).wait_for(timeout=10000)
+
+
 def check_paper_account_feedback_scope(page) -> None:
     section = page.locator("#paper-trading")
     account_selector = section.locator(".paper-toolbar label").filter(
@@ -1677,8 +1772,10 @@ def main() -> None:
                             )
                         if args.section == "research-models":
                             mock_research_models(page)
+                        dashboard_paper_state = None
                         if args.section == "overview":
                             mock_dashboard_alerts(page)
+                            dashboard_paper_state = mock_dashboard_paper_account_details(page)
                         market_data_state = (
                             mock_market_data_ingestion(page)
                             if args.section == "market-data"
@@ -1703,6 +1800,8 @@ def main() -> None:
                             check_stale_inference_clears(page)
                         if args.section == "overview":
                             check_dashboard_alerts(page)
+                            assert dashboard_paper_state is not None
+                            check_dashboard_paper_account_loading(page, dashboard_paper_state)
                         if args.section == "paper-trading":
                             check_paper_account_feedback_scope(page)
                             check_supervised_paper_lifecycle(

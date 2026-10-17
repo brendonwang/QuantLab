@@ -52,6 +52,15 @@ test("dashboard keeps a loaded completed result visible when recent activity fai
   assert.ok(summary.indexOf(": result ?") < summary.indexOf(": error ?"));
 });
 
+test("dashboard activity does not wait for paper-account detail to finish loading", () => {
+  const overview = readFileSync(new URL("./backtest-overview.tsx", import.meta.url), "utf8");
+
+  assert.doesNotMatch(overview, /await Promise\.all\(pendingDetails\)/);
+  assert.match(overview, /setPaperAccountLoading\(true\)/);
+  assert.match(overview, /paperAccountLoading \? <span role="status" aria-live="polite">Loading account detail…<\/span>/);
+  assert.match(overview, /paperAccountLoading \? <span role="status" aria-live="polite">Loading simulated fills…<\/span>/);
+});
+
 test("dashboard alerts list recent persisted backtest and experiment failures without details", () => {
   const alerts = recentDashboardAlerts(
     [

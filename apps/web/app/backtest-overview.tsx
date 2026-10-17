@@ -31,6 +31,7 @@ export default function BacktestOverview({ refreshKey }: { refreshKey: number })
   const [activeModels, setActiveModels] = useState<ActiveModel[] | null>(null);
   const [paperAccounts, setPaperAccounts] = useState<PaperTradingAccount[] | null>(null);
   const [paperAccount, setPaperAccount] = useState<PaperTradingAccountDetail | null>(null);
+  const [paperAccountLoading, setPaperAccountLoading] = useState(false);
   const [alerts, setAlerts] = useState<DashboardAlert[] | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -48,6 +49,7 @@ export default function BacktestOverview({ refreshKey }: { refreshKey: number })
     setActiveModels(null);
     setPaperAccounts(null);
     setPaperAccount(null);
+    setPaperAccountLoading(false);
     setAlerts(null);
     Promise.allSettled([
       api.listBacktests(),
@@ -80,7 +82,6 @@ export default function BacktestOverview({ refreshKey }: { refreshKey: number })
           ? recentDashboardAlerts(failedBacktests.value, experimentRows.value)
           : null,
       );
-      const pendingDetails: Promise<void>[] = [];
       const latestCompleted = completedBacktests.status === "fulfilled"
         ? completedBacktests.value
         : undefined;
@@ -90,26 +91,28 @@ export default function BacktestOverview({ refreshKey }: { refreshKey: number })
         setError("Could not load completed backtests. Refresh to try again.");
       }
       if (latestCompleted) {
-        pendingDetails.push(api.getBacktestResult(latestCompleted.id).then(artifact => {
+        void api.getBacktestResult(latestCompleted.id).then(artifact => {
           if (!cancelled) setResult(artifact);
         }).catch(() => {
           if (!cancelled) setError("Could not load the saved result. Refresh to try again.");
-        }));
+        });
       }
       if (accounts.status === "fulfilled") {
         setPaperAccounts(accounts.value);
         const account = accounts.value[0];
         if (account) {
-          pendingDetails.push(api.getPaperTradingAccount(account.id).then(detail => {
+          setPaperAccountLoading(true);
+          void api.getPaperTradingAccount(account.id).then(detail => {
             if (!cancelled) setPaperAccount(detail);
           }).catch(() => {
             if (!cancelled) setPaperAccount(null);
-          }));
+          }).finally(() => {
+            if (!cancelled) setPaperAccountLoading(false);
+          });
         }
       } else {
         setPaperAccounts(null);
       }
-      await Promise.all(pendingDetails);
     }).catch(() => {
       if (!cancelled) setError("Could not load dashboard activity. Refresh to try again.");
     }).finally(() => { if (!cancelled) setLoading(false); });
@@ -167,7 +170,7 @@ export default function BacktestOverview({ refreshKey }: { refreshKey: number })
       </div>
       <div className="activity-item">
         <h3>Local paper account</h3>
-        {loading ? <span>Loading simulated account…</span> : paperAccounts === null ? <span>Paper account status unavailable.</span> : paperAccounts.length === 0 ? <span>No local simulated account yet. Create one in Paper Trading.</span> : !paperAccount ? <span>Account detail unavailable; review the Paper Trading page.</span> : <>
+        {loading ? <span>Loading simulated account…</span> : paperAccounts === null ? <span>Paper account status unavailable.</span> : paperAccounts.length === 0 ? <span>No local simulated account yet. Create one in Paper Trading.</span> : paperAccountLoading ? <span role="status" aria-live="polite">Loading account detail…</span> : !paperAccount ? <span>Account detail unavailable; review the Paper Trading page.</span> : <>
           <span>First listed account · {paperAccount.account.id} · change on <a href="#paper-trading">Paper Trading</a>.</span>
           <span>Equity ${paperAccount.account.equity_usd.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} · cash ${paperAccount.account.cash_usd.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} · {paperAccount.account.positions.length} positions</span>
           <span>{paperAccount.emergency_stop ? "Emergency stop active." : "Local simulation only; live orders are not supported."} Data · {paperAccount.data_status}</span>
@@ -175,7 +178,7 @@ export default function BacktestOverview({ refreshKey }: { refreshKey: number })
       </div>
       <div className="activity-item">
         <h3>Recent local paper fills</h3>
-        {loading ? <span>Loading simulated fills…</span> : paperAccounts === null ? <span>Paper fill history unavailable.</span> : !paperAccounts.length ? <span>No local simulated account yet.</span> : !paperAccount ? <span>Paper fill history unavailable.</span> : recentFills.length ? <ul className="overview-job-list" aria-label="Recent local simulated order fills">{recentFills.map(order => <li key={order.client_order_id}><span>{order.symbol} {order.side} · {order.filled_quantity.toLocaleString(undefined, { maximumFractionDigits: 6 })} @ {order.average_fill_price_usd == null ? "price unavailable" : `$${order.average_fill_price_usd.toFixed(2)}`}</span><span>{order.eligible_session ?? order.signal_session}</span></li>)}</ul> : <span>No local simulated fills recorded.</span>}
+        {loading ? <span>Loading simulated fills…</span> : paperAccounts === null ? <span>Paper fill history unavailable.</span> : !paperAccounts.length ? <span>No local simulated account yet.</span> : paperAccountLoading ? <span role="status" aria-live="polite">Loading simulated fills…</span> : !paperAccount ? <span>Paper fill history unavailable.</span> : recentFills.length ? <ul className="overview-job-list" aria-label="Recent local simulated order fills">{recentFills.map(order => <li key={order.client_order_id}><span>{order.symbol} {order.side} · {order.filled_quantity.toLocaleString(undefined, { maximumFractionDigits: 6 })} @ {order.average_fill_price_usd == null ? "price unavailable" : `$${order.average_fill_price_usd.toFixed(2)}`}</span><span>{order.eligible_session ?? order.signal_session}</span></li>)}</ul> : <span>No local simulated fills recorded.</span>}
       </div>
       <div className="activity-item">
         <h3>Alerts</h3>
