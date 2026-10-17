@@ -40,9 +40,12 @@ test("switching local accounts clears account-scoped feedback and session result
 
 test("an unavailable Alpaca snapshot does not report emergency stops as inactive", () => {
   const source = readFileSync(new URL("./paper-trading-panel.tsx", import.meta.url), "utf8");
+  const smoke = readFileSync(new URL("../../../scripts/colab_browser_smoke.py", import.meta.url), "utf8");
   const refresh = source.slice(source.indexOf("const refreshAlpaca"), source.indexOf("async function runAlpaca"));
 
   assert.match(refresh, /setAlpacaStateKnown\(false\)/);
   assert.match(refresh, /setAlpacaStateKnown\(true\)/);
   assert.match(source, /Emergency stop · \{!alpacaStateKnown \? "state unavailable" : alpacaStoppedAccounts\.length/);
+  assert.match(smoke, /Alpaca paper snapshot is unavailable\.[\s\S]*?Emergency stop · state unavailable/);
+  assert.doesNotMatch(smoke, /Emergency stop · not active for any Alpaca paper account/);
 });

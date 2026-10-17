@@ -268,6 +268,23 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         self.assertIn('account_error.wait_for(state="detached", timeout=10000)', source)
         self.assertIn('if args.section == "paper-trading":', source)
 
+    def test_targeted_paper_trading_checks_stale_supervised_session_poll(self):
+        source = TARGETED_SCRIPT.read_text(encoding="utf-8")
+        check = source.split("def check_paper_account_feedback_scope(page)", 1)[1].split(
+            "\ndef hold_initial_strategy_list(page)", 1
+        )[0]
+
+        self.assertIn('"connection_state": "connected"', check)
+        self.assertIn('if session_poll["count"] == 1:', check)
+        self.assertIn(
+            'route.fulfill(status=503, json={"detail": "synthetic session poll failure"})',
+            check,
+        )
+        self.assertIn('"STATUS STALE · LAST KNOWN CONNECTED"', check)
+        self.assertIn("generate_button.is_enabled()", check)
+        self.assertIn("generate_button.is_disabled()", check)
+        self.assertIn('name="Stop session", exact=True).is_enabled()', check)
+
     def test_select_option_readiness_waits_for_dom_attachment(self):
         source = SCRIPT.read_text(encoding="utf-8")
 

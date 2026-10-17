@@ -1246,7 +1246,7 @@ def main() -> None:
                             "No persisted order intents.", exact=True
                         ).wait_for(timeout=10000)
                         alpaca_box.get_by_text(
-                            "Emergency stop · not active for any Alpaca paper account", exact=True
+                            "Emergency stop · state unavailable", exact=True
                         ).wait_for(timeout=10000)
                         alpaca_snapshot_gate["route"].fulfill(
                             status=503,
@@ -1261,7 +1261,7 @@ def main() -> None:
                             "No persisted order intents.", exact=True
                         ).wait_for(timeout=10000)
                         alpaca_box.get_by_text(
-                            "Emergency stop · not active for any Alpaca paper account", exact=True
+                            "Emergency stop · state unavailable", exact=True
                         ).wait_for(timeout=10000)
                         page.locator("#paper-initial-cash").fill("10000")
                         with page.expect_response(

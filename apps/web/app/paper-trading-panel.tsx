@@ -48,6 +48,7 @@ export default function PaperTradingPanel() {
   const [notice, setNotice] = useState("");
   const [strategies, setStrategies] = useState<Strategy[]>([]);
   const [supervisedSessions, setSupervisedSessions] = useState<SupervisedPaperSession[]>([]);
+  const [supervisedSessionsStale, setSupervisedSessionsStale] = useState(false);
   const [supervisedStrategyId, setSupervisedStrategyId] = useState("");
   const [supervisedSignalSession, setSupervisedSignalSession] = useState("");
   const [supervisedBusy, setSupervisedBusy] = useState(false);
@@ -206,13 +207,19 @@ export default function PaperTradingPanel() {
   }, [loadDetail]);
 
   const refreshSupervisedSessions = useCallback(async () => {
-    if (!accountId) { supervisedSessionsRef.current = []; setSupervisedSessions([]); return; }
+    if (!accountId) { supervisedSessionsRef.current = []; setSupervisedSessions([]); setSupervisedSessionsStale(false); return; }
     const requestId = ++supervisedRequestId.current;
-    const rows = await api.listSupervisedPaperSessions(accountId);
+    let rows: SupervisedPaperSession[];
+    try { rows = await api.listSupervisedPaperSessions(accountId); }
+    catch (error) {
+      if (requestId === supervisedRequestId.current && accountId === supervisedAccountId.current) setSupervisedSessionsStale(true);
+      throw error;
+    }
     if (requestId !== supervisedRequestId.current || accountId !== supervisedAccountId.current) return;
     const previous = supervisedSessionsRef.current;
     supervisedSessionsRef.current = rows;
     setSupervisedSessions(rows);
+    setSupervisedSessionsStale(false);
     setSupervisedError("");
     const completedSignal = previous.map(session => rows.find(next => next.id === session.id &&
       session.last_signal_status === "queued" && next.last_signal_status !== "queued")).find(Boolean);
@@ -224,7 +231,7 @@ export default function PaperTradingPanel() {
   }, [accountId, loadDetail]);
 
   useEffect(() => { refresh("").catch(e => setError(e instanceof Error ? e.message : "Could not load paper accounts.")).finally(() => setLoading(false)); }, [refresh]);
-  useEffect(() => { supervisedRequestId.current += 1; supervisedSessionsRef.current = []; setSupervisedSessions([]); setSupervisedBusy(false); setSupervisedError(""); setSupervisedNotice(""); void refreshSupervisedSessions().catch(e => { if (accountId === supervisedAccountId.current) setSupervisedError(e instanceof Error ? e.message : "Could not load supervised sessions."); }); }, [accountId, refreshSupervisedSessions]);
+  useEffect(() => { supervisedRequestId.current += 1; supervisedSessionsRef.current = []; setSupervisedSessions([]); setSupervisedSessionsStale(false); setSupervisedBusy(false); setSupervisedError(""); setSupervisedNotice(""); void refreshSupervisedSessions().catch(e => { if (accountId === supervisedAccountId.current) setSupervisedError(e instanceof Error ? e.message : "Could not load supervised sessions."); }); }, [accountId, refreshSupervisedSessions]);
   useEffect(() => { void api.listStrategies().then(setStrategies).catch(e => setSupervisedError(e instanceof Error ? e.message : "Could not load strategies.")); }, []);
   useEffect(() => { void refreshAlpaca(); }, [refreshAlpaca]);
 
@@ -432,7 +439,8 @@ export default function PaperTradingPanel() {
       {!accountId && <p className="paper-muted" role="status">Select or create a local simulated account to start a session.</p>}
       {accountId && !supervisedSessions.length && <p className="paper-muted" role="status">No supervised sessions for this account.</p>}
       {supervisedSessions.map(session => <div className="paper-state" key={session.id}>
-        <strong className={session.status === "active" && session.connection_state === "connected" ? "running" : "stopped"}>{session.status.toUpperCase()} · {session.connection_state.toUpperCase()}</strong>
+        <strong className={!supervisedSessionsStale && session.status === "active" && session.connection_state === "connected" ? "running" : "stopped"}>{supervisedSessionsStale ? `STATUS STALE · LAST KNOWN ${session.connection_state.toUpperCase()}` : `${session.status.toUpperCase()} · ${session.connection_state.toUpperCase()}`}</strong>
+        {supervisedSessionsStale && <span role="status">Latest worker status is unavailable. Generate signal is paused until a fresh poll succeeds.</span>}
         <span>Strategy · {session.strategy_name} · version {session.strategy_version}</span>
         <span>Execution · local worker · replayed historical bars</span>
         <span>Worker PID · {session.process_id ?? "Not running"}</span>
@@ -447,7 +455,7 @@ export default function PaperTradingPanel() {
         {session.status === "active" && <>
           <form className="paper-order-form" onSubmit={event => void generateSupervisedSignal(event, session)}>
             <label htmlFor={`supervised-signal-session-${session.id}`}>SIGNAL SESSION<input id={`supervised-signal-session-${session.id}`} type="date" value={supervisedSignalSession} onChange={event => setSupervisedSignalSession(event.target.value)} required disabled={supervisedBusy || session.last_signal_status === "queued"}/></label>
-            <button type="submit" className="market-button" disabled={supervisedBusy || session.connection_state === "disconnected" || session.last_signal_status === "queued" || !supervisedSignalSession}>Generate signal</button>
+            <button type="submit" className="market-button" disabled={supervisedBusy || supervisedSessionsStale || session.connection_state === "disconnected" || session.last_signal_status === "queued" || !supervisedSignalSession}>Generate signal</button>
           </form>
           <button type="button" className="market-button stop-button" disabled={supervisedBusy} onClick={() => void stopSupervisedSession(session)}>Stop session</button>
         </>}

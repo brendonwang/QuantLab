@@ -23,6 +23,17 @@ test("session UI identifies replayed local execution and refreshes orders after 
   assert.match(source, /local_paper_max_symbol_weight/);
 });
 
+test("a failed session poll keeps the last snapshot visible but pauses signal generation until recovery", () => {
+  const source = readFileSync(new URL("./paper-trading-panel.tsx", import.meta.url), "utf8");
+  assert.match(source, /catch \(error\) \{\s*if \(requestId === supervisedRequestId\.current && accountId === supervisedAccountId\.current\) setSupervisedSessionsStale\(true\);\s*throw error;\s*\}/);
+  assert.match(source, /setSupervisedSessions\(rows\);\s*setSupervisedSessionsStale\(false\);/);
+  assert.match(source, /STATUS STALE · LAST KNOWN/);
+  assert.match(source, /Latest worker status is unavailable\. Generate signal is paused until a fresh poll succeeds\./);
+  assert.match(source, /disabled=\{supervisedBusy \|\| supervisedSessionsStale \|\| session\.connection_state === "disconnected"/);
+  assert.match(source, /Stop session<\/button>/);
+  assert.doesNotMatch(source, /supervisedSessionsStale\) onClick=\{\(\) => void stopSupervisedSession/);
+});
+
 test("confirmed supervised mutations stay successful when follow-up refreshes fail", () => {
   const source = readFileSync(new URL("./paper-trading-panel.tsx", import.meta.url), "utf8");
   const refresh = source.slice(source.indexOf("async function refreshAfterSupervisedMutation"), source.indexOf("async function startSupervisedSession"));

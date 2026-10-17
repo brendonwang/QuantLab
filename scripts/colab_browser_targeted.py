@@ -10,6 +10,7 @@ import tempfile
 import time
 from pathlib import Path
 from urllib.error import URLError
+from urllib.parse import parse_qs, urlsplit
 from urllib.request import urlopen
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -168,9 +169,72 @@ def check_paper_account_feedback_scope(page) -> None:
         has_text="synthetic account-scope failure"
     )
     account_error.wait_for(timeout=10000)
+
+    session_poll = {"count": 0}
+    session_fixture = {
+        "id": "synthetic-stale-poll-session",
+        "account_id": second_id,
+        "strategy_id": 1,
+        "strategy_version": 1,
+        "strategy_name": "Synthetic stale-poll check",
+        "mode": "local_simulated",
+        "data_source": "replayed_bars",
+        "status": "active",
+        "process_id": 4242,
+        "heartbeat_at": "2025-01-02T10:00:00Z",
+        "connection_state": "connected",
+        "risk_limits": {"local_paper_max_symbol_weight": 0.1},
+        "last_reconciliation_at": None,
+        "pending_signal_session": None,
+        "last_signal_session": None,
+        "last_signal_status": "idle",
+        "last_signal_order_ids": [],
+        "last_signal_at": None,
+        "last_risk_outcome": "not_run",
+        "last_error": None,
+        "started_at": "2025-01-02T09:00:00Z",
+        "stopped_at": None,
+    }
+
+    def fail_supervised_session_poll(route) -> None:
+        request = route.request
+        parsed_url = urlsplit(request.url)
+        if (
+            request.method != "GET"
+            or parsed_url.path != "/api/paper-trading/sessions"
+            or parse_qs(parsed_url.query).get("account_id") != [second_id]
+        ):
+            route.continue_()
+            return
+        session_poll["count"] += 1
+        if session_poll["count"] == 1:
+            route.fulfill(json=[session_fixture])
+        else:
+            route.fulfill(status=503, json={"detail": "synthetic session poll failure"})
+
+    page.route("**/api/paper-trading/sessions*", fail_supervised_session_poll)
     account_selector.select_option(second_id)
     section.get_by_text("ORDERS ENABLED", exact=True).wait_for(timeout=10000)
     account_error.wait_for(state="detached", timeout=10000)
+    section.get_by_text("ACTIVE · CONNECTED", exact=True).wait_for(timeout=10000)
+    generate_button = section.get_by_role("button", name="Generate signal", exact=True)
+    section.locator("#supervised-signal-session-synthetic-stale-poll-session").fill(
+        "2025-01-02"
+    )
+    if not generate_button.is_enabled():
+        raise AssertionError("The connected synthetic session did not enable signal generation")
+    deadline = time.monotonic() + 7
+    while session_poll["count"] < 2 and time.monotonic() < deadline:
+        page.wait_for_timeout(100)
+    if session_poll["count"] < 2:
+        raise AssertionError("The next supervised-session poll was not intercepted")
+    section.get_by_text(
+        "STATUS STALE · LAST KNOWN CONNECTED", exact=True
+    ).wait_for(timeout=10000)
+    if not generate_button.is_disabled():
+        raise AssertionError("Signal generation remained enabled after a failed session poll")
+    if not section.get_by_role("button", name="Stop session", exact=True).is_enabled():
+        raise AssertionError("Stop session was disabled after a failed session poll")
 
 
 def hold_initial_strategy_list(page) -> None:
