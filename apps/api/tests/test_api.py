@@ -602,6 +602,98 @@ class ApiTest(unittest.TestCase):
         )
         self.assertIn("Backtest job finalization failed with RuntimeError", logs.output[0])
 
+    def test_backtest_worker_ignores_transient_progress_commit_failure(self):
+        main._worker_stop.set()
+        main._worker.join()
+
+        class StopAfterIdle:
+            waits = 0
+
+            def is_set(self):
+                return self.waits >= 2
+
+            def wait(self, _timeout):
+                self.waits += 1
+
+        job = SimpleNamespace(
+            id=1,
+            status="queued",
+            phase="queued",
+            started_at=None,
+            finished_at=None,
+            artifact_id=None,
+            error=None,
+            completed_sessions=0,
+            total_sessions=None,
+            created_at=datetime.now(timezone.utc),
+            snapshot={"parameters": {}},
+        )
+
+        class ProgressSession:
+            commits = 0
+            scalar_calls = 0
+            failed_commit = False
+
+            def __init__(self, _engine):
+                pass
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                if type(self).failed_commit:
+                    job.phase, job.completed_sessions, job.total_sessions = (
+                        "preparing",
+                        0,
+                        None,
+                    )
+                    type(self).failed_commit = False
+                return None
+
+            def scalar(self, _query):
+                type(self).scalar_calls += 1
+                if type(self).scalar_calls % 2 == 1 and job.status == "queued":
+                    return job
+                return None
+
+            def get(self, _model, _job_id):
+                return job
+
+            def commit(self):
+                type(self).commits += 1
+                if type(self).commits == 2:
+                    type(self).failed_commit = True
+                    raise RuntimeError("temporary database failure")
+
+        def run_backtest(_snapshot, _settings, report_progress):
+            report_progress("simulating", 10, 20)
+            report_progress("simulating", 10, 20)
+            return "a" * 64
+
+        stop = StopAfterIdle()
+        with (
+            patch("app.main.Settings.from_env", return_value=object()),
+            patch("app.main._ensure_database", return_value=object()),
+            patch("app.main.Session", ProgressSession),
+            patch("app.main._execute_backtest", side_effect=run_backtest) as execute,
+            self.assertLogs("app.main", level="WARNING") as logs,
+        ):
+            _backtest_worker(stop)
+
+        self.assertEqual(ProgressSession.commits, 4)
+        self.assertEqual(execute.call_count, 1)
+        self.assertEqual(
+            (
+                job.status,
+                job.phase,
+                job.completed_sessions,
+                job.total_sessions,
+                job.artifact_id,
+            ),
+            ("completed", "completed", 10, 20, "a" * 64),
+        )
+        self.assertIn("Backtest job progress persistence failed with RuntimeError", logs.output[0])
+
     @staticmethod
     def _dataset_manifest():
         return {

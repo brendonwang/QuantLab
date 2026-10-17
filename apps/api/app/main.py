@@ -2097,14 +2097,21 @@ def _backtest_worker(stop: Event) -> None:
                     )
                     if not should_persist:
                         return
-                    with Session(engine) as progress_session:
-                        job = progress_session.get(BacktestJob, job_id)
-                        if job is not None:
-                            job.phase = phase
-                            if phase == "simulating":
-                                job.completed_sessions = completed
-                                job.total_sessions = total
-                            progress_session.commit()
+                    try:
+                        with Session(engine) as progress_session:
+                            job = progress_session.get(BacktestJob, job_id)
+                            if job is not None:
+                                job.phase = phase
+                                if phase == "simulating":
+                                    job.completed_sessions = completed
+                                    job.total_sessions = total
+                                progress_session.commit()
+                    except Exception as exception:
+                        logger.warning(
+                            "Backtest job progress persistence failed with %s",
+                            type(exception).__name__,
+                        )
+                        return
                     last_persisted = completed
 
                 artifact_id = _execute_backtest(snapshot, settings, report_progress)
