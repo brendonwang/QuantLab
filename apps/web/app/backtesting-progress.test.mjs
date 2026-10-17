@@ -24,7 +24,18 @@ test("completed backtests explain while persisted results are loading", () => {
 test("slow history requests do not overlap and invalidate every polling response", () => {
   const source = readFileSync(new URL("./backtesting-panel.tsx", import.meta.url), "utf8");
 
-  assert.match(source, /if \(refreshInProgress\.current\) return; refreshInProgress\.current = true;[\s\S]*?await api\.listBacktests\(\)[\s\S]*?finally \{ refreshInProgress\.current = false;/);
+  assert.match(source, /if \(refreshInProgress\.current\) return;[\s\S]*?refreshInProgress\.current = true;[\s\S]*?await api\.listBacktests\(undefined, controller\.signal\)[\s\S]*?finally \{[\s\S]*?refreshController\.current === controller[\s\S]*?refreshInProgress\.current = false;/);
+});
+
+test("backtest history requests time out and are aborted when the panel unmounts", () => {
+  const source = readFileSync(new URL("./backtesting-panel.tsx", import.meta.url), "utf8");
+  const apiClient = readFileSync(new URL("./api-client.ts", import.meta.url), "utf8");
+
+  assert.match(source, /const controller = new AbortController\(\);[\s\S]*?setTimeout\(\(\) => controller\.abort\(\), 15000\)/);
+  assert.match(source, /api\.listBacktests\(undefined, controller\.signal\)/);
+  assert.match(source, /refreshRequest\.current \+= 1;[\s\S]*?refreshController\.current\?\.abort\(\)/);
+  assert.match(source, /Run history did not respond in time/);
+  assert.match(apiClient, /listBacktests: \(status\?: BackgroundJobStatus, signal\?: AbortSignal\) => request<BacktestJob\[]>\([\s\S]*?\{ signal \}\)/);
 });
 
 test("equity chart aligns both series to shared session dates", () => {
