@@ -453,6 +453,34 @@ class BackupTests(unittest.TestCase):
                 restore(settings, archive, destination)
             self.assertEqual(marker.read_text(), "preserve")
 
+    def test_restore_rejects_destination_symlink_created_before_publication(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            settings = Settings(root / "data")
+            settings.ensure_directories()
+            (settings.models_dir / "model.bin").write_bytes(b"model")
+            archive = root / "backup.zip"
+            backup(settings, archive)
+            destination = root / "restored"
+            external_target = root / "outside"
+            external_target.mkdir()
+            marker = external_target / "keep"
+            marker.write_bytes(b"preserve")
+            real_rename = _rename_noreplace
+
+            def create_symlink_then_publish(source, target):
+                target.symlink_to(external_target, target_is_directory=True)
+                real_rename(source, target)
+
+            with patch("app.backup._rename_noreplace", side_effect=create_symlink_then_publish):
+                with self.assertRaises(FileExistsError):
+                    restore(settings, archive, destination)
+
+            self.assertTrue(destination.is_symlink())
+            self.assertEqual(destination.resolve(), external_target.resolve())
+            self.assertEqual(marker.read_bytes(), b"preserve")
+            self.assertEqual(list(root.glob(".restored.restore-*")), [])
+
 
 if __name__ == "__main__":
     unittest.main()
