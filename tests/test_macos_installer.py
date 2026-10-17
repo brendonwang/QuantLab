@@ -359,7 +359,7 @@ class MacOSInstallerTests(unittest.TestCase):
 
     def test_copy_waits_for_service_start_then_refuses_running_custom_data_dir(self):
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
+            root = Path(directory).resolve()
             data_dir = root / "user-data"
             config_dir = data_dir / "config"
             config_dir.mkdir(parents=True)
@@ -433,9 +433,52 @@ class MacOSInstallerTests(unittest.TestCase):
             self.assertIn("must be an absolute path", result.stderr)
             self.assertFalse(marker.exists())
 
+    def test_copy_rejects_external_symlinked_data_parent_before_mkdir_or_rsync(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            home = root / "home"
+            home.mkdir()
+            target = root / "outside"
+            target.mkdir()
+            linked_parent = root / "external-link"
+            linked_parent.symlink_to(target, target_is_directory=True)
+            data_dir = linked_parent / "new-data"
+            marker = root / "rsync-called"
+            bin_dir = root / "bin"
+            bin_dir.mkdir()
+            rsync = bin_dir / "rsync"
+            rsync.write_text('#!/bin/sh\ntouch "$RSYNC_MARKER"\n', encoding="utf-8")
+            rsync.chmod(0o755)
+
+            result = subprocess.run(
+                [
+                    sys.executable,
+                    str(SCRIPT.parent / "install_macos_copy.py"),
+                    str(SCRIPT.parent.parent),
+                    str(home / "Library/Application Support/QuantLab/app"),
+                    str(home / "Applications"),
+                    "/bin/true",
+                    "0",
+                ],
+                capture_output=True,
+                text=True,
+                env={
+                    **os.environ,
+                    "PATH": f"{bin_dir}:{os.environ['PATH']}",
+                    "HOME": str(home),
+                    "QUANTLAB_DATA_DIR": str(data_dir),
+                    "RSYNC_MARKER": str(marker),
+                },
+            )
+
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("refusing symlinked data directory", result.stderr)
+            self.assertFalse((target / "new-data").exists())
+            self.assertFalse(marker.exists())
+
     def test_copy_holds_operation_lock_through_complete_install(self):
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
+            root = Path(directory).resolve()
             source = root / "source"
             home = root / "home"
             data_dir = root / "custom-data"

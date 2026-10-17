@@ -100,6 +100,8 @@ class Settings:
             symlink = home
         elif configured_data_dir.is_absolute() and configured_data_dir.is_relative_to(home):
             symlink = _symlinked_path_component(configured_data_dir, home)
+        elif self.configured_data_dir is not None and configured_data_dir.is_absolute():
+            symlink = _symlinked_path_component(configured_data_dir, Path("/"))
         else:
             symlink = configured_data_dir if configured_data_dir.is_symlink() else None
         if symlink:

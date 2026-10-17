@@ -62,6 +62,7 @@ from quantlab_core import (
     input_bars_sha256,
     is_xnys_session,
     load_training_job_bundle,
+    make_training_job_bundle,
     model_feature_importance,
     momentum_baseline_predictions,
     next_xnys_session,
@@ -193,6 +194,9 @@ class ExperimentRun(Base):
     code_revision: Mapped[str] = mapped_column(String(64), nullable=False)
     shared_core_version: Mapped[str] = mapped_column(String(32), nullable=False)
     artifact_id: Mapped[str | None] = mapped_column(String(64))
+    training_job_sha256: Mapped[str | None] = mapped_column(
+        ForeignKey("training_job_bundles.sha256")
+    )
     failure_code: Mapped[str | None] = mapped_column(String(32))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
@@ -203,6 +207,52 @@ class TrainingDatasetManifest(Base):
     sha256: Mapped[str] = mapped_column(String(64), primary_key=True)
     manifest_json: Mapped[str] = mapped_column(Text, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class TrainingJobBundle(Base):
+    __tablename__ = "training_job_bundles"
+
+    sha256: Mapped[str] = mapped_column(String(64), primary_key=True)
+    job_json: Mapped[str] = mapped_column(Text, nullable=False)
+    dataset_manifest_sha256: Mapped[str] = mapped_column(
+        ForeignKey("training_dataset_manifests.sha256"), nullable=False
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+def _register_training_job(session: Session, job: dict[str, Any]) -> TrainingJobBundle:
+    canonical_bytes = make_training_job_bundle(job)
+    digest = hashlib.sha256(canonical_bytes).hexdigest()
+    manifest_sha = job["dataset"]["manifest_sha256"]
+    manifest_row = session.get(TrainingDatasetManifest, manifest_sha)
+    if manifest_row is None:
+        raise HTTPException(status_code=409, detail="register the matching dataset manifest first")
+    manifest_bytes = manifest_row.manifest_json.encode("utf-8")
+    if hashlib.sha256(manifest_bytes).hexdigest() != manifest_sha:
+        raise HTTPException(status_code=500, detail="stored dataset manifest hash mismatch")
+    try:
+        _load_dataset_manifest(
+            manifest_bytes,
+            {"dataset": {"manifest_sha256": manifest_sha, "provider": job["dataset"]["provider"]}},
+        )
+    except (TypeError, ValueError):
+        raise HTTPException(
+            status_code=422, detail="training job does not match registered manifest"
+        ) from None
+    canonical = canonical_bytes.decode("utf-8")
+    row = session.get(TrainingJobBundle, digest)
+    if row is None:
+        row = TrainingJobBundle(
+            sha256=digest,
+            job_json=canonical,
+            dataset_manifest_sha256=manifest_sha,
+            created_at=datetime.now(timezone.utc),
+        )
+        session.add(row)
+        session.flush()
+    elif row.job_json != canonical or row.dataset_manifest_sha256 != manifest_sha:
+        raise HTTPException(status_code=409, detail="training job hash collision")
+    return row
 
 
 class LocalPaperRiskSettings(Base):
@@ -784,6 +834,7 @@ class ExperimentCreate(BaseModel):
         pattern=r"^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$", max_length=32
     )
     artifact_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+    training_job_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
     failure_code: ExperimentFailureCode | None = None
 
     @model_validator(mode="after")
@@ -849,6 +900,7 @@ class ExperimentOut(BaseModel):
     code_revision: str
     shared_core_version: str
     artifact_id: str | None
+    training_job_sha256: str | None
     failure_code: ExperimentFailureCode | None
     created_at: datetime
 
@@ -4535,6 +4587,33 @@ def delete_strategy(strategy_id: int, session: Session = Depends(get_session)):
 
 @app.post("/api/experiments", response_model=ExperimentOut, status_code=201)
 def create_experiment(payload: ExperimentCreate, session: Session = Depends(get_session)):
+    job_row = session.get(TrainingJobBundle, payload.training_job_sha256)
+    if job_row is None:
+        raise HTTPException(status_code=409, detail="register the matching training job first")
+    try:
+        job = load_training_job_bundle(job_row.job_json.encode("utf-8"))
+        manifest_row = session.get(TrainingDatasetManifest, job_row.dataset_manifest_sha256)
+        if (
+            hashlib.sha256(make_training_job_bundle(job)).hexdigest() != job_row.sha256
+            or job["dataset"]["manifest_sha256"] != job_row.dataset_manifest_sha256
+            or manifest_row is None
+            or hashlib.sha256(manifest_row.manifest_json.encode("utf-8")).hexdigest()
+            != job_row.dataset_manifest_sha256
+        ):
+            raise ValueError("stored job hash mismatch")
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=500, detail="stored training job is invalid") from None
+    if (
+        payload.target != job["target"]["name"]
+        or payload.seed != job["seed"]
+        or payload.train_start.isoformat() != job["split"]["train_start"]
+        or payload.train_end.isoformat() != job["split"]["train_end"]
+        or payload.validation_start.isoformat() != job["split"]["validation_start"]
+        or payload.validation_end.isoformat() != job["split"]["validation_end"]
+    ):
+        raise HTTPException(
+            status_code=422, detail="experiment does not match registered training job"
+        )
     experiment = ExperimentRun(
         **payload.model_dump(exclude={"trials"}),
         trials=[trial.model_dump() for trial in payload.trials],
@@ -4614,6 +4693,26 @@ async def validate_training_job_bundle(request: Request):
     except (RecursionError, TypeError, ValueError):
         raise HTTPException(status_code=422, detail="invalid training job") from None
     return {"valid": True}
+
+
+@app.post("/api/training-jobs/register", status_code=201)
+async def register_training_job_bundle(request: Request, session: Session = Depends(get_session)):
+    content_type = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+    if content_type != "application/json":
+        raise HTTPException(status_code=415, detail="training job must use application/json")
+    body = bytearray()
+    async for chunk in request.stream():
+        if len(body) + len(chunk) > 64 * 1024:
+            raise HTTPException(status_code=413, detail="training job exceeds size limit")
+        body.extend(chunk)
+    try:
+        job = load_training_job_bundle(bytes(body))
+    except (RecursionError, TypeError, ValueError):
+        raise HTTPException(status_code=422, detail="invalid training job") from None
+    row = _register_training_job(session, job)
+    session.commit()
+    digest = row.sha256
+    return {"sha256": digest, "created_at": row.created_at, "verification_status": "unverified"}
 
 
 @app.post("/api/training-results/import", status_code=201)
@@ -4707,6 +4806,7 @@ async def import_training_result(
         ).hexdigest(),
     }
     serialized = json.dumps(record, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    training_job_row = _register_training_job(session, job)
 
     def add_experiment_history(imported_at: datetime) -> bool:
         source_revision = bundle.get("source_revision")
@@ -4724,12 +4824,20 @@ async def import_training_result(
                 validation_start=date.fromisoformat(job["split"]["validation_start"]),
                 validation_end=date.fromisoformat(job["split"]["validation_end"]),
                 seed=job["seed"],
-                model_settings=job["model"],
-                trials=[{"settings": job["model"], "validation_mse": result.validation_mse}],
+                model_settings={key: value for key, value in job["model"].items() if key != "type"},
+                trials=[
+                    {
+                        "settings": {
+                            key: value for key, value in job["model"].items() if key != "type"
+                        },
+                        "validation_mse": result.validation_mse,
+                    }
+                ],
                 selected_validation_mse=result.validation_mse,
                 code_revision=source_revision,
                 shared_core_version=bundle["software"]["quantlab-core"],
                 artifact_id=artifact_id,
+                training_job_sha256=training_job_row.sha256,
                 failure_code=None,
                 created_at=imported_at,
             )
@@ -4747,8 +4855,8 @@ async def import_training_result(
             imported_at = existing.imported_at
             if imported_at.tzinfo is None:
                 imported_at = imported_at.replace(tzinfo=timezone.utc)
-            if add_experiment_history(imported_at):
-                session.commit()
+            add_experiment_history(imported_at)
+            session.commit()
             return {**record, "imported_at": imported_at}
         imported_at = datetime.now(timezone.utc)
         session.add(

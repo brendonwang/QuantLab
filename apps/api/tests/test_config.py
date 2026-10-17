@@ -50,6 +50,26 @@ class SettingsTests(unittest.TestCase):
 
             self.assertFalse((target / "Application Support").exists())
 
+    def test_storage_rejects_external_symlinked_parent_before_creating_data(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            home = root / "home"
+            home.mkdir()
+            target = root / "outside"
+            target.mkdir()
+            linked_parent = root / "external-link"
+            linked_parent.symlink_to(target, target_is_directory=True)
+            configured = linked_parent / "new-data"
+            with patch.dict(os.environ, {"QUANTLAB_DATA_DIR": str(configured)}, clear=True):
+                with patch.object(Path, "home", return_value=home):
+                    settings = Settings.from_env()
+
+                with patch.object(Path, "home", return_value=home):
+                    with self.assertRaisesRegex(RuntimeError, "refusing symlinked data directory"):
+                        settings.ensure_directories()
+
+            self.assertFalse((target / "new-data").exists())
+
     def test_macos_default_uses_application_support(self):
         with tempfile.TemporaryDirectory() as home:
             with patch.dict(os.environ, {}, clear=True):

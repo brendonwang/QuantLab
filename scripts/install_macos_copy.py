@@ -49,6 +49,13 @@ def main() -> None:
                 if current.is_symlink():
                     symlink = current
                     break
+        else:
+            current = Path(data_dir.anchor)
+            for component in data_dir.parts[1:]:
+                current /= component
+                if current.is_symlink():
+                    symlink = current
+                    break
         if symlink:
             refuse(f"refusing symlinked data directory: {symlink}")
         config_dir = data_dir / "config"

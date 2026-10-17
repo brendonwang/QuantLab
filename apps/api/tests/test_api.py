@@ -854,6 +854,48 @@ class ApiTest(unittest.TestCase):
         )
         self.assertEqual(oversized.status_code, 413)
 
+    def test_training_job_registration_is_bounded_and_content_addressed(self):
+        wrong_type = self.client.post(
+            "/api/training-jobs/register", content=b"{}", headers={"Content-Type": "text/plain"}
+        )
+        self.assertEqual(wrong_type.status_code, 415)
+        oversized = self.client.post(
+            "/api/training-jobs/register",
+            content=b" " * (64 * 1024 + 1),
+            headers={"Content-Type": "application/json"},
+        )
+        self.assertEqual(oversized.status_code, 413)
+        manifest = self._dataset_manifest()
+        manifest_sha = self.client.post("/api/training-dataset-manifests", json=manifest).json()[
+            "sha256"
+        ]
+        job = load_model_bundle(_valid_model_bundle(manifest_sha))[1]["training_job"]
+        first = self.client.post("/api/training-jobs/register", json=job)
+        self.assertEqual(first.status_code, 201, first.text)
+        self.assertEqual(first.json()["verification_status"], "unverified")
+        missing_manifest_job = dict(job)
+        missing_manifest_job["dataset"] = dict(job["dataset"], manifest_sha256="0" * 64)
+        missing_manifest = self.client.post(
+            "/api/training-jobs/register", json=missing_manifest_job
+        )
+        self.assertEqual(missing_manifest.status_code, 409)
+        provider_mismatch_job = dict(job)
+        provider_mismatch_job["dataset"] = dict(
+            job["dataset"],
+            provider="synthetic",
+            retrieval=(
+                "Generated synthetic feature rows and targets for an ephemeral smoke artifact; "
+                "no external data provider, market-data license, or provider credential."
+            ),
+        )
+        provider_mismatch = self.client.post(
+            "/api/training-jobs/register", json=provider_mismatch_job
+        )
+        self.assertEqual(provider_mismatch.status_code, 422)
+        duplicate = self.client.post("/api/training-jobs/register", json=job)
+        self.assertEqual(duplicate.status_code, 201)
+        self.assertEqual(duplicate.json()["sha256"], first.json()["sha256"])
+
     def _training_result_fixture(self, source_revision: str | None = None):
         manifest = self._dataset_manifest()
         registered = self.client.post("/api/training-dataset-manifests", json=manifest).json()
@@ -929,6 +971,10 @@ class ApiTest(unittest.TestCase):
         experiments = self.client.get("/api/experiments").json()
         self.assertEqual(len(experiments), 1)
         self.assertEqual(experiments[0]["artifact_id"], imported_result.json()["artifact_id"])
+        expected_job_hash = hashlib.sha256(
+            make_training_job_bundle(load_model_bundle(bundle)[1]["training_job"])
+        ).hexdigest()
+        self.assertEqual(experiments[0]["training_job_sha256"], expected_job_hash)
         self.assertEqual(experiments[0]["code_revision"], source_revision)
         self.assertEqual(experiments[0]["selected_validation_mse"], result["validation_mse"])
         engine = _engines[str((Path(self.temp_dir.name) / "quantlab.db").resolve())]
@@ -1833,7 +1879,7 @@ class ApiTest(unittest.TestCase):
             revision = connection.execute(
                 text("SELECT version_num FROM alembic_version")
             ).scalar_one()
-        self.assertEqual(revision, "0014_supervised_paper_sessions")
+        self.assertEqual(revision, "0015_training_job_bundles")
         archived = self.client.post(f"/api/strategies/{strategy['id']}/archive")
         self.assertTrue(archived.json()["archived"])
         self.assertEqual(self.client.post("/api/strategies/999/archive").status_code, 404)
@@ -4000,23 +4046,38 @@ class ApiTest(unittest.TestCase):
         )
         self.assertEqual(too_few.status_code, 422)
 
-    @staticmethod
-    def _experiment_payload(**changes):
+    def _experiment_payload(self, **changes):
+        manifest = self._dataset_manifest()
+        manifest_response = self.client.post("/api/training-dataset-manifests", json=manifest)
+        job = load_model_bundle(_valid_model_bundle(manifest_response.json()["sha256"]))[1][
+            "training_job"
+        ]
+        job_response = self.client.post("/api/training-jobs/register", json=job)
         payload = {
             "status": "completed",
             "model": "ridge",
             "target": "absolute_five_session_open_to_open_return",
-            "train_start": "2024-01-02",
-            "train_end": "2024-01-12",
-            "validation_start": "2024-01-31",
-            "validation_end": "2024-02-02",
+            "train_start": job["split"]["train_start"],
+            "train_end": job["split"]["train_end"],
+            "validation_start": job["split"]["validation_start"],
+            "validation_end": job["split"]["validation_end"],
             "seed": 42,
-            "model_settings": {"alpha": 1.0},
-            "trials": [{"settings": {"alpha": 1.0}, "validation_mse": 0.01}],
+            "model_settings": {
+                key: value for key, value in job["model"].items() if key != "type"
+            },
+            "trials": [
+                {
+                    "settings": {
+                        key: value for key, value in job["model"].items() if key != "type"
+                    },
+                    "validation_mse": 0.01,
+                }
+            ],
             "selected_validation_mse": 0.01,
             "code_revision": "a" * 40,
             "shared_core_version": "0.1.0",
             "artifact_id": "b" * 64,
+            "training_job_sha256": job_response.json()["sha256"],
         }
         payload.update(changes)
         return payload
@@ -4025,6 +4086,7 @@ class ApiTest(unittest.TestCase):
         first = self.client.post("/api/experiments", json=self._experiment_payload())
         self.assertEqual(first.status_code, 201, first.text)
         self.assertEqual(first.json()["verification_status"], "unverified")
+        self.assertRegex(first.json()["training_job_sha256"], r"^[0-9a-f]{64}$")
         second = self.client.post(
             "/api/experiments",
             json=self._experiment_payload(
@@ -4043,6 +4105,24 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(second.json()["target"], "absolute_five_session_open_to_open_return")
         self.assertNotIn("path", str(first.json()).lower())
         self.assertNotIn("traceback", str(history.json()).lower())
+
+    def test_experiment_requires_registered_job_and_exact_job_contract(self):
+        payload = self._experiment_payload()
+        unknown = dict(payload, training_job_sha256="0" * 64)
+        self.assertEqual(self.client.post("/api/experiments", json=unknown).status_code, 409)
+        for change in (
+            {"validation_end": "2024-12-19"},
+            {"seed": 43},
+        ):
+            response = self.client.post("/api/experiments", json={**payload, **change})
+            self.assertEqual(response.status_code, 422, response.text)
+        hpo_metadata = {
+            **payload,
+            "model_settings": {"alpha": 0.6},
+            "trials": [{"settings": {"alpha": 0.6}, "validation_mse": 0.01}],
+        }
+        accepted = self.client.post("/api/experiments", json=hpo_metadata)
+        self.assertEqual(accepted.status_code, 201, accepted.text)
 
     def test_experiment_response_rejects_impossible_persisted_status(self):
         row = SimpleNamespace(
