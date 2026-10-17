@@ -20,3 +20,9 @@ test("completed backtests explain while persisted results are loading", () => {
 
   assert.match(source, /job\.status === "completed" && !currentArtifact && artifactError\?\.jobId !== job\.id[\s\S]*?role="status" aria-live="polite">Loading saved backtest results/);
 });
+
+test("slow history requests do not overlap and invalidate every polling response", () => {
+  const source = readFileSync(new URL("./backtesting-panel.tsx", import.meta.url), "utf8");
+
+  assert.match(source, /if \(refreshInProgress\.current\) return; refreshInProgress\.current = true;[\s\S]*?await api\.listBacktests\(\)[\s\S]*?finally \{ refreshInProgress\.current = false;/);
+});

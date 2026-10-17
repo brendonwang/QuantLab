@@ -54,6 +54,7 @@ export default function BacktestingPanel({ strategies, strategiesLoaded, demoBac
   const artifactErrorRef = useRef(artifactError);
   const updateArtifactError = useCallback((value: typeof artifactError) => { artifactErrorRef.current = value; setArtifactError(value); }, []);
   const refreshRequest = useRef(0);
+  const refreshInProgress = useRef(false);
   const compareRequest = useRef(0);
   const [compareIds, setCompareIds] = useState<number[]>([]), [comparison, setComparison] = useState<Awaited<ReturnType<typeof api.compareBacktests>> | null>(null);
   const [loading, setLoading] = useState(true), [busy, setBusy] = useState(false), [refreshError, setRefreshError] = useState(""), [operationError, setOperationError] = useState("");
@@ -61,7 +62,7 @@ export default function BacktestingPanel({ strategies, strategiesLoaded, demoBac
   const [cash, setCash] = useState("100000"), [participation, setParticipation] = useState("0.01"), [commission, setCommission] = useState("1"), [slippage, setSlippage] = useState("5");
   const submittedJobId = useRef<number | null>(null);
   useEffect(() => { if (demoBacktest) { setStrategyId(String(demoBacktest.strategyId)); setStart(demoBacktest.start); setEnd(demoBacktest.end); } }, [demoBacktest]);
-  const refresh = useCallback(async () => { const requestId = ++refreshRequest.current; try { const rows = await api.listBacktests(); if (requestId !== refreshRequest.current) return; setJobs(rows); setSelected(current => current ?? rows[0]?.id ?? null); setRefreshError(""); const failedResult = artifactErrorRef.current; if (failedResult && rows.some(item => item.id === failedResult.jobId && item.status === "completed")) setArtifactRetry(current => current + 1); } catch (e) { if (requestId === refreshRequest.current) setRefreshError(safeMessage(e instanceof Error ? e.message : "")); } finally { if (requestId === refreshRequest.current) setLoading(false); } }, []);
+  const refresh = useCallback(async () => { if (refreshInProgress.current) return; refreshInProgress.current = true; const requestId = ++refreshRequest.current; try { const rows = await api.listBacktests(); if (requestId !== refreshRequest.current) return; setJobs(rows); setSelected(current => current ?? rows[0]?.id ?? null); setRefreshError(""); const failedResult = artifactErrorRef.current; if (failedResult && rows.some(item => item.id === failedResult.jobId && item.status === "completed")) setArtifactRetry(current => current + 1); } catch (e) { if (requestId === refreshRequest.current) setRefreshError(safeMessage(e instanceof Error ? e.message : "")); } finally { refreshInProgress.current = false; if (requestId === refreshRequest.current) setLoading(false); } }, []);
   useEffect(() => { void refresh(); }, [refresh]);
   const active = jobs.some(j => ["queued", "running"].includes(j.status));
   useEffect(() => { if (!active) return; const timer = window.setInterval(() => { void refresh(); }, 1500); return () => window.clearInterval(timer); }, [active, refresh]);
