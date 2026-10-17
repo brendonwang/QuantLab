@@ -234,6 +234,15 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         self.assertIn('response, "/api/market-data/search", "GET"', source)
         self.assertIn('has_text="QLSMOKE"', source)
 
+    def test_market_data_symbol_switch_is_disabled_during_requests(self):
+        panel = SCRIPT.parents[1] / "apps" / "web" / "app" / "market-data-panel.tsx"
+        source = panel.read_text(encoding="utf-8")
+
+        self.assertIn(
+            'disabled={!!busy} onClick={() => setSymbol(instrument.symbol)}>Use symbol',
+            source,
+        )
+
     def test_synthetic_market_data_smoke_checks_quality_and_fingerprint_in_ui(self):
         source = SCRIPT.read_text(encoding="utf-8")
 
