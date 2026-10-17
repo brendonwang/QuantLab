@@ -124,6 +124,9 @@ class ColabNotebookSetupTests(unittest.TestCase):
         targeted_browser = next(
             cell for cell in cells if "scripts/colab_browser_targeted.py" in cell
         )
+        targeted_browser_instructions = next(
+            cell for cell in cells if "## Targeted browser check" in cell
+        )
         release_browser = next(cell for cell in cells if "release-full-browser-smoke" in cell)
         synthetic_backtest = next(
             cell for cell in cells if "release-synthetic-historical-backtest" in cell
@@ -156,7 +159,7 @@ class ColabNotebookSetupTests(unittest.TestCase):
             "Set QUANTLAB_BROWSER_SECTION to the changed frontend section",
             targeted_browser,
         )
-        self.assertIn("Run this cell once per affected section", targeted_browser)
+        self.assertIn("Run this cell once per affected section", targeted_browser_instructions)
         self.assertIn("scripts/colab_browser_smoke.py", release_browser)
         self.assertIn("release-synthetic-historical-backtest", synthetic_backtest)
 
