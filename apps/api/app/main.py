@@ -1433,7 +1433,10 @@ def _local_paper_max_symbol_weight(session: Session) -> float | None:
 
 
 def _interrupt_supervised_sessions(
-    session: Session, now: datetime, process_id: int | None = None
+    session: Session,
+    now: datetime,
+    process_id: int | None = None,
+    pending_error: str = "worker interrupted before signal completion",
 ) -> None:
     query = select(SupervisedPaperSession).where(SupervisedPaperSession.status == "active")
     if process_id is not None:
@@ -1447,9 +1450,9 @@ def _interrupt_supervised_sessions(
         if row.pending_signal_session is not None:
             row.pending_signal_session = None
             row.last_signal_status = "failed"
-            row.last_risk_outcome = "not_applicable"
+            row.last_risk_outcome = "passed" if row.last_signal_order_ids else "not_applicable"
             row.last_signal_at = now
-            row.last_error = "worker interrupted before signal completion"
+            row.last_error = pending_error
 
 
 @asynccontextmanager
@@ -3714,6 +3717,28 @@ def _supervised_session_connection_state(
     return "connected"
 
 
+def _supervised_paper_worker_available() -> bool:
+    stop = _supervised_session_worker_stop
+    worker = _supervised_session_worker
+    return (
+        stop is not None
+        and not stop.is_set()
+        and worker is not None
+        and worker.is_alive()
+    )
+
+
+def _supervised_paper_worker_died_during_lifespan() -> bool:
+    stop = _supervised_session_worker_stop
+    worker = _supervised_session_worker
+    return (
+        stop is not None
+        and not stop.is_set()
+        and worker is not None
+        and not worker.is_alive()
+    )
+
+
 def _supervised_model_snapshot(
     session: Session, config: dict[str, Any], settings: Settings
 ) -> dict[str, Any] | None:
@@ -4163,12 +4188,23 @@ def _supervised_paper_session_worker(stop: Event) -> None:
     "/api/paper-trading/sessions",
     response_model=list[SupervisedPaperSessionOut],
 )
+@_paper_serialized
 def list_supervised_paper_sessions(
     account_id: str = Query(min_length=1, max_length=36),
     session: Session = Depends(get_session),
 ):
     if session.get(SimulatedAccount, account_id) is None:
         raise HTTPException(404, "account not found")
+    if _supervised_paper_worker_died_during_lifespan():
+        _interrupt_supervised_sessions(
+            session,
+            datetime.now(timezone.utc),
+            process_id=os.getpid(),
+            pending_error=(
+                "worker stopped unexpectedly; inspect account orders before retrying"
+            ),
+        )
+        session.commit()
     rows = session.scalars(
         select(SupervisedPaperSession)
         .where(SupervisedPaperSession.account_id == account_id)
@@ -4189,6 +4225,8 @@ def start_supervised_paper_session(
     account = session.get(SimulatedAccount, payload.account_id)
     if account is None:
         raise HTTPException(404, "account not found")
+    if not _supervised_paper_worker_available():
+        raise HTTPException(503, "supervised_session_worker_unavailable")
     if session.get(BrokerEmergencyStop, (ExecutionMode.LOCAL_SIMULATED.value, account.id)):
         raise HTTPException(409, "emergency_stop_active")
     if _local_paper_max_symbol_weight(session) is None:

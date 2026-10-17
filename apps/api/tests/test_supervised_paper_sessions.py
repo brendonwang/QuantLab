@@ -211,6 +211,58 @@ class SupervisedPaperSessionTest(unittest.TestCase):
             self.assertEqual(saved.last_signal_status, "idle")
         self.assertEqual(self.account_intents(), [])
 
+    def test_dead_worker_interrupts_queued_signal_and_preserves_recorded_order_ids(self):
+        supervised = self.start_session()
+        worker = main._supervised_session_worker
+        stop = main._supervised_session_worker_stop
+        self.assertIsNotNone(worker)
+        self.assertIsNotNone(stop)
+        stop.set()
+        worker.join(timeout=5)
+        self.assertFalse(worker.is_alive())
+
+        engine = _engines[str((Path(self.temp_dir.name) / "quantlab.db").resolve())]
+        with Session(engine) as db:
+            saved = db.get(SupervisedPaperSession, supervised["id"])
+            saved.pending_signal_session = SIGNAL_SESSION
+            saved.last_signal_session = SIGNAL_SESSION
+            saved.last_signal_status = "queued"
+            saved.last_signal_order_ids = ["already-recorded-order"]
+            db.commit()
+
+        with (
+            patch.object(main, "_supervised_session_worker", worker),
+            patch.object(main, "_supervised_session_worker_stop", Event()),
+            patch(
+                "app.main._process_supervised_signal",
+                side_effect=AssertionError("dead-worker cleanup must not replay work"),
+            ),
+        ):
+            response = self.client.get(
+                "/api/paper-trading/sessions",
+                params={"account_id": self.account["id"]},
+            )
+            self.assertEqual(response.status_code, 200, response.text)
+            result = next(row for row in response.json() if row["id"] == supervised["id"])
+            self.assertEqual(result["status"], "interrupted")
+            self.assertEqual(result["connection_state"], "disconnected")
+            self.assertIsNone(result["pending_signal_session"])
+            self.assertEqual(result["last_signal_status"], "failed")
+            self.assertEqual(result["last_risk_outcome"], "passed")
+            self.assertEqual(result["last_signal_order_ids"], ["already-recorded-order"])
+            self.assertIn("inspect account orders before retrying", result["last_error"])
+
+            restart = self.client.post(
+                "/api/paper-trading/sessions",
+                json={
+                    "account_id": self.account["id"],
+                    "strategy_id": self.strategy["id"],
+                },
+            )
+            self.assertEqual(restart.status_code, 503, restart.text)
+            self.assertEqual(restart.json()["detail"], "supervised_session_worker_unavailable")
+        self.assertEqual(self.account_intents(), [])
+
     def test_signal_builder_uses_point_in_time_features_and_exact_membership(self):
         prior_session = previous_xnys_session(SIGNAL_SESSION)
         warmup_sessions = xnys_sessions(
