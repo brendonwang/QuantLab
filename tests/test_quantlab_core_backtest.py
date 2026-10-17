@@ -252,21 +252,41 @@ class HistoricalBacktestTests(unittest.TestCase):
 
         def allocate(event, current_weights, signal_bars, equity):
             received.append((event.signal_session, dict(current_weights), equity))
-            target = {"SPY": 1} if event.signal_session == first else {"QQQ": 1}
-            return RebalanceEvent(event.signal_session, event.execution_session, (), target, 0)
+            target, cash = (
+                ({"SPY": 0.6}, 0.4)
+                if event.signal_session == first
+                else ({"SPY": 0.25, "QQQ": 0.5}, 0.25)
+            )
+            return RebalanceEvent(
+                event.signal_session, event.execution_session, (), target, cash
+            )
 
+        prices = {
+            first: {"SPY": (10, 10), "QQQ": (25, 25)},
+            first_execution: {"SPY": (12, 12), "QQQ": (25, 25)},
+            second: {"SPY": (15, 15), "QQQ": (25, 25)},
+            second_execution: {"SPY": (18, 18), "QQQ": (28, 28)},
+        }
         bars = [
-            bar(symbol, session)
-            for session in (first, first_execution, second, second_execution)
-            for symbol in ("SPY", "QQQ")
+            bar(symbol, session, open_price, close)
+            for session, session_prices in prices.items()
+            for symbol, (open_price, close) in session_prices.items()
         ]
         result = run_historical_backtest(
             bars, events, 1000, TransactionCostModel(0, 0), target_allocator=allocate
         )
 
-        self.assertEqual(received, [(first, {}, 1000), (second, {"SPY": 1}, 1000)])
-        self.assertEqual([event.weights for event in result.events], [{"SPY": 1}, {"QQQ": 1}])
-        self.assertEqual(result.final_ledger.positions, {"QQQ": 10})
+        self.assertEqual(received[0], (first, {}, 1000))
+        self.assertEqual(received[1][0], second)
+        self.assertAlmostEqual(received[1][1]["SPY"], 900 / 1180)
+        self.assertAlmostEqual(received[1][2], 1180)
+        self.assertEqual(
+            [event.weights for event in result.events],
+            [{"SPY": 0.6}, {"SPY": 0.25, "QQQ": 0.5}],
+        )
+        self.assertEqual([event.cash_weight for event in result.events], [0.4, 0.25])
+        self.assertAlmostEqual(result.final_ledger.positions["SPY"], 1180 * 0.25 / 15)
+        self.assertAlmostEqual(result.final_ledger.positions["QQQ"], 1180 * 0.5 / 25)
 
     def test_rejects_off_session_bars_and_signal_dates(self):
         with self.assertRaisesRegex(ValueError, "bar sessions must be XNYS"):
