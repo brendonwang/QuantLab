@@ -466,6 +466,35 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         self.assertIn('Daily OHLC and volume for QLPOLL', source)
         self.assertIn('Stored-symbol selection left previous query results visible', source)
 
+    def test_market_data_targeted_check_requires_one_computed_grid_column(self):
+        class Controls:
+            def evaluate_all(self, expression):
+                self.expression = expression
+                return ["320px", "320px", "320px"]
+
+        class Page:
+            def __init__(self):
+                self.viewport = None
+                self.controls = Controls()
+
+            def set_viewport_size(self, viewport):
+                self.viewport = viewport
+
+            def locator(self, selector):
+                self.selector = selector
+                return self.controls
+
+        page = Page()
+        TARGETED.check_market_controls_single_column(page, 320)
+
+        self.assertEqual(page.viewport, {"width": 320, "height": 844})
+        self.assertEqual(page.selector, ".market-controls")
+        self.assertIn("getComputedStyle(form).gridTemplateColumns", page.controls.expression)
+
+        page.controls.evaluate_all = lambda expression: ["160px 160px"]
+        with self.assertRaisesRegex(AssertionError, "single column at 320px"):
+            TARGETED.check_market_controls_single_column(page, 320)
+
     def test_market_data_targeted_browser_checks_unverified_rights_attestation(self):
         targeted = SCRIPT.parents[1] / "scripts" / "colab_browser_targeted.py"
         source = targeted.read_text(encoding="utf-8")

@@ -39,6 +39,17 @@ def check_navigation(page, section: str, heading: str, *, mobile: bool) -> None:
     page.get_by_role("heading", name=heading, exact=True, level=1).wait_for(timeout=10000)
 
 
+def check_market_controls_single_column(page, width: int) -> None:
+    page.set_viewport_size({"width": width, "height": 844})
+    columns = page.locator(".market-controls").evaluate_all(
+        "forms => forms.map(form => getComputedStyle(form).gridTemplateColumns)"
+    )
+    if not columns or any(len(value.split()) != 1 for value in columns):
+        raise AssertionError(
+            f"Market data controls are not a single column at {width}px: {columns}"
+        )
+
+
 def open_server_socket() -> socket.socket:
     server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     server.bind((HOST, 0))
@@ -1306,6 +1317,9 @@ def main() -> None:
 
                         page.set_viewport_size({"width": 390, "height": 844})
                         check_navigation(page, args.section, SECTIONS[args.section], mobile=True)
+                        if args.section == "market-data":
+                            check_market_controls_single_column(page, 390)
+                            check_market_controls_single_column(page, 320)
                         print(
                             f"Targeted browser check passed: #{args.section} heading and "
                             "desktop/mobile navigation are correct."
