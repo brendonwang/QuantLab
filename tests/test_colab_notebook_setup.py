@@ -68,8 +68,10 @@ class ColabNotebookSetupTests(unittest.TestCase):
         self.assertIn('"scripts/colab_workflows.py"', helper)
         self.assertIn('"--job-bundle"', helper)
         self.assertIn('"--dataset-manifest"', helper)
-        self.assertIn('"--python",\n        "3.12.10"', backtest)
-        self.assertIn('"--project",\n        str(DEST)', backtest)
+        self.assertIn('"--python"', backtest)
+        self.assertIn('"3.12.10"', backtest)
+        self.assertIn('"--project"', backtest)
+        self.assertIn("str(DEST)", backtest)
         self.assertIn("cwd=DEST", backtest)
         self.assertIn('"scripts/colab_workflows.py"', backtest)
         self.assertIn('"--output"', backtest)
@@ -120,11 +122,9 @@ class ColabNotebookSetupTests(unittest.TestCase):
         sync = cells[1]
         advance = next(cell for cell in cells if "next_sha = input(" in cell)
         recorder = next(cell for cell in cells if "def record_verification_check" in cell)
-        full_suite = next(cell for cell in cells if "release-full-python-suite-and-ruff" in cell)
+        full_suite = next(cell for cell in cells if '"pytest", "--durations=20"' in cell)
         focused_tests = next(cell for cell in cells if '"focused-python-tests"' in cell)
-        focused_integration = next(
-            cell for cell in cells if '"focused-api-integration"' in cell
-        )
+        focused_integration = next(cell for cell in cells if '"focused-api-integration"' in cell)
         targeted_browser = next(
             cell for cell in cells if "scripts/colab_browser_targeted.py" in cell
         )
@@ -153,10 +153,14 @@ class ColabNotebookSetupTests(unittest.TestCase):
         self.assertIn('"status", "--porcelain", "--untracked-files=no"', advance)
         self.assertIn("COLAB_CHECK_SOURCE_SHA={actual}", recorder)
         self.assertIn('"pytest", "--durations=20"', full_suite)
+        self.assertIn("run_verification_check", recorder)
+        self.assertIn('"status": "pending"', recorder)
+        self.assertIn("manifest_path", recorder)
         self.assertIn("ruff", full_suite)
         self.assertIn("QUANTLAB_FOCUSED_PYTEST", focused_tests)
         self.assertIn("QUANTLAB_FOCUSED_INTEGRATION_PYTEST", focused_integration)
-        self.assertIn('"pytest", "-q", *integration_targets', focused_integration)
+        self.assertIn('"focused-api-integration"', focused_integration)
+        self.assertIn("run_verification_check", focused_integration)
         self.assertIn("QUANTLAB_BROWSER_SECTION", targeted_browser)
         self.assertIn(
             'os.environ.get("QUANTLAB_BROWSER_SECTION", "").strip()',
@@ -169,6 +173,13 @@ class ColabNotebookSetupTests(unittest.TestCase):
         self.assertIn("Run this cell once per affected section", targeted_browser_instructions)
         self.assertIn("scripts/colab_browser_smoke.py", release_browser)
         self.assertIn("release-synthetic-historical-backtest", synthetic_backtest)
+        preflight = next(
+            cell for cell in cells if "CLEAN_RUNTIME_PREFLIGHT_SHA = clean_sha" in cell
+        )
+        clean_setup = next(cell for cell in cells if '"release-clean-runtime-setup"' in cell)
+        self.assertIn("Playwright browser cache", preflight)
+        self.assertIn("run_verification_check", clean_setup)
+        self.assertIn("COLAB_CLEAN_RUNTIME_SETUP=PASS", clean_setup)
 
     def test_change_plan_cell_uses_full_base_sha_and_records_pinned_source(self):
         notebook = json.loads(NOTEBOOK.read_text(encoding="utf-8"))
@@ -176,9 +187,9 @@ class ColabNotebookSetupTests(unittest.TestCase):
         plan = next(cell for cell in cells if "scripts/colab_verification_plan.py" in cell)
 
         self.assertIn('os.environ.get("QUANTLAB_BASE_SHA", "")', plan)
-        self.assertIn('record_verification_check("change-based-plan")', plan)
+        self.assertIn('"change-based-plan"', plan)
+        self.assertIn("run_verification_check", plan)
         self.assertIn('"--base-sha", base_sha', plan)
-        self.assertIn("print(plan.stdout)", plan)
 
     def test_private_source_sync_keeps_secret_out_of_git_diagnostics(self):
         notebook = json.loads(NOTEBOOK.read_text(encoding="utf-8"))

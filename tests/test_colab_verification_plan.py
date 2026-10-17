@@ -14,25 +14,33 @@ class VerificationPlanTests(unittest.TestCase):
         self.assertEqual(plan["checks"], ["Local: git diff --check"])
         self.assertEqual(plan["skipped_checks_status"], "pending")
 
-    def test_frontend_and_backend_changes_union_their_tiers(self):
-        paths = ["apps/web/app/portfolio-panel.tsx", "packages/quantlab_core/model.py"]
+    def test_mixed_changes_union_frontend_backend_and_quant_core_tiers(self):
+        paths = [
+            "apps/web/app/portfolio-panel.tsx",
+            "apps/api/app.py",
+            "packages/quantlab_core/model.py",
+        ]
         plan = make_plan("a" * 40, "b" * 40, paths)
 
-        self.assertEqual(plan["tiers"], ["frontend", "backend-core"])
+        self.assertEqual(plan["tiers"], ["frontend", "backend", "quant-core"])
         self.assertIn("Colab: pnpm web:typecheck", plan["checks"])
-        self.assertIn("Colab: focused pytest files or node IDs", plan["checks"])
+        self.assertIn("Colab: focused backend pytest files or node IDs", plan["checks"])
+        self.assertIn("Colab: focused quantlab_core pytest files or node IDs", plan["checks"])
         self.assertIn(
-            "Colab: focused API integration pytest node IDs or targeted browser flow",
+            "Colab: relevant API integration pytest node IDs or targeted browser flow",
             plan["checks"],
         )
         self.assertIn("full browser smoke", plan["release_gates"][2])
 
-    def test_notebook_workflow_defaults_to_backend_core_tier(self):
-        self.assertEqual(tier_for_path("colab/00_setup.ipynb"), "backend-core")
-        self.assertEqual(tier_for_path("scripts/colab_verification_plan.py"), "backend-core")
+    def test_notebook_workflow_defaults_to_backend_tier(self):
+        self.assertEqual(tier_for_path("colab/00_setup.ipynb"), "backend")
+        self.assertEqual(tier_for_path("scripts/colab_verification_plan.py"), "backend")
+
+    def test_shared_quantitative_package_has_its_own_tier(self):
+        self.assertEqual(tier_for_path("packages/quantlab_core/model.py"), "quant-core")
 
     def test_requirements_file_is_not_misclassified_as_documentation(self):
         plan = make_plan("a" * 40, "b" * 40, ["requirements.txt", "requirements-dev.txt"])
 
-        self.assertEqual(plan["tiers"], ["backend-core"])
-        self.assertIn("Colab: focused pytest files or node IDs", plan["checks"])
+        self.assertEqual(plan["tiers"], ["backend"])
+        self.assertIn("Colab: focused backend pytest files or node IDs", plan["checks"])

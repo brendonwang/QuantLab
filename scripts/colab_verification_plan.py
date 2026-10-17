@@ -67,12 +67,14 @@ def changed_paths(repo: Path, base_sha: str, source_sha: str) -> list[str]:
 def tier_for_path(path: str) -> str:
     normalized = PurePosixPath(path)
     if normalized.name.startswith("requirements") and normalized.suffix.lower() == ".txt":
-        return "backend-core"
+        return "backend"
     if normalized.suffix.lower() in _DOC_SUFFIXES:
         return "docs"
     if path in _FRONTEND_ROOT_FILES or normalized.parts[:2] == ("apps", "web"):
         return "frontend"
-    return "backend-core"
+    if normalized.parts[:2] == ("packages", "quantlab_core"):
+        return "quant-core"
+    return "backend"
 
 
 def make_plan(base_sha: str, source_sha: str, paths: list[str]) -> dict[str, Any]:
@@ -88,19 +90,24 @@ def make_plan(base_sha: str, source_sha: str, paths: list[str]) -> dict[str, Any
                 "Colab: targeted browser check for each changed section",
             ]
         )
-    if "backend-core" in tiers:
+    if "backend" in tiers:
         checks.extend(
             [
-                "Colab: focused pytest files or node IDs",
-                "Colab: focused API integration pytest node IDs or targeted browser flow",
+                "Colab: focused backend pytest files or node IDs",
             ]
         )
+    if "quant-core" in tiers:
+        checks.append("Colab: focused quantlab_core pytest files or node IDs")
+    if tiers & {"backend", "quant-core"}:
+        checks.append("Colab: relevant API integration pytest node IDs or targeted browser flow")
     if not paths:
         checks.append("No committed paths differ from the selected base SHA.")
     if "docs" in tiers and tiers == {"docs"}:
         tier_names = ["docs-only"]
     else:
-        tier_names = [name for name in ("docs", "frontend", "backend-core") if name in tiers]
+        tier_names = [
+            name for name in ("docs", "frontend", "backend", "quant-core") if name in tiers
+        ]
     return {
         "base_sha": _validate_sha(base_sha, "base SHA"),
         "source_sha": _validate_sha(source_sha, "source SHA"),
