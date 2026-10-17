@@ -3104,6 +3104,13 @@ class ApiTest(unittest.TestCase):
                 "absolute_five_session_open_to_open_return"
             )
             session.commit()
+        with Session(engine) as session:
+            session.get(ModelRegistration, artifact_id).validation_mse = 0.003
+            session.commit()
+        self.assertEqual(submit(config).status_code, 422)
+        with Session(engine) as session:
+            session.get(ModelRegistration, artifact_id).validation_mse = 0.0025
+            session.commit()
         self.assertEqual(submit(config, start="2025-01-09").status_code, 422)
 
         start, end = date(2025, 1, 13), date(2025, 1, 17)
@@ -3738,6 +3745,63 @@ class ApiTest(unittest.TestCase):
         artifact.write_bytes(b"corrupt")
         self.assertEqual(self.client.post(f"/api/models/{artifact_id}/activate").status_code, 409)
         self.assertEqual(self.client.get("/api/models/active").json(), [])
+
+    def test_model_registry_actions_reject_metadata_that_differs_from_bundle(self):
+        imported = self.client.post(
+            "/api/models/import",
+            content=_valid_model_bundle(),
+            headers={"Content-Type": "application/octet-stream"},
+        )
+        self.assertEqual(imported.status_code, 201, imported.text)
+        artifact_id = imported.json()["artifact_id"]
+        self.assertEqual(self.client.post(f"/api/models/{artifact_id}/register").status_code, 201)
+        self.assertEqual(self.client.post(f"/api/models/{artifact_id}/activate").status_code, 200)
+
+        engine = _engines[str((Path(self.temp_dir.name) / "quantlab.db").resolve())]
+        mismatches = {
+            "target": "unsupported_target",
+            "model_type": "lightgbm",
+            "bundle_version": "unexpected-version",
+            "feature_columns": ["unexpected_feature"],
+            "validation_mse": 0.003,
+            "provenance_verified": True,
+        }
+        for field, invalid_value in mismatches.items():
+            with self.subTest(field=field), Session(engine) as session:
+                registration = session.get(ModelRegistration, artifact_id)
+                original_value = getattr(registration, field)
+                setattr(registration, field, invalid_value)
+                session.commit()
+
+            self.assertEqual(
+                self.client.post(f"/api/models/{artifact_id}/register").status_code,
+                409,
+                field,
+            )
+            self.assertEqual(
+                self.client.post(f"/api/models/{artifact_id}/activate").status_code,
+                409,
+                field,
+            )
+            self.assertEqual(
+                self.client.get("/api/models/active").status_code,
+                409,
+                field,
+            )
+            self.assertEqual(self.client.get("/api/models").status_code, 409, field)
+            self.assertEqual(
+                self.client.get(f"/api/models/{artifact_id}/importance").status_code,
+                409,
+                field,
+            )
+
+            with Session(engine) as session:
+                registration = session.get(ModelRegistration, artifact_id)
+                setattr(registration, field, original_value)
+                session.commit()
+
+        self.assertEqual(self.client.get("/api/models").status_code, 200)
+        self.assertEqual(self.client.get("/api/models/active").status_code, 200)
 
     def test_model_importance_requires_matching_registered_artifact(self):
         imported = self.client.post(

@@ -3799,10 +3799,7 @@ def submit_backtest(payload: BacktestCreate, session: Session = Depends(get_sess
             )
             if (
                 registration.target != "absolute_five_session_open_to_open_return"
-                or registration.model_type != manifest["model_type"]
-                or registration.bundle_version != manifest["model_version"]
-                or registration.feature_columns != list(FEATURE_COLUMNS)
-                or manifest["target"] != registration.target
+                or not _model_registration_matches_manifest(registration, manifest)
                 or manifest["feature_columns"] != list(FEATURE_COLUMNS)
             ):
                 raise ValueError("model registration does not match bundle")
@@ -4005,6 +4002,19 @@ def _load_registered_bundle(artifact_id: str) -> tuple[Any, dict[str, Any]]:
         raise HTTPException(status_code=409, detail="model artifact is invalid") from None
 
 
+def _model_registration_matches_manifest(
+    registration: ModelRegistration, manifest: dict[str, Any]
+) -> bool:
+    return (
+        registration.target == manifest["target"]
+        and registration.model_type == manifest["model_type"]
+        and registration.bundle_version == manifest["model_version"]
+        and registration.feature_columns == manifest["feature_columns"]
+        and registration.validation_mse == manifest["validation_mse"]
+        and registration.provenance_verified is False
+    )
+
+
 _MODEL_COMPARISON_MAX_BYTES = 128 * 1024
 
 
@@ -4164,6 +4174,10 @@ def register_model(artifact_id: str, response: Response, session: Session = Depe
     with _model_registry_lock:
         existing = session.get(ModelRegistration, artifact_id)
         if existing is not None:
+            if not _model_registration_matches_manifest(existing, manifest):
+                raise HTTPException(
+                    status_code=409, detail="registered model metadata does not match"
+                )
             response.status_code = 200
             return _model_registration_payload(existing)
         version = (
@@ -4201,7 +4215,13 @@ def list_registered_models(
         .order_by(ModelRegistration.target, ModelRegistration.registry_version)
         .limit(limit)
     )
-    return [_model_registration_payload(item) for item in registrations]
+    models = []
+    for registration in registrations:
+        _, manifest = _load_registered_bundle(registration.artifact_id)
+        if not _model_registration_matches_manifest(registration, manifest):
+            raise HTTPException(status_code=409, detail="registered model metadata does not match")
+        models.append(_model_registration_payload(registration))
+    return models
 
 
 @app.get("/api/models/{artifact_id}/importance")
@@ -4210,16 +4230,7 @@ def get_model_importance(artifact_id: str, session: Session = Depends(get_sessio
     if registration is None:
         raise HTTPException(status_code=404, detail="model is not registered")
     model, manifest = _load_registered_bundle(artifact_id)
-    if any(
-        registration_value != manifest_value
-        for registration_value, manifest_value in (
-            (registration.target, manifest["target"]),
-            (registration.model_type, manifest["model_type"]),
-            (registration.bundle_version, manifest["model_version"]),
-            (registration.feature_columns, manifest["feature_columns"]),
-            (registration.validation_mse, manifest["validation_mse"]),
-        )
-    ):
+    if not _model_registration_matches_manifest(registration, manifest):
         raise HTTPException(status_code=409, detail="registered model metadata does not match")
     try:
         method, features = model_feature_importance(model)
@@ -4248,7 +4259,7 @@ def activate_model(artifact_id: str, session: Session = Depends(get_session)):
         registration = session.get(ModelRegistration, artifact_id)
         if registration is None:
             raise HTTPException(status_code=404, detail="model is not registered")
-        if registration.target != manifest["target"]:
+        if not _model_registration_matches_manifest(registration, manifest):
             raise HTTPException(status_code=409, detail="registered model metadata does not match")
         current = session.scalar(
             select(ModelActivation)
@@ -4289,18 +4300,25 @@ def list_active_models(session: Session = Depends(get_session)):
         .where(ModelActivation.id.in_(latest_activation))
         .order_by(ModelActivation.target)
     )
-    return [
-        {
-            "target": activation.target,
-            "artifact_id": registration.artifact_id,
-            "registry_version": registration.registry_version,
-            "model_type": registration.model_type,
-            "bundle_version": registration.bundle_version,
-            "provenance_verified": False,
-            "activated_at": activation.created_at,
-        }
-        for activation, registration in rows
-    ]
+    active_models = []
+    for activation, registration in rows:
+        _, manifest = _load_registered_bundle(registration.artifact_id)
+        if activation.target != registration.target or not _model_registration_matches_manifest(
+            registration, manifest
+        ):
+            raise HTTPException(status_code=409, detail="registered model metadata does not match")
+        active_models.append(
+            {
+                "target": activation.target,
+                "artifact_id": registration.artifact_id,
+                "registry_version": registration.registry_version,
+                "model_type": registration.model_type,
+                "bundle_version": registration.bundle_version,
+                "provenance_verified": False,
+                "activated_at": activation.created_at,
+            }
+        )
+    return active_models
 
 
 @app.post("/api/models/{artifact_id}/predict")
