@@ -14,3 +14,9 @@ test("backtest progress distinguishes preparation and measurable simulation sess
   assert.match(source, /Simulating \{job\.completed_sessions\} of \{job\.total_sessions/);
   assert.doesNotMatch(source, /overall percentage|overall progress/i);
 });
+
+test("completed backtests explain while persisted results are loading", () => {
+  const source = readFileSync(new URL("./backtesting-panel.tsx", import.meta.url), "utf8");
+
+  assert.match(source, /job\.status === "completed" && !currentArtifact && artifactError\?\.jobId !== job\.id[\s\S]*?role="status" aria-live="polite">Loading saved backtest results/);
+});
