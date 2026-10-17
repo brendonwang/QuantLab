@@ -248,6 +248,13 @@ def check_paper_account_feedback_scope(page) -> None:
     if not section.get_by_role("button", name="Stop session", exact=True).is_enabled():
         raise AssertionError("Stop session was disabled after a failed session poll")
 
+    stale_status = section.get_by_text(
+        "STATUS STALE · LAST KNOWN CONNECTED", exact=True
+    )
+    account_selector.select_option(first_id)
+    section.get_by_text("ORDERS ENABLED", exact=True).wait_for(timeout=10000)
+    stale_status.wait_for(state="detached", timeout=10000)
+
 
 def hold_initial_strategy_list(page) -> None:
     page.add_init_script(

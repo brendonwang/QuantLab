@@ -362,6 +362,8 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         self.assertIn("generate_button.is_enabled()", check)
         self.assertIn("generate_button.is_disabled()", check)
         self.assertIn('name="Stop session", exact=True).is_enabled()', check)
+        self.assertIn('account_selector.select_option(first_id)', check)
+        self.assertIn('stale_status.wait_for(state="detached", timeout=10000)', check)
 
     def test_select_option_readiness_waits_for_dom_attachment(self):
         source = SCRIPT.read_text(encoding="utf-8")
