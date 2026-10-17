@@ -201,7 +201,10 @@ class ColabBrowserSmokeTests(unittest.TestCase):
             source.index('page.route("**/api/backtests**", mock_backtests)'),
             source.index('page.route("**/api/backtests/1/result", mock_result)'),
         )
-        self.assertIn('"View Equity and SPY benchmark data"', source)
+        self.assertIn(
+            'equity.get_by_text("View Equity and SPY benchmark data", exact=True).click()',
+            source,
+        )
         self.assertIn('"SPY benchmark equity (USD)"', source)
         self.assertIn('"2024-01-02", "equity": 100500', source)
         self.assertIn('"$100500.00" not in equity_values', source)

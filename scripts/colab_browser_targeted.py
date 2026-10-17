@@ -972,7 +972,7 @@ def check_backtest_progress(page, state: dict[str, object]) -> None:
     equity = page.locator(".bt-chart").filter(
         has=page.get_by_role("heading", name="Equity and SPY benchmark", exact=True)
     )
-    equity.get_by_role("button", name="View Equity and SPY benchmark data").click()
+    equity.get_by_text("View Equity and SPY benchmark data", exact=True).click()
     equity_table = equity.get_by_role("table")
     equity_table.get_by_role("columnheader", name="Session").wait_for()
     equity_table.get_by_role("columnheader", name="Portfolio equity (USD)").wait_for()
