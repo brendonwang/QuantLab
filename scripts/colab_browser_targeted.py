@@ -875,7 +875,7 @@ def check_strategy_list_race(page) -> None:
     strategy_list.get_by_text(strategy["name"], exact=True).wait_for(timeout=10000)
     backtest_strategy = page.locator("#bt-strategy")
     strategy_option = backtest_strategy.locator(f'option[value="{strategy_id}"]')
-    strategy_option.wait_for(timeout=10000)
+    strategy_option.wait_for(state="attached", timeout=10000)
 
     page.evaluate("window.__quantlabReleaseInitialStrategies()")
     page.wait_for_function("window.__quantlabStaleStrategiesParsed === true", timeout=10000)
@@ -885,7 +885,7 @@ def check_strategy_list_race(page) -> None:
         "() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))"
     )
     strategy_list.get_by_text(strategy["name"], exact=True).wait_for(timeout=10000)
-    strategy_option.wait_for(timeout=10000)
+    strategy_option.wait_for(state="attached", timeout=10000)
     backtest_strategy.select_option(str(strategy_id))
     if backtest_strategy.input_value() != str(strategy_id):
         raise AssertionError("The retained synthetic strategy is not selectable for backtesting")

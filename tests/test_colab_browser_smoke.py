@@ -205,6 +205,10 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         self.assertIn('page.get_by_role("region", name="Market data lookup")', check)
         self.assertIn('market_data.get_by_label("Start date")', check)
         self.assertIn('market_data.get_by_label("End date")', check)
+        self.assertEqual(
+            check.count('strategy_option.wait_for(state="attached", timeout=10000)'),
+            2,
+        )
 
     def test_targeted_strategies_check_covers_model_catalog_failure_and_retry(self):
         targeted = SCRIPT.parents[1] / "scripts" / "colab_browser_targeted.py"
