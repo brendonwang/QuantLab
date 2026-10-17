@@ -4,6 +4,11 @@ import test from "node:test";
 import { operatorRightsReviewCoverage } from "./market-data-provenance.mjs";
 
 const source = await readFile(new URL("./market-data-panel.tsx", import.meta.url), "utf8");
+const styles = await readFile(new URL("./globals.css", import.meta.url), "utf8");
+
+test("Market Data controls stack on narrow phone screens", () => {
+  assert.match(styles, /@media\(max-width:400px\)\{\.market-controls\{grid-template-columns:minmax\(0,1fr\)\}\}/);
+});
 
 test("Market Data table headers declare their column scope", () => {
   const headers = [...source.matchAll(/<th\b([^>]*)>/g)];
