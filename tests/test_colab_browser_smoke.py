@@ -123,6 +123,28 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         self.assertIn('"View Portfolio drawdown from previous peak data"', source)
         self.assertIn('"0.00%" not in drawdown_row.inner_text()', source)
 
+    def test_targeted_strategy_demo_check_releases_a_stale_initial_list(self):
+        page = SCRIPT.parents[1] / "apps" / "web" / "app" / "page.tsx"
+        targeted = SCRIPT.parents[1] / "scripts" / "colab_browser_targeted.py"
+        page_source = page.read_text(encoding="utf-8")
+        targeted_source = targeted.read_text(encoding="utf-8")
+
+        self.assertIn("const requestId = ++strategyRequest.current", page_source)
+        self.assertGreaterEqual(page_source.count("if (requestId === strategyRequest.current)"), 3)
+        demo_callback = page_source.split("<MarketDataPanel onDemoCreated=", 1)[1].split(
+            "} />", 1
+        )[0]
+        self.assertLess(
+            demo_callback.index("++strategyRequest.current;"),
+            demo_callback.index("setStrategies("),
+        )
+        self.assertIn("def hold_initial_strategy_list(page)", targeted_source)
+        self.assertIn("def check_strategy_list_race(page)", targeted_source)
+        self.assertIn('name="Create synthetic demo"', targeted_source)
+        self.assertIn("window.__quantlabReleaseInitialStrategies()", targeted_source)
+        self.assertIn('option[value="{strategy_id}"]', targeted_source)
+        self.assertIn("backtest_strategy.select_option(str(strategy_id))", targeted_source)
+
     def test_local_paper_refresh_smoke_checks_the_delayed_loading_state(self):
         source = SCRIPT.read_text(encoding="utf-8")
 

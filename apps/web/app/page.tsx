@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useCallback, useEffect, useState } from "react";
+import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { api, RegisteredModel, Strategy } from "./api-client";
 import MarketDataPanel from "./market-data-panel";
 import BacktestingPanel from "./backtesting-panel";
@@ -29,6 +29,7 @@ export default function Home() {
   const [saving, setSaving] = useState(false);
   const [actionBusy, setActionBusy] = useState(false);
   const [activeSection, setActiveSection] = useState<"overview" | "strategies" | "market-data" | "backtesting" | "portfolio" | "paper-trading" | "research-models" | "settings">("overview");
+  const strategyRequest = useRef(0);
   const sectionLabels = { overview: "Overview", strategies: "Strategies", "market-data": "Market Data", backtesting: "Backtesting", portfolio: "Portfolio", "paper-trading": "Paper Trading", "research-models": "Research / Models", settings: "Settings" };
 
   useEffect(() => {
@@ -39,15 +40,21 @@ export default function Home() {
   }, []);
 
   const loadStrategies = useCallback(async () => {
+    const requestId = ++strategyRequest.current;
     setLoading(true);
     setError("");
     try {
-      setStrategies(await api.listStrategies());
-      setStrategiesLoaded(true);
+      const rows = await api.listStrategies();
+      if (requestId === strategyRequest.current) {
+        setStrategies(rows);
+        setStrategiesLoaded(true);
+      }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not load strategies.");
+      if (requestId === strategyRequest.current) {
+        setError(err instanceof Error ? err.message : "Could not load strategies.");
+      }
     } finally {
-      setLoading(false);
+      if (requestId === strategyRequest.current) setLoading(false);
     }
   }, []);
 
@@ -210,7 +217,11 @@ export default function Home() {
             </section>
           </div>
           <MarketDataPanel onDemoCreated={(strategy, start, end) => {
+            ++strategyRequest.current;
             setStrategies(current => [...current.filter(item => item.id !== strategy.id), strategy]);
+            setStrategiesLoaded(true);
+            setLoading(false);
+            setError("");
             setDemoBacktest({ strategyId: strategy.id, start, end });
           }} />
           <BacktestingPanel strategies={strategies} strategiesLoaded={strategiesLoaded} demoBacktest={demoBacktest} onCompleted={() => setBacktestRefreshKey(value => value + 1)} />

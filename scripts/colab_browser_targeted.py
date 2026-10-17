@@ -39,6 +39,75 @@ def check_navigation(page, section: str, heading: str, *, mobile: bool) -> None:
     page.get_by_role("heading", name=heading, exact=True, level=1).wait_for(timeout=10000)
 
 
+def hold_initial_strategy_list(page) -> None:
+    page.add_init_script(
+        """(() => {
+          const originalFetch = window.fetch.bind(window);
+          let held = false;
+          window.fetch = async (input, init) => {
+            const url = typeof input === "string" ? input : input.url;
+            if (
+              !held && url.endsWith("/api/strategies") &&
+              (!init?.method || init.method === "GET")
+            ) {
+              held = true;
+              const response = await originalFetch(input, init);
+              const readJson = response.json.bind(response);
+              Object.defineProperty(response, "json", { value: async () => {
+                const value = await readJson();
+                window.__quantlabStaleStrategiesParsed = true;
+                window.__quantlabStaleStrategyRows = value;
+                return value;
+              }});
+              window.__quantlabInitialStrategiesPending = true;
+              return new Promise(resolve => {
+                window.__quantlabReleaseInitialStrategies = () => resolve(response);
+              });
+            }
+            return originalFetch(input, init);
+          };
+        })();"""
+    )
+
+
+def check_strategy_list_race(page) -> None:
+    page.wait_for_function("window.__quantlabInitialStrategiesPending === true", timeout=10000)
+    page.get_by_label("Instrument symbol").fill("QLRACE")
+    page.get_by_label("Start date").fill("2024-01-02")
+    page.get_by_label("End date").fill("2024-02-02")
+    with page.expect_response(
+        lambda response: (
+            response.url.split("?", 1)[0].endswith("/api/market-data/demo")
+            and response.request.method == "POST"
+        ),
+        timeout=30000,
+    ) as demo_response:
+        page.get_by_role("button", name="Create synthetic demo").click()
+    response = demo_response.value
+    if not response.ok:
+        raise AssertionError(f"Synthetic demo returned HTTP {response.status}")
+    strategy = response.json()["strategy"]
+    strategy_id = strategy["id"]
+    strategy_list = page.get_by_role("region", name="Strategies list")
+    strategy_list.get_by_text(strategy["name"], exact=True).wait_for(timeout=10000)
+    backtest_strategy = page.locator("#bt-strategy")
+    strategy_option = backtest_strategy.locator(f'option[value="{strategy_id}"]')
+    strategy_option.wait_for(timeout=10000)
+
+    page.evaluate("window.__quantlabReleaseInitialStrategies()")
+    page.wait_for_function("window.__quantlabStaleStrategiesParsed === true", timeout=10000)
+    if page.evaluate("window.__quantlabStaleStrategyRows.length") != 0:
+        raise AssertionError("The held initial strategy response was not the pre-demo snapshot")
+    page.evaluate(
+        "() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))"
+    )
+    strategy_list.get_by_text(strategy["name"], exact=True).wait_for(timeout=10000)
+    strategy_option.wait_for(timeout=10000)
+    backtest_strategy.select_option(str(strategy_id))
+    if backtest_strategy.input_value() != str(strategy_id):
+        raise AssertionError("The retained synthetic strategy is not selectable for backtesting")
+
+
 def mock_backtest_progress(page) -> dict[str, str]:
     state = {"status": "queued"}
 
@@ -306,6 +375,8 @@ def main() -> None:
                     browser = playwright.chromium.launch(headless=True)
                     try:
                         page = browser.new_page(viewport={"width": 1280, "height": 900})
+                        if args.section == "strategies":
+                            hold_initial_strategy_list(page)
                         backtest_state = (
                             mock_backtest_progress(page)
                             if args.section == "backtesting"
@@ -318,6 +389,8 @@ def main() -> None:
                         if args.section == "backtesting":
                             assert backtest_state is not None
                             check_backtest_progress(page, backtest_state)
+                        if args.section == "strategies":
+                            check_strategy_list_race(page)
                         if args.section == "research-models":
                             check_stale_inference_clears(page)
                         if args.expect_text:
