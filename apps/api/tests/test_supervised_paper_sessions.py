@@ -4,7 +4,8 @@ import os
 import tempfile
 import time
 import unittest
-from datetime import date
+from datetime import date, timedelta
+from math import sin
 from pathlib import Path
 from threading import Event, Thread
 from unittest.mock import patch
@@ -19,6 +20,7 @@ from app.main import (
     app,
 )
 from fastapi.testclient import TestClient
+from quantlab_core import DailyOHLCV, next_xnys_session, previous_xnys_session, xnys_sessions
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -161,6 +163,134 @@ class SupervisedPaperSessionTest(unittest.TestCase):
         intents = self.account_intents()
         self.assertEqual([item.client_order_id for item in intents], ["session-order"])
         self.assertEqual(intents[0].snapshot["status"], "filled")
+
+    def test_signal_builder_uses_point_in_time_features_and_exact_membership(self):
+        prior_session = previous_xnys_session(SIGNAL_SESSION)
+        warmup_sessions = xnys_sessions(
+            prior_session - timedelta(days=365), SIGNAL_SESSION - timedelta(days=1)
+        )[-200:]
+        feature_sessions = (*warmup_sessions, SIGNAL_SESSION)
+        membership = {
+            day.isoformat(): (["AAA"] if day == SIGNAL_SESSION else ["AAA", "BBB"])
+            for day in feature_sessions
+        }
+        config = {
+            "eligibility_source": "fixed point-in-time test universe",
+            "eligible_symbols_by_session": membership,
+            "threshold": 0.0,
+            "max_weight": 0.2,
+            "allocation_method": "mean_variance",
+            "risk_aversion": 1.0,
+            "turnover_penalty": 0.0,
+        }
+        updated = self.client.patch(
+            f"/api/strategies/{self.strategy['id']}", json={"config": config}
+        )
+        self.assertEqual(updated.status_code, 200, updated.text)
+        supervised_payload = self.start_session()
+
+        history_sessions = xnys_sessions(
+            date(SIGNAL_SESSION.year - 7, 1, 1), next_xnys_session(SIGNAL_SESSION)
+        )
+        bars = []
+        for symbol, slope, phase in (("AAA", 0.25, 0.1), ("BBB", 0.75, 0.7), ("SPY", 0.1, 1.2)):
+            for index, day in enumerate(history_sessions[:-1]):
+                close = 40.0 + slope * index + 0.2 * sin(index * 0.13 + phase)
+                open_price = close * (1 + 0.001 * sin(index * 0.17 + phase))
+                bars.append(
+                    DailyOHLCV(
+                        symbol,
+                        day,
+                        open_price,
+                        max(open_price, close) * 1.01,
+                        min(open_price, close) * 0.99,
+                        close,
+                        100_000,
+                        "Fixture",
+                        "local only",
+                        open_price,
+                        max(open_price, close) * 1.01,
+                        min(open_price, close) * 0.99,
+                        close,
+                    )
+                )
+        future_close = 1_000_000_000.0
+        future_bar = DailyOHLCV(
+            "AAA",
+            next_xnys_session(SIGNAL_SESSION),
+            future_close,
+            future_close,
+            future_close,
+            future_close,
+            100_000,
+            "Fixture",
+            "local only",
+            future_close,
+            future_close,
+            future_close,
+            future_close,
+        )
+
+        class InMemoryMarketDataStore:
+            rows = []
+            calls = []
+
+            def __init__(self, _path):
+                pass
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, _exc_type, _exc, _traceback):
+                return False
+
+            def get_daily(self, symbol, start, end):
+                self.calls.append((symbol, start, end))
+                # Deliberately return an overinclusive row to prove downstream
+                # signal features and covariance remain bounded to the signal date.
+                return tuple(
+                    row for row in self.rows if row.symbol == symbol and row.session >= start
+                )
+
+        engine = _engines[str((Path(self.temp_dir.name) / "quantlab.db").resolve())]
+        with (
+            patch("app.main.ParquetMarketDataStore", InMemoryMarketDataStore),
+            Session(engine) as db,
+        ):
+            supervised = db.get(SupervisedPaperSession, supervised_payload["id"])
+            self.assertIsNotNone(supervised)
+            InMemoryMarketDataStore.rows = [*bars, future_bar]
+            InMemoryMarketDataStore.calls = []
+            with_future = main._build_supervised_session_orders(
+                db, supervised, SIGNAL_SESSION, main.Settings.from_env()
+            )
+            future_queries = list(InMemoryMarketDataStore.calls)
+
+            InMemoryMarketDataStore.rows = bars
+            InMemoryMarketDataStore.calls = []
+            without_future = main._build_supervised_session_orders(
+                db, supervised, SIGNAL_SESSION, main.Settings.from_env()
+            )
+            historical_queries = list(InMemoryMarketDataStore.calls)
+
+        self.assertEqual(with_future, without_future)
+        self.assertEqual([request.symbol for request in with_future], ["AAA"])
+        self.assertTrue(with_future)
+        self.assertTrue(all(request.side == "buy" for request in with_future))
+        self.assertTrue(all(request.signal_session == SIGNAL_SESSION for request in with_future))
+        self.assertTrue(
+            all(
+                request.eligible_session == next_xnys_session(SIGNAL_SESSION)
+                for request in with_future
+            )
+        )
+        self.assertEqual(
+            [request.client_order_id for request in with_future],
+            [request.client_order_id for request in without_future],
+        )
+        self.assertTrue(future_queries and historical_queries)
+        self.assertTrue(all(end == SIGNAL_SESSION for _, _, end in future_queries))
+        self.assertTrue(all(end == SIGNAL_SESSION for _, _, end in historical_queries))
 
     def test_stop_cancels_queued_signal_and_rejects_future_signals(self):
         session = self.start_session()
