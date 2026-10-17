@@ -27,6 +27,10 @@ jobs:
         run: scripts/verify_macos_release.sh
       - name: Run macOS compatibility smoke check
         run: uv run python scripts/verify_macos_arm64.py
+      - name: Check Market Data persistence and provenance on Apple Silicon
+        run: |
+          uv run pytest tests/test_quantlab_core_market_data.py tests/test_quantlab_core_csv_market_data.py tests/test_quantlab_core_storage.py tests/test_quantlab_core_training_run.py -q
+          uv run pytest apps/api/tests/test_api.py -k 'market_data_read_round_trip_and_validation or market_data_csv_import_persists_labels_and_quality or synthetic_demo_is_idempotent_and_returns_complete_pit_strategy' -q
       - name: Check optimizer budget and target contracts
         run: uv run pytest tests/test_quantlab_core_optimizer.py -q
       - name: Check shared portfolio input contracts
