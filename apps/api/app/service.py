@@ -155,7 +155,16 @@ def _start(settings: Settings) -> bool:
             stderr=subprocess.STDOUT,
             start_new_session=True,
         )
-    _write_pid(pid_path, process.pid)
+    try:
+        _write_pid(pid_path, process.pid)
+    except BaseException:
+        process.terminate()
+        try:
+            process.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait(timeout=10)
+        raise
     deadline = time.monotonic() + 60
     while time.monotonic() < deadline:
         if process.poll() is not None:

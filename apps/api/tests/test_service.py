@@ -280,6 +280,20 @@ class ServiceTests(unittest.TestCase):
                 popen.return_value.wait.assert_called_once_with(timeout=10)
             self.assertIsNone(service._pid(service._pid_path(settings)))
 
+    def test_start_reaps_child_when_pid_file_cannot_be_written(self):
+        with tempfile.TemporaryDirectory() as data_dir:
+            settings = Settings(Path(data_dir))
+            with (
+                patch.object(service, "_healthy", return_value=False),
+                patch.object(service.subprocess, "Popen") as popen,
+                patch.object(service, "_write_pid", side_effect=OSError("read-only config")),
+            ):
+                popen.return_value.pid = 123
+                with self.assertRaisesRegex(OSError, "read-only config"):
+                    service.start(settings)
+                popen.return_value.terminate.assert_called_once_with()
+                popen.return_value.wait.assert_called_once_with(timeout=10)
+
     def test_start_kills_child_that_ignores_sigterm(self):
         with tempfile.TemporaryDirectory() as data_dir:
             settings = Settings(Path(data_dir))
