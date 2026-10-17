@@ -414,7 +414,7 @@ export default function PaperTradingPanel() {
         <span>Worker PID · {session.process_id ?? "Not running"}</span>
         <span>Heartbeat · {localTime(session.heartbeat_at)}</span>
         <span>Maximum symbol weight · {(session.risk_limits.local_paper_max_symbol_weight * 100).toFixed(1)}% of equity</span>
-        <span>Last reconciliation · {localTime(session.last_reconciliation_at)}</span>
+        <span>Last account reconciliation · {localTime(session.last_reconciliation_at)}</span>
         <span>Last signal · {session.last_signal_status}{session.last_signal_session ? ` · ${session.last_signal_session}` : ""}{session.pending_signal_session ? ` · queued for ${session.pending_signal_session}` : ""}</span>
         <span>Last risk check · {session.last_risk_outcome}</span>
         {session.last_signal_order_ids.length > 0 && <span>Generated order IDs · {session.last_signal_order_ids.join(", ")}</span>}

@@ -906,6 +906,7 @@ _worker: Thread | None = None
 _worker_stop: Event | None = None
 _supervised_session_worker: Thread | None = None
 _supervised_session_worker_stop: Event | None = None
+_SUPERVISED_SESSION_HEARTBEAT_TIMEOUT = timedelta(seconds=30)
 
 
 class OrderIntentConflict(ValueError):
@@ -3564,10 +3565,26 @@ def paper_cancel(account_id: str, client_order_id: str, session: Session = Depen
 
 
 @app.post("/api/paper-trading/accounts/{account_id}/reconcile")
+@_paper_serialized
 def paper_reconcile(account_id: str, session: Session = Depends(get_session)):
     if session.get(SimulatedAccount, account_id) is None:
         raise HTTPException(404, "account not found")
-    return reconcile_broker_orders(session, _PaperBrokerFacade(account_id, session), account_id)
+    result = reconcile_broker_orders(
+        session, _PaperBrokerFacade(account_id, session), account_id
+    )
+    failed_before_comparison = {"account_validation_failed", "order_list_failed"}
+    if not failed_before_comparison.intersection(result.get("discrepancies", [])):
+        reconciled_at = datetime.now(timezone.utc)
+        active_sessions = session.scalars(
+            select(SupervisedPaperSession).where(
+                SupervisedPaperSession.account_id == account_id,
+                SupervisedPaperSession.status == "active",
+            )
+        )
+        for paper_session in active_sessions:
+            paper_session.last_reconciliation_at = reconciled_at
+        session.commit()
+    return result
 
 
 @app.post("/api/paper-trading/accounts/{account_id}/emergency-stop")
@@ -3646,7 +3663,7 @@ def _supervised_session_payload(row: SupervisedPaperSession) -> dict[str, Any]:
             "status": row.status,
             "process_id": row.process_id,
             "heartbeat_at": row.heartbeat_at,
-            "connection_state": row.connection_state,
+            "connection_state": _supervised_session_connection_state(row),
             "risk_limits": row.risk_limits,
             "last_reconciliation_at": row.last_reconciliation_at,
             "pending_signal_session": row.pending_signal_session,
@@ -3660,6 +3677,34 @@ def _supervised_session_payload(row: SupervisedPaperSession) -> dict[str, Any]:
             "stopped_at": row.stopped_at,
         }
     ).model_dump(mode="python")
+
+
+def _supervised_session_connection_state(
+    row: SupervisedPaperSession, now: datetime | None = None
+) -> Literal["connected", "disconnected"]:
+    worker = _supervised_session_worker
+    if (
+        row.status != "active"
+        or row.process_id != os.getpid()
+        or worker is None
+        or not worker.is_alive()
+        or row.heartbeat_at is None
+    ):
+        return "disconnected"
+
+    heartbeat = row.heartbeat_at
+    if heartbeat.tzinfo is None:
+        heartbeat = heartbeat.replace(tzinfo=timezone.utc)
+    current = now or datetime.now(timezone.utc)
+    if current.tzinfo is None:
+        current = current.replace(tzinfo=timezone.utc)
+    heartbeat_age = current - heartbeat
+    if (
+        heartbeat_age < -timedelta(seconds=2)
+        or heartbeat_age > _SUPERVISED_SESSION_HEARTBEAT_TIMEOUT
+    ):
+        return "disconnected"
+    return "connected"
 
 
 def _supervised_model_snapshot(

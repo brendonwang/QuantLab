@@ -141,6 +141,37 @@ class SupervisedPaperSessionTest(unittest.TestCase):
         self.assertIsInstance(saved["process_id"], int)
         self.assertIsNone(saved["last_reconciliation_at"])
 
+    def test_account_reconciliation_records_timestamp_for_active_session(self):
+        supervised = self.start_session()
+        response = self.client.post(
+            f"/api/paper-trading/accounts/{self.account['id']}/reconcile"
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        sessions = self.client.get(
+            "/api/paper-trading/sessions", params={"account_id": self.account["id"]}
+        ).json()
+        saved = next(row for row in sessions if row["id"] == supervised["id"])
+        self.assertIsNotNone(saved["last_reconciliation_at"])
+
+    def test_failed_account_lookup_does_not_record_reconciliation_timestamp(self):
+        supervised = self.start_session()
+        failure = {
+            "updated_order_ids": [],
+            "discrepancies": ["order_list_failed"],
+            "canceled_order_ids": [],
+            "failures": [{"order_id": "*", "code": "order_list_failed"}],
+        }
+        with patch("app.main.reconcile_broker_orders", return_value=failure):
+            response = self.client.post(
+                f"/api/paper-trading/accounts/{self.account['id']}/reconcile"
+            )
+        self.assertEqual(response.status_code, 200, response.text)
+        sessions = self.client.get(
+            "/api/paper-trading/sessions", params={"account_id": self.account["id"]}
+        ).json()
+        saved = next(row for row in sessions if row["id"] == supervised["id"])
+        self.assertIsNone(saved["last_reconciliation_at"])
+
     def test_generated_signal_uses_local_paper_risk_and_order_path(self):
         session = self.start_session()
         with (
