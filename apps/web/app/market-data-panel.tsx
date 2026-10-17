@@ -1,7 +1,8 @@
 "use client";
 
-import { FormEvent, useRef, useState } from "react";
+import { FormEvent, useEffect, useRef, useState } from "react";
 import { api, BackgroundJobStatus, DailyBar, MarketDataIngestion, MarketDataQuality, StoredInstrument, Strategy } from "./api-client";
+import { clearPendingIngestion, readPendingIngestion, savePendingIngestion } from "./market-data-pending.mjs";
 import { waitForIngestion } from "./market-data-polling.mjs";
 import SectionHeading from "./section-heading";
 
@@ -89,6 +90,16 @@ export default function MarketDataPanel({ onDemoCreated }: { onDemoCreated: (str
   const [searchError, setSearchError] = useState("");
   const [didSearch, setDidSearch] = useState(false);
   const storedSearchId = useRef(0);
+
+  useEffect(() => {
+    const pending = readPendingIngestion();
+    if (pending) {
+      setPendingIngestion(pending);
+      setIngestionStatus(
+        `Market data job #${pending.id} is waiting for a status check after reload.`,
+      );
+    }
+  }, []);
 
   async function searchStored(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -178,10 +189,12 @@ export default function MarketDataPanel({ onDemoCreated }: { onDemoCreated: (str
           refreshExisting,
         );
         activeIngestion = { id: submitted.id, ...query };
+        savePendingIngestion(activeIngestion);
         setPendingIngestion(activeIngestion);
         const job = await pollIngestion(activeIngestion);
         if (!job) return;
         ingestionResolved = true;
+        clearPendingIngestion(activeIngestion.id);
         setPendingIngestion(null);
         if (job.status === "failed") throw new Error(job.error || "Market data download failed.");
         setIngestionStatus("");
@@ -212,6 +225,7 @@ export default function MarketDataPanel({ onDemoCreated }: { onDemoCreated: (str
       const job = await pollIngestion(pending);
       if (!job) return;
       ingestionResolved = true;
+      clearPendingIngestion(pending.id);
       setPendingIngestion(null);
       if (job.status === "failed") throw new Error(job.error || "Market data download failed.");
       setIngestionStatus("");
