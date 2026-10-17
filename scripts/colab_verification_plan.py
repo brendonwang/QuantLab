@@ -1,0 +1,145 @@
+#!/usr/bin/env python3
+"""Print the change-based checks required for a pinned QuantLab revision."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import subprocess
+from pathlib import Path, PurePosixPath
+from typing import Any
+
+_FULL_SHA = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})\Z")
+_DOC_SUFFIXES = {".md", ".mdx", ".rst", ".txt"}
+_FRONTEND_ROOT_FILES = {"package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"}
+_RELEASE_GATES = [
+    "serial full Python suite with pytest --durations=20",
+    "Ruff",
+    "full browser smoke",
+    "deterministic synthetic historical backtest",
+    "setup in a separate clean Colab runtime",
+    "macOS ARM64 acceptance",
+]
+
+
+def _validate_sha(value: str, label: str) -> str:
+    normalized = value.lower()
+    if not _FULL_SHA.fullmatch(normalized):
+        raise ValueError(f"{label} must be a full 40- or 64-character Git SHA.")
+    return normalized
+
+
+def _run_git(repo: Path, *args: str) -> str:
+    result = subprocess.run(
+        ["git", "-C", str(repo), *args],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    return result.stdout.strip()
+
+
+def changed_paths(repo: Path, base_sha: str, source_sha: str) -> list[str]:
+    base = _validate_sha(base_sha, "base SHA")
+    source = _validate_sha(source_sha, "source SHA")
+    for sha, label in ((base, "base"), (source, "source")):
+        try:
+            _run_git(repo, "cat-file", "-e", f"{sha}^{{commit}}")
+        except subprocess.CalledProcessError as exc:
+            raise ValueError(f"{label} SHA is not available in this checkout.") from exc
+    ancestor = subprocess.run(
+        ["git", "-C", str(repo), "merge-base", "--is-ancestor", base, source],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if ancestor.returncode != 0:
+        raise ValueError("base SHA must be an ancestor of source SHA.")
+    result = subprocess.run(
+        ["git", "-C", str(repo), "diff", "--name-only", "-z", f"{base}...{source}"],
+        capture_output=True,
+        check=True,
+    )
+    return sorted(path.decode("utf-8") for path in result.stdout.split(b"\0") if path)
+
+
+def tier_for_path(path: str) -> str:
+    normalized = PurePosixPath(path)
+    if normalized.suffix.lower() in _DOC_SUFFIXES:
+        return "docs"
+    if path in _FRONTEND_ROOT_FILES or normalized.parts[:2] == ("apps", "web"):
+        return "frontend"
+    return "backend-core"
+
+
+def make_plan(base_sha: str, source_sha: str, paths: list[str]) -> dict[str, Any]:
+    tiers = {tier_for_path(path) for path in paths}
+    checks: list[str] = []
+    if "docs" in tiers:
+        checks.append("Local: git diff --check")
+    if "frontend" in tiers:
+        checks.extend(
+            [
+                "Colab: pnpm web:typecheck",
+                "Colab: pnpm web:build and scripts/validate_static_export.py",
+                "Colab: targeted browser check for each changed section",
+            ]
+        )
+    if "backend-core" in tiers:
+        checks.extend(
+            [
+                "Colab: focused pytest files or node IDs",
+                "Colab: relevant API or browser integration check",
+            ]
+        )
+    if not paths:
+        checks.append("No committed paths differ from the selected base SHA.")
+    if "docs" in tiers and tiers == {"docs"}:
+        tier_names = ["docs-only"]
+    else:
+        tier_names = [name for name in ("docs", "frontend", "backend-core") if name in tiers]
+    return {
+        "base_sha": _validate_sha(base_sha, "base SHA"),
+        "source_sha": _validate_sha(source_sha, "source SHA"),
+        "changed_paths": paths,
+        "tiers": tier_names,
+        "checks": checks,
+        "release_gates": _RELEASE_GATES,
+        "skipped_checks_status": "pending",
+    }
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--base-sha", required=True, help="Full commit SHA before this change.")
+    parser.add_argument("--source-sha", help="Full source SHA; defaults to checkout HEAD.")
+    parser.add_argument("--repo", type=Path, default=Path(__file__).resolve().parents[1])
+    parser.add_argument("--json", action="store_true", help="Print the machine-readable plan.")
+    args = parser.parse_args()
+    try:
+        source_sha = args.source_sha or _run_git(args.repo, "rev-parse", "HEAD")
+        paths = changed_paths(args.repo, args.base_sha, source_sha)
+        plan = make_plan(args.base_sha, source_sha, paths)
+    except (OSError, subprocess.CalledProcessError, ValueError) as exc:
+        parser.error(str(exc))
+    if args.json:
+        print(json.dumps(plan, indent=2))
+        return
+    print(f"VERIFICATION_BASE_SHA={plan['base_sha']}")
+    print(f"VERIFICATION_SOURCE_SHA={plan['source_sha']}")
+    print("VERIFICATION_TIERS=" + (", ".join(plan["tiers"]) or "none"))
+    print("CHANGED_PATHS:")
+    for path in plan["changed_paths"]:
+        print(f"  {path}")
+    print("CHANGE_BASED_CHECKS:")
+    for check in plan["checks"]:
+        print(f"  {check}")
+    print("RELEASE_GATES (not replaced by focused checks):")
+    for gate in plan["release_gates"]:
+        print(f"  {gate}")
+    print("SKIPPED_CHECKS_STATUS=pending")
+
+
+if __name__ == "__main__":
+    main()

@@ -159,6 +159,16 @@ class ColabNotebookSetupTests(unittest.TestCase):
         self.assertIn("scripts/colab_browser_smoke.py", release_browser)
         self.assertIn("release-synthetic-historical-backtest", synthetic_backtest)
 
+    def test_change_plan_cell_uses_full_base_sha_and_records_pinned_source(self):
+        notebook = json.loads(NOTEBOOK.read_text(encoding="utf-8"))
+        cells = ["".join(cell.get("source", [])) for cell in notebook["cells"]]
+        plan = next(cell for cell in cells if "scripts/colab_verification_plan.py" in cell)
+
+        self.assertIn('os.environ.get("QUANTLAB_BASE_SHA", "")', plan)
+        self.assertIn('record_verification_check("change-based-plan")', plan)
+        self.assertIn('"--base-sha", base_sha', plan)
+        self.assertIn("print(plan.stdout)", plan)
+
     def test_private_source_sync_keeps_secret_out_of_git_diagnostics(self):
         notebook = json.loads(NOTEBOOK.read_text(encoding="utf-8"))
         sync = "".join(notebook["cells"][1].get("source", []))

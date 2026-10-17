@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { api, BacktestArtifact, BacktestJob } from "./api-client";
 import SectionHeading from "./section-heading";
+import { endingShareState } from "./portfolio-holdings";
 
 function money(value: number | undefined) {
   return value == null || !Number.isFinite(value) ? "Unavailable" : `$${value.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -32,6 +33,7 @@ export default function PortfolioPanel({ refreshKey }: { refreshKey: number }) {
   const manifest = artifact?.manifest;
   const events = manifest?.events ?? [];
   const final = artifact?.result.daily.at(-1);
+  const endingState = endingShareState(final?.positions);
   const cashPercent = final && final.equity !== 0 ? final.cash / final.equity * 100 : undefined;
 
   return <section className="portfolio-section" id="portfolio" aria-labelledby="portfolio-title">
@@ -56,7 +58,7 @@ export default function PortfolioPanel({ refreshKey }: { refreshKey: number }) {
         </section>
         <section className="portfolio-detail" aria-label="Ending simulated share quantities">
           <h3>Ending share quantities <span>Final snapshot · historical simulation</span></h3>
-          {final && Object.keys(final.positions).length ? <div className="table-scroll" role="region" aria-label="Ending simulated share quantities table" tabIndex={0}><table><caption>Recorded ending quantities; per-symbol market values and current weights are unavailable</caption><thead><tr><th scope="col">Ticker</th><th scope="col">Shares</th></tr></thead><tbody>{Object.entries(final.positions).sort(([a], [b]) => a.localeCompare(b)).map(([symbol, quantity]) => <tr key={symbol}><td>{symbol}</td><td>{quantity.toLocaleString(undefined, { maximumFractionDigits: 6 })}</td></tr>)}</tbody></table></div> : <p className="portfolio-muted">No ending share quantities were recorded.</p>}
+          {endingState === "holdings" && final ? <div className="table-scroll" role="region" aria-label="Ending simulated share quantities table" tabIndex={0}><table><caption>Recorded ending quantities; per-symbol market values and current weights are unavailable</caption><thead><tr><th scope="col">Ticker</th><th scope="col">Shares</th></tr></thead><tbody>{Object.entries(final.positions).sort(([a], [b]) => a.localeCompare(b)).map(([symbol, quantity]) => <tr key={symbol}><td>{symbol}</td><td>{quantity.toLocaleString(undefined, { maximumFractionDigits: 6 })}</td></tr>)}</tbody></table></div> : <p className="portfolio-muted">{endingState === "all-cash" ? "No ending shares; the final simulated positions are all cash." : "Ending share quantities are unavailable."}</p>}
         </section>
       </div>
     </>}
