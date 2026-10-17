@@ -123,6 +123,22 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         self.assertIn('"View Portfolio drawdown from previous peak data"', source)
         self.assertIn('"0.00%" not in drawdown_row.inner_text()', source)
 
+    def test_targeted_backtest_check_preserves_comparison_error_during_polling(self):
+        targeted = SCRIPT.parents[1] / "scripts" / "colab_browser_targeted.py"
+        panel = SCRIPT.parents[1] / "apps" / "web" / "app" / "backtesting-panel.tsx"
+        source = targeted.read_text(encoding="utf-8")
+        panel_source = panel.read_text(encoding="utf-8")
+
+        self.assertIn('endswith("/api/backtests/compare")', source)
+        self.assertIn('"temporary comparison failure"', source)
+        self.assertIn('name="Run #2"', source)
+        self.assertIn('name="Run #3"', source)
+        self.assertIn('and response.status == 200', source)
+        self.assertIn('alert.get_by_text("temporary comparison failure", exact=False)', source)
+        self.assertIn("setRefreshError(\"\")", panel_source)
+        self.assertIn("setOperationError(safeMessage", panel_source)
+        self.assertIn("operationError || refreshError", panel_source)
+
     def test_targeted_strategy_demo_check_releases_a_stale_initial_list(self):
         page = SCRIPT.parents[1] / "apps" / "web" / "app" / "page.tsx"
         targeted = SCRIPT.parents[1] / "scripts" / "colab_browser_targeted.py"

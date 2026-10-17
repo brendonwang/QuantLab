@@ -138,6 +138,9 @@ def mock_backtest_progress(page) -> dict[str, str]:
         )
 
     def mock_backtests(route) -> None:
+        if route.request.url.split("?", 1)[0].endswith("/api/backtests/compare"):
+            route.fulfill(status=503, json={"detail": "temporary comparison failure"})
+            return
         if "status=completed" in route.request.url:
             route.fulfill(json=[])
             return
@@ -153,7 +156,29 @@ def mock_backtest_progress(page) -> dict[str, str]:
                     "artifact_id": None,
                     "strategy_id": 1,
                     "strategy_version": 1,
-                }
+                },
+                {
+                    "id": 2,
+                    "status": "completed",
+                    "created_at": "2026-01-01T00:00:00Z",
+                    "started_at": "2026-01-01T00:00:01Z",
+                    "finished_at": "2026-01-01T00:00:02Z",
+                    "error": None,
+                    "artifact_id": "a" * 64,
+                    "strategy_id": 2,
+                    "strategy_version": 1,
+                },
+                {
+                    "id": 3,
+                    "status": "completed",
+                    "created_at": "2026-01-01T00:00:00Z",
+                    "started_at": "2026-01-01T00:00:01Z",
+                    "finished_at": "2026-01-01T00:00:02Z",
+                    "error": None,
+                    "artifact_id": "b" * 64,
+                    "strategy_id": 3,
+                    "strategy_version": 1,
+                },
             ]
         )
 
@@ -163,6 +188,7 @@ def mock_backtest_progress(page) -> dict[str, str]:
 
 
 def check_backtest_progress(page, state: dict[str, str]) -> None:
+    section = page.get_by_role("region", name="Backtest jobs and results")
     status = page.get_by_role("status")
     progress = page.get_by_role(
         "progressbar", name="Backtest progress; amount completed is unavailable"
@@ -172,10 +198,39 @@ def check_backtest_progress(page, state: dict[str, str]) -> None:
     if progress.count() != 1 or progress.get_attribute("value") is not None:
         raise AssertionError("Queued backtest progress must be accessible and indeterminate")
 
+    section.get_by_role("checkbox", name="Run #2").check()
+    section.get_by_role("checkbox", name="Run #3").check()
+    with page.expect_response(
+        lambda response: response.url.split("?", 1)[0].endswith(
+            "/api/backtests/compare"
+        )
+        and response.request.method == "POST",
+        timeout=10000,
+    ) as compare_response:
+        section.get_by_role("button", name="Compare runs").click()
+    if compare_response.value.status != 503:
+        raise AssertionError("The comparison failure was not injected")
+    alert = section.get_by_role("alert")
+    alert.get_by_text("temporary comparison failure", exact=False).wait_for(
+        timeout=10000
+    )
+    with page.expect_response(
+        lambda response: response.url.split("?", 1)[0].endswith("/api/backtests")
+        and response.request.method == "GET"
+        and "status=completed" not in response.url
+        and response.status == 200,
+        timeout=10000,
+    ):
+        section.get_by_role("button", name="Refresh", exact=True).click()
+    page.evaluate(
+        "() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))"
+    )
+    alert.get_by_text("temporary comparison failure", exact=False).wait_for(
+        timeout=10000
+    )
+
     state["status"] = "running"
-    page.get_by_role("region", name="Backtest jobs and results").get_by_role(
-        "button", name="Refresh", exact=True
-    ).click()
+    section.get_by_role("button", name="Refresh", exact=True).click()
     status.filter(has_text="Backtest running; exact progress is unavailable.").wait_for(
         timeout=10000
     )
@@ -183,9 +238,7 @@ def check_backtest_progress(page, state: dict[str, str]) -> None:
         raise AssertionError("Running backtest progress must remain accessible and indeterminate")
 
     state["status"] = "completed"
-    page.get_by_role("region", name="Backtest jobs and results").get_by_role(
-        "button", name="Refresh", exact=True
-    ).click()
+    section.get_by_role("button", name="Refresh", exact=True).click()
     page.get_by_role("heading", name="Performance", exact=False).wait_for(timeout=10000)
     equity = page.locator(".bt-chart").filter(
         has=page.get_by_role("heading", name="Equity and SPY benchmark", exact=True)
