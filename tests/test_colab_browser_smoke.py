@@ -340,6 +340,25 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         self.assertIn('option[value="{strategy_id}"]', targeted_source)
         self.assertIn("backtest_strategy.select_option(str(strategy_id))", targeted_source)
 
+    def test_targeted_strategy_archive_check_cancels_confirmation_without_api_request(self):
+        targeted = SCRIPT.parents[1] / "scripts" / "colab_browser_targeted.py"
+        source = targeted.read_text(encoding="utf-8")
+        strategy_check = source.split("def check_strategy_list_race(page) -> None:", 1)[1].split(
+            "\ndef mock_market_data_ingestion", 1
+        )[0]
+
+        self.assertIn('page.once("dialog", lambda dialog: dialog.dismiss())', strategy_check)
+        self.assertIn('name=f"Archive {strategy[\'name\']}"', strategy_check)
+        self.assertIn('endswith(f"/api/strategies/{strategy_id}/archive")', strategy_check)
+        self.assertIn('request.method == "DELETE"', strategy_check)
+        self.assertIn(
+            'raise AssertionError("Canceling archive sent a strategy archive API request")',
+            strategy_check,
+        )
+        self.assertIn(
+            'strategy_list.get_by_text(strategy["name"], exact=True).wait_for', strategy_check
+        )
+
     def test_local_paper_refresh_smoke_checks_the_delayed_loading_state(self):
         source = SCRIPT.read_text(encoding="utf-8")
 

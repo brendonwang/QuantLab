@@ -4132,6 +4132,15 @@ class ApiTest(unittest.TestCase):
                     (None, None),
                 )
 
+    def test_backtest_progress_metadata_rejects_malformed_values(self):
+        for completed, total in ((True, 10), (1.5, 10), (1, True), (1, 10.5)):
+            with self.subTest(completed=completed, total=total):
+                job = SimpleNamespace(completed_sessions=completed, total_sessions=total)
+                self.assertEqual(
+                    main._backtest_progress_fields(job),
+                    {"completed_sessions": None, "total_sessions": None},
+                )
+
     def test_backtest_comparison_requires_matched_completed_runs(self):
         engine = _engines[str((Path(self.temp_dir.name) / "quantlab.db").resolve())]
         params = {

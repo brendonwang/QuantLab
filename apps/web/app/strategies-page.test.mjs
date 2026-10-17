@@ -20,3 +20,12 @@ test("decorative strategy glyphs are hidden from assistive technology", () => {
   assert.match(list, /<div className="empty-icon" aria-hidden="true">⌁<\/div>/);
   assert.match(list, /<div className="strategy-icon" aria-hidden="true">⌁<\/div>/);
 });
+
+test("canceling strategy archive returns before the archive API call", () => {
+  const page = readFileSync(new URL("./page.tsx", import.meta.url), "utf8");
+  const archive = page.match(/async function archiveStrategy\(strategy: Strategy\) \{([\s\S]*?)\n  \}/)?.[1];
+
+  assert.ok(archive);
+  assert.match(archive, /actionBusy \|\| !window\.confirm\(`Archive "\$\{strategy\.name\}"\?/);
+  assert.ok(archive.indexOf("window.confirm") < archive.indexOf("api.archiveStrategy(strategy.id)"));
+});

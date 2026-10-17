@@ -152,7 +152,7 @@ export default function Home() {
   }
 
   async function archiveStrategy(strategy: Strategy) {
-    if (actionBusy) return;
+    if (actionBusy || !window.confirm(`Archive "${strategy.name}"? It will be removed from the active strategy list.`)) return;
     setActionBusy(true);
     setError("");
     try {

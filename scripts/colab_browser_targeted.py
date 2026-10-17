@@ -889,6 +889,26 @@ def check_strategy_list_race(page) -> None:
     if backtest_strategy.input_value() != str(strategy_id):
         raise AssertionError("The retained synthetic strategy is not selectable for backtesting")
 
+    def is_archive_request(request) -> bool:
+        path = request.url.split("?", 1)[0]
+        return (
+            request.method == "POST" and path.endswith(f"/api/strategies/{strategy_id}/archive")
+        ) or (
+            request.method == "DELETE" and path.endswith(f"/api/strategies/{strategy_id}")
+        )
+
+    from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
+
+    try:
+        page.once("dialog", lambda dialog: dialog.dismiss())
+        with page.expect_request(is_archive_request, timeout=1000):
+            strategy_list.get_by_role("button", name=f"Archive {strategy['name']}").click()
+    except PlaywrightTimeoutError:
+        pass
+    else:
+        raise AssertionError("Canceling archive sent a strategy archive API request")
+    strategy_list.get_by_text(strategy["name"], exact=True).wait_for(timeout=10000)
+
 
 def mock_market_data_ingestion(page) -> dict[str, int | bool]:
     state: dict[str, int | bool] = {"status_checks": 0, "completed": False}
