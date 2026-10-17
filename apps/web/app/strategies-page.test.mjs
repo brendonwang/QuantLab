@@ -1,0 +1,12 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+
+test("strategy list loading and empty states are announced to assistive technology", () => {
+  const page = readFileSync(new URL("./page.tsx", import.meta.url), "utf8");
+  const list = page.match(/<section className="list-panel" aria-label="Strategies list">([\s\S]*?)<\/section>/)?.[1];
+
+  assert.ok(list);
+  assert.match(list, /<div className="state" role="status" aria-live="polite">Loading strategies/);
+  assert.match(list, /<div className="state empty" role="status" aria-live="polite">/);
+});
