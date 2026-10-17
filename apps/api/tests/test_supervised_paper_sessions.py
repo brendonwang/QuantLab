@@ -195,6 +195,22 @@ class SupervisedPaperSessionTest(unittest.TestCase):
         self.assertEqual([item.client_order_id for item in intents], ["session-order"])
         self.assertEqual(intents[0].snapshot["status"], "filled")
 
+    def test_disconnected_worker_rejects_signal_without_queue_or_order_intent(self):
+        supervised = self.start_session()
+        with patch("app.main._supervised_session_worker", None):
+            response = self.client.post(
+                f"/api/paper-trading/sessions/{supervised['id']}/signals",
+                json={"signal_session": SIGNAL_SESSION.isoformat()},
+            )
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(response.json()["detail"], "supervised session worker is disconnected")
+        engine = _engines[str((Path(self.temp_dir.name) / "quantlab.db").resolve())]
+        with Session(engine) as db:
+            saved = db.get(SupervisedPaperSession, supervised["id"])
+            self.assertIsNone(saved.pending_signal_session)
+            self.assertEqual(saved.last_signal_status, "idle")
+        self.assertEqual(self.account_intents(), [])
+
     def test_signal_builder_uses_point_in_time_features_and_exact_membership(self):
         prior_session = previous_xnys_session(SIGNAL_SESSION)
         warmup_sessions = xnys_sessions(

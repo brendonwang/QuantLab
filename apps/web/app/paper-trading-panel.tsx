@@ -423,7 +423,7 @@ export default function PaperTradingPanel() {
         {session.status === "active" && <>
           <form className="paper-order-form" onSubmit={event => void generateSupervisedSignal(event, session)}>
             <label htmlFor={`supervised-signal-session-${session.id}`}>SIGNAL SESSION<input id={`supervised-signal-session-${session.id}`} type="date" value={supervisedSignalSession} onChange={event => setSupervisedSignalSession(event.target.value)} required disabled={supervisedBusy || session.last_signal_status === "queued"}/></label>
-            <button type="submit" className="market-button" disabled={supervisedBusy || session.last_signal_status === "queued" || !supervisedSignalSession}>Generate signal</button>
+            <button type="submit" className="market-button" disabled={supervisedBusy || session.connection_state === "disconnected" || session.last_signal_status === "queued" || !supervisedSignalSession}>Generate signal</button>
           </form>
           <button type="button" className="market-button stop-button" disabled={supervisedBusy} onClick={() => void stopSupervisedSession(session)}>Stop session</button>
         </>}

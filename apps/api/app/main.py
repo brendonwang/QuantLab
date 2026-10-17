@@ -4270,6 +4270,8 @@ def queue_supervised_paper_signal(
         raise HTTPException(404, "supervised session not found")
     if row.status != "active" or row.process_id != os.getpid():
         raise HTTPException(409, "supervised session is not active in this process")
+    if _supervised_session_connection_state(row) == "disconnected":
+        raise HTTPException(409, "supervised session worker is disconnected")
     signal_session = payload.signal_session
     if not is_xnys_session(signal_session) or signal_session > previous_xnys_session(date.today()):
         raise HTTPException(422, "signal_session must be a completed XNYS session")

@@ -16,6 +16,7 @@ test("session UI identifies replayed local execution and refreshes orders after 
   assert.match(source, /does not use live market data or send broker orders/);
   assert.match(source, /Start session/);
   assert.match(source, /Generate signal/);
+  assert.match(source, /<button type="submit" className="market-button" disabled=\{[^}]*session\.connection_state === "disconnected"[^}]*\}>Generate signal<\/button>/);
   assert.match(source, /Stop session/);
   assert.match(source, /session\.last_signal_status === "queued"[\s\S]*?next\.last_signal_status !== "queued"[\s\S]*?await loadDetail\(accountId\)/);
   assert.match(source, /last_reconciliation_at/);
