@@ -66,7 +66,7 @@ class _LocalReferences(HTMLParser):
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         for name, value in attrs:
-            if name in {"href", "src"} and value:
+            if name in {"href", "src", "poster"} and value:
                 self.references.append(value)
             elif name == "srcset" and value:
                 self.references.extend(_srcset_urls(value))

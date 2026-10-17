@@ -45,6 +45,19 @@ class StaticExportTests(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("index.html: missing local asset /images/missing.webp", result.stderr)
 
+    def test_rejects_missing_video_poster(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "index.html").write_text(
+                '<video poster="./missing-poster.webp"></video>', encoding="utf-8"
+            )
+
+            result = subprocess.run([sys.executable, SCRIPT, root], capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(
+                "index.html: missing local asset ./missing-poster.webp", result.stderr
+            )
+
     def test_rejects_missing_stylesheet_asset(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
