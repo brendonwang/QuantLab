@@ -180,6 +180,13 @@ class ColabNotebookSetupTests(unittest.TestCase):
         self.assertIn("Playwright browser cache", preflight)
         self.assertIn("run_verification_check", clean_setup)
         self.assertIn("COLAB_CLEAN_RUNTIME_SETUP=PASS", clean_setup)
+        clean_gate = next(
+            "".join(cell.get("source", []))
+            for cell in notebook["cells"]
+            if cell.get("id") == "clean-runtime-release-gate"
+        )
+        self.assertIn("setup-only gate", clean_gate)
+        self.assertIn("Record full-suite, Ruff, browser-smoke", clean_gate)
 
     def test_change_plan_cell_uses_full_base_sha_and_records_pinned_source(self):
         notebook = json.loads(NOTEBOOK.read_text(encoding="utf-8"))
