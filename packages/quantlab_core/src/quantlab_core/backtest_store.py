@@ -6,6 +6,7 @@ import json
 import math
 import os
 import re
+import stat
 import tempfile
 from dataclasses import fields
 from datetime import date, datetime
@@ -25,6 +26,22 @@ def _canonical(value: object) -> bytes:
     return json.dumps(
         value, sort_keys=True, separators=(",", ":"), ensure_ascii=True, allow_nan=False
     ).encode("utf-8")
+
+
+def _read_regular_artifact(path: Path) -> bytes:
+    nofollow = getattr(os, "O_NOFOLLOW", 0)
+    if not nofollow:
+        raise RuntimeError("safe backtest artifact opening is unavailable on this platform")
+    descriptor = os.open(path, os.O_RDONLY | nofollow | getattr(os, "O_NONBLOCK", 0))
+    try:
+        if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+            raise ValueError("backtest artifact must be a regular file")
+        with os.fdopen(descriptor, "rb") as file:
+            descriptor = -1
+            return file.read()
+    finally:
+        if descriptor >= 0:
+            os.close(descriptor)
 
 
 def _run_parameters(parameters: Mapping[str, object]) -> dict[str, object]:
@@ -409,8 +426,12 @@ class BacktestArtifactStore:
         self.root.mkdir(parents=True, exist_ok=True)
         with (self.root / ".store.lock").open("a+b") as lock:
             fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
-            if destination.exists():
-                if destination.read_bytes() == artifact_bytes:
+            try:
+                existing = _read_regular_artifact(destination)
+            except FileNotFoundError:
+                existing = None
+            if existing is not None:
+                if existing == artifact_bytes:
                     return run_id
                 raise ValueError("run ID already exists with different artifact contents")
             temporary = None
@@ -436,7 +457,7 @@ class BacktestArtifactStore:
     def read(self, run_id: str, *, bars: Iterable[DailyOHLCV] | None = None) -> dict[str, object]:
         if not isinstance(run_id, str) or not re.fullmatch(r"[0-9a-f]{64}", run_id):
             raise ValueError("run_id must be a lowercase SHA-256 hex digest")
-        payload = json.loads((self.root / f"{run_id}.json").read_text("utf-8"))
+        payload = json.loads(_read_regular_artifact(self.root / f"{run_id}.json").decode("utf-8"))
         if payload.get("run_id") != run_id:
             raise ValueError("artifact run ID does not match its filename")
         if hashlib.sha256(_canonical(payload["manifest"])).hexdigest() != run_id:

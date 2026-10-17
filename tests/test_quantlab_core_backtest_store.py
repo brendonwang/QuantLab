@@ -1,5 +1,6 @@
 import hashlib
 import json
+import os
 import tempfile
 import unittest
 from datetime import date
@@ -83,6 +84,27 @@ REVISION = "a" * 40
 
 
 class BacktestArtifactStoreTests(unittest.TestCase):
+    def test_read_and_idempotent_write_reject_symlinked_artifact(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            store = BacktestArtifactStore(root / "store")
+            kwargs = dict(
+                code_revision=REVISION,
+                parameters=PARAMETERS,
+                events=(),
+                bars=[bar()],
+            )
+            run_id = store.write(result(), performance(), **kwargs)
+            path = root / "store" / f"{run_id}.json"
+            target = root / "outside.json"
+            target.write_bytes(path.read_bytes())
+            path.unlink()
+            os.symlink(target, path)
+            with self.assertRaises(OSError):
+                store.read(run_id)
+            with self.assertRaises(OSError):
+                store.write(result(), performance(), **kwargs)
+
     def test_read_rejects_tampered_result_or_performance(self):
         for field in ("result", "performance"):
             with self.subTest(field=field), tempfile.TemporaryDirectory() as temporary:
