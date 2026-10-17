@@ -89,6 +89,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    case,
     create_engine,
     delete,
     func,
@@ -4937,6 +4938,18 @@ def list_backtests(
     if status is not None:
         query = query.where(BacktestJob.status == status)
     jobs = session.scalars(query.order_by(BacktestJob.id.desc()).limit(limit)).all()
+    if status is None:
+        active_jobs = session.scalars(
+            select(BacktestJob)
+            .where(BacktestJob.status.in_(("running", "queued")))
+            .order_by(
+                case((BacktestJob.status == "running", 0), else_=1),
+                BacktestJob.id.asc(),
+            )
+            .limit(limit)
+        ).all()
+        visible_ids = {job.id for job in jobs}
+        jobs.extend(job for job in active_jobs if job.id not in visible_ids)
     output = []
     for job in jobs:
         parameters = job.snapshot.get("parameters", {}) if isinstance(job.snapshot, dict) else {}

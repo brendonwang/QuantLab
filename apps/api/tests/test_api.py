@@ -3790,6 +3790,44 @@ class ApiTest(unittest.TestCase):
             self.assertEqual(ingestion_status["error"], "interrupted by restart")
             self.client = restarted
 
+    def test_backtest_history_keeps_active_jobs_visible_beyond_recent_limit(self):
+        engine = _engines[str((Path(self.temp_dir.name) / "quantlab.db").resolve())]
+        created_at = datetime(2024, 1, 1, tzinfo=timezone.utc)
+        with Session(engine) as session:
+            active = BacktestJob(
+                status="running",
+                phase="simulating",
+                snapshot={},
+                created_at=created_at,
+            )
+            session.add(active)
+            session.flush()
+            active_id = active.id
+            session.add_all(
+                BacktestJob(
+                    status="queued",
+                    snapshot={},
+                    created_at=created_at + timedelta(seconds=index + 1),
+                )
+                for index in range(55)
+            )
+            session.add_all(
+                BacktestJob(
+                    status="completed",
+                    snapshot={},
+                    created_at=created_at + timedelta(seconds=index + 56),
+                )
+                for index in range(55)
+            )
+            session.commit()
+
+        jobs = self.client.get("/api/backtests").json()
+        self.assertEqual(len(jobs), 100)
+        active_job = next((job for job in jobs if job["id"] == active_id), None)
+        self.assertIsNotNone(active_job)
+        self.assertEqual(active_job["status"], "running")
+        self.assertEqual(len(self.client.get("/api/backtests?limit=10").json()), 20)
+
     def test_backtest_history_and_result_export_hide_strategy_snapshot(self):
         engine = _engines[str((Path(self.temp_dir.name) / "quantlab.db").resolve())]
         artifact = {

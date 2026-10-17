@@ -3,6 +3,7 @@
 import { ChangeEvent, useCallback, useEffect, useRef, useState } from "react";
 import { ActiveModel, api, Experiment, ImportedModel, ImportedModelComparison, ImportedTrainingResult, ModelImportance, ModelInference, RegisteredModel, TrainingDatasetManifest } from "./api-client";
 import { hasInvalidInferenceSymbols } from "./inference-symbols.mjs";
+import { hasInvalidInferenceSource } from "./inference-source.mjs";
 import SectionHeading from "./section-heading";
 
 function show(value: unknown) { return JSON.stringify(value, null, 2); }
@@ -169,7 +170,7 @@ export default function ResearchModelsPanel() {
   async function runInference() {
     setInferenceError(""); setInference(null);
     const symbols = inferenceSymbols.split(/[\s,]+/).filter(Boolean);
-    if (!inferenceArtifactId || !inferenceDate || !eligibilitySource.trim() || symbols.length === 0 || symbols.length > 500) {
+    if (!inferenceArtifactId || !inferenceDate || hasInvalidInferenceSource(eligibilitySource.trim()) || symbols.length === 0 || symbols.length > 500) {
       setInferenceError("Choose a registered model, signal date, eligibility source, and 1–500 eligible symbols.");
       return;
     }
