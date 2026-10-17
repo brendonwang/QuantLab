@@ -67,6 +67,8 @@ def changed_paths(repo: Path, base_sha: str, source_sha: str) -> list[str]:
 
 def tier_for_path(path: str) -> str:
     normalized = PurePosixPath(path)
+    if normalized.parts[:2] == ("artifacts", "colab"):
+        return "docs"
     if normalized.name.startswith("requirements") and normalized.suffix.lower() == ".txt":
         return "backend"
     if normalized.suffix.lower() in _DOC_SUFFIXES:

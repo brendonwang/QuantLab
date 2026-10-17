@@ -27,6 +27,23 @@ class VerificationPlanTests(unittest.TestCase):
         self.assertEqual(plan["release_gates"], self.RELEASE_GATES)
         self.assertEqual(plan["skipped_checks_status"], "pending")
 
+    def test_colab_evidence_only_change_runs_only_diff_check(self):
+        plan = make_plan(
+            "a" * 40,
+            "b" * 40,
+            [
+                "TASKS.md",
+                "artifacts/colab/run.json",
+                "artifacts/colab/run.log",
+                "artifacts/colab/evidence.zip",
+            ],
+        )
+
+        self.assertEqual(plan["tiers"], ["docs-only"])
+        self.assertEqual(len(plan["checks"]), 1)
+        self.assertTrue(plan["checks"][0].startswith("Local: git diff --check "))
+        self.assertEqual(plan["skipped_checks_status"], "pending")
+
     def test_frontend_change_gets_frontend_checks(self):
         plan = make_plan("a" * 40, "b" * 40, ["apps/web/app/page.tsx"])
 
