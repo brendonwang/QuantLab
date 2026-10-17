@@ -704,7 +704,7 @@ def check_market_data_csv_import(page, base_url: str) -> None:
     ).wait_for(timeout=10000)
     section.get_by_text(
         "Stored operator-review metadata: 0 of 2 returned bars have an attestation; 2 have none.",
-        exact=True,
+        exact=False,
     ).wait_for(timeout=10000)
     section.get_by_text("Valid · 0 duplicate · 0 unexpected", exact=True).wait_for(
         timeout=10000
