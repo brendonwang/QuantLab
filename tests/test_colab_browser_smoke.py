@@ -765,7 +765,8 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         self.assertIn('"eligible_symbols_by_session": membership', check)
         self.assertIn('"Generated synthetic data; test only"', check)
         self.assertIn(
-            "from quantlab_core import next_xnys_session, xnys_sessions", check
+            "from quantlab_core import next_xnys_session, previous_xnys_session, xnys_sessions",
+            check,
         )
         self.assertIn("execution_session = next_xnys_session(signal_session)", check)
         self.assertIn('rows_by_symbol["QLFLOW"].append(', check)
@@ -1039,6 +1040,8 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         )
         self.assertIn('attestation.get_by_text("Synthetic test plan", exact=False)', source)
         self.assertIn('attestation.get_by_text("2026-10-17", exact=False)', source)
+        self.assertIn('get_by_label("Historical data provider")', source)
+        self.assertIn('parse_qs(urlsplit(submit_response.value.url).query).get("provider")', source)
 
     def test_market_data_targeted_browser_checks_csv_import_persistence_and_unverified_labels(self):
         source = TARGETED_SCRIPT.read_text(encoding="utf-8")

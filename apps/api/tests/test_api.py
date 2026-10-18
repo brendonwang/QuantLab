@@ -39,6 +39,7 @@ from app.main import (
     SimulatedAccount,
     SimulatedAccountCreate,
     StrategyVersion,
+    _alpaca_rights_review_is_current,
     _backtest_worker,
     _engines,
     _execute_backtest,
@@ -77,6 +78,12 @@ TIINGO_REVIEW = json.dumps({
     "provider": "Tiingo", "plan_tier": "Professional", "terms_url": "https://app.tiingo.com/tos/",
     "reviewed_on": date.today().isoformat(), "local_retention_allowed": True,
     "derived_artifacts_allowed": True, "cloud_processing_allowed": True,
+})
+ALPACA_REVIEW = json.dumps({
+    "provider": "Alpaca", "plan_tier": "Basic", "feed": "iex",
+    "terms_url": "https://docs.alpaca.markets/us/docs/about-market-data-api",
+    "reviewed_on": date.today().isoformat(), "local_retention_allowed": True,
+    "derived_artifacts_allowed": False, "cloud_processing_allowed": False,
 })
 
 
@@ -3404,6 +3411,136 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(status.json()["status"], "failed")
         self.assertEqual(status.json()["error"], "market-data ingestion failed")
         self.assertNotIn(token, response.text + status.text)
+
+    def test_alpaca_market_data_requires_review_credentials_and_has_no_tiingo_fallback(self):
+        tiingo_token = "tiingo-token-must-not-be-used"
+        with patch.dict(
+            os.environ,
+            {"TIINGO_API_TOKEN": tiingo_token, "TIINGO_RIGHTS_REVIEW_JSON": TIINGO_REVIEW},
+            clear=True,
+        ), patch("app.main.AlpacaMarketDataProvider") as alpaca_provider, patch(
+            "app.main.TiingoMarketDataProvider"
+        ) as tiingo_provider:
+            missing_review = self.client.post(
+                "/api/market-data/SPY/ingest?start=2024-01-01&end=2024-01-03&provider=alpaca"
+            )
+            self.assertEqual(missing_review.status_code, 503)
+            self.assertIn("review must permit persistent", missing_review.text)
+            alpaca_provider.assert_not_called()
+            tiingo_provider.assert_not_called()
+
+        with patch.dict(
+            os.environ,
+            {"ALPACA_MARKET_DATA_RIGHTS_REVIEW_JSON": ALPACA_REVIEW},
+            clear=True,
+        ), patch("app.main.get_credential", return_value=None):
+            missing_keys = self.client.post(
+                "/api/market-data/SPY/ingest?start=2024-01-01&end=2024-01-03&provider=alpaca"
+            )
+        self.assertEqual(missing_keys.status_code, 503)
+        self.assertIn("provider is not configured", missing_keys.text)
+
+    def test_alpaca_ingestion_pins_feed_and_persists_only_raw_bar_provenance(self):
+        api_key, secret_key = "alpaca-data-test-key", "alpaca-data-test-secret"
+        review = json.loads(ALPACA_REVIEW)
+        bar = DailyOHLCV(
+            "SPY", date(2024, 1, 2), 10, 12, 9, 11, 100,
+            "Alpaca", "Alpaca historical bars feed=iex; rights unverified",
+            data_origin="provider_api",
+        )
+        with (
+            patch.dict(
+                os.environ,
+                {
+                    "QUANTLAB_DATA_DIR": self.temp_dir.name,
+                    "ALPACA_PAPER_API_KEY": api_key,
+                    "ALPACA_PAPER_SECRET_KEY": secret_key,
+                    "ALPACA_MARKET_DATA_RIGHTS_REVIEW_JSON": ALPACA_REVIEW,
+                },
+                clear=True,
+            ),
+            patch("app.main.AlpacaMarketDataProvider") as provider_type,
+        ):
+            provider_type.return_value.get_daily.return_value = (bar,)
+            response = self.client.post(
+                "/api/market-data/SPY/ingest?start=2024-01-01&end=2024-01-03&provider=alpaca"
+            )
+            self.assertEqual(response.status_code, 202, response.text)
+            queued = response.json()
+            self.assertEqual(queued["rights_review"], review)
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                completed = self.client.get(f"/api/market-data/ingestions/{queued['id']}")
+                if completed.json()["status"] in {"completed", "failed"}:
+                    break
+                time.sleep(0.02)
+        self.assertEqual(completed.json()["status"], "completed", completed.text)
+        self.assertEqual(completed.json()["row_count"], 1)
+        provider_type.assert_called_once_with(api_key, secret_key, feed="iex")
+        bars = self.client.get("/api/market-data/SPY?start=2024-01-01&end=2024-01-03")
+        self.assertEqual(bars.status_code, 200, bars.text)
+        stored = bars.json()[0]
+        self.assertEqual(stored["provider"], "Alpaca")
+        self.assertEqual(stored["data_origin"], "provider_api")
+        self.assertIsNone(stored["adjusted_close"])
+        self.assertEqual(stored["dividend_cash"], 0)
+        self.assertEqual(stored["split_factor"], 1)
+        self.assertEqual(stored["operator_rights_attestation"], review)
+        self.assertNotIn(api_key, response.text + completed.text + bars.text)
+        self.assertNotIn(secret_key, response.text + completed.text + bars.text)
+
+    def test_queued_alpaca_ingestion_requires_the_same_provider_feed_review(self):
+        review = json.loads(ALPACA_REVIEW)
+        with patch.dict(
+            os.environ,
+            {"ALPACA_MARKET_DATA_RIGHTS_REVIEW_JSON": ALPACA_REVIEW},
+            clear=True,
+        ):
+            self.assertTrue(_alpaca_rights_review_is_current(review))
+
+        changed_review = json.loads(ALPACA_REVIEW)
+        changed_review["feed"] = "sip"
+        with patch.dict(
+            os.environ,
+            {"ALPACA_MARKET_DATA_RIGHTS_REVIEW_JSON": json.dumps(changed_review)},
+            clear=True,
+        ):
+            self.assertFalse(_alpaca_rights_review_is_current(review))
+
+        changed_review["feed"] = "unknown"
+        self.assertFalse(main._valid_alpaca_rights_review(changed_review))
+        changed_review = json.loads(ALPACA_REVIEW)
+        changed_review["local_retention_allowed"] = False
+        self.assertFalse(main._valid_alpaca_rights_review(changed_review))
+        changed_review = json.loads(ALPACA_REVIEW)
+        changed_review["terms_url"] = "https://example.invalid/terms"
+        self.assertFalse(main._valid_alpaca_rights_review(changed_review))
+
+    def test_alpaca_diagnostics_report_review_and_key_presence_without_secrets(self):
+        api_key, secret_key = "alpaca-diagnostic-key", "alpaca-diagnostic-secret"
+        with patch.dict(
+            os.environ,
+            {
+                "QUANTLAB_DATA_DIR": self.temp_dir.name,
+                "ALPACA_PAPER_API_KEY": api_key,
+                "ALPACA_PAPER_SECRET_KEY": secret_key,
+                "ALPACA_MARKET_DATA_RIGHTS_REVIEW_JSON": ALPACA_REVIEW,
+            },
+            clear=True,
+        ):
+            response = self.client.get("/api/settings/diagnostics")
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(
+            response.json()["alpaca_market_data"],
+            {
+                "api_key_configured": True,
+                "secret_key_configured": True,
+                "rights_review_configured": True,
+                "rights_review": json.loads(ALPACA_REVIEW),
+            },
+        )
+        self.assertNotIn(api_key, response.text)
+        self.assertNotIn(secret_key, response.text)
 
     def test_market_data_quality_reports_missing_sessions_and_snapshot_fingerprint(self):
         bars = (

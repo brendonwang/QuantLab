@@ -208,7 +208,7 @@ export default function SettingsPanel() {
       <section className="settings-box" aria-label="Market data provider configuration">
         <h3>Market data provider</h3>
         <dl className="settings-facts">
-          <div><dt>HISTORICAL PROVIDER</dt><dd>{diagnostics.market_data_provider.provider}</dd></div>
+          <div><dt>LEGACY TIINGO ROUTE</dt><dd>{diagnostics.market_data_provider.provider}</dd></div>
           <div><dt>API TOKEN</dt><dd>{diagnostics.market_data_provider.token_configured ? "Configured" : "Not configured"}</dd></div>
           <div><dt>RIGHTS REVIEW</dt><dd>{diagnostics.market_data_provider.rights_review_configured ? "Configured" : "Not configured"}</dd></div>
           {diagnostics.market_data_provider.rights_review && <div><dt>PLAN / REVIEWED</dt><dd>{diagnostics.market_data_provider.rights_review.plan_tier} / {diagnostics.market_data_provider.rights_review.reviewed_on}</dd></div>}
@@ -222,6 +222,13 @@ export default function SettingsPanel() {
         </form>
         {credentialError && <p className="error-banner" role="alert">{credentialError}</p>}
         {credentialMessage && <p className="settings-state" role="status">{credentialMessage}</p>}
+        <h3>Alpaca historical data</h3>
+        <dl className="settings-facts">
+          <div><dt>ACCOUNT KEYS</dt><dd>{diagnostics.alpaca_market_data.api_key_configured && diagnostics.alpaca_market_data.secret_key_configured ? "Configured" : "Not configured"}</dd></div>
+          <div><dt>RIGHTS REVIEW</dt><dd>{diagnostics.alpaca_market_data.rights_review_configured ? "Configured" : "Not configured"}</dd></div>
+          {diagnostics.alpaca_market_data.rights_review && <div><dt>FEED / PLAN / REVIEWED</dt><dd>{diagnostics.alpaca_market_data.rights_review.feed} / {diagnostics.alpaca_market_data.rights_review.plan_tier} / {diagnostics.alpaca_market_data.rights_review.reviewed_on}</dd></div>}
+        </dl>
+        <p className="settings-state">Historical Alpaca ingestion reuses the saved Alpaca account keys and requires an `ALPACA_MARKET_DATA_RIGHTS_REVIEW_JSON` environment review with local retention affirmatively attested. The API pins the reviewed feed to queued work. Alpaca returns raw bars here; this path does not import corporate actions, adjusted history, or upload data to Colab. The review is an operator attestation and does not establish provider permissions.</p>
       </section>
       <section className="settings-box" aria-label="Local paper trading risk limits">
         <h3>Risk limits</h3>

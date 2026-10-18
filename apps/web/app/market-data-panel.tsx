@@ -1,7 +1,7 @@
 "use client";
 
 import { FormEvent, useEffect, useRef, useState } from "react";
-import { api, BackgroundJobStatus, DailyBar, MarketDataIngestion, MarketDataQuality, RightsReview, StoredInstrument, Strategy } from "./api-client";
+import { api, BackgroundJobStatus, DailyBar, HistoricalDataProvider, MarketDataIngestion, MarketDataQuality, RightsReview, StoredInstrument, Strategy } from "./api-client";
 import { clearPendingIngestion, readPendingIngestion, savePendingIngestion } from "./market-data-pending.mjs";
 import { waitForIngestion } from "./market-data-polling.mjs";
 import { operatorRightsReviewCoverage } from "./market-data-provenance.mjs";
@@ -78,6 +78,7 @@ export default function MarketDataPanel({ onDemoCreated }: { onDemoCreated: (str
   const [symbol, setSymbol] = useState("QQQ");
   const [start, setStart] = useState(localDate(yearAgo));
   const [end, setEnd] = useState(localDate(today));
+  const [provider, setProvider] = useState<HistoricalDataProvider>("alpaca");
   const [bars, setBars] = useState<DailyBar[] | null>(null);
   const [quality, setQuality] = useState<MarketDataQuality | null>(null);
   const [error, setError] = useState("");
@@ -195,6 +196,7 @@ export default function MarketDataPanel({ onDemoCreated }: { onDemoCreated: (str
           query.start,
           query.end,
           refreshExisting,
+          provider,
         );
         activeIngestion = { id: submitted.id, ...query };
         savePendingIngestion(activeIngestion);
@@ -346,6 +348,7 @@ export default function MarketDataPanel({ onDemoCreated }: { onDemoCreated: (str
         <label>INSTRUMENT SYMBOL<input aria-label="Instrument symbol" value={symbol} onChange={(event) => { clearLoadedData(); setSymbol(event.target.value); }} maxLength={16} autoCapitalize="characters" placeholder="SPY" required disabled={!!busy} /></label>
         <label>FROM<input aria-label="Start date" type="date" value={start} onChange={(event) => { clearLoadedData(); setStart(event.target.value); }} required disabled={!!busy} /></label>
         <label>TO<input aria-label="End date" type="date" value={end} onChange={(event) => { clearLoadedData(); setEnd(event.target.value); }} required disabled={!!busy} /></label>
+        <label>DOWNLOAD PROVIDER<select aria-label="Historical data provider" value={provider} onChange={(event) => setProvider(event.target.value as HistoricalDataProvider)} disabled={!!busy}><option value="alpaca">Alpaca</option><option value="tiingo">Tiingo</option></select></label>
         <button className="market-button secondary" type="submit" disabled={!!busy}>{busy === "read" ? "Loading…" : "Retrieve history"}</button>
         <button className="market-button" type="button" disabled={!!busy || !!pendingIngestion} onClick={() => void load(true)}>{busy === "ingest" ? "Updating…" : pendingIngestion ? `Job #${pendingIngestion.id} active` : "Download / update"}</button>
         <button className="market-button secondary" type="button" disabled={!!busy || !!pendingIngestion} onClick={() => void loadDemo()}>{busy === "demo" ? "Generating…" : "Create synthetic demo"}</button>
@@ -366,7 +369,7 @@ export default function MarketDataPanel({ onDemoCreated }: { onDemoCreated: (str
       {searchError && <div className="error-banner" role="alert">{searchError}</div>}
       {didSearch && !searchError && <p className="market-help" role="status">{storedInstruments.length ? `${storedInstruments.length} locally stored symbols matched.` : "No locally stored symbols matched this search."}</p>}
       {storedInstruments.length > 0 && <div className="table-scroll"><table><caption>Locally stored symbols matching the search</caption><thead><tr><th scope="col">SYMBOL</th><th scope="col">FIRST SESSION</th><th scope="col">LAST SESSION</th><th scope="col">STORED BARS</th><th scope="col" aria-label="ACTIONS"></th></tr></thead><tbody>{storedInstruments.map((instrument) => <tr key={instrument.symbol}><td>{instrument.symbol}</td><td>{instrument.first_session}</td><td>{instrument.last_session}</td><td>{instrument.bar_count}</td><td><button className="market-button secondary" type="button" disabled={!!busy} onClick={() => { clearLoadedData(); setSymbol(instrument.symbol); }}>Use symbol</button></td></tr>)}</tbody></table></div>}
-      <p className="market-help">Enter a ticker symbol and date range. Retrieval reads locally persisted records; download/update requests the configured Tiingo provider only when pressed. By default it fetches missing sessions and overlaps the latest one; enable full-range refresh to check older bars and actions for provider corrections. Create synthetic demo generates clearly labeled local-only bars and a baseline momentum strategy.</p>
+      <p className="market-help">Enter a ticker symbol and date range. Retrieval reads locally persisted records; download/update requests the selected provider only when pressed, after its current rights review and credentials pass the local gate. Alpaca ingestion stores raw daily bars and does not import corporate actions or adjusted prices. A rights review is an operator attestation, not proof of provider permissions; derived artifacts and Colab processing need separate affirmative review. By default, download/update fetches missing sessions and overlaps the latest one; enable full-range refresh to check older bars and actions for provider corrections. Create synthetic demo generates clearly labeled local-only bars and a baseline momentum strategy.</p>
       {error && <div className="error-banner" role="alert">{error}</div>}
       {(ingestionStatus || pendingIngestion) && <div className="market-help"><p role="status">{ingestionStatus || `Market data job #${pendingIngestion?.id} is waiting for a status check.`}{pendingIngestion ? " The persisted history and quality report will refresh when it finishes." : ""}</p>{pendingIngestion && <button className="market-button secondary" type="button" disabled={!!busy} onClick={() => void checkPendingIngestion()}>{busy === "ingest" ? "Checking…" : `Check status for job #${pendingIngestion.id}`}</button>}</div>}
       <div className="market-facts">

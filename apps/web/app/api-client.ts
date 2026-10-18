@@ -41,8 +41,8 @@ export type AlpacaPaperOrder = Omit<PaperTradingOrder, "mode"> & { mode: "alpaca
 export type AlpacaPaperSnapshot = { account: { mode: "alpaca_paper"; account_id: string; currency: "USD"; cash_usd: number; equity_usd: number }; positions: { mode: "alpaca_paper"; symbol: string; quantity: number; market_value_usd: number }[]; orders: AlpacaPaperOrder[] };
 export type AlpacaPaperIntent = { broker_account_id: string; client_order_id: string; status: "intent" | "unknown" | "submitted" | "rejected"; request: Pick<PaperTradingOrder, "client_order_id" | "symbol" | "side" | "quantity" | "signal_session">; snapshot: AlpacaPaperOrder | null };
 export type AlpacaPaperSnapshotResponse = { status: "connected"; snapshot: AlpacaPaperSnapshot; intents: AlpacaPaperIntent[]; emergency_stopped_account_ids: string[] } | { status: "not_configured" | "misconfigured" | "unavailable"; snapshot: null; intents: AlpacaPaperIntent[]; emergency_stopped_account_ids: string[] };
-export type RightsReview = { provider: string; plan_tier: string; terms_url: string; reviewed_on: string; local_retention_allowed: boolean; derived_artifacts_allowed: boolean; cloud_processing_allowed: boolean };
-export type Diagnostics = { status: string; app_version: string; market_data_provider: { provider: string; token_configured: boolean; token_environment_override: boolean; rights_review_configured: boolean; rights_review: RightsReview | null }; broker_credentials: { alpaca_api_key_configured: boolean; alpaca_secret_key_configured: boolean; environment_override: boolean }; risk_limits: { local_paper_max_symbol_weight: number }; data_dir: string; storage: { total_bytes: number; free_bytes: number }; storage_paths: Record<string, { path: string; exists: boolean }>; log: { name: string; size_bytes: number; lines: string[] } };
+export type RightsReview = { provider: string; plan_tier: string; feed?: string; terms_url: string; reviewed_on: string; local_retention_allowed: boolean; derived_artifacts_allowed: boolean; cloud_processing_allowed: boolean };
+export type Diagnostics = { status: string; app_version: string; market_data_provider: { provider: string; token_configured: boolean; token_environment_override: boolean; rights_review_configured: boolean; rights_review: RightsReview | null }; alpaca_market_data: { api_key_configured: boolean; secret_key_configured: boolean; rights_review_configured: boolean; rights_review: RightsReview | null }; broker_credentials: { alpaca_api_key_configured: boolean; alpaca_secret_key_configured: boolean; environment_override: boolean }; risk_limits: { local_paper_max_symbol_weight: number }; data_dir: string; storage: { total_bytes: number; free_bytes: number }; storage_paths: Record<string, { path: string; exists: boolean }>; log: { name: string; size_bytes: number; lines: string[] } };
 export type StorageUsage = { areas: Record<string, number>; total_bytes: number };
 export type MarketDataQuality = {
   symbol: string; start: string; end: string; expected_sessions: number; observed_sessions: number;
@@ -58,6 +58,7 @@ export type MarketDataIngestion = {
   finished_at: string | null; error: string | null; row_count: number | null;
 };
 export type MarketDataIngestionRequest = Pick<MarketDataIngestion, "id" | "symbol" | "start" | "end" | "refresh_existing"> & { status: "queued" };
+export type HistoricalDataProvider = "tiingo" | "alpaca";
 export type CsvMarketDataImport = { symbol: string; start: string; end: string; row_count: number; provider: string; license: string };
 export type Experiment = { verification_status: "unverified"; id: number; status: "completed" | "failed"; model: "momentum_baseline" | "ridge" | "lightgbm"; target: "absolute_five_session_open_to_open_return"; train_start: string; train_end: string; validation_start: string; validation_end: string; seed: number; model_settings: Record<string, unknown>; trials: { settings: Record<string, unknown>; validation_mse: number }[]; selected_validation_mse: number | null; code_revision: string; shared_core_version: string; artifact_id: string | null; failure_code: "data_unavailable" | "insufficient_samples" | "training_error" | "validation_error" | null; created_at: string };
 export type RegisteredTrainingDatasetManifest = { verification_status: "unverified"; sha256: string; created_at: string };
@@ -145,8 +146,8 @@ export const api = {
   listModelComparisons: () => request<{ reports: ImportedModelComparison[] }>("/api/model-comparisons"),
   importModelComparison: (bytes: ArrayBuffer) => request<ImportedModelComparison>("/api/model-comparisons/import", { method: "POST", headers: { "Content-Type": "application/json" }, body: bytes }),
   listActiveModels: () => request<ActiveModel[]>("/api/models/active"),
-  ingestMarketData: (symbol: string, start: string, end: string, refreshExisting = false) =>
-    request<MarketDataIngestionRequest>(`/api/market-data/${encodeURIComponent(symbol)}/ingest?start=${start}&end=${end}&refresh_existing=${refreshExisting}`, { method: "POST" }),
+  ingestMarketData: (symbol: string, start: string, end: string, refreshExisting = false, provider: HistoricalDataProvider = "tiingo") =>
+    request<MarketDataIngestionRequest>(`/api/market-data/${encodeURIComponent(symbol)}/ingest?start=${start}&end=${end}&refresh_existing=${refreshExisting}&provider=${provider}`, { method: "POST" }),
   getMarketDataIngestion: (id: number, signal?: AbortSignal) =>
     request<MarketDataIngestion>(`/api/market-data/ingestions/${id}`, { signal }),
   listBacktests: (status?: BackgroundJobStatus, signal?: AbortSignal) => request<BacktestJob[]>(`/api/backtests${status ? `?status=${status}` : ""}`, { signal }),

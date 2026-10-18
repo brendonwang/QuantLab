@@ -35,6 +35,7 @@ from quantlab_core import (
     FEATURE_COLUMNS,
     MAX_MODEL_BUNDLE_BYTES,
     MIN_TRAIN_TO_VALIDATION_SIGNAL_INDEX_DISTANCE,
+    AlpacaMarketDataProvider,
     BacktestArtifactStore,
     CsvDailyMarketDataProvider,
     ExpectedReturns,
@@ -2229,21 +2230,36 @@ def _backtest_worker(stop: Event) -> None:
                 stop.wait(0.2)
             continue
         try:
-            token = get_credential("TIINGO_API_TOKEN")
             with Session(engine) as session:
                 job = session.get(MarketDataIngestionJob, job_id)
                 review = job.rights_review if job is not None else None
-            if (
-                not _tiingo_rights_review_is_current(review)
-                or not token
-                or not token.strip()
-            ):
+            provider = review.get("provider") if isinstance(review, dict) else None
+            if provider == "Tiingo":
+                token = get_credential("TIINGO_API_TOKEN")
+                if not _tiingo_rights_review_is_current(review) or not token or not token.strip():
+                    raise ValueError("provider unavailable")
+                data_provider = TiingoMarketDataProvider(token)
+            elif provider == "Alpaca":
+                api_key = get_credential("ALPACA_PAPER_API_KEY")
+                secret_key = get_credential("ALPACA_PAPER_SECRET_KEY")
+                if (
+                    not _alpaca_rights_review_is_current(review)
+                    or not api_key
+                    or not api_key.strip()
+                    or not secret_key
+                    or not secret_key.strip()
+                ):
+                    raise ValueError("provider unavailable")
+                data_provider = AlpacaMarketDataProvider(
+                    api_key, secret_key, feed=review["feed"]
+                )
+            else:
                 raise ValueError("provider unavailable")
             symbol, start, end, refresh_existing = snapshot
             with _market_data_write_lock:
                 with ParquetMarketDataStore(settings.market_data_dir / "market.duckdb") as store:
                     bars = ingest_daily(
-                        TiingoMarketDataProvider(token),
+                        data_provider,
                         store,
                         symbol,
                         start,
@@ -2347,6 +2363,61 @@ def _valid_tiingo_rights_review(review: Any) -> bool:
 def _tiingo_rights_review_is_current(review: Any) -> bool:
     """Require queued work to retain the exact operator review it recorded."""
     return _valid_tiingo_rights_review(review) and review == _tiingo_rights_review()
+
+
+_ALPACA_MARKET_DATA_FEEDS = frozenset({"iex", "sip", "boats", "overnight"})
+
+
+def _alpaca_rights_review() -> dict[str, Any] | None:
+    try:
+        value = json.loads(os.environ.get("ALPACA_MARKET_DATA_RIGHTS_REVIEW_JSON", ""))
+    except (json.JSONDecodeError, TypeError):
+        return None
+    return value if isinstance(value, dict) else None
+
+
+def _valid_alpaca_rights_review(review: Any) -> bool:
+    required = {
+        "provider", "plan_tier", "feed", "terms_url", "reviewed_on",
+        "local_retention_allowed", "derived_artifacts_allowed", "cloud_processing_allowed",
+    }
+    if not isinstance(review, dict) or set(review) != required:
+        return False
+    tier, feed = review["plan_tier"], review["feed"]
+    terms_url, reviewed_on = review["terms_url"], review["reviewed_on"]
+    if (
+        review["provider"] != "Alpaca"
+        or not isinstance(tier, str) or not tier.strip()
+        or not isinstance(feed, str) or feed not in _ALPACA_MARKET_DATA_FEEDS
+        or not isinstance(terms_url, str)
+        or not isinstance(reviewed_on, str)
+        or not all(isinstance(review[key], bool) for key in (
+            "local_retention_allowed", "derived_artifacts_allowed", "cloud_processing_allowed"
+        ))
+        or review["local_retention_allowed"] is not True
+    ):
+        return False
+    try:
+        parsed = urlsplit(terms_url)
+        if (
+            parsed.scheme != "https" or not parsed.hostname
+            or not (
+                parsed.hostname.casefold() == "alpaca.markets"
+                or parsed.hostname.casefold().endswith(".alpaca.markets")
+            )
+            or parsed.username or parsed.password
+            or any(character.isspace() for character in terms_url)
+        ):
+            return False
+        review_date = date.fromisoformat(reviewed_on)
+        return review_date.isoformat() == reviewed_on and review_date <= date.today()
+    except (TypeError, ValueError):
+        return False
+
+
+def _alpaca_rights_review_is_current(review: Any) -> bool:
+    """Require queued Alpaca work to retain its exact provider/feed review."""
+    return _valid_alpaca_rights_review(review) and review == _alpaca_rights_review()
 
 
 @app.get("/api/market-data/search")
@@ -2490,7 +2561,13 @@ def get_market_data_quality(symbol: str, start: date, end: date):
 
 
 @app.post("/api/market-data/{symbol}/ingest")
-def ingest_market_data(symbol: str, start: date, end: date, refresh_existing: bool = False):
+def ingest_market_data(
+    symbol: str,
+    start: date,
+    end: date,
+    refresh_existing: bool = False,
+    provider: Literal["tiingo", "alpaca"] = "tiingo",
+):
     if start > end:
         raise HTTPException(status_code=422, detail="start must be on or before end")
     try:
@@ -2500,14 +2577,23 @@ def ingest_market_data(symbol: str, start: date, end: date, refresh_existing: bo
             raise ValueError("symbol must be at most 16 characters")
     except ValueError as error:
         raise HTTPException(status_code=422, detail=str(error)) from None
-    review = _tiingo_rights_review()
-    if not _valid_tiingo_rights_review(review):
+    if provider == "tiingo":
+        review = _tiingo_rights_review()
+        review_valid = _valid_tiingo_rights_review(review)
+        credentials = (get_credential("TIINGO_API_TOKEN"),)
+    else:
+        review = _alpaca_rights_review()
+        review_valid = _valid_alpaca_rights_review(review)
+        credentials = (
+            get_credential("ALPACA_PAPER_API_KEY"),
+            get_credential("ALPACA_PAPER_SECRET_KEY"),
+        )
+    if not review_valid:
         raise HTTPException(
             status_code=503,
-            detail="provider plan must permit persistent market-data retention",
+            detail="provider review must permit persistent market-data retention",
         )
-    token = get_credential("TIINGO_API_TOKEN")
-    if not token or not token.strip():
+    if any(not credential or not credential.strip() for credential in credentials):
         raise HTTPException(status_code=503, detail="market-data provider is not configured")
     with Session(_ensure_database(Settings.from_env())) as session:
         job = MarketDataIngestionJob(
@@ -2710,6 +2796,8 @@ def settings_diagnostics(session: Session = Depends(get_session)):
     alpaca_secret_status = credential_status("ALPACA_PAPER_SECRET_KEY")
     review = _tiingo_rights_review()
     review_valid = _valid_tiingo_rights_review(review)
+    alpaca_review = _alpaca_rights_review()
+    alpaca_review_valid = _valid_alpaca_rights_review(alpaca_review)
     return {
         "status": "ok",
         "app_version": version("quantlab-api"),
@@ -2719,6 +2807,12 @@ def settings_diagnostics(session: Session = Depends(get_session)):
             "token_environment_override": tiingo_status["environment_override"],
             "rights_review_configured": review_valid,
             "rights_review": review if review_valid else None,
+        },
+        "alpaca_market_data": {
+            "api_key_configured": alpaca_key_status["configured"],
+            "secret_key_configured": alpaca_secret_status["configured"],
+            "rights_review_configured": alpaca_review_valid,
+            "rights_review": alpaca_review if alpaca_review_valid else None,
         },
         "broker_credentials": {
             "alpaca_api_key_configured": alpaca_key_status["configured"],

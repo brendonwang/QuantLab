@@ -1037,6 +1037,7 @@ def accelerate_market_data_timeout(page) -> None:
 
 def check_market_data_ingestion(page, state: dict[str, int | bool]) -> None:
     section = page.get_by_role("region", name="Market data lookup")
+    section.get_by_label("Historical data provider").select_option("alpaca")
     section.get_by_label("Instrument symbol").fill("QLPOLL")
     section.get_by_label("Start date").fill("2024-01-02")
     section.get_by_label("End date").fill("2024-01-02")
@@ -1083,6 +1084,10 @@ def check_market_data_ingestion(page, state: dict[str, int | bool]) -> None:
         timeout=10000,
     ) as submit_response:
         section.get_by_role("button", name="Download / update").click()
+    if parse_qs(urlsplit(submit_response.value.url).query).get("provider") != ["alpaca"]:
+        raise AssertionError(
+            "The default historical provider was not sent with the ingestion request"
+        )
     if submit_response.value.status != 202:
         raise AssertionError("The synthetic ingestion was not queued")
 
