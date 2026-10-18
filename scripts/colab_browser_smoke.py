@@ -341,17 +341,38 @@ def validate_model_backtest_artifact(
     performance = artifact.get("performance", {})
     if not SMOKE_HOLDOUT_START <= start <= end <= SMOKE_HOLDOUT_END:
         raise RuntimeError("Model backtest request is outside its declared holdout.")
-    if (
-        manifest.get("code_revision") != source_revision
-        or parameters.get("prediction_model") != "registered"
-        or parameters.get("model_artifact_id") != model_id
-        or parameters.get("model_type") != "ridge"
-        or parameters.get("model_target") != "absolute_five_session_open_to_open_return"
-        or parameters.get("model_registry_version") != 1
-        or parameters.get("model_bundle_version") != 1
-        or parameters.get("benchmark_forecast_model") != "momentum_baseline"
-    ):
-        raise RuntimeError("Model backtest source or registered-model metadata is invalid.")
+    expected_metadata = {
+        "manifest.code_revision": source_revision,
+        "parameters.prediction_model": "registered",
+        "parameters.model_artifact_id": model_id,
+        "parameters.model_type": "ridge",
+        "parameters.model_target": "absolute_five_session_open_to_open_return",
+        "parameters.model_registry_version": 1,
+        "parameters.model_bundle_version": "1",
+        "parameters.benchmark_forecast_model": "momentum_baseline",
+    }
+    actual_metadata = {
+        "manifest.code_revision": manifest.get("code_revision"),
+        **{f"parameters.{key}": parameters.get(key) for key in (
+            "prediction_model",
+            "model_artifact_id",
+            "model_type",
+            "model_target",
+            "model_registry_version",
+            "model_bundle_version",
+            "benchmark_forecast_model",
+        )},
+    }
+    metadata_mismatches = {
+        key: {"expected": expected, "actual": actual_metadata[key]}
+        for key, expected in expected_metadata.items()
+        if actual_metadata[key] != expected
+    }
+    if metadata_mismatches:
+        raise RuntimeError(
+            "Model backtest source or registered-model metadata is invalid: "
+            f"{json.dumps(metadata_mismatches, sort_keys=True)}"
+        )
     if (
         manifest.get("provider_labels") != ["synthetic"]
         or manifest.get("license_labels") != ["generated"]
@@ -543,6 +564,7 @@ def main() -> None:
         data_dir = Path(temporary) / "data"
         log_path = Path(temporary) / "uvicorn.log"
         env = os.environ.copy()
+        env["QUANTLAB_CODE_REVISION"] = source_revision
         for name in ("TIINGO_API_TOKEN", "ALPACA_PAPER_API_KEY", "ALPACA_PAPER_SECRET_KEY"):
             env.pop(name, None)
         env["QUANTLAB_DATA_DIR"] = str(data_dir)

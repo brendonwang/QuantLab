@@ -225,7 +225,7 @@ class ColabBrowserSmokeTests(unittest.TestCase):
                     "model_type": "ridge",
                     "model_target": "absolute_five_session_open_to_open_return",
                     "model_registry_version": 1,
-                    "model_bundle_version": 1,
+                    "model_bundle_version": "1",
                     "benchmark_forecast_model": "momentum_baseline",
                     "commission_bps": 1.0,
                     "slippage_bps": 5.0,
@@ -325,6 +325,7 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         self.assertIn("source_revision=source_revision", source)
         self.assertIn("synthetic_model_bundle(source_revision)", source)
         self.assertIn("checked_out_source_revision()", source)
+        self.assertIn('env["QUANTLAB_CODE_REVISION"] = source_revision', source)
         self.assertIn("metadata.get(\"source_revision\") != source_revision", exporter)
         self.assertIn("\"synthetic_only\": True", exporter)
         self.assertIn("\"performance_claim\": False", exporter)
