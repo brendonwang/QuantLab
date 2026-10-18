@@ -47,7 +47,20 @@ The stop launcher is also available at `~/Applications/QuantLab Stop.command`. T
 
 Stopping waits for an active backtest or market-data ingestion to finish before releasing the local worker and its storage lock. The stop command waits up to 10 seconds; if it reports that the service did not stop, check `"$HOME/Library/Application Support/QuantLab/app/scripts/quantlab" status` and allow the running job to finish. Queued jobs remain persisted and are processed after the next start.
 
-For staged Mac release checks, use the export produced from the same committed source revision. `scripts/verify_macos_release.sh` accepts `QUANTLAB_STATIC_EXPORT=/path/to/apps/web/out`; set `QUANTLAB_REQUIRE_STATIC_EXPORT=1` as well to fail if no Colab export is supplied. Its startup, static-serving, and persistence checks do not replace the separate full browser walkthrough.
+For staged Mac release checks, use the export produced from the same committed source revision. Download the ZIP and matching JSON receipt from `My Drive/QuantLab/artifacts`, then verify and stage them together:
+
+```sh
+export_dir="/tmp/quantlab-static-export-<source-sha>"
+python3 scripts/import_colab_static_export.py \
+  "/path/to/quantlab-static-export-<run-id>.zip" \
+  "$export_dir" \
+  --receipt "/path/to/quantlab-static-export-<run-id>.json"
+QUANTLAB_REQUIRE_STATIC_EXPORT=1 \
+  QUANTLAB_STATIC_EXPORT="$export_dir" \
+  sh scripts/verify_macos_release.sh
+```
+
+Receipt import checks the archive filename and SHA-256, the source revision marker, extracted file count, and the deterministic content digest before staging. Those values establish file consistency; they do not independently attest that Colab performed the build. The package step still requires the export revision to match the current committed source. The staged startup, static-serving, and persistence checks do not replace the separate full browser walkthrough.
 
 ### Manual production acceptance walkthrough
 

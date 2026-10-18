@@ -1,13 +1,18 @@
 import hashlib
+import json
 import runpy
+import subprocess
+import sys
 import tempfile
 import unittest
 import zipfile
 from pathlib import Path
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "import_colab_static_export.py"
-stage_export = runpy.run_path(str(SCRIPT))["stage_export"]
-check_archive_limits = runpy.run_path(str(SCRIPT))["_check_archive_limits"]
+IMPORTER = runpy.run_path(str(SCRIPT))
+stage_export = IMPORTER["stage_export"]
+stage_from_receipt = IMPORTER["stage_from_receipt"]
+check_archive_limits = IMPORTER["_check_archive_limits"]
 
 
 class ColabStaticExportImportTests(unittest.TestCase):
@@ -22,6 +27,8 @@ class ColabStaticExportImportTests(unittest.TestCase):
             bundle.writestr("_next/static/app.css", "body{}")
         self.digest = hashlib.sha256(self.archive.read_bytes()).hexdigest()
         self.destination = self.root / "staged"
+        self.receipt = self.root / "export.json"
+        self.write_receipt()
 
     def tearDown(self):
         self.temp.cleanup()
@@ -36,12 +43,100 @@ class ColabStaticExportImportTests(unittest.TestCase):
         args.update(overrides)
         stage_export(**args)
 
+    def fingerprint(self):
+        digest = hashlib.sha256()
+        files = sorted(
+            (path for path in self.destination_source.rglob("*") if path.is_file()),
+            key=lambda path: path.relative_to(self.destination_source).as_posix(),
+        )
+        for path in files:
+            relative = path.relative_to(self.destination_source).as_posix().encode("utf-8")
+            digest.update(len(relative).to_bytes(8, "big"))
+            digest.update(relative)
+            digest.update(path.read_bytes())
+        return len(files), digest.hexdigest()
+
+    @property
+    def destination_source(self):
+        return self.root / "source"
+
+    def write_receipt(self, **overrides):
+        self.destination_source.mkdir(exist_ok=True)
+        (self.destination_source / "index.html").write_text("<html></html>")
+        (self.destination_source / "quantlab-source-revision.txt").write_text(
+            self.revision + "\n"
+        )
+        (self.destination_source / "_next/static").mkdir(parents=True, exist_ok=True)
+        (self.destination_source / "_next/static/app.css").write_text("body{}")
+        file_count, source_sha256 = self.fingerprint()
+        receipt = {
+            "source_revision": self.revision,
+            "source_sha256": source_sha256,
+            "archive": self.archive.name,
+            "archive_sha256": self.digest,
+            "file_count": file_count,
+        }
+        receipt.update(overrides)
+        self.receipt.write_text(json.dumps(receipt), encoding="utf-8")
+
     def test_stages_verified_flat_colab_archive(self):
         self.stage()
         self.assertEqual((self.destination / "index.html").read_text(), "<html></html>")
         self.assertEqual(
             (self.destination / "_next/static/app.css").read_text(), "body{}"
         )
+
+    def test_stages_archive_from_colab_receipt_and_checks_content_fingerprint(self):
+        self.assertEqual(
+            stage_from_receipt(self.archive, self.receipt, self.destination), self.revision
+        )
+        self.assertEqual((self.destination / "index.html").read_text(), "<html></html>")
+
+    def test_receipt_import_rejects_archive_and_content_mismatches_and_cleans_stage(self):
+        failures = (
+            ({"archive": "other.zip"}, "filename"),
+            ({"archive_sha256": "0" * 64}, "archive SHA-256"),
+            ({"source_revision": "b" * 40}, "source revision"),
+            ({"source_sha256": "0" * 64}, "content SHA-256"),
+            ({"file_count": 4}, "file count"),
+        )
+        for fields, message in failures:
+            with self.subTest(fields=fields):
+                self.write_receipt(**fields)
+                with self.assertRaisesRegex(ValueError, message):
+                    stage_from_receipt(self.archive, self.receipt, self.destination)
+                self.assertFalse(self.destination.exists())
+
+    def test_receipt_import_rejects_path_and_duplicate_fields(self):
+        self.write_receipt(archive="../export.zip")
+        with self.assertRaisesRegex(ValueError, "filename"):
+            stage_from_receipt(self.archive, self.receipt, self.destination)
+        duplicate_revision = (
+            '{"source_revision":"'
+            + self.revision
+            + '","source_revision":"'
+            + self.revision
+            + '"}'
+        )
+        self.receipt.write_text(duplicate_revision)
+        with self.assertRaisesRegex(ValueError, "duplicate receipt field"):
+            stage_from_receipt(self.archive, self.receipt, self.destination)
+
+    def test_cli_accepts_receipt_and_destination_without_manual_hash_transcription(self):
+        result = subprocess.run(
+            [
+                sys.executable,
+                str(SCRIPT),
+                str(self.archive),
+                str(self.destination),
+                "--receipt",
+                str(self.receipt),
+            ],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"for {self.revision}", result.stdout)
 
     def test_rejects_archive_hash_revision_and_existing_destination(self):
         with self.assertRaisesRegex(ValueError, "archive SHA-256"):
