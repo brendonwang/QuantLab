@@ -190,6 +190,25 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         self.assertIn('persisted_account["equity_usd"]', source)
         self.assertIn('name="Recorded fills"', source)
 
+    def test_settings_backup_smoke_checks_displayed_guarded_command_copy(self):
+        source = SCRIPT.read_text(encoding="utf-8")
+
+        self.assertIn('backup_box = page.locator(".settings-box").filter(', source)
+        self.assertIn(
+            'backup_commands = backup_box.locator("pre").nth(0).inner_text().strip()',
+            source,
+        )
+        self.assertIn('"backup-state"', source)
+        self.assertIn('"$HOME/QuantLab-backup.zip"', source)
+        self.assertIn(
+            'f\'QUANTLAB_DATA_DIR={active_data_dir} "$APP" start\'',
+            source,
+        )
+        self.assertIn('backup_step_positions != sorted(backup_step_positions)', source)
+        self.assertIn(
+            'page.evaluate("window.quantlabClipboard") != backup_commands', source
+        )
+
     def test_registered_model_backtest_acceptance_reconciles_provenance_ledger_and_costs(self):
         source_revision = "a" * 40
         model_id = "b" * 64

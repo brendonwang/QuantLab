@@ -2300,22 +2300,37 @@ def main() -> None:
                             "Object.defineProperty(navigator, 'clipboard', {configurable: true, "
                             "value: {writeText: async text => {window.quantlabClipboard = text}}})"
                         )
+                        backup_box = page.locator(".settings-box").filter(
+                            has=page.get_by_role("heading", name="Backup and restore")
+                        )
+                        backup_commands = backup_box.locator("pre").nth(0).inner_text().strip()
                         page.get_by_role("button", name="Copy backup commands").click()
                         app_command = (
                             'APP="$HOME/Library/Application Support/QuantLab/app/scripts/quantlab"'
                         )
                         active_data_dir = "'" + str(data_dir).replace("'", "'\\''") + "'"
-                        backup_commands = "\n".join(
-                            (
-                                app_command,
-                                f'QUANTLAB_DATA_DIR={active_data_dir} "$APP" stop',
-                                f'QUANTLAB_DATA_DIR={active_data_dir} "$APP" backup '
-                                '"$HOME/QuantLab-backup.zip"',
-                            )
+                        required_backup_steps = (
+                            app_command,
+                            "backup-state",
+                            f'QUANTLAB_DATA_DIR={active_data_dir} "$APP" stop',
+                            f'QUANTLAB_DATA_DIR={active_data_dir} "$APP" backup '
+                            '"$HOME/QuantLab-backup.zip"',
+                            f'QUANTLAB_DATA_DIR={active_data_dir} "$APP" start',
                         )
+                        backup_step_positions = [
+                            backup_commands.find(step) for step in required_backup_steps
+                        ]
+                        if (
+                            any(position < 0 for position in backup_step_positions)
+                            or backup_step_positions != sorted(backup_step_positions)
+                        ):
+                            raise RuntimeError(
+                                "Displayed backup commands omitted or reordered required CLI "
+                                "safeguards."
+                            )
                         if page.evaluate("window.quantlabClipboard") != backup_commands:
                             raise RuntimeError(
-                                "Backup command copy did not match the CLI sequence."
+                                "Backup command copy did not match the displayed CLI sequence."
                             )
 
                         restore_button = page.get_by_role("button", name="Copy restore commands…")
