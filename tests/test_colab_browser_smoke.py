@@ -60,6 +60,20 @@ class FakeDatePage:
 
 
 class ColabBrowserSmokeTests(unittest.TestCase):
+    def test_synthetic_model_bundle_is_pinned_to_the_checked_out_sha(self):
+        source = SCRIPT.read_text(encoding="utf-8")
+        exporter = (SCRIPT.parent / "export_synthetic_model_smoke.py").read_text(
+            encoding="utf-8"
+        )
+
+        self.assertIn("def synthetic_model_bundle(source_revision: str)", source)
+        self.assertIn("source_revision=source_revision", source)
+        self.assertIn("synthetic_model_bundle(source_revision)", source)
+        self.assertIn("checked_out_source_revision()", source)
+        self.assertIn("metadata.get(\"source_revision\") != source_revision", exporter)
+        self.assertIn("\"synthetic_only\": True", exporter)
+        self.assertIn("\"performance_claim\": False", exporter)
+
     def test_targeted_backtest_mock_lists_jobs_before_any_submission(self):
         routes = {}
         page = SimpleNamespace(

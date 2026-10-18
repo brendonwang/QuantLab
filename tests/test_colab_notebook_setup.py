@@ -7,6 +7,35 @@ NOTEBOOK = Path(__file__).resolve().parents[1] / "colab" / "00_setup.ipynb"
 
 
 class ColabNotebookSetupTests(unittest.TestCase):
+    def test_next_ridge_model_milestone_exports_a_pinned_synthetic_bundle(self):
+        notebook = json.loads(NOTEBOOK.read_text(encoding="utf-8"))
+        cells = ["".join(cell.get("source", [])) for cell in notebook["cells"]]
+        milestone = next(
+            cell
+            for cell in cells
+            if "## Next vertical milestone — Synthetic Ridge portability" in cell
+        )
+        check = next(
+            cell for cell in cells if '"focused-ridge-model-export"' in cell
+        )
+        self.assertIn("exact checked-out SHA", milestone)
+        self.assertIn(
+            "canonical training-job/result-import path still requires a Tiingo snapshot",
+            milestone,
+        )
+        self.assertIn('"scripts/export_synthetic_model_smoke.py"', check)
+        self.assertIn('"--source-revision", SOURCE_REVISION', check)
+        self.assertIn('"--output-directory", str(model_smoke_directory)', check)
+        self.assertIn('files.download(str(model_smoke_archive))', check)
+        self.assertLess(
+            cells.index(check),
+            next(
+                index
+                for index, cell in enumerate(cells)
+                if "## Full browser smoke release gate" in cell
+            ),
+        )
+
     def test_locked_workspace_runs_core_workflows_outside_notebook_kernel(self):
         notebook = json.loads(NOTEBOOK.read_text(encoding="utf-8"))
         cells = notebook["cells"]

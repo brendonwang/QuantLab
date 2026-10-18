@@ -75,7 +75,9 @@ def wait_for_completed_run(page, job_id: int) -> None:
     page.get_by_role("heading", name="Performance").wait_for(timeout=30000)
 
 
-def synthetic_model_bundle() -> bytes:
+def synthetic_model_bundle(source_revision: str) -> bytes:
+    if not re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", source_revision):
+        raise ValueError("synthetic model smoke requires a full lowercase source SHA")
     core_source = str(ROOT / "packages" / "quantlab_core" / "src")
     if core_source not in sys.path:
         sys.path.insert(0, core_source)
@@ -203,7 +205,21 @@ def synthetic_model_bundle() -> bytes:
         features.tail(3),
         training_job=job,
         validation_mse=validation_mse,
+        source_revision=source_revision,
     )
+
+
+def checked_out_source_revision() -> str:
+    revision = subprocess.run(
+        ["git", "rev-parse", "HEAD"],
+        cwd=ROOT,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+    if not re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", revision):
+        raise ValueError("Colab browser smoke requires a full lowercase source SHA")
+    return revision
 
 
 def main() -> None:
@@ -212,6 +228,8 @@ def main() -> None:
             "This browser smoke is restricted to Linux/Colab; "
             "refusing to inspect local credentials."
         )
+
+    source_revision = checked_out_source_revision()
 
     from playwright.sync_api import sync_playwright
 
@@ -963,7 +981,7 @@ def main() -> None:
                             prefix="quantlab-model-bundle-"
                         ) as model_temporary:
                             model_path = Path(model_temporary) / "synthetic-smoke.qmodel"
-                            model_path.write_bytes(synthetic_model_bundle())
+                            model_path.write_bytes(synthetic_model_bundle(source_revision))
                             page.locator("#model-bundle").set_input_files(str(model_path))
                             page.get_by_text(
                                 "Content integrity validated · provenance unverified",
