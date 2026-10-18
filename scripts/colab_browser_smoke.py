@@ -2303,7 +2303,7 @@ def main() -> None:
                         backup_box = page.locator(".settings-box").filter(
                             has=page.get_by_role("heading", name="Backup and restore")
                         )
-                        backup_commands = backup_box.locator("pre").nth(0).inner_text().strip()
+                        backup_commands = backup_box.locator("pre").nth(0).text_content().strip()
                         page.get_by_role("button", name="Copy backup commands").click()
                         app_command = (
                             'APP="$HOME/Library/Application Support/QuantLab/app/scripts/quantlab"'

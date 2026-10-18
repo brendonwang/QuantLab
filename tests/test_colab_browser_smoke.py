@@ -195,7 +195,7 @@ class ColabBrowserSmokeTests(unittest.TestCase):
 
         self.assertIn('backup_box = page.locator(".settings-box").filter(', source)
         self.assertIn(
-            'backup_commands = backup_box.locator("pre").nth(0).inner_text().strip()',
+            'backup_commands = backup_box.locator("pre").nth(0).text_content().strip()',
             source,
         )
         self.assertIn('"backup-state"', source)
