@@ -420,13 +420,21 @@ class ColabNotebookSetupTests(unittest.TestCase):
             "datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')",
             "uuid.uuid4().hex[:8]",
             'Path(f"/content/quantlab-static-export-{run_id}.zip")',
+            'Path(f"/content/quantlab-static-export-{run_id}.json")',
             'print(f"Source SHA-256:',
             'print(f"Archive SHA-256:',
+            '"source_revision": source_revision',
+            '"source_sha256": source_digest',
+            '"archive_sha256": archive_sha',
             "persist_artifact(archive)",
+            "persist_artifact(manifest)",
         ):
             self.assertIn(required, handoff)
-        self.assertEqual(handoff.count("persist_artifact("), 1)
+        self.assertEqual(handoff.count("persist_artifact("), 2)
         self.assertNotIn('archive = Path("/content/quantlab-static-export.zip")', handoff)
+        instructions = "".join(notebook["cells"][handoff_index - 1].get("source", []))
+        self.assertIn("before the notebook output is rendered", instructions)
+        self.assertIn("My Drive/QuantLab/artifacts", instructions)
 
     def test_training_bundle_records_the_synced_source_revision(self):
         notebook = json.loads(NOTEBOOK.read_text(encoding="utf-8"))
