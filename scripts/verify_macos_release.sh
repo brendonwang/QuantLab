@@ -136,6 +136,7 @@ TEST_TOOLS="$TEST_ROOT/path"
 mkdir "$TEST_TOOLS"
 ln -s "$(command -v brew)" "$TEST_TOOLS/brew"
 ln -s "$(command -v rsync)" "$TEST_TOOLS/rsync"
+ln -s "$UV_PYTHON" "$TEST_TOOLS/python3.12"
 cat > "$TEST_TOOLS/open" <<'OPEN'
 #!/bin/sh
 printf '%s\n' "$@" > "$QUANTLAB_OPEN_CAPTURE"
