@@ -492,7 +492,7 @@ def check_supervised_paper_lifecycle(
     """Exercise a local supervised paper session with deterministic synthetic bars."""
     from datetime import date, timedelta
 
-    from quantlab_core import next_xnys_session, xnys_sessions
+    from quantlab_core import next_xnys_session, previous_xnys_session, xnys_sessions
 
     section = page.locator("#paper-trading")
     account_id = section.locator(".paper-toolbar label").filter(
@@ -530,7 +530,8 @@ def check_supervised_paper_lifecycle(
     page.on("requestfailed", record_session_poll_failure)
 
     signal_session = date(2025, 1, 3)
-    sessions = xnys_sessions(signal_session - timedelta(days=365), signal_session)
+    warmup_start = previous_xnys_session(signal_session) - timedelta(days=365)
+    sessions = xnys_sessions(warmup_start, signal_session)
     execution_session = next_xnys_session(signal_session)
     membership = {session.isoformat(): ["QLFLOW"] for session in sessions}
     strategy_response = page.request.post(

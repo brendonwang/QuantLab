@@ -331,3 +331,121 @@ class TiingoMarketDataProvider:
         if len({bar.session for bar in bars}) != len(bars):
             raise ValueError("duplicate Tiingo daily record")
         return tuple(bars)
+
+
+class AlpacaMarketDataProvider:
+    """Fetch raw daily bars; corporate actions and retention rights need separate review."""
+
+    _ENDPOINT = "https://data.alpaca.markets/v2/stocks/{symbol}/bars"
+    _FEEDS = frozenset({"iex", "sip", "boats", "overnight"})
+    _BAR_FIELDS = frozenset({"t", "o", "h", "l", "c", "v", "n", "vw"})
+
+    def __init__(self, api_key: str, secret_key: str, *, feed: str = "iex") -> None:
+        if not isinstance(api_key, str) or not api_key.strip():
+            raise ValueError("Alpaca API key must not be empty")
+        if not isinstance(secret_key, str) or not secret_key.strip():
+            raise ValueError("Alpaca secret key must not be empty")
+        if not isinstance(feed, str) or feed not in self._FEEDS:
+            raise ValueError("unsupported Alpaca market-data feed")
+        self._api_key = api_key.strip()
+        self._secret_key = secret_key.strip()
+        self._feed = feed
+
+    def get_daily(self, symbol: str, start: date, end: date) -> tuple[DailyOHLCV, ...]:
+        ticker = _symbol(symbol)
+        if (
+            not isinstance(start, date)
+            or isinstance(start, datetime)
+            or not isinstance(end, date)
+            or isinstance(end, datetime)
+            or start > end
+        ):
+            raise ValueError("start and end must be dates with start <= end")
+
+        bars: list[DailyOHLCV] = []
+        sessions: set[date] = set()
+        page_token: str | None = None
+        seen_tokens: set[str] = set()
+        while True:
+            query = {
+                "timeframe": "1Day",
+                "start": f"{start.isoformat()}T00:00:00Z",
+                "end": f"{end.isoformat()}T23:59:59Z",
+                "adjustment": "raw",
+                "feed": self._feed,
+                "limit": "10000",
+            }
+            if page_token is not None:
+                query["page_token"] = page_token
+            request = Request(
+                self._ENDPOINT.format(symbol=ticker) + "?" + urlencode(query),
+                headers={
+                    "APCA-API-KEY-ID": self._api_key,
+                    "APCA-API-SECRET-KEY": self._secret_key,
+                },
+            )
+            try:
+                with urlopen(request, timeout=30) as response:
+                    payload = json.loads(response.read())
+            except Exception:
+                raise RuntimeError("Alpaca market-data request failed") from None
+            if (
+                not isinstance(payload, dict)
+                or set(payload) != {"bars", "next_page_token"}
+                or not isinstance(payload["bars"], list)
+            ):
+                raise ValueError("invalid Alpaca response")
+            try:
+                for record in payload["bars"]:
+                    if (
+                        not isinstance(record, dict)
+                        or not {"t", "o", "h", "l", "c", "v"}.issubset(record)
+                        or set(record) - self._BAR_FIELDS
+                    ):
+                        raise ValueError
+                    timestamp = record["t"]
+                    if not isinstance(timestamp, str):
+                        raise ValueError
+                    parsed_time = datetime.fromisoformat(
+                        timestamp[:-1] + "+00:00" if timestamp.endswith("Z") else timestamp
+                    )
+                    if parsed_time.tzinfo is None:
+                        raise ValueError
+                    session = parsed_time.date()
+                    if not start <= session <= end or session in sessions:
+                        raise ValueError
+                    values = (record["o"], record["h"], record["l"], record["c"], record["v"])
+                    if any(
+                        not isinstance(value, (int, float)) or isinstance(value, bool)
+                        for value in values
+                    ):
+                        raise ValueError
+                    if "n" in record and (
+                        not isinstance(record["n"], int) or isinstance(record["n"], bool)
+                    ):
+                        raise ValueError
+                    if "vw" in record and (
+                        not isinstance(record["vw"], (int, float)) or isinstance(record["vw"], bool)
+                    ):
+                        raise ValueError
+                    bars.append(
+                        DailyOHLCV(
+                            ticker,
+                            session,
+                            *map(float, values),
+                            provider="Alpaca",
+                            license=f"Alpaca historical bars feed={self._feed}; rights unverified",
+                            data_origin="provider_api",
+                        )
+                    )
+                    sessions.add(session)
+            except (TypeError, ValueError, OverflowError):
+                raise ValueError("invalid Alpaca daily record") from None
+            next_token = payload["next_page_token"]
+            if next_token is None:
+                break
+            if not isinstance(next_token, str) or not next_token or next_token in seen_tokens:
+                raise ValueError("invalid Alpaca pagination token")
+            seen_tokens.add(next_token)
+            page_token = next_token
+        return tuple(sorted(bars, key=lambda bar: bar.session))

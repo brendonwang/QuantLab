@@ -5,6 +5,7 @@ from unittest.mock import patch
 from urllib.parse import parse_qs, urlparse
 
 from quantlab_core import (
+    AlpacaMarketDataProvider,
     DailyOHLCV,
     FixtureMarketDataProvider,
     Instrument,
@@ -188,6 +189,102 @@ class MarketDataTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "request failed") as error:
                 provider.get_daily("SPY", date(2024, 1, 2), date(2024, 1, 3))
         self.assertNotIn("secret-token", str(error.exception))
+
+    def test_alpaca_uses_trading_headers_explicit_feed_and_validates_pagination(self):
+        class Response:
+            def __init__(self, payload):
+                self.payload = payload
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                pass
+
+            def read(self):
+                return json.dumps(self.payload).encode()
+
+        pages = [
+            {
+                "bars": [
+                    {"t": "2024-01-03T05:00:00Z", "o": 101, "h": 103, "l": 100, "c": 102, "v": 12}
+                ],
+                "next_page_token": "page-2",
+            },
+            {
+                "bars": [
+                    {"t": "2024-01-02T05:00:00Z", "o": 99, "h": 102, "l": 98, "c": 101, "v": 10}
+                ],
+                "next_page_token": None,
+            },
+        ]
+        with patch(
+            "quantlab_core.market_data.urlopen",
+            side_effect=[Response(page) for page in pages],
+        ) as fetch:
+            result = AlpacaMarketDataProvider("key", "secret").get_daily(
+                "spy", date(2024, 1, 2), date(2024, 1, 3)
+            )
+        self.assertEqual([bar.session for bar in result], [date(2024, 1, 2), date(2024, 1, 3)])
+        self.assertEqual(
+            (result[0].provider, result[0].license),
+            ("Alpaca", "Alpaca historical bars feed=iex; rights unverified"),
+        )
+        first, second = (call.args[0] for call in fetch.call_args_list)
+        self.assertEqual(first.get_header("Apca-api-key-id"), "key")
+        self.assertEqual(first.get_header("Apca-api-secret-key"), "secret")
+        self.assertNotIn("secret", first.full_url)
+        first_query = parse_qs(urlparse(first.full_url).query)
+        second_query = parse_qs(urlparse(second.full_url).query)
+        self.assertEqual(first_query["feed"], ["iex"])
+        self.assertEqual(first_query["adjustment"], ["raw"])
+        self.assertEqual(second_query["page_token"], ["page-2"])
+
+    def test_alpaca_rejects_invalid_schema_or_repeated_pagination(self):
+        class Response:
+            def __init__(self, payload):
+                self.payload = payload
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                pass
+
+            def read(self):
+                return json.dumps(self.payload).encode()
+
+        provider = AlpacaMarketDataProvider("key", "secret")
+        with patch(
+            "quantlab_core.market_data.urlopen",
+            return_value=Response(
+                {
+                    "bars": [{"t": "2024-01-02T00:00:00Z", "o": 1}],
+                    "next_page_token": None,
+                }
+            ),
+        ):
+            with self.assertRaisesRegex(ValueError, "invalid Alpaca daily record"):
+                provider.get_daily("SPY", date(2024, 1, 2), date(2024, 1, 2))
+        with patch(
+            "quantlab_core.market_data.urlopen",
+            side_effect=[
+                Response({"bars": [], "next_page_token": "same"}),
+                Response({"bars": [], "next_page_token": "same"}),
+            ],
+        ):
+            with self.assertRaisesRegex(ValueError, "pagination token"):
+                provider.get_daily("SPY", date(2024, 1, 2), date(2024, 1, 2))
+
+    def test_alpaca_rejects_unknown_feed_and_sanitizes_request_errors(self):
+        with self.assertRaisesRegex(ValueError, "unsupported Alpaca"):
+            AlpacaMarketDataProvider("key", "secret", feed="default")
+        with patch("quantlab_core.market_data.urlopen", side_effect=RuntimeError("secret")):
+            with self.assertRaisesRegex(RuntimeError, "request failed") as error:
+                AlpacaMarketDataProvider("key", "secret").get_daily(
+                    "SPY", date(2024, 1, 2), date(2024, 1, 2)
+                )
+        self.assertNotIn("secret", str(error.exception))
 
 
 if __name__ == "__main__":

@@ -28,6 +28,7 @@ from .labels import five_session_forward_return
 from .ledger import CorporateActionEntry, LedgerEntry, PortfolioLedger
 from .lightgbm_regression import LightGBMRegressor
 from .market_data import (
+    AlpacaMarketDataProvider,
     CsvDailyMarketDataProvider,
     DailyOHLCV,
     FixtureMarketDataProvider,
@@ -86,6 +87,7 @@ from .transaction_costs import TransactionCostEstimate, TransactionCostModel
 __all__ = [
     "CsvDailyMarketDataProvider",
     "DailyOHLCV",
+    "AlpacaMarketDataProvider",
     "DailyBacktestSnapshot",
     "HistoricalBacktestResult",
     "run_historical_backtest",

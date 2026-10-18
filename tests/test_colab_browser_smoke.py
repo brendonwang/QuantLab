@@ -740,6 +740,21 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         self.assertIn('account_selector.select_option(first_id)', check)
         self.assertIn('stale_status.wait_for(state="detached", timeout=10000)', check)
 
+    def test_supervised_paper_fixture_covers_api_feature_warmup_window(self):
+        source = TARGETED_SCRIPT.read_text(encoding="utf-8")
+        check = source.split("def check_supervised_paper_lifecycle(", 1)[1].split(
+            "\ndef hold_initial_strategy_list(page)", 1
+        )[0]
+
+        self.assertIn(
+            "warmup_start = previous_xnys_session(signal_session) - timedelta(days=365)",
+            check,
+        )
+        self.assertIn("sessions = xnys_sessions(warmup_start, signal_session)", check)
+        self.assertIn(
+            'membership = {session.isoformat(): ["QLFLOW"] for session in sessions}', check
+        )
+
     def test_targeted_paper_trading_checks_supervised_order_lifecycle(self):
         source = TARGETED_SCRIPT.read_text(encoding="utf-8")
         check = source.split("def check_supervised_paper_lifecycle(", 1)[1].split(
