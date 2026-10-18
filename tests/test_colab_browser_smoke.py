@@ -9,6 +9,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from quantlab_core import next_xnys_session, weekly_rebalance_sessions
+
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "colab_browser_smoke.py"
 SPEC = importlib.util.spec_from_file_location("colab_browser_smoke", SCRIPT)
 assert SPEC is not None and SPEC.loader is not None
@@ -191,27 +193,38 @@ class ColabBrowserSmokeTests(unittest.TestCase):
     def test_registered_model_backtest_acceptance_reconciles_provenance_ledger_and_costs(self):
         source_revision = "a" * 40
         model_id = "b" * 64
+        rebalance_sessions = weekly_rebalance_sessions(
+            SMOKE.SMOKE_BACKTEST_START, SMOKE.SMOKE_BACKTEST_END
+        )
+        first_signal = rebalance_sessions[0]
+        first_execution = next_xnys_session(first_signal)
         bars = [
             {
                 "symbol": "QLSMOKE",
-                "session": "2024-01-02",
+                "session": first_execution.isoformat(),
                 "open": 9.0,
                 "close": 9.0,
                 "volume": 1000,
             },
-            {"symbol": "SPY", "session": "2024-01-02", "open": 99.0, "close": 99.0, "volume": 1000},
             {
-                "symbol": "QLSMOKE",
-                "session": "2024-01-03",
-                "open": 10.0,
-                "close": 11.0,
+                "symbol": "SPY",
+                "session": first_signal.isoformat(),
+                "open": 99.0,
+                "close": 99.0,
                 "volume": 1000,
             },
             {
                 "symbol": "SPY",
-                "session": "2024-01-03",
+                "session": first_execution.isoformat(),
                 "open": 100.0,
                 "close": 101.0,
+                "volume": 1000,
+            },
+            {
+                "symbol": "QLSMOKE",
+                "session": first_execution.isoformat(),
+                "open": 10.0,
+                "close": 11.0,
                 "volume": 1000,
             },
         ]
@@ -238,17 +251,23 @@ class ColabBrowserSmokeTests(unittest.TestCase):
                 "input_bars_sha256": "d" * 64,
                 "events": [
                     {
-                        "signal_session": "2024-01-02",
-                        "execution_session": "2024-01-03",
+                        "signal_session": session.isoformat(),
+                        "execution_session": next_xnys_session(session).isoformat(),
                         "signals": [{"symbol": "QLSMOKE"}],
                     }
+                    for session in rebalance_sessions
                 ],
             },
             "result": {
                 "daily": [
-                    {"session": "2024-01-02", "cash": 100.0, "positions": {}, "equity": 100.0},
                     {
-                        "session": "2024-01-03",
+                        "session": first_signal.isoformat(),
+                        "cash": 100.0,
+                        "positions": {},
+                        "equity": 100.0,
+                    },
+                    {
+                        "session": first_execution.isoformat(),
                         "cash": 89.994,
                         "positions": {"QLSMOKE": 1.0},
                         "equity": 100.994,
@@ -259,7 +278,7 @@ class ColabBrowserSmokeTests(unittest.TestCase):
                         {
                             "fill": {
                                 "symbol": "QLSMOKE",
-                                "session": "2024-01-03",
+                            "session": first_execution.isoformat(),
                                 "side": "buy",
                                 "requested_quantity": 1.0,
                                 "filled_quantity": 1.0,
@@ -275,8 +294,8 @@ class ColabBrowserSmokeTests(unittest.TestCase):
             "performance": {
                 "benchmark": {"total_return": 0.01},
                 "benchmark_equity": [
-                    {"session": "2024-01-02", "equity": 100.0},
-                    {"session": "2024-01-03", "equity": 101.0},
+                    {"session": first_signal.isoformat(), "equity": 100.0},
+                    {"session": first_execution.isoformat(), "equity": 101.0},
                 ],
             },
         }
@@ -285,7 +304,9 @@ class ColabBrowserSmokeTests(unittest.TestCase):
             "model_id": model_id,
             "start": SMOKE.SMOKE_BACKTEST_START,
             "end": SMOKE.SMOKE_BACKTEST_END,
-            "eligible_symbols_by_session": {"2024-01-02": ["QLSMOKE"]},
+            "eligible_symbols_by_session": {
+                session.isoformat(): ["QLSMOKE"] for session in rebalance_sessions
+            },
             "bars": bars,
         }
         SMOKE.validate_model_backtest_artifact(artifact, **kwargs)
@@ -305,6 +326,10 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         missing_forecast["manifest"]["events"][0]["signals"] = []
         with self.assertRaisesRegex(RuntimeError, "eligible universe"):
             SMOKE.validate_model_backtest_artifact(missing_forecast, **kwargs)
+        missing_rebalance = json.loads(json.dumps(artifact))
+        missing_rebalance["manifest"]["events"].pop()
+        with self.assertRaisesRegex(RuntimeError, "every scheduled weekly rebalance"):
+            SMOKE.validate_model_backtest_artifact(missing_rebalance, **kwargs)
         over_limit = json.loads(json.dumps(artifact))
         over_limit_fill = over_limit["result"]["final_ledger"]["fills"][0]["fill"]
         over_limit_fill.update(requested_quantity=11.0, filled_quantity=11.0)

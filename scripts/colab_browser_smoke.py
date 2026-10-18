@@ -333,7 +333,7 @@ def validate_model_backtest_artifact(
     bars: list[dict],
 ) -> None:
     """Check the registered-model synthetic vertical against its persisted inputs."""
-    from quantlab_core import next_xnys_session
+    from quantlab_core import next_xnys_session, weekly_rebalance_sessions
 
     manifest = artifact.get("manifest", {})
     parameters = manifest.get("parameters", {})
@@ -391,6 +391,17 @@ def validate_model_backtest_artifact(
         raise RuntimeError("Model backtest lacks daily results, target forecasts, or fills.")
     if not isinstance(eligible_symbols_by_session, dict):
         raise RuntimeError("Model backtest eligibility map is invalid.")
+    expected_rebalances = [
+        session.isoformat() for session in weekly_rebalance_sessions(start, end)
+    ]
+    actual_rebalances = [
+        event.get("signal_session") if isinstance(event, dict) else None for event in events
+    ]
+    if actual_rebalances != expected_rebalances:
+        raise RuntimeError(
+            "Model backtest does not include exactly one event for "
+            "every scheduled weekly rebalance."
+        )
     for event in events:
         if not isinstance(event, dict):
             raise RuntimeError("Model backtest event record is invalid.")
@@ -2165,8 +2176,13 @@ def main() -> None:
                             or persisted_detail["emergency_stop"]
                             or persisted_order is None
                             or persisted_order["status"] != "filled"
+                            or persisted_order["quantity"] != 1
                             or persisted_order["filled_quantity"] != 1
-                            or persisted_order["remaining_quantity"] != 0
+                            or (
+                                persisted_order["quantity"]
+                                - persisted_order["filled_quantity"]
+                            )
+                            != 0
                             or persisted_order["eligible_session"] != execution_session
                             or not isclose(
                                 float(persisted_order["average_fill_price_usd"]),
