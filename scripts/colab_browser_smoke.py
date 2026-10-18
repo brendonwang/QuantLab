@@ -2245,6 +2245,58 @@ def main() -> None:
                                 "accurately across API restart."
                             )
 
+                        paper_bars = [execution_bars[0], mark_bars[0]]
+                        paper_bars_sha256 = hashlib.sha256(
+                            json.dumps(
+                                paper_bars, sort_keys=True, separators=(",", ":")
+                            ).encode("utf-8")
+                        ).hexdigest()
+                        paper_result = {
+                            "source_sha": source_revision,
+                            "runtime": {
+                                "platform": platform.platform(),
+                                "python": platform.python_version(),
+                            },
+                            "synthetic_input": {
+                                "symbol": "QLSMOKE",
+                                "signal_session": signal_session.isoformat(),
+                                "execution_session": execution_session,
+                                "mark_session": persisted_data_session,
+                                "bars_sha256": paper_bars_sha256,
+                                "execution_bar": execution_bars[0],
+                                "mark_bar": mark_bars[0],
+                            },
+                            "account_id": account_id,
+                            "orders": {
+                                "rejected_with_stop_active": rejected_order_id,
+                                "rejected_after_restart": stop_restart_rejection_id,
+                                "filled": submitted_order["client_order_id"],
+                            },
+                            "fill": {
+                                "status": persisted_order["status"],
+                                "quantity": persisted_order["filled_quantity"],
+                                "raw_open_price_usd": persisted_order[
+                                    "average_fill_price_usd"
+                                ],
+                            },
+                            "account_after_restart": {
+                                "cash_usd": cash_usd,
+                                "positions": persisted_account["positions"],
+                                "equity_usd": equity_usd,
+                                "commission_bps": persisted_detail[
+                                    "execution_assumptions"
+                                ]["commission_bps"],
+                                "slippage_bps": persisted_detail[
+                                    "execution_assumptions"
+                                ]["slippage_bps"],
+                            },
+                        }
+                        print(
+                            "PAPER_LIFECYCLE_RESULT="
+                            + json.dumps(paper_result, sort_keys=True),
+                            flush=True,
+                        )
+
                         page.get_by_role("link", name="Settings").click()
                         wait_for_main_heading(page, "Settings")
                         page.get_by_role("heading", name="Settings", exact=True).wait_for()
