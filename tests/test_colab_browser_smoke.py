@@ -1,4 +1,7 @@
+import hashlib
 import importlib.util
+import io
+import json
 import socket
 import tempfile
 import unittest
@@ -60,6 +63,213 @@ class FakeDatePage:
 
 
 class ColabBrowserSmokeTests(unittest.TestCase):
+    def test_model_bundle_output_option_and_receipt_fields(self):
+        args = SMOKE.parse_args(["--model-backtest-bundle-archive", "/tmp/quantlab-evidence.zip"])
+        self.assertEqual(args.model_backtest_bundle_archive, "/tmp/quantlab-evidence.zip")
+        source_sha = "a" * 40
+        bundle_sha = hashlib.sha256(b"bundle").hexdigest()
+        receipt = SMOKE.model_backtest_receipt(source_sha, bundle_sha, 23, "b" * 64, "c" * 64)
+        self.assertEqual(
+            receipt,
+            {
+                "source_sha": source_sha,
+                "bundle_sha256": bundle_sha,
+                "synthetic_holdout_start": SMOKE.SMOKE_HOLDOUT_START.isoformat(),
+                "backtest_job_id": 23,
+                "run_id": "b" * 64,
+                "input_bars_sha256": "c" * 64,
+                "synthetic_only": True,
+                "performance_claim": False,
+            },
+        )
+        self.assertEqual(json.loads(json.dumps(receipt)), receipt)
+
+    def test_evidence_archive_bundle_validation_reads_exact_bytes_without_extraction(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            archive_path = Path(temporary) / "evidence.zip"
+            model_bytes = io.BytesIO()
+            with SMOKE.zipfile.ZipFile(model_bytes, "w") as model_zip:
+                model_zip.writestr(
+                    "manifest.json",
+                    json.dumps({"source_revision": "a" * 40}),
+                )
+                model_zip.writestr(
+                    "training.json",
+                    json.dumps(
+                        {
+                            "training_job": {
+                                "dataset": {
+                                    "holdout_start": "2023-01-20",
+                                    "provider": "synthetic",
+                                }
+                            }
+                        }
+                    ),
+                )
+            bundle = model_bytes.getvalue()
+            with SMOKE.zipfile.ZipFile(archive_path, "w") as evidence:
+                evidence.writestr("model.qmodel", bundle)
+            with (
+                patch.object(
+                    SMOKE, "VERTICAL_MODEL_BUNDLE_SHA256", hashlib.sha256(bundle).hexdigest()
+                ),
+                patch.object(SMOKE, "VERTICAL_MODEL_SOURCE_SHA", "a" * 40),
+            ):
+                self.assertEqual(
+                    SMOKE.model_bundle_from_evidence_archive(str(archive_path)), bundle
+                )
+                with self.assertRaisesRegex(ValueError, "provenance"):
+                    with patch.object(SMOKE, "VERTICAL_MODEL_SOURCE_SHA", "d" * 40):
+                        SMOKE.model_bundle_from_evidence_archive(str(archive_path))
+            self.assertEqual(list(Path(temporary).iterdir()), [archive_path])
+            link_path = Path(temporary) / "linked.zip"
+            link_path.symlink_to(archive_path)
+            with self.assertRaisesRegex(ValueError, "non-symlink"):
+                SMOKE.model_bundle_from_evidence_archive(str(link_path))
+
+    def test_model_backtest_smoke_checks_out_of_sample_persistence_and_schedule(self):
+        source = SCRIPT.read_text(encoding="utf-8")
+        self.assertIn("optimized_backtest_response.value.request.post_data_json", source)
+        self.assertIn("SMOKE_BACKTEST_START.isoformat()", source)
+        self.assertIn('optimized_manifest.get("code_revision") != source_revision', source)
+        self.assertIn("optimized_result_response.json() != optimized_artifact", source)
+        self.assertIn('job_response.json().get("artifact_id")', source)
+        self.assertIn("restart_smoke_api(", source)
+        self.assertIn("restarted_result.json() != optimized_artifact", source)
+        self.assertIn("restarted_export.json() != optimized_artifact", source)
+        self.assertIn("next_xnys_session(", source)
+        self.assertIn('"expected_absolute_return_5d"', source)
+        self.assertIn('"input_bars_sha256"', source)
+        self.assertIn('"cash_weight"', source)
+        self.assertIn("model_bundle_from_evidence_archive", source)
+
+    def test_registered_model_backtest_acceptance_reconciles_provenance_ledger_and_costs(self):
+        source_revision = "a" * 40
+        model_id = "b" * 64
+        bars = [
+            {
+                "symbol": "QLSMOKE",
+                "session": "2024-01-02",
+                "open": 9.0,
+                "close": 9.0,
+                "volume": 1000,
+            },
+            {"symbol": "SPY", "session": "2024-01-02", "open": 99.0, "close": 99.0, "volume": 1000},
+            {
+                "symbol": "QLSMOKE",
+                "session": "2024-01-03",
+                "open": 10.0,
+                "close": 11.0,
+                "volume": 1000,
+            },
+            {
+                "symbol": "SPY",
+                "session": "2024-01-03",
+                "open": 100.0,
+                "close": 101.0,
+                "volume": 1000,
+            },
+        ]
+        artifact = {
+            "run_id": "c" * 64,
+            "manifest": {
+                "code_revision": source_revision,
+                "parameters": {
+                    "prediction_model": "registered",
+                    "model_artifact_id": model_id,
+                    "model_type": "ridge",
+                    "model_target": "absolute_five_session_open_to_open_return",
+                    "model_registry_version": 1,
+                    "model_bundle_version": 1,
+                    "benchmark_forecast_model": "momentum_baseline",
+                    "commission_bps": 1.0,
+                    "slippage_bps": 5.0,
+                    "participation_rate": 0.01,
+                },
+                "provider_labels": ["synthetic"],
+                "license_labels": ["generated"],
+                "data_origins": ["synthetic_generated"],
+                "operator_rights_attestations": [],
+                "input_bars_sha256": "d" * 64,
+                "events": [
+                    {
+                        "signal_session": "2024-01-02",
+                        "execution_session": "2024-01-03",
+                        "signals": [{"symbol": "QLSMOKE"}],
+                    }
+                ],
+            },
+            "result": {
+                "daily": [
+                    {"session": "2024-01-02", "cash": 100.0, "positions": {}, "equity": 100.0},
+                    {
+                        "session": "2024-01-03",
+                        "cash": 89.994,
+                        "positions": {"QLSMOKE": 1.0},
+                        "equity": 100.994,
+                    },
+                ],
+                "final_ledger": {
+                    "fills": [
+                        {
+                            "fill": {
+                                "symbol": "QLSMOKE",
+                                "session": "2024-01-03",
+                                "side": "buy",
+                                "requested_quantity": 1.0,
+                                "filled_quantity": 1.0,
+                                "unfilled_quantity": 0.0,
+                                "fill_price": 10.0,
+                            },
+                            "fee": 0.006,
+                            "cash_change": -10.006,
+                        }
+                    ]
+                },
+            },
+            "performance": {
+                "benchmark": {"total_return": 0.01},
+                "benchmark_equity": [
+                    {"session": "2024-01-02", "equity": 100.0},
+                    {"session": "2024-01-03", "equity": 101.0},
+                ],
+            },
+        }
+        kwargs = {
+            "source_revision": source_revision,
+            "model_id": model_id,
+            "start": SMOKE.SMOKE_BACKTEST_START,
+            "end": SMOKE.SMOKE_BACKTEST_END,
+            "eligible_symbols_by_session": {"2024-01-02": ["QLSMOKE"]},
+            "bars": bars,
+        }
+        SMOKE.validate_model_backtest_artifact(artifact, **kwargs)
+        for path, bad_value in (
+            (("result", "daily", 1, "equity"), 99.0),
+            (("result", "final_ledger", "fills", 0, "fee"), 0.0),
+            (("manifest", "code_revision"), "e" * 40),
+        ):
+            corrupted = json.loads(json.dumps(artifact))
+            target = corrupted
+            for part in path[:-1]:
+                target = target[part]
+            target[path[-1]] = bad_value
+            with self.subTest(path=path), self.assertRaises(RuntimeError):
+                SMOKE.validate_model_backtest_artifact(corrupted, **kwargs)
+        missing_forecast = json.loads(json.dumps(artifact))
+        missing_forecast["manifest"]["events"][0]["signals"] = []
+        with self.assertRaisesRegex(RuntimeError, "eligible universe"):
+            SMOKE.validate_model_backtest_artifact(missing_forecast, **kwargs)
+        over_limit = json.loads(json.dumps(artifact))
+        over_limit_fill = over_limit["result"]["final_ledger"]["fills"][0]["fill"]
+        over_limit_fill.update(requested_quantity=11.0, filled_quantity=11.0)
+        with self.assertRaisesRegex(RuntimeError, "participation limits"):
+            SMOKE.validate_model_backtest_artifact(over_limit, **kwargs)
+        with self.assertRaisesRegex(RuntimeError, "outside its declared holdout"):
+            SMOKE.validate_model_backtest_artifact(
+                artifact, **{**kwargs, "end": SMOKE.SMOKE_HOLDOUT_END.replace(year=2025)}
+            )
+
     def test_synthetic_model_bundle_is_pinned_to_the_checked_out_sha(self):
         source = SCRIPT.read_text(encoding="utf-8")
         exporter = (SCRIPT.parent / "export_synthetic_model_smoke.py").read_text(

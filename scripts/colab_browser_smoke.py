@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import argparse
 import hashlib
+import io
 import json
 import os
 import platform
@@ -10,8 +12,9 @@ import subprocess
 import sys
 import tempfile
 import time
+import zipfile
 from datetime import date
-from math import isclose
+from math import isclose, isfinite
 from pathlib import Path
 from urllib.error import URLError
 from urllib.parse import urlsplit
@@ -25,6 +28,9 @@ SMOKE_HOLDOUT_START = date(2023, 1, 20)
 SMOKE_HOLDOUT_END = date(2024, 12, 31)
 SMOKE_BACKTEST_START = date(2024, 1, 2)
 SMOKE_BACKTEST_END = date(2024, 2, 2)
+VERTICAL_MODEL_SOURCE_SHA = "d231b19b123523858cd3105e3588ae858eb90754"
+VERTICAL_MODEL_BUNDLE_SHA256 = "8db13f415783f069ebee921a57077f08b306b01f44fc51d739d67b0ced5e0ec8"
+VERTICAL_MODEL_HOLDOUT_START = date(2023, 1, 20)
 
 
 def response_matches(response, path: str, method: str) -> bool:
@@ -73,6 +79,56 @@ def fill_market_demo_date_range(page, start_date: str, end_date: str) -> None:
 def wait_for_completed_run(page, job_id: int) -> None:
     wait_for_completed_status(page, job_id)
     page.get_by_role("heading", name="Performance").wait_for(timeout=30000)
+
+
+def restart_smoke_api(process, *, env: dict[str, str], log_path: Path):
+    """Restart the isolated API against the same temporary data directory."""
+    if process.poll() is None:
+        process.terminate()
+        try:
+            process.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait(timeout=5)
+    with log_path.open("ab") as log:
+        restarted = subprocess.Popen(
+            [
+                sys.executable,
+                "-m",
+                "uvicorn",
+                "app.main:app",
+                "--host",
+                HOST,
+                "--port",
+                str(PORT),
+            ],
+            cwd=ROOT,
+            env=env,
+            stdin=subprocess.DEVNULL,
+            stdout=log,
+            stderr=subprocess.STDOUT,
+        )
+    deadline = time.monotonic() + 60
+    try:
+        while time.monotonic() < deadline:
+            if restarted.poll() is not None:
+                raise RuntimeError(f"QuantLab API exited after restart; see {log_path}.")
+            try:
+                with urlopen(f"{BASE_URL}/api/health", timeout=1) as response:
+                    if response.status == 200:
+                        return restarted
+            except (OSError, URLError):
+                time.sleep(0.25)
+        raise RuntimeError(f"QuantLab API did not recover after restart; see {log_path}.")
+    except Exception:
+        if restarted.poll() is None:
+            restarted.terminate()
+            try:
+                restarted.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                restarted.kill()
+                restarted.wait(timeout=5)
+        raise
 
 
 def synthetic_model_bundle(source_revision: str) -> bytes:
@@ -222,12 +278,250 @@ def checked_out_source_revision() -> str:
     return revision
 
 
+def model_bundle_from_evidence_archive(path: str) -> bytes:
+    archive = Path(path)
+    if archive.is_symlink() or not archive.is_file():
+        raise ValueError("model evidence archive must be a regular non-symlink file")
+    with zipfile.ZipFile(archive) as evidence:
+        info = evidence.getinfo("model.qmodel")
+        if info.file_size > 64 * 1024 * 1024:
+            raise ValueError("model bundle exceeds the smoke import size limit")
+        bundle = evidence.read(info)
+    bundle_sha = hashlib.sha256(bundle).hexdigest()
+    if bundle_sha != VERTICAL_MODEL_BUNDLE_SHA256:
+        raise ValueError("evidence archive model bundle SHA-256 does not match the milestone")
+    with zipfile.ZipFile(io.BytesIO(bundle)) as model_archive:
+        manifest = json.loads(model_archive.read("manifest.json"))
+        training = json.loads(model_archive.read("training.json"))["training_job"]
+        dataset = training["dataset"]
+    if (
+        manifest.get("source_revision") != VERTICAL_MODEL_SOURCE_SHA
+        or dataset.get("holdout_start") != VERTICAL_MODEL_HOLDOUT_START.isoformat()
+        or dataset.get("provider") != "synthetic"
+    ):
+        raise ValueError("evidence archive model provenance does not match the milestone")
+    return bundle
+
+
+def model_backtest_receipt(
+    source_revision: str,
+    bundle_sha256: str,
+    backtest_job_id: int,
+    run_id: str,
+    input_bars_sha256: str,
+) -> dict[str, object]:
+    return {
+        "source_sha": source_revision,
+        "bundle_sha256": bundle_sha256,
+        "synthetic_holdout_start": SMOKE_HOLDOUT_START.isoformat(),
+        "backtest_job_id": backtest_job_id,
+        "run_id": run_id,
+        "input_bars_sha256": input_bars_sha256,
+        "synthetic_only": True,
+        "performance_claim": False,
+    }
+
+
+def validate_model_backtest_artifact(
+    artifact: dict,
+    *,
+    source_revision: str,
+    model_id: str,
+    start: date,
+    end: date,
+    eligible_symbols_by_session: dict[str, list[str]],
+    bars: list[dict],
+) -> None:
+    """Check the registered-model synthetic vertical against its persisted inputs."""
+    from quantlab_core import next_xnys_session
+
+    manifest = artifact.get("manifest", {})
+    parameters = manifest.get("parameters", {})
+    result = artifact.get("result", {})
+    performance = artifact.get("performance", {})
+    if not SMOKE_HOLDOUT_START <= start <= end <= SMOKE_HOLDOUT_END:
+        raise RuntimeError("Model backtest request is outside its declared holdout.")
+    if (
+        manifest.get("code_revision") != source_revision
+        or parameters.get("prediction_model") != "registered"
+        or parameters.get("model_artifact_id") != model_id
+        or parameters.get("model_type") != "ridge"
+        or parameters.get("model_target") != "absolute_five_session_open_to_open_return"
+        or parameters.get("model_registry_version") != 1
+        or parameters.get("model_bundle_version") != 1
+        or parameters.get("benchmark_forecast_model") != "momentum_baseline"
+    ):
+        raise RuntimeError("Model backtest source or registered-model metadata is invalid.")
+    if (
+        manifest.get("provider_labels") != ["synthetic"]
+        or manifest.get("license_labels") != ["generated"]
+        or not isinstance(manifest.get("data_origins"), list)
+        or "synthetic_generated" not in manifest.get("data_origins", [])
+        or manifest.get("operator_rights_attestations")
+        or not re.fullmatch(r"[0-9a-f]{64}", str(manifest.get("input_bars_sha256", "")))
+    ):
+        raise RuntimeError("Model backtest input provenance or fingerprint is invalid.")
+    daily = result.get("daily", [])
+    ledger = result.get("final_ledger", {})
+    fills = ledger.get("fills", [])
+    events = manifest.get("events", [])
+    sessions = [row.get("session") for row in daily]
+    if not daily or len(sessions) != len(set(sessions)) or not events or not fills:
+        raise RuntimeError("Model backtest lacks daily results, target forecasts, or fills.")
+    if not isinstance(eligible_symbols_by_session, dict):
+        raise RuntimeError("Model backtest eligibility map is invalid.")
+    for event in events:
+        if not isinstance(event, dict):
+            raise RuntimeError("Model backtest event record is invalid.")
+        signal_session = event.get("signal_session")
+        eligible_symbols = (
+            eligible_symbols_by_session.get(signal_session)
+            if isinstance(signal_session, str)
+            else None
+        )
+        signals = event.get("signals")
+        signal_symbols = (
+            [signal.get("symbol") for signal in signals] if isinstance(signals, list) else []
+        )
+        if (
+            not isinstance(signal_session, str)
+            or not isinstance(eligible_symbols, list)
+            or not eligible_symbols
+            or any(not isinstance(symbol, str) for symbol in eligible_symbols)
+            or len(eligible_symbols) != len(set(eligible_symbols))
+            or not isinstance(signals, list)
+            or any(not isinstance(symbol, str) for symbol in signal_symbols)
+            or len(signal_symbols) != len(set(signal_symbols))
+            or set(signal_symbols) != set(eligible_symbols)
+        ):
+            raise RuntimeError(
+                "Model backtest forecast rows do not cover the saved eligible universe "
+                "at every scheduled rebalance."
+            )
+    if any(
+        event.get("execution_session")
+        != next_xnys_session(date.fromisoformat(event["signal_session"])).isoformat()
+        for event in events
+    ):
+        raise RuntimeError("Model backtest does not execute on the next XNYS session.")
+    execution_sessions = {event["execution_session"] for event in events}
+    bars_by_key = {(row["symbol"], row["session"]): row for row in bars}
+    if not bars_by_key or not any(symbol == "SPY" for symbol, _ in bars_by_key):
+        raise RuntimeError("Model backtest verification bars lack the SPY benchmark.")
+    for snapshot in daily:
+        values = [snapshot.get("cash"), snapshot.get("equity")]
+        positions = snapshot.get("positions", {})
+        if any(
+            not isinstance(value, (int, float)) or isinstance(value, bool) or not isfinite(value)
+            for value in values
+        ) or not isinstance(positions, dict):
+            raise RuntimeError("Model backtest ledger contains non-finite or invalid values.")
+        marked_equity = snapshot["cash"]
+        for symbol, quantity in positions.items():
+            bar = bars_by_key.get((symbol, snapshot["session"]))
+            if (
+                bar is None
+                or not isinstance(quantity, (int, float))
+                or isinstance(quantity, bool)
+                or not isfinite(quantity)
+                or not isinstance(bar.get("close"), (int, float))
+                or isinstance(bar.get("close"), bool)
+                or not isfinite(bar["close"])
+            ):
+                raise RuntimeError("Model backtest ledger cannot be marked to raw closes.")
+            marked_equity += quantity * bar["close"]
+        if not isclose(marked_equity, snapshot["equity"], rel_tol=1e-9, abs_tol=1e-6):
+            raise RuntimeError(
+                "Model backtest cash and positions do not reconcile to close equity."
+            )
+    benchmark_equity = performance.get("benchmark_equity", [])
+    if (
+        not performance.get("benchmark")
+        or [row.get("session") for row in benchmark_equity] != sessions
+        or any(
+            not isinstance(row.get("equity"), (int, float))
+            or isinstance(row.get("equity"), bool)
+            or not isfinite(row["equity"])
+            for row in benchmark_equity
+        )
+    ):
+        raise RuntimeError("Model backtest does not contain a finite, aligned SPY benchmark.")
+    commission_bps = parameters.get("commission_bps")
+    slippage_bps = parameters.get("slippage_bps")
+    participation = parameters.get("participation_rate")
+    if any(
+        not isinstance(value, (int, float)) or isinstance(value, bool) or not isfinite(value)
+        for value in (commission_bps, slippage_bps, participation)
+    ):
+        raise RuntimeError("Model backtest cost or participation parameters are invalid.")
+    for entry in fills:
+        fill = entry.get("fill", {})
+        bar = bars_by_key.get((fill.get("symbol"), fill.get("session")))
+        quantity = fill.get("filled_quantity")
+        requested = fill.get("requested_quantity")
+        unfilled = fill.get("unfilled_quantity")
+        price = fill.get("fill_price")
+        if (
+            bar is None
+            or not isinstance(quantity, (int, float))
+            or not isinstance(requested, (int, float))
+            or not isinstance(price, (int, float))
+            or not isinstance(unfilled, (int, float))
+            or any(isinstance(value, bool) for value in (quantity, requested, unfilled, price))
+            or not all(isfinite(value) for value in (quantity, requested, unfilled, price))
+            or fill.get("session") not in execution_sessions
+            or not isinstance(bar.get("volume"), (int, float))
+            or isinstance(bar.get("volume"), bool)
+            or not isfinite(bar["volume"])
+            or not isinstance(bar.get("open"), (int, float))
+            or isinstance(bar.get("open"), bool)
+            or not isfinite(bar["open"])
+            or quantity <= 0
+            or quantity > requested + 1e-9
+            or not isclose(unfilled, requested - quantity, rel_tol=1e-9, abs_tol=1e-8)
+            or quantity > bar["volume"] * participation + 1e-8
+            or not isclose(price, bar["open"], rel_tol=1e-9, abs_tol=1e-8)
+            or fill.get("side") not in {"buy", "sell"}
+        ):
+            raise RuntimeError("Model backtest fill violates next-open or participation limits.")
+        notional = quantity * price
+        expected_fee = notional * (commission_bps + slippage_bps) / 10_000
+        fee = entry.get("fee")
+        cash_change = entry.get("cash_change")
+        if (
+            not isinstance(fee, (int, float))
+            or isinstance(fee, bool)
+            or not isfinite(fee)
+            or not isclose(fee, expected_fee, rel_tol=1e-9, abs_tol=1e-8)
+        ):
+            raise RuntimeError("Model backtest fill commission and slippage do not reconcile.")
+        expected_cash_change = (
+            -(notional + expected_fee) if fill.get("side") == "buy" else notional - expected_fee
+        )
+        if (
+            not isinstance(cash_change, (int, float))
+            or isinstance(cash_change, bool)
+            or not isfinite(cash_change)
+            or not isclose(cash_change, expected_cash_change, rel_tol=1e-9, abs_tol=1e-8)
+        ):
+            raise RuntimeError("Model backtest fill cash change does not reconcile.")
+
+
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--model-backtest-bundle-archive")
+    return parser.parse_args(argv)
+
+
 def main() -> None:
+    args = parse_args()
     if platform.system() != "Linux":
         raise SystemExit(
             "This browser smoke is restricted to Linux/Colab; "
             "refusing to inspect local credentials."
         )
+
+    from quantlab_core import next_xnys_session
 
     source_revision = checked_out_source_revision()
 
@@ -335,9 +629,7 @@ def main() -> None:
                                 body=json.dumps(alpaca_snapshot_response),
                             )
 
-                        page.route(
-                            "**/api/paper-trading/alpaca/snapshot", mock_alpaca_snapshot
-                        )
+                        page.route("**/api/paper-trading/alpaca/snapshot", mock_alpaca_snapshot)
                         page.add_init_script("""
                             (() => {
                               const gate = {
@@ -441,9 +733,11 @@ def main() -> None:
                         manifest_registration_requests = []
                         page.on(
                             "request",
-                            lambda request: manifest_registration_requests.append(request)
-                            if request.url.endswith("/api/training-dataset-manifests")
-                            else None,
+                            lambda request: (
+                                manifest_registration_requests.append(request)
+                                if request.url.endswith("/api/training-dataset-manifests")
+                                else None
+                            ),
                         )
 
                         def reject_holiday_contract(route) -> None:
@@ -456,8 +750,10 @@ def main() -> None:
 
                         page.route("**/api/training-jobs/validate", reject_holiday_contract)
                         with page.expect_response(
-                            lambda response: response.url.endswith("/api/training-jobs/validate")
-                            and response.request.method == "POST",
+                            lambda response: (
+                                response.url.endswith("/api/training-jobs/validate")
+                                and response.request.method == "POST"
+                            ),
                             timeout=30000,
                         ) as validation_response:
                             page.get_by_role("button", name="Download training job JSON").click()
@@ -465,10 +761,7 @@ def main() -> None:
                             raise RuntimeError(
                                 "Training-job validation did not reject the injected XNYS holiday."
                             )
-                        if (
-                            validation_requests[0]["dataset"]["development_start"]
-                            != "2024-01-15"
-                        ):
+                        if validation_requests[0]["dataset"]["development_start"] != "2024-01-15":
                             raise RuntimeError("Browser smoke did not submit the injected holiday.")
                         page.get_by_role("alert").get_by_text("invalid training job").wait_for()
                         if manifest_registration_requests:
@@ -549,12 +842,8 @@ def main() -> None:
                         quality_panel.get_by_text(fingerprint_label, exact=True).wait_for(
                             timeout=30000
                         )
-                        market_panel = page.get_by_role(
-                            "region", name="Market data lookup"
-                        )
-                        market_panel.get_by_text(
-                            "View daily OHLCV records", exact=True
-                        ).click()
+                        market_panel = page.get_by_role("region", name="Market data lookup")
+                        market_panel.get_by_text("View daily OHLCV records", exact=True).click()
                         ohlcv_table = market_panel.get_by_role(
                             "table", name=re.compile("Persisted daily bars")
                         )
@@ -562,8 +851,7 @@ def main() -> None:
                         if ohlcv_rows.count() < 2:
                             raise RuntimeError("Market Data did not render persisted OHLCV rows.")
                         market_response = page.request.get(
-                            f"{BASE_URL}/api/market-data/QLSMOKE"
-                            "?start=2019-10-01&end=2024-02-02",
+                            f"{BASE_URL}/api/market-data/QLSMOKE?start=2019-10-01&end=2024-02-02",
                             timeout=30000,
                         )
                         if market_response.status != 200:
@@ -576,8 +864,7 @@ def main() -> None:
                         first_bar = market_bars[0]
                         if (
                             first_bar_cells.count() != 6
-                            or first_bar_cells.nth(0).inner_text().strip()
-                            != first_bar["session"]
+                            or first_bar_cells.nth(0).inner_text().strip() != first_bar["session"]
                             or not all(
                                 isclose(
                                     float(first_bar_cells.nth(index + 1).inner_text()),
@@ -609,8 +896,7 @@ def main() -> None:
                             )
                         stored_search = stored_search_response.value.json()
                         if not any(
-                            instrument.get("symbol") == "QLSMOKE"
-                            for instrument in stored_search
+                            instrument.get("symbol") == "QLSMOKE" for instrument in stored_search
                         ):
                             raise RuntimeError(
                                 "Stored-symbol API omitted QLSMOKE after the synthetic demo: "
@@ -619,10 +905,10 @@ def main() -> None:
                         page.get_by_role("status").get_by_text(
                             "1 locally stored symbols matched.", exact=True
                         ).wait_for(timeout=10000)
-                        stored_symbol = page.get_by_role(
-                            "region", name="Market data lookup"
-                        ).get_by_role("row").filter(
-                            has_text="QLSMOKE"
+                        stored_symbol = (
+                            page.get_by_role("region", name="Market data lookup")
+                            .get_by_role("row")
+                            .filter(has_text="QLSMOKE")
                         )
                         stored_symbol.wait_for(timeout=10000)
                         market_panel.locator("svg.ohlcv-chart").wait_for(timeout=10000)
@@ -673,9 +959,7 @@ def main() -> None:
                             page.get_by_role("button", name="Search locally stored").click()
                         if not restored_search_response.value.ok:
                             raise RuntimeError("Could not restore the synthetic symbol search.")
-                        smoke_symbol = market_panel.get_by_role("row").filter(
-                            has_text="QLSMOKE"
-                        )
+                        smoke_symbol = market_panel.get_by_role("row").filter(has_text="QLSMOKE")
                         smoke_symbol.wait_for(timeout=10000)
                         smoke_symbol.get_by_role("button", name="Use symbol").click()
                         if page.get_by_label("Instrument symbol").input_value() != "QLSMOKE":
@@ -690,9 +974,7 @@ def main() -> None:
                             ),
                             timeout=30000,
                         ) as restored_market_response:
-                            market_panel.get_by_role(
-                                "button", name="Retrieve history"
-                            ).click()
+                            market_panel.get_by_role("button", name="Retrieve history").click()
                         if not restored_market_response.value.ok:
                             raise RuntimeError("Could not retrieve QLSMOKE after selecting it.")
                         market_panel.get_by_role(
@@ -715,8 +997,10 @@ def main() -> None:
                         for index, value in enumerate(("100000", "0.01", "1", "5")):
                             number_inputs.nth(index).fill(value)
                         with page.expect_response(
-                            lambda response: response.url.endswith("/api/backtests")
-                            and response.request.method == "POST",
+                            lambda response: (
+                                response.url.endswith("/api/backtests")
+                                and response.request.method == "POST"
+                            ),
                             timeout=30000,
                         ) as backtest_response:
                             page.get_by_role("button", name="Run backtest").click()
@@ -743,8 +1027,10 @@ def main() -> None:
 
                         page.route(result_route, fail_first_result_read)
                         wait_for_completed_status(page, job_id)
-                        result_error = page.locator(".bt-results").get_by_role("alert").filter(
-                            has_text="Temporary result read failure."
+                        result_error = (
+                            page.locator(".bt-results")
+                            .get_by_role("alert")
+                            .filter(has_text="Temporary result read failure.")
                         )
                         result_error.wait_for(timeout=30000)
                         page.get_by_role("region", name="Backtest jobs and results").get_by_role(
@@ -753,9 +1039,7 @@ def main() -> None:
                         page.get_by_role("heading", name="Performance").wait_for(timeout=30000)
                         result_error.wait_for(state="hidden", timeout=30000)
                         if result_requests["count"] != 2:
-                            raise RuntimeError(
-                                "Result refresh did not retry exactly once."
-                            )
+                            raise RuntimeError("Result refresh did not retry exactly once.")
                         equity_chart = page.locator(".bt-chart").filter(
                             has=page.get_by_role(
                                 "heading", name="Equity and SPY benchmark", exact=True
@@ -825,7 +1109,9 @@ def main() -> None:
                             raise RuntimeError(f"Backtest export failed: HTTP {exported.status}.")
                         artifact = exported.json()
                         if not isinstance(artifact, dict) or not {
-                            "result", "performance", "manifest"
+                            "result",
+                            "performance",
+                            "manifest",
                         }.issubset(artifact):
                             raise RuntimeError(
                                 "Backtest export did not contain the persisted result."
@@ -835,9 +1121,7 @@ def main() -> None:
                         ).json()
                         listed_job = next(row for row in listed_jobs if row["id"] == job_id)
                         if listed_job["strategy_id"] != demo_strategy["id"]:
-                            raise RuntimeError(
-                                "Backtest did not use the synthetic demo strategy."
-                            )
+                            raise RuntimeError("Backtest did not use the synthetic demo strategy.")
 
                         second_config = dict(demo_strategy["config"])
                         second_config["threshold"] = 0.0001
@@ -873,8 +1157,10 @@ def main() -> None:
                         for index, value in enumerate(("100000", "0.01", "1", "5")):
                             number_inputs.nth(index).fill(value)
                         with page.expect_response(
-                            lambda response: response.url.endswith("/api/backtests")
-                            and response.request.method == "POST",
+                            lambda response: (
+                                response.url.endswith("/api/backtests")
+                                and response.request.method == "POST"
+                            ),
                             timeout=30000,
                         ) as second_backtest_response:
                             page.get_by_role("button", name="Run backtest").click()
@@ -897,9 +1183,7 @@ def main() -> None:
                         listed_jobs = page.request.get(
                             f"{BASE_URL}/api/backtests?limit=100", timeout=30000
                         ).json()
-                        listed_job = next(
-                            row for row in listed_jobs if row["id"] == second_job_id
-                        )
+                        listed_job = next(row for row in listed_jobs if row["id"] == second_job_id)
                         if listed_job["strategy_id"] != second_strategy["id"]:
                             raise RuntimeError(
                                 "Comparison backtest did not use its selected strategy."
@@ -910,11 +1194,9 @@ def main() -> None:
                             f"Latest completed backtest · run {second_artifact['run_id'][:10]}",
                             exact=True,
                         ).wait_for(timeout=30000)
-                        page.get_by_text(
-                            "FINAL SIMULATED TOTAL EQUITY", exact=True
-                        ).locator("xpath=..").get_by_text(
-                            formatted_equity, exact=True
-                        ).wait_for(timeout=30000)
+                        page.get_by_text("FINAL SIMULATED TOTAL EQUITY", exact=True).locator(
+                            "xpath=.."
+                        ).get_by_text(formatted_equity, exact=True).wait_for(timeout=30000)
 
                         compare_labels = page.locator(".bt-compare label")
                         compare_labels.filter(has_text=f"Run #{job_id}").locator("input").check()
@@ -922,8 +1204,10 @@ def main() -> None:
                             "input"
                         ).check()
                         with page.expect_response(
-                            lambda response: response.url.endswith("/api/backtests/compare")
-                            and response.request.method == "POST",
+                            lambda response: (
+                                response.url.endswith("/api/backtests/compare")
+                                and response.request.method == "POST"
+                            ),
                             timeout=30000,
                         ) as comparison_response:
                             page.get_by_role("button", name="Compare runs").click()
@@ -941,9 +1225,11 @@ def main() -> None:
                         page.get_by_role("heading", name="Descriptive comparison").wait_for(
                             timeout=30000
                         )
-                        comparison_rows = page.locator(".bt-chart").filter(
-                            has_text="Descriptive comparison"
-                        ).locator("tbody tr")
+                        comparison_rows = (
+                            page.locator(".bt-chart")
+                            .filter(has_text="Descriptive comparison")
+                            .locator("tbody tr")
+                        )
                         if comparison_rows.count() != 2:
                             raise RuntimeError(
                                 "Comparison table did not render both selected runs."
@@ -981,23 +1267,28 @@ def main() -> None:
                             prefix="quantlab-model-bundle-"
                         ) as model_temporary:
                             model_path = Path(model_temporary) / "synthetic-smoke.qmodel"
-                            model_path.write_bytes(synthetic_model_bundle(source_revision))
+                            model_bundle = (
+                                model_bundle_from_evidence_archive(
+                                    args.model_backtest_bundle_archive
+                                )
+                                if args.model_backtest_bundle_archive
+                                else synthetic_model_bundle(source_revision)
+                            )
+                            model_path.write_bytes(model_bundle)
                             page.locator("#model-bundle").set_input_files(str(model_path))
                             page.get_by_text(
                                 "Content integrity validated · provenance unverified",
                                 exact=True,
                             ).wait_for(timeout=30000)
-                            imported_model = page.locator(
-                                '[aria-label="Model bundle import"]'
-                            )
+                            imported_model = page.locator('[aria-label="Model bundle import"]')
                             model_id_text = imported_model.locator("code").inner_text()
-                            if not re.fullmatch(r"[0-9a-f]{64}", model_id_text):
+                            if model_id_text != hashlib.sha256(model_bundle).hexdigest():
                                 raise RuntimeError("Synthetic model import returned an invalid ID.")
                             with page.expect_response(
-                                lambda response: response.url.endswith(
-                                    f"/api/models/{model_id_text}/register"
-                                )
-                                and response.request.method == "POST",
+                                lambda response: (
+                                    response.url.endswith(f"/api/models/{model_id_text}/register")
+                                    and response.request.method == "POST"
+                                ),
                                 timeout=30000,
                             ) as registration_response:
                                 imported_model.get_by_role(
@@ -1015,34 +1306,26 @@ def main() -> None:
                                 "unverified diagnostic; not evidence of profitability or "
                                 "live performance"
                             ).wait_for(timeout=30000)
-                            registry_model.get_by_role(
-                                "button", name="Activate explicitly"
-                            ).click()
-                            active_model = page.locator(
-                                '[aria-label="Active models"]'
-                            ).filter(has_text=model_id_text)
-                            active_model.wait_for(timeout=30000)
-                            inference = page.locator(
-                                '[aria-label="Local model inference"]'
+                            registry_model.get_by_role("button", name="Activate explicitly").click()
+                            active_model = page.locator('[aria-label="Active models"]').filter(
+                                has_text=model_id_text
                             )
+                            active_model.wait_for(timeout=30000)
+                            inference = page.locator('[aria-label="Local model inference"]')
                             inference.locator("#inference-model").select_option(model_id_text)
                             inference.locator("#inference-date").fill(
                                 SMOKE_BACKTEST_START.isoformat()
                             )
                             inference.locator("#inference-symbols").fill("QLSMOKE")
-                            inference.locator("#eligibility-source").fill(
-                                "synthetic browser smoke"
-                            )
+                            inference.locator("#eligibility-source").fill("synthetic browser smoke")
                             with page.expect_response(
-                                lambda response: response.url.endswith(
-                                    f"/api/models/{model_id_text}/predict"
-                                )
-                                and response.request.method == "POST",
+                                lambda response: (
+                                    response.url.endswith(f"/api/models/{model_id_text}/predict")
+                                    and response.request.method == "POST"
+                                ),
                                 timeout=30000,
                             ) as inference_response:
-                                inference.get_by_role(
-                                    "button", name="Run local forecast"
-                                ).click()
+                                inference.get_by_role("button", name="Run local forecast").click()
                             if inference_response.value.status != 200:
                                 raise RuntimeError(
                                     "Synthetic local inference failed: "
@@ -1084,18 +1367,16 @@ def main() -> None:
                             ).wait_for(state="attached", timeout=30000)
                             page.locator("#strategy-model").select_option(model_id_text)
                             with page.expect_response(
-                                lambda response: response.url.endswith(
-                                    "/api/strategies"
-                                )
-                                and response.request.method == "POST",
+                                lambda response: (
+                                    response.url.endswith("/api/strategies")
+                                    and response.request.method == "POST"
+                                ),
                                 timeout=30000,
                             ) as strategy_update_response:
                                 page.get_by_role("button", name="Create strategy").click()
                             strategy_response = strategy_update_response.value
                             strategy = strategy_response.json()
-                            saved_config = (
-                                strategy.get("config", {})
-                            )
+                            saved_config = strategy.get("config", {})
                             if (
                                 strategy_response.status != 201
                                 or strategy.get("name") != "Synthetic model optimized smoke"
@@ -1120,8 +1401,10 @@ def main() -> None:
                             date_inputs.nth(0).fill(SMOKE_BACKTEST_START.isoformat())
                             date_inputs.nth(1).fill(SMOKE_BACKTEST_END.isoformat())
                             with page.expect_response(
-                                lambda response: response.url.endswith("/api/backtests")
-                                and response.request.method == "POST",
+                                lambda response: (
+                                    response.url.endswith("/api/backtests")
+                                    and response.request.method == "POST"
+                                ),
                                 timeout=30000,
                             ) as optimized_backtest_response:
                                 page.get_by_role("button", name="Run backtest").click()
@@ -1131,6 +1414,21 @@ def main() -> None:
                                     f"HTTP {optimized_backtest_response.value.status}."
                                 )
                             optimized_job_id = optimized_backtest_response.value.json()["id"]
+                            submitted_payload = (
+                                optimized_backtest_response.value.request.post_data_json
+                            )
+                            if (
+                                not isinstance(submitted_payload, dict)
+                                or submitted_payload.get("start")
+                                != SMOKE_BACKTEST_START.isoformat()
+                                or submitted_payload.get("end") != SMOKE_BACKTEST_END.isoformat()
+                                or date.fromisoformat(submitted_payload["start"])
+                                < SMOKE_HOLDOUT_START
+                            ):
+                                raise RuntimeError(
+                                    "Model-backed backtest did not start inside its "
+                                    "synthetic holdout."
+                                )
                             wait_for_completed_run(page, optimized_job_id)
                             optimized_export = page.request.get(
                                 f"{BASE_URL}/api/backtests/{optimized_job_id}/export",
@@ -1144,19 +1442,89 @@ def main() -> None:
                             optimized_artifact = optimized_export.json()
                             optimized_manifest = optimized_artifact.get("manifest", {})
                             target_rows = optimized_manifest.get("events", [])
+                            data_end = next_xnys_session(SMOKE_BACKTEST_END).isoformat()
+                            verification_bars = []
+                            for symbol in ("QLSMOKE", "SPY"):
+                                bars_response = page.request.get(
+                                    f"{BASE_URL}/api/market-data/{symbol}",
+                                    params={
+                                        "start": SMOKE_BACKTEST_START.isoformat(),
+                                        "end": data_end,
+                                    },
+                                    timeout=30000,
+                                )
+                                if bars_response.status != 200:
+                                    raise RuntimeError(
+                                        f"Could not verify {symbol} backtest bars: "
+                                        f"HTTP {bars_response.status}."
+                                    )
+                                verification_bars.extend(bars_response.json())
+                            validate_model_backtest_artifact(
+                                optimized_artifact,
+                                source_revision=source_revision,
+                                model_id=model_id_text,
+                                start=date.fromisoformat(submitted_payload["start"]),
+                                end=date.fromisoformat(submitted_payload["end"]),
+                                eligible_symbols_by_session=saved_config.get(
+                                    "eligible_symbols_by_session", {}
+                                ),
+                                bars=verification_bars,
+                            )
+                            optimized_result_response = page.request.get(
+                                f"{BASE_URL}/api/backtests/{optimized_job_id}/result",
+                                timeout=30000,
+                            )
+                            job_response = page.request.get(
+                                f"{BASE_URL}/api/backtests/{optimized_job_id}", timeout=30000
+                            )
                             if (
-                                optimized_manifest.get("parameters", {}).get(
-                                    "allocation_method"
+                                optimized_result_response.status != 200
+                                or optimized_result_response.json() != optimized_artifact
+                                or job_response.status != 200
+                                or job_response.json().get("artifact_id")
+                                != optimized_artifact.get("run_id")
+                            ):
+                                raise RuntimeError(
+                                    "Persisted result, export, and completed job are not "
+                                    "tied together."
                                 )
+                            if (
+                                optimized_manifest.get("parameters", {}).get("allocation_method")
                                 != "mean_variance"
-                                or optimized_manifest.get("parameters", {}).get(
-                                    "model_artifact_id"
-                                )
+                                or optimized_manifest.get("parameters", {}).get("model_artifact_id")
                                 != model_id_text
                                 or not target_rows
                             ):
                                 raise RuntimeError(
                                     "Optimized backtest did not persist its model and allocation."
+                                )
+                            if optimized_manifest.get("code_revision") != source_revision:
+                                raise RuntimeError(
+                                    "Model-backed backtest artifact source SHA did not "
+                                    "match checkout."
+                                )
+                            if not target_rows or any(
+                                not event.get("signals")
+                                or event.get("execution_session")
+                                != next_xnys_session(
+                                    date.fromisoformat(event["signal_session"])
+                                ).isoformat()
+                                or any(
+                                    isinstance(signal.get(key), bool)
+                                    or not isinstance(signal.get(key), (int, float))
+                                    or not isfinite(signal[key])
+                                    for signal in event["signals"]
+                                    for key in (
+                                        "expected_absolute_return_5d",
+                                        "expected_benchmark_return_5d",
+                                        "expected_excess_return_5d",
+                                    )
+                                )
+                                for event in target_rows
+                            ):
+                                raise RuntimeError(
+                                    "Model backtest forecasts or XNYS execution schedule "
+                                    "are invalid."
                                 )
                             for target in target_rows:
                                 weights = target.get("weights")
@@ -1177,13 +1545,58 @@ def main() -> None:
                                         "symbol cap, cash floor, or full-investment accounting."
                                     )
                             if not any(
-                                target["weights"].get("QLSMOKE", 0.0) > 0
-                                for target in target_rows
+                                target["weights"].get("QLSMOKE", 0.0) > 0 for target in target_rows
                             ):
                                 raise RuntimeError(
                                     "Optimized backtest did not persist a positive target "
                                     "weight for its selected synthetic symbol."
                                 )
+                            process = restart_smoke_api(process, env=env, log_path=log_path)
+                            page.reload(wait_until="domcontentloaded", timeout=30000)
+                            page.get_by_text("Connected", exact=True).wait_for(timeout=30000)
+                            page.get_by_text(optimized_artifact["run_id"], exact=True).wait_for(
+                                timeout=30000
+                            )
+                            restarted_result = page.request.get(
+                                f"{BASE_URL}/api/backtests/{optimized_job_id}/result",
+                                timeout=30000,
+                            )
+                            restarted_export = page.request.get(
+                                f"{BASE_URL}/api/backtests/{optimized_job_id}/export",
+                                timeout=30000,
+                            )
+                            restarted_job = page.request.get(
+                                f"{BASE_URL}/api/backtests/{optimized_job_id}",
+                                timeout=30000,
+                            )
+                            if (
+                                restarted_result.status != 200
+                                or restarted_result.json() != optimized_artifact
+                                or restarted_export.status != 200
+                                or restarted_export.json() != optimized_artifact
+                                or restarted_job.status != 200
+                                or restarted_job.json().get("status") != "completed"
+                                or restarted_job.json().get("artifact_id")
+                                != optimized_artifact.get("run_id")
+                            ):
+                                raise RuntimeError(
+                                    "Model backtest result, export, and run ID did not persist "
+                                    "across API restart."
+                                )
+                            print(
+                                json.dumps(
+                                    model_backtest_receipt(
+                                        source_revision,
+                                        model_id_text,
+                                        optimized_job_id,
+                                        optimized_artifact["run_id"],
+                                        optimized_manifest["input_bars_sha256"],
+                                    ),
+                                    sort_keys=True,
+                                    separators=(",", ":"),
+                                    allow_nan=False,
+                                )
+                            )
 
                         page.get_by_role("link", name="Portfolio").click()
                         wait_for_main_heading(page, "Portfolio")
@@ -1234,21 +1647,16 @@ def main() -> None:
                         alpaca_box = page.locator(
                             '#paper-trading section[aria-labelledby="alpaca-paper-title"]'
                         )
-                        alpaca_box.get_by_text(
-                            "synthetic-paper-intent", exact=True
-                        ).wait_for(timeout=10000)
+                        alpaca_box.get_by_text("synthetic-paper-intent", exact=True).wait_for(
+                            timeout=10000
+                        )
                         alpaca_box.get_by_text(
                             "Emergency stop · active for synthetic-paper-account", exact=True
                         ).wait_for(timeout=10000)
                         alpaca_snapshot_gate["hold_next"] = True
-                        alpaca_box.get_by_role(
-                            "button", name="Refresh account"
-                        ).click()
+                        alpaca_box.get_by_role("button", name="Refresh account").click()
                         deadline = time.monotonic() + 10
-                        while (
-                            alpaca_snapshot_gate["route"] is None
-                            and time.monotonic() < deadline
-                        ):
+                        while alpaca_snapshot_gate["route"] is None and time.monotonic() < deadline:
                             page.wait_for_timeout(50)
                         if alpaca_snapshot_gate["route"] is None:
                             raise RuntimeError(
@@ -1257,12 +1665,12 @@ def main() -> None:
                         alpaca_box.get_by_text(
                             "Loading Alpaca paper snapshot…", exact=True
                         ).wait_for(timeout=10000)
-                        alpaca_box.get_by_text(
-                            "synthetic-paper-intent", exact=True
-                        ).wait_for(state="hidden", timeout=10000)
-                        alpaca_box.get_by_text(
-                            "No persisted order intents.", exact=True
-                        ).wait_for(timeout=10000)
+                        alpaca_box.get_by_text("synthetic-paper-intent", exact=True).wait_for(
+                            state="hidden", timeout=10000
+                        )
+                        alpaca_box.get_by_text("No persisted order intents.", exact=True).wait_for(
+                            timeout=10000
+                        )
                         alpaca_box.get_by_text(
                             "Emergency stop · state unavailable", exact=True
                         ).wait_for(timeout=10000)
@@ -1275,16 +1683,18 @@ def main() -> None:
                             "Alpaca paper snapshot is unavailable. Refresh to try again.",
                             exact=True,
                         ).wait_for(timeout=10000)
-                        alpaca_box.get_by_text(
-                            "No persisted order intents.", exact=True
-                        ).wait_for(timeout=10000)
+                        alpaca_box.get_by_text("No persisted order intents.", exact=True).wait_for(
+                            timeout=10000
+                        )
                         alpaca_box.get_by_text(
                             "Emergency stop · state unavailable", exact=True
                         ).wait_for(timeout=10000)
                         page.locator("#paper-initial-cash").fill("10000")
                         with page.expect_response(
-                            lambda response: response.url.endswith("/api/paper-trading/accounts")
-                            and response.request.method == "POST",
+                            lambda response: (
+                                response.url.endswith("/api/paper-trading/accounts")
+                                and response.request.method == "POST"
+                            ),
                             timeout=30000,
                         ) as account_response:
                             page.get_by_role("button", name="Create account").click()
@@ -1308,10 +1718,12 @@ def main() -> None:
                         if stop_response.status != 200:
                             raise RuntimeError("Could not activate the local paper emergency stop.")
                         with page.expect_response(
-                            lambda response: response.url.endswith(
-                                f"/api/paper-trading/accounts/{account_id}/orders"
-                            )
-                            and response.request.method == "POST",
+                            lambda response: (
+                                response.url.endswith(
+                                    f"/api/paper-trading/accounts/{account_id}/orders"
+                                )
+                                and response.request.method == "POST"
+                            ),
                             timeout=30000,
                         ) as rejected_response:
                             order_box.get_by_role("button", name="Submit order").click()
@@ -1367,10 +1779,10 @@ def main() -> None:
                             f"/api/paper-trading/accounts/{account_id}",
                         )
                         with page.expect_response(
-                            lambda response: response.url.endswith(
-                                f"/api/paper-trading/accounts/{account_id}"
-                            )
-                            and response.request.method == "GET",
+                            lambda response: (
+                                response.url.endswith(f"/api/paper-trading/accounts/{account_id}")
+                                and response.request.method == "GET"
+                            ),
                             timeout=30000,
                         ) as refresh_response:
                             page.locator("#paper-trading .paper-controls").get_by_role(
@@ -1398,14 +1810,14 @@ def main() -> None:
                             raise RuntimeError(
                                 "The local account refresh did not clear the displayed stop."
                             )
-                        page.get_by_text("ORDERS ENABLED", exact=True).wait_for(
-                            timeout=30000
-                        )
+                        page.get_by_text("ORDERS ENABLED", exact=True).wait_for(timeout=30000)
                         with page.expect_response(
-                            lambda response: response.url.endswith(
-                                f"/api/paper-trading/accounts/{account_id}/orders"
-                            )
-                            and response.request.method == "POST",
+                            lambda response: (
+                                response.url.endswith(
+                                    f"/api/paper-trading/accounts/{account_id}/orders"
+                                )
+                                and response.request.method == "POST"
+                            ),
                             timeout=30000,
                         ) as order_response:
                             order_box.get_by_role("button", name="Submit order").click()
@@ -1428,10 +1840,12 @@ def main() -> None:
                                 "Local simulated order was not accepted for the next session."
                             )
                         with page.expect_response(
-                            lambda response: response.url.endswith(
-                                f"/api/paper-trading/accounts/{account_id}/process"
-                            )
-                            and response.request.method == "POST",
+                            lambda response: (
+                                response.url.endswith(
+                                    f"/api/paper-trading/accounts/{account_id}/process"
+                                )
+                                and response.request.method == "POST"
+                            ),
                             timeout=30000,
                         ) as process_response:
                             page.get_by_role("button", name="Process due orders").click()
@@ -1461,12 +1875,13 @@ def main() -> None:
                                 "Local simulated order did not produce the expected fill "
                                 "and position."
                             )
-                        page.get_by_role("heading", name="Recorded fills").wait_for(
-                            timeout=30000
+                        page.get_by_role("heading", name="Recorded fills").wait_for(timeout=30000)
+                        fill_row = (
+                            page.locator(".paper-orders")
+                            .filter(has=page.get_by_role("heading", name="Recorded fills"))
+                            .get_by_role("row")
+                            .filter(has_text="QLSMOKE")
                         )
-                        fill_row = page.locator(".paper-orders").filter(
-                            has=page.get_by_role("heading", name="Recorded fills")
-                        ).get_by_role("row").filter(has_text="QLSMOKE")
                         fill_row.wait_for(timeout=30000)
                         if fill_row.locator("td").nth(3).inner_text().strip() != "1":
                             raise RuntimeError("Paper Trading did not render the completed fill.")
@@ -1560,8 +1975,7 @@ def main() -> None:
                         )
                         page.get_by_role("button", name="Copy backup commands").click()
                         app_command = (
-                            'APP="$HOME/Library/Application Support/QuantLab/'
-                            'app/scripts/quantlab"'
+                            'APP="$HOME/Library/Application Support/QuantLab/app/scripts/quantlab"'
                         )
                         active_data_dir = "'" + str(data_dir).replace("'", "'\\''") + "'"
                         backup_commands = "\n".join(
@@ -1577,9 +1991,7 @@ def main() -> None:
                                 "Backup command copy did not match the CLI sequence."
                             )
 
-                        restore_button = page.get_by_role(
-                            "button", name="Copy restore commands…"
-                        )
+                        restore_button = page.get_by_role("button", name="Copy restore commands…")
                         dialog_messages = []
 
                         def dismiss_restore_confirmation(dialog) -> None:
@@ -1614,9 +2026,7 @@ def main() -> None:
                                 "Restore command copy did not target a new data directory."
                             )
 
-                        reset_button = page.get_by_role(
-                            "button", name="Copy reset commands…"
-                        )
+                        reset_button = page.get_by_role("button", name="Copy reset commands…")
                         dialog_messages = []
 
                         def dismiss_reset_confirmation(dialog) -> None:
@@ -1644,27 +2054,17 @@ def main() -> None:
                             )
                         )
                         if page.evaluate("window.quantlabClipboard") != reset_commands:
-                            raise RuntimeError(
-                                "Reset command copy did not match the CLI sequence."
-                            )
+                            raise RuntimeError("Reset command copy did not match the CLI sequence.")
                         page.set_viewport_size({"width": 390, "height": 844})
-                        mobile_navigation = page.get_by_role(
-                            "navigation", name="Mobile navigation"
-                        )
+                        mobile_navigation = page.get_by_role("navigation", name="Mobile navigation")
                         mobile_navigation.wait_for(state="visible")
-                        if page.get_by_role(
-                            "navigation", name="Main navigation"
-                        ).is_visible():
+                        if page.get_by_role("navigation", name="Main navigation").is_visible():
                             raise RuntimeError(
                                 "Desktop navigation remained visible at mobile width."
                             )
-                        mobile_navigation.get_by_role(
-                            "link", name="Backtest", exact=True
-                        ).click()
+                        mobile_navigation.get_by_role("link", name="Backtest", exact=True).click()
                         wait_for_main_heading(page, "Backtesting")
-                        active_mobile_link = mobile_navigation.locator(
-                            '[aria-current="location"]'
-                        )
+                        active_mobile_link = mobile_navigation.locator('[aria-current="location"]')
                         if (
                             active_mobile_link.count() != 1
                             or active_mobile_link.get_attribute("href") != "#backtesting"
@@ -1675,6 +2075,7 @@ def main() -> None:
                         print(
                             "Colab browser smoke passed: health, synthetic demo, model bundle "
                             "import/register/activation/inference, model-selected mean-variance "
+                            "backtest with result/export/run ID persisted across API restart, "
                             "backtest, three completed backtests, descriptive comparison table, "
                             "historical allocation rows, local simulated paper fill, persisted "
                             "export, isolated Settings data directory, backup/restore/reset "

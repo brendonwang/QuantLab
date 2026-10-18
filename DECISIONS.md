@@ -432,3 +432,10 @@ Strategy backtests may pin a registered bundle by its exact SHA. Validate the re
 **Pinned-check guard:** Before and after every Colab check and before advancing revisions, require default `git status --porcelain` to be empty. This includes untracked, non-ignored files, preventing extra source from being tested under a clean pinned SHA. Keep generated logs, manifests, and datasets outside the source clone or ignored as runtime outputs.
 
 **Reason:** Change-based checks shorten feedback without treating focused results as release acceptance. Exact revisions and explicit pending states preserve reproducibility and prevent skipped gates from being reported as passing.
+
+## D-062 — Vertical workflow milestones
+
+**Status:** Accepted
+**Decision:** Organize implementation into narrow end-to-end vertical deliverables that cross existing task IDs without changing or replacing the approved 92-task backlog. Each vertical has explicit inputs, user-visible outputs, quantitative and persistence checks, and separately recorded Colab/Linux and macOS ARM64 evidence. Use synthetic fixtures when source-data rights are unresolved; label them synthetic-only and make no predictive-performance claim. Pin each run to its exact full source SHA and record artifact/input hashes and durable run IDs separately. Do not treat a vertical pass as completion of the wider tasks or release gates it touches.
+
+**Reason:** A complete, reviewable workflow gives useful acceptance evidence while preserving broader product, financial-correctness, security, and release requirements.
