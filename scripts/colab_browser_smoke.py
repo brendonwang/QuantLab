@@ -1778,9 +1778,98 @@ def main() -> None:
                         page.get_by_text("EMERGENCY STOP ACTIVE", exact=True).wait_for(
                             timeout=30000
                         )
+                        process = restart_smoke_api(process, env=env, log_path=log_path)
+                        page.reload(wait_until="domcontentloaded", timeout=30000)
+                        wait_for_main_heading(page, "Paper Trading")
+                        page.get_by_text("EMERGENCY STOP ACTIVE", exact=True).wait_for(
+                            timeout=30000
+                        )
+                        if not order_box.get_by_role("button", name="Submit order").is_disabled():
+                            raise RuntimeError(
+                                "The Paper Trading UI enabled order submission after the active "
+                                "emergency stop survived an API restart."
+                            )
+                        stopped_detail_response = page.request.get(account_url, timeout=10000)
+                        if stopped_detail_response.status != 200:
+                            raise RuntimeError(
+                                "The stopped local account did not load after API restart: "
+                                f"HTTP {stopped_detail_response.status}."
+                            )
+                        stopped_detail = stopped_detail_response.json()
+                        stopped_account = stopped_detail["account"]
+                        stopped_rejection = next(
+                            (
+                                row
+                                for row in stopped_detail["orders"]
+                                if row["client_order_id"] == rejected_order_id
+                            ),
+                            None,
+                        )
+                        if (
+                            stopped_account["id"] != account_id
+                            or stopped_account["mode"] != "local_simulated"
+                            or not stopped_detail["emergency_stop"]
+                            or stopped_rejection is None
+                            or stopped_rejection["status"] != "rejected"
+                            or stopped_rejection["rejection_reason"] != "emergency_stop"
+                        ):
+                            raise RuntimeError(
+                                "The active emergency stop or its original rejection did not "
+                                "persist across API restart."
+                            )
+                        stop_restart_rejection_id = f"smoke-stop-restart-{account_id}"
+                        stop_restart_request = {
+                            "client_order_id": stop_restart_rejection_id,
+                            "symbol": "QLSMOKE",
+                            "side": "buy",
+                            "quantity": 1,
+                            "signal_session": signal_session.isoformat(),
+                        }
+                        stopped_order_response = page.request.post(
+                            f"{account_url}/orders", data=stop_restart_request, timeout=10000
+                        )
+                        if stopped_order_response.status != 409:
+                            raise RuntimeError(
+                                "The server accepted an order while the persisted emergency "
+                                "stop was active after restart."
+                            )
+                        stopped_order_detail_response = page.request.get(account_url, timeout=10000)
+                        if stopped_order_detail_response.status != 200:
+                            raise RuntimeError(
+                                "Could not verify the post-restart emergency-stop rejection."
+                            )
+                        stopped_order_detail = stopped_order_detail_response.json()
+                        stop_restart_rejection = next(
+                            (
+                                row
+                                for row in stopped_order_detail["orders"]
+                                if row["client_order_id"] == stop_restart_rejection_id
+                            ),
+                            None,
+                        )
+                        if (
+                            not stopped_order_detail["emergency_stop"]
+                            or stop_restart_rejection is None
+                            or stop_restart_rejection["status"] != "rejected"
+                            or stop_restart_rejection["rejection_reason"] != "emergency_stop"
+                            or stop_restart_rejection["symbol"] != stop_restart_request["symbol"]
+                            or stop_restart_rejection["side"] != stop_restart_request["side"]
+                            or stop_restart_rejection["quantity"]
+                            != stop_restart_request["quantity"]
+                            or stop_restart_rejection["signal_session"]
+                            != stop_restart_request["signal_session"]
+                        ):
+                            raise RuntimeError(
+                                "The post-restart stopped order rejection was not persisted "
+                                "with its original request."
+                            )
                         clear_stop_response = page.request.delete(emergency_stop_url)
                         if clear_stop_response.status != 200:
                             raise RuntimeError("Could not clear the local paper emergency stop.")
+                        order_inputs.nth(0).fill("QLSMOKE")
+                        order_box.locator("select").select_option("buy")
+                        order_inputs.nth(1).fill("1")
+                        order_inputs.nth(2).fill(signal_session.isoformat())
                         page.evaluate(
                             """accountPath => {
                               const gate = window.__quantlabPaperDetailGate;
@@ -1887,6 +1976,7 @@ def main() -> None:
                                 "Could not verify the exact synthetic next-session execution bar."
                             )
                         raw_open = float(execution_bars[0]["open"])
+                        execution_close = float(execution_bars[0]["close"])
                         filled_order = next(
                             row
                             for row in processed["orders"]
@@ -1901,6 +1991,7 @@ def main() -> None:
                             filled_order["status"] != "filled"
                             or filled_order["filled_quantity"] != 1
                             or not isfinite(raw_open)
+                            or not isfinite(execution_close)
                             or not isclose(
                                 float(filled_order["average_fill_price_usd"]),
                                 raw_open,
@@ -1982,6 +2073,14 @@ def main() -> None:
                             ),
                             None,
                         )
+                        persisted_stop_restart_rejection = next(
+                            (
+                                row
+                                for row in persisted_detail["orders"]
+                                if row["client_order_id"] == stop_restart_rejection_id
+                            ),
+                            None,
+                        )
                         persisted_position = next(
                             (
                                 row
@@ -1992,6 +2091,24 @@ def main() -> None:
                         )
                         cash_usd = float(persisted_account["cash_usd"])
                         equity_usd = float(persisted_account["equity_usd"])
+                        persisted_data_session = persisted_detail["data_session"]
+                        mark_bars_response = page.request.get(
+                            f"{BASE_URL}/api/market-data/QLSMOKE",
+                            params={"start": persisted_data_session, "end": persisted_data_session},
+                            timeout=10000,
+                        )
+                        if mark_bars_response.status != 200:
+                            raise RuntimeError(
+                                "Could not load the exact synthetic account-mark bar after restart."
+                            )
+                        mark_bars = mark_bars_response.json()
+                        if len(mark_bars) != 1 or mark_bars[0]["session"] != persisted_data_session:
+                            raise RuntimeError(
+                                "Could not verify the exact synthetic account-mark bar "
+                                "after restart."
+                            )
+                        expected_cash_usd = 10000.0 - raw_open
+                        expected_position_value_usd = float(mark_bars[0]["close"])
                         position_value_usd = sum(
                             float(row["market_value_usd"]) for row in persisted_account["positions"]
                         )
@@ -2000,7 +2117,20 @@ def main() -> None:
                             or persisted_account["mode"] != "local_simulated"
                             or not isfinite(cash_usd)
                             or not isfinite(equity_usd)
+                            or not isclose(cash_usd, expected_cash_usd, abs_tol=0.01)
+                            or not isclose(
+                                float(persisted_position["market_value_usd"])
+                                if persisted_position is not None
+                                else float("nan"),
+                                expected_position_value_usd,
+                                abs_tol=0.01,
+                            )
+                            or not isclose(
+                                position_value_usd, expected_position_value_usd, abs_tol=0.01
+                            )
                             or not isclose(cash_usd + position_value_usd, equity_usd, abs_tol=0.01)
+                            or persisted_detail["execution_assumptions"]["commission_bps"] != 0
+                            or persisted_detail["execution_assumptions"]["slippage_bps"] != 0
                             or persisted_detail["emergency_stop"]
                             or persisted_order is None
                             or persisted_order["status"] != "filled"
@@ -2015,6 +2145,10 @@ def main() -> None:
                             or persisted_rejection is None
                             or persisted_rejection["status"] != "rejected"
                             or persisted_rejection["rejection_reason"] != "emergency_stop"
+                            or persisted_stop_restart_rejection is None
+                            or persisted_stop_restart_rejection["status"] != "rejected"
+                            or persisted_stop_restart_rejection["rejection_reason"]
+                            != "emergency_stop"
                             or len(persisted_account["positions"]) != 1
                             or persisted_position is None
                             or persisted_position["quantity"] != 1

@@ -154,14 +154,37 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         self.assertLess(fill_processing, restart_validation)
         self.assertLess(restart_validation, settings_navigation)
         self.assertIn("process = restart_smoke_api(process, env=env, log_path=log_path)", source)
+        stop_restart_validation = source.index(
+            "stopped_detail_response = page.request.get(account_url, timeout=10000)"
+        )
+        stop_activation = source.index("stop_response = page.request.post(emergency_stop_url)")
+        active_stop_restart = source.index(
+            "process = restart_smoke_api(process, env=env, log_path=log_path)",
+            stop_activation,
+        )
+        stop_restart_order_attempt = source.index("stopped_order_response = page.request.post(")
+        stop_clear = source.index("clear_stop_response = page.request.delete(emergency_stop_url)")
+        self.assertLess(stop_activation, active_stop_restart)
+        self.assertLess(active_stop_restart, stop_restart_validation)
+        self.assertLess(stop_restart_validation, stop_restart_order_attempt)
+        self.assertLess(stop_restart_order_attempt, stop_clear)
+        self.assertIn("stopped_order_response.status != 409", source)
+        self.assertIn('not stopped_detail["emergency_stop"]', source)
+        self.assertIn('stop_restart_rejection["rejection_reason"] != "emergency_stop"', source)
         self.assertIn('persisted_account["mode"] != "local_simulated"', source)
         self.assertIn('persisted_detail["emergency_stop"]', source)
         self.assertIn('persisted_order["status"] != "filled"', source)
         self.assertIn('persisted_rejection["rejection_reason"] != "emergency_stop"', source)
+        self.assertIn('persisted_stop_restart_rejection["rejection_reason"]', source)
         self.assertIn('if row["symbol"] == "QLSMOKE"', source)
         self.assertIn('created_account["mode"] != "local_simulated"', source)
         self.assertIn("execution_session = next_xnys_session(signal_session).isoformat()", source)
         self.assertIn('execution_bars[0]["open"]', source)
+        self.assertIn("expected_cash_usd = 10000.0 - raw_open", source)
+        self.assertIn('persisted_detail["data_session"]', source)
+        self.assertIn('mark_bars[0]["close"]', source)
+        self.assertIn('persisted_detail["execution_assumptions"]["commission_bps"] != 0', source)
+        self.assertIn('persisted_detail["execution_assumptions"]["slippage_bps"] != 0', source)
         self.assertIn('persisted_account["equity_usd"]', source)
         self.assertIn('name="Recorded fills"', source)
 
