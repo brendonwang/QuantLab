@@ -36,6 +36,16 @@ This is the next bounded end-to-end deliverable across existing model, portfolio
 - This workflow verifies model-to-backtest integration and persistence using synthetic data only. It does not establish predictive value or strategy performance. Keep the full suite/profile, full Ruff, full browser smoke, deterministic 41-symbol historical backtest, separate clean-runtime setup, release ARM64 acceptance, licensed-data rights review, and all unrelated task criteria as separate pending gates until each passes.
 - Once this vertical passes, proceed to the existing local simulated paper-order lifecycle and its risk, fill, and persistence criteria; do not bypass T074–T080 acceptance.
 
+## Following vertical — Local simulated paper order to persisted position
+
+This implementation proceeds locally while the pinned backtest verification runs. Start its Colab/Linux acceptance after recording that run against its SHA and pin this workflow to the new source SHA. It crosses the existing T074–T080 tasks without changing their IDs or broader requirements.
+
+- Use an isolated local-simulation account with an explicit finite positive opening balance, generated synthetic bars for one eligible symbol, and no provider credentials. Do not contact Alpaca, submit broker orders, or create live orders.
+- Verify the emergency stop rejects a synthetic order and persists its rejection. Clear the stop, submit a fresh order with a new stable client ID for signal session `t`, and require eligibility on the next XNYS session.
+- Process only the due synthetic execution bar. Require a filled order with the requested quantity, raw-open fill price, and corresponding position. Confirm finite cash/equity and a consistent local account snapshot.
+- Restart the API against the same isolated SQLite/data root. Require the local account mode, cleared stop state, rejected and filled order records, fill quantity/price, and resulting position to remain visible through both the API and browser.
+- Record the code SHA, synthetic input identity, account/order IDs, next-session date, raw-open fill, cash/equity/position snapshot, runtime, elapsed checks, and evidence archive hash. Colab/Linux and macOS ARM64 acceptance are separate; any skipped step remains pending. No profitability claim follows from this synthetic lifecycle.
+
 # Complete Incremental Implementation Backlog
 
 Implement the following 92 tasks, splitting individual tasks further when appropriate.

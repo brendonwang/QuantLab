@@ -439,3 +439,10 @@ Strategy backtests may pin a registered bundle by its exact SHA. Validate the re
 **Decision:** Organize implementation into narrow end-to-end vertical deliverables that cross existing task IDs without changing or replacing the approved 92-task backlog. Each vertical has explicit inputs, user-visible outputs, quantitative and persistence checks, and separately recorded Colab/Linux and macOS ARM64 evidence. Use synthetic fixtures when source-data rights are unresolved; label them synthetic-only and make no predictive-performance claim. Pin each run to its exact full source SHA and record artifact/input hashes and durable run IDs separately. Do not treat a vertical pass as completion of the wider tasks or release gates it touches.
 
 **Reason:** A complete, reviewable workflow gives useful acceptance evidence while preserving broader product, financial-correctness, security, and release requirements.
+
+## D-063 — Vertical delivery sequence after model portability
+
+**Status:** Accepted
+**Decision:** Complete the existing synthetic Ridge portability slice first, verify its registered-model backtest integration next, then proceed to the local simulated paper-order lifecycle already covered by T074–T080. For the paper-order milestone, accept only a generated-bar account flow that exercises an emergency-stop rejection, a fresh order eligible on the next XNYS session, a recorded simulated fill and position, and persistence across API restart. Keep simulated orders inside the local broker; do not add live execution or treat the milestone as acceptance of the optional Alpaca-paper adapter. Record Colab/Linux and macOS ARM64 results separately against their exact source SHAs.
+
+**Reason:** This sequence moves one complete workflow boundary at a time while keeping local execution, risk controls, persistence, and broker-mode boundaries explicit.

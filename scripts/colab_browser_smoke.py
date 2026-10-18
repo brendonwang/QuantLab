@@ -1703,15 +1703,28 @@ def main() -> None:
                                 "Local simulated account creation failed: "
                                 f"HTTP {account_response.value.status}."
                             )
-                        account_id = account_response.value.json()["id"]
+                        created_account = account_response.value.json()
+                        account_id = created_account["id"]
+                        if (
+                            created_account["mode"] != "local_simulated"
+                            or not isclose(created_account["cash_usd"], 10000.0, abs_tol=1e-9)
+                            or not isclose(created_account["equity_usd"], 10000.0, abs_tol=1e-9)
+                            or created_account["positions"]
+                        ):
+                            raise RuntimeError(
+                                "The local simulated account did not start with the explicit "
+                                "$10,000 cash balance and no positions."
+                            )
                         order_box = page.locator(".paper-layout .paper-box").filter(
                             has=page.get_by_role("heading", name="Submit market order")
                         )
                         order_inputs = order_box.locator("input")
+                        signal_session = date(2024, 1, 2)
+                        execution_session = next_xnys_session(signal_session).isoformat()
                         order_inputs.nth(0).fill("QLSMOKE")
                         order_box.locator("select").select_option("buy")
                         order_inputs.nth(1).fill("1")
-                        order_inputs.nth(2).fill("2024-01-02")
+                        order_inputs.nth(2).fill(signal_session.isoformat())
                         account_url = f"{BASE_URL}/api/paper-trading/accounts/{account_id}"
                         emergency_stop_url = f"{account_url}/emergency-stop"
                         stop_response = page.request.post(emergency_stop_url)
@@ -1834,7 +1847,7 @@ def main() -> None:
                             )
                         if (
                             submitted_order["status"] != "accepted"
-                            or submitted_order["eligible_session"] != "2024-01-03"
+                            or submitted_order["eligible_session"] != execution_session
                         ):
                             raise RuntimeError(
                                 "Local simulated order was not accepted for the next session."
@@ -1855,6 +1868,25 @@ def main() -> None:
                                 f"HTTP {process_response.value.status}."
                             )
                         processed = process_response.value.json()
+                        execution_bars_response = page.request.get(
+                            f"{BASE_URL}/api/market-data/QLSMOKE",
+                            params={"start": execution_session, "end": execution_session},
+                            timeout=10000,
+                        )
+                        if execution_bars_response.status != 200:
+                            raise RuntimeError(
+                                "Could not load the exact synthetic next-session execution bar: "
+                                f"HTTP {execution_bars_response.status}."
+                            )
+                        execution_bars = execution_bars_response.json()
+                        if (
+                            len(execution_bars) != 1
+                            or execution_bars[0]["session"] != execution_session
+                        ):
+                            raise RuntimeError(
+                                "Could not verify the exact synthetic next-session execution bar."
+                            )
+                        raw_open = float(execution_bars[0]["open"])
                         filled_order = next(
                             row
                             for row in processed["orders"]
@@ -1868,7 +1900,12 @@ def main() -> None:
                         if (
                             filled_order["status"] != "filled"
                             or filled_order["filled_quantity"] != 1
-                            or not filled_order["average_fill_price_usd"]
+                            or not isfinite(raw_open)
+                            or not isclose(
+                                float(filled_order["average_fill_price_usd"]),
+                                raw_open,
+                                abs_tol=1e-9,
+                            )
                             or position["quantity"] != 1
                         ):
                             raise RuntimeError(
@@ -1916,6 +1953,115 @@ def main() -> None:
                             raise RuntimeError(
                                 "Paper Trading order history did not render requested, filled, "
                                 "remaining, and average-fill values accurately."
+                            )
+
+                        process = restart_smoke_api(process, env=env, log_path=log_path)
+                        page.reload(wait_until="domcontentloaded", timeout=30000)
+                        wait_for_main_heading(page, "Paper Trading")
+                        persisted_detail_response = page.request.get(account_url, timeout=10000)
+                        if persisted_detail_response.status != 200:
+                            raise RuntimeError(
+                                "The local simulated account did not load after API restart: "
+                                f"HTTP {persisted_detail_response.status}."
+                            )
+                        persisted_detail = persisted_detail_response.json()
+                        persisted_account = persisted_detail["account"]
+                        persisted_order = next(
+                            (
+                                row
+                                for row in persisted_detail["orders"]
+                                if row["client_order_id"] == submitted_order["client_order_id"]
+                            ),
+                            None,
+                        )
+                        persisted_rejection = next(
+                            (
+                                row
+                                for row in persisted_detail["orders"]
+                                if row["client_order_id"] == rejected_order_id
+                            ),
+                            None,
+                        )
+                        persisted_position = next(
+                            (
+                                row
+                                for row in persisted_account["positions"]
+                                if row["symbol"] == "QLSMOKE"
+                            ),
+                            None,
+                        )
+                        cash_usd = float(persisted_account["cash_usd"])
+                        equity_usd = float(persisted_account["equity_usd"])
+                        position_value_usd = sum(
+                            float(row["market_value_usd"]) for row in persisted_account["positions"]
+                        )
+                        if (
+                            persisted_account["id"] != account_id
+                            or persisted_account["mode"] != "local_simulated"
+                            or not isfinite(cash_usd)
+                            or not isfinite(equity_usd)
+                            or not isclose(cash_usd + position_value_usd, equity_usd, abs_tol=0.01)
+                            or persisted_detail["emergency_stop"]
+                            or persisted_order is None
+                            or persisted_order["status"] != "filled"
+                            or persisted_order["filled_quantity"] != 1
+                            or persisted_order["remaining_quantity"] != 0
+                            or persisted_order["eligible_session"] != execution_session
+                            or not isclose(
+                                float(persisted_order["average_fill_price_usd"]),
+                                float(filled_order["average_fill_price_usd"]),
+                                abs_tol=1e-9,
+                            )
+                            or persisted_rejection is None
+                            or persisted_rejection["status"] != "rejected"
+                            or persisted_rejection["rejection_reason"] != "emergency_stop"
+                            or len(persisted_account["positions"]) != 1
+                            or persisted_position is None
+                            or persisted_position["quantity"] != 1
+                        ):
+                            raise RuntimeError(
+                                "Local simulated account, rejected order, fill, position, or "
+                                "cleared emergency-stop state did not persist across API restart."
+                            )
+                        page.get_by_role("heading", name="Recorded fills").wait_for(timeout=30000)
+                        persisted_fill_row = (
+                            page.locator(".paper-orders")
+                            .filter(has=page.get_by_role("heading", name="Recorded fills"))
+                            .get_by_role("row")
+                            .filter(has_text="QLSMOKE")
+                        )
+                        persisted_fill_row.wait_for(timeout=30000)
+                        if persisted_fill_row.locator("td").nth(3).inner_text().strip() != "1":
+                            raise RuntimeError(
+                                "Paper Trading did not render the persisted fill after API restart."
+                            )
+                        persisted_position_box = page.locator(".paper-layout .paper-box").filter(
+                            has=page.get_by_role("heading", name="Current positions")
+                        )
+                        persisted_position_box.get_by_role("row").filter(
+                            has_text="QLSMOKE"
+                        ).wait_for(timeout=30000)
+                        persisted_order_row = (
+                            page.locator(".paper-orders")
+                            .filter(has=page.get_by_role("heading", name="Orders and history"))
+                            .get_by_role("row")
+                            .filter(has_text=submitted_order["client_order_id"])
+                        )
+                        persisted_order_row.wait_for(timeout=30000)
+                        persisted_order_cells = persisted_order_row.locator("td")
+                        persisted_fill_price = re.sub(
+                            r"[^0-9.-]", "", persisted_order_cells.nth(6).inner_text()
+                        )
+                        if (
+                            persisted_order_cells.nth(3).inner_text().strip() != "1"
+                            or persisted_order_cells.nth(4).inner_text().strip() != "1"
+                            or persisted_order_cells.nth(5).inner_text().strip() != "0"
+                            or not persisted_fill_price
+                            or not isclose(float(persisted_fill_price), raw_open, abs_tol=0.005)
+                        ):
+                            raise RuntimeError(
+                                "Paper Trading order and raw-open fill details did not persist "
+                                "accurately across API restart."
                             )
 
                         page.get_by_role("link", name="Settings").click()
@@ -2077,8 +2223,9 @@ def main() -> None:
                             "import/register/activation/inference, model-selected mean-variance "
                             "backtest with result/export/run ID persisted across API restart, "
                             "backtest, three completed backtests, descriptive comparison table, "
-                            "historical allocation rows, local simulated paper fill, persisted "
-                            "export, isolated Settings data directory, backup/restore/reset "
+                            "historical allocation rows, local simulated paper fill and account "
+                            "history persisted across API restart, persisted export, isolated "
+                            "Settings data directory, backup/restore/reset "
                             "command copying, and mobile navigation state."
                         )
                     finally:

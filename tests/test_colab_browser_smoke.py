@@ -143,6 +143,28 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         self.assertIn('"cash_weight"', source)
         self.assertIn("model_bundle_from_evidence_archive", source)
 
+    def test_simulated_paper_smoke_checks_account_history_after_api_restart(self):
+        source = SCRIPT.read_text(encoding="utf-8")
+
+        fill_processing = source.index("processed = process_response.value.json()")
+        restart_validation = source.index(
+            "persisted_detail_response = page.request.get(account_url, timeout=10000)"
+        )
+        settings_navigation = source.index('page.get_by_role("link", name="Settings").click()')
+        self.assertLess(fill_processing, restart_validation)
+        self.assertLess(restart_validation, settings_navigation)
+        self.assertIn("process = restart_smoke_api(process, env=env, log_path=log_path)", source)
+        self.assertIn('persisted_account["mode"] != "local_simulated"', source)
+        self.assertIn('persisted_detail["emergency_stop"]', source)
+        self.assertIn('persisted_order["status"] != "filled"', source)
+        self.assertIn('persisted_rejection["rejection_reason"] != "emergency_stop"', source)
+        self.assertIn('if row["symbol"] == "QLSMOKE"', source)
+        self.assertIn('created_account["mode"] != "local_simulated"', source)
+        self.assertIn("execution_session = next_xnys_session(signal_session).isoformat()", source)
+        self.assertIn('execution_bars[0]["open"]', source)
+        self.assertIn('persisted_account["equity_usd"]', source)
+        self.assertIn('name="Recorded fills"', source)
+
     def test_registered_model_backtest_acceptance_reconciles_provenance_ledger_and_costs(self):
         source_revision = "a" * 40
         model_id = "b" * 64
