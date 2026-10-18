@@ -2455,7 +2455,7 @@ def main() -> None:
                         reset_commands = "\n".join(
                             (
                                 app_command,
-                                f'QUANTLAB_DATA_DIR={active_data_dir} "$APP" stop',
+                                f'QUANTLAB_DATA_DIR={active_data_dir} "$APP" stop && '
                                 f'QUANTLAB_DATA_DIR={active_data_dir} "$APP" reset-data',
                             )
                         )
