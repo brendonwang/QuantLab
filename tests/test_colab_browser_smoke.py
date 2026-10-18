@@ -426,7 +426,10 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         self.assertIn('"button", name="Refresh", exact=True', source)
         self.assertIn('result_error.wait_for(state="hidden", timeout=30000)', source)
         self.assertIn('result_requests["count"] += 1', source)
-        self.assertIn('result_requests["count"] != 2', source)
+        self.assertIn('manual_refresh_started = {"value": False}', source)
+        self.assertIn('result_requests["after_manual_refresh"] += 1', source)
+        self.assertIn('result_requests["after_manual_refresh"] < 1', source)
+        self.assertNotIn('result_requests["count"] != 2', source)
 
     def test_settings_retry_smoke_requires_the_intercepted_failure_alert(self):
         source = SCRIPT.read_text(encoding="utf-8")

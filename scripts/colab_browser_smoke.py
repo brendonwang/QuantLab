@@ -1012,10 +1012,13 @@ def main() -> None:
                         job = backtest_response.value.json()
                         job_id = job["id"]
                         result_route = f"**/api/backtests/{job_id}/result"
-                        result_requests = {"count": 0}
+                        result_requests = {"count": 0, "after_manual_refresh": 0}
+                        manual_refresh_started = {"value": False}
 
                         def fail_first_result_read(route) -> None:
                             result_requests["count"] += 1
+                            if manual_refresh_started["value"]:
+                                result_requests["after_manual_refresh"] += 1
                             if result_requests["count"] == 1:
                                 route.fulfill(
                                     status=503,
@@ -1033,15 +1036,18 @@ def main() -> None:
                             .filter(has_text="Temporary result read failure.")
                         )
                         result_error.wait_for(timeout=30000)
+                        manual_refresh_started["value"] = True
                         page.get_by_role("region", name="Backtest jobs and results").get_by_role(
                             "button", name="Refresh", exact=True
                         ).click()
                         page.get_by_role("heading", name="Performance").wait_for(timeout=30000)
                         result_error.wait_for(state="hidden", timeout=30000)
-                        if result_requests["count"] != 2:
+                        if result_requests["after_manual_refresh"] < 1:
                             raise RuntimeError(
-                                "Result refresh did not retry exactly once "
-                                f"(observed {result_requests['count']} requests)."
+                                "Manual history refresh did not issue a follow-up result request "
+                                f"(observed {result_requests['after_manual_refresh']} after "
+                                "refresh; "
+                                f"{result_requests['count']} total)."
                             )
                         equity_chart = page.locator(".bt-chart").filter(
                             has=page.get_by_role(
