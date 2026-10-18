@@ -138,6 +138,22 @@ class ColabStaticExportImportTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn(f"for {self.revision}", result.stdout)
 
+    def test_cli_preserves_legacy_explicit_hash_arguments(self):
+        result = subprocess.run(
+            [
+                sys.executable,
+                str(SCRIPT),
+                str(self.archive),
+                self.digest,
+                self.revision,
+                str(self.destination),
+            ],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"for {self.revision}", result.stdout)
+
     def test_rejects_archive_hash_revision_and_existing_destination(self):
         with self.assertRaisesRegex(ValueError, "archive SHA-256"):
             self.stage(archive_sha256="0" * 64)
