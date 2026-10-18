@@ -208,6 +208,21 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         self.assertIn(
             'page.evaluate("window.quantlabClipboard") != backup_commands', source
         )
+        self.assertIn(
+            'restore_commands = backup_box.locator("pre").nth(1).text_content().strip()',
+            source,
+        )
+        self.assertIn('"$APP" restore ', source)
+        self.assertIn('"$HOME/Library/Application Support/QuantLab-restored"', source)
+        self.assertIn('"$APP" start', source)
+        self.assertIn('restore_step_positions != sorted(restore_step_positions)', source)
+        self.assertIn(
+            'page.evaluate("window.quantlabClipboard") != restore_commands', source
+        )
+        self.assertIn(
+            'page.evaluate("window.quantlabClipboard") != restore_commands',
+            source[source.index("reset_button = page.get_by_role("):],
+        )
 
     def test_registered_model_backtest_acceptance_reconciles_provenance_ledger_and_costs(self):
         source_revision = "a" * 40

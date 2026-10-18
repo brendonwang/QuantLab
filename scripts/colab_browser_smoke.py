@@ -2385,6 +2385,28 @@ def main() -> None:
                                 "Backup command copy did not match the displayed CLI sequence."
                             )
 
+                        restore_commands = backup_box.locator("pre").nth(1).text_content().strip()
+                        required_restore_steps = (
+                            app_command,
+                            f'QUANTLAB_DATA_DIR={active_data_dir} "$APP" stop',
+                            f'QUANTLAB_DATA_DIR={active_data_dir} "$APP" restore '
+                            '"$HOME/QuantLab-backup.zip" '
+                            '"$HOME/Library/Application Support/QuantLab-restored"',
+                            'QUANTLAB_DATA_DIR="$HOME/Library/Application Support/'
+                            'QuantLab-restored" "$APP" start',
+                        )
+                        restore_step_positions = [
+                            restore_commands.find(step) for step in required_restore_steps
+                        ]
+                        if (
+                            any(position < 0 for position in restore_step_positions)
+                            or restore_step_positions != sorted(restore_step_positions)
+                        ):
+                            raise RuntimeError(
+                                "Displayed restore commands omitted or reordered the new-directory "
+                                "restore sequence."
+                            )
+
                         restore_button = page.get_by_role("button", name="Copy restore commands…")
                         dialog_messages = []
 
@@ -2405,16 +2427,6 @@ def main() -> None:
 
                         page.once("dialog", lambda dialog: dialog.accept())
                         restore_button.click()
-                        restore_commands = "\n".join(
-                            (
-                                app_command,
-                                f'QUANTLAB_DATA_DIR={active_data_dir} "$APP" stop',
-                                '"$APP" restore "$HOME/QuantLab-backup.zip" '
-                                '"$HOME/Library/Application Support/QuantLab-restored"',
-                                'QUANTLAB_DATA_DIR="$HOME/Library/Application Support/'
-                                'QuantLab-restored" "$APP" start',
-                            )
-                        )
                         if page.evaluate("window.quantlabClipboard") != restore_commands:
                             raise RuntimeError(
                                 "Restore command copy did not target a new data directory."
