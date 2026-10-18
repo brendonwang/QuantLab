@@ -49,6 +49,17 @@ test("a submitted job keeps history polling through a transient refresh failure"
   assert.match(source, /jobs\.find\(item => item\.id === submittedJobId\)[\s\S]*?\["completed", "failed"\][\s\S]*?setSubmittedJobId\(null\)/);
 });
 
+test("only an explicit history refresh retries a failed result read", () => {
+  const source = readFileSync(new URL("./backtesting-panel.tsx", import.meta.url), "utf8");
+
+  assert.match(source, /const refresh = useCallback\(async \(retryFailedArtifact = false\) => \{/);
+  assert.match(source, /if \(retryFailedArtifact && artifactErrorRef\.current\) setArtifactRetry\(current => current \+ 1\)/);
+  assert.match(source, /onClick=\{\(\) => void refresh\(true\)\}>Refresh<\/button>/);
+  assert.match(source, /setInterval\(\(\) => \{ void refresh\(\); \}, 1500\)/);
+  assert.match(source, /setSubmittedJobId\(created\.id\); setSelected\(created\.id\); await refresh\(\)/);
+  assert.doesNotMatch(source, /if \(failedResult && rows\.some/);
+});
+
 test("equity chart aligns both series to shared session dates", () => {
   const source = readFileSync(new URL("./backtesting-panel.tsx", import.meta.url), "utf8");
 

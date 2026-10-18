@@ -68,7 +68,8 @@ export default function BacktestingPanel({ strategies, strategiesLoaded, demoBac
   const [cash, setCash] = useState("100000"), [participation, setParticipation] = useState("0.01"), [commission, setCommission] = useState("1"), [slippage, setSlippage] = useState("5");
   const [submittedJobId, setSubmittedJobId] = useState<number | null>(null);
   useEffect(() => { if (demoBacktest) { setStrategyId(String(demoBacktest.strategyId)); setStart(demoBacktest.start); setEnd(demoBacktest.end); } }, [demoBacktest]);
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (retryFailedArtifact = false) => {
+    if (retryFailedArtifact && artifactErrorRef.current) setArtifactRetry(current => current + 1);
     if (refreshInProgress.current) return;
     refreshInProgress.current = true;
     const requestId = ++refreshRequest.current;
@@ -81,8 +82,6 @@ export default function BacktestingPanel({ strategies, strategiesLoaded, demoBac
       setJobs(rows);
       setSelected(current => current ?? rows[0]?.id ?? null);
       setRefreshError("");
-      const failedResult = artifactErrorRef.current;
-      if (failedResult && rows.some(item => item.id === failedResult.jobId && item.status === "completed")) setArtifactRetry(current => current + 1);
     } catch (e) {
       if (requestId === refreshRequest.current) {
         setRefreshError(controller.signal.aborted ? "Run history did not respond in time. Try refreshing again." : safeMessage(e instanceof Error ? e.message : ""));
@@ -143,7 +142,7 @@ export default function BacktestingPanel({ strategies, strategiesLoaded, demoBac
         </form>
       </section>
       <section className="bt-results" aria-label="Backtest jobs and results">
-        <div className="bt-job-head"><h3>Run history</h3><button type="button" className="bt-refresh" onClick={() => void refresh()}>Refresh</button></div>
+        <div className="bt-job-head"><h3>Run history</h3><button type="button" className="bt-refresh" onClick={() => void refresh(true)}>Refresh</button></div>
         {loading ? <p className="state">Loading saved runs…</p> : jobs.length ? <label className="bt-job-select">SELECT RUN<select value={selected ?? ""} onChange={e => setSelected(Number(e.target.value))}>{jobs.map(item => <option key={item.id} value={item.id}>#{item.id} · {item.status} · {new Date(item.created_at).toLocaleString()}</option>)}</select></label> : <p className="state empty">No saved backtests yet.</p>}
         {jobs.some(item => item.status === "completed") && <div className="bt-compare"><h4>Compare completed runs</h4><p>Select 2–4 runs with matching data, code, sessions, and execution costs.</p>{jobs.filter(item => item.status === "completed").map(item => <label key={item.id}><input type="checkbox" checked={compareIds.includes(item.id)} onChange={e => { ++compareRequest.current; setCompareIds(current => e.target.checked ? current.length < 4 ? [...current, item.id] : current : current.filter(id => id !== item.id)); setComparison(null); }} /> Run #{item.id}</label>)}<button type="button" className="bt-refresh" disabled={compareIds.length < 2 || compareIds.length > 4} onClick={() => void compareRuns()}>Compare runs</button></div>}
         {(operationError || refreshError) && <p role="alert" className="bt-error">{operationError || refreshError}</p>}

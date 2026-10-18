@@ -1039,7 +1039,10 @@ def main() -> None:
                         page.get_by_role("heading", name="Performance").wait_for(timeout=30000)
                         result_error.wait_for(state="hidden", timeout=30000)
                         if result_requests["count"] != 2:
-                            raise RuntimeError("Result refresh did not retry exactly once.")
+                            raise RuntimeError(
+                                "Result refresh did not retry exactly once "
+                                f"(observed {result_requests['count']} requests)."
+                            )
                         equity_chart = page.locator(".bt-chart").filter(
                             has=page.get_by_role(
                                 "heading", name="Equity and SPY benchmark", exact=True
