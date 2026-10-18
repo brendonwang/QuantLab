@@ -284,6 +284,8 @@ Strategy backtests may pin a registered bundle by its exact SHA. Validate the re
 
 **Reason:** The local DuckDB/Parquet product requires durable market history, trading volume for liquidity controls, and non-display computation. Tiingo's current free Starter/trial terms do not allow persistent storage, EODHD's free plan has not been verified as adequate for the required quantitative use, Massive Basic does not grant the required strategy-use rights on its current standard terms, and SimFin's free volume entitlement and Colab transfer rights remain unverified. This supersedes D-008's free-tier retention assumption while keeping the Tiingo adapter available for eligible plans.
 
+**Provider preference update (2026-10-18):** The user does not have a Tiingo subscription and prefers Alpaca as the next historical-data candidate. This selects an assessment target, not permission to ingest or retain Alpaca data. Keep T021 open and the synthetic-only milestone unchanged until the user's actual Alpaca plan/feed access and rights for durable local storage, derived artifacts, and Colab processing are verified. No provider-backed training or data upload is authorized by this preference alone. This is a product workflow decision, not a legal determination.
+
 ## D-041 — Local browser origin boundary
 
 **Status:** Accepted
