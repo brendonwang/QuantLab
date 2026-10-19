@@ -216,6 +216,17 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         self.assertIn('"$HOME/Library/Application Support/QuantLab-restored"', source)
         self.assertIn('"$APP" start', source)
         self.assertIn('restore_step_positions != sorted(restore_step_positions)', source)
+        restore_copy_section = source[
+            source.index('restore_button = page.get_by_role(') : source.index(
+                'reset_button = page.get_by_role('
+            )
+        ]
+        self.assertLess(
+            restore_copy_section.index('page.get_by_role("status").filter('),
+            restore_copy_section.index(
+                'page.evaluate("window.quantlabClipboard") != restore_commands'
+            ),
+        )
         self.assertIn(
             'page.evaluate("window.quantlabClipboard") != restore_commands', source
         )

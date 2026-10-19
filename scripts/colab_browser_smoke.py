@@ -2427,6 +2427,9 @@ def main() -> None:
 
                         page.once("dialog", lambda dialog: dialog.accept())
                         restore_button.click()
+                        page.get_by_role("status").filter(
+                            has_text="Restore commands copied"
+                        ).wait_for()
                         if page.evaluate("window.quantlabClipboard") != restore_commands:
                             raise RuntimeError(
                                 "Restore command copy did not target a new data directory."
