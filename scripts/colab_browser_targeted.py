@@ -1091,7 +1091,7 @@ def check_market_data_ingestion(page, state: dict[str, int | bool]) -> None:
     section.locator("svg.ohlcv-chart").wait_for(state="detached", timeout=10000)
     if (
         section.locator(".market-facts strong").all_text_contents() != ["Not loaded"] * 3
-        or section.locator(".market-reports strong").all_text_contents() != ["Not loaded"] * 3
+        or section.locator(".market-reports strong").all_text_contents() != ["Not loaded"] * 4
     ):
         raise AssertionError("Stored-symbol selection left previous query results visible")
     section.get_by_label("Instrument symbol").fill("QLPOLL")

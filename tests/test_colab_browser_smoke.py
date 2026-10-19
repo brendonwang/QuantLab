@@ -1023,6 +1023,10 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         self.assertIn("INGESTION_WAIT_WINDOW_MS = 60_000", panel.read_text(encoding="utf-8"))
         self.assertIn('Daily OHLC and volume for QLPOLL', source)
         self.assertIn('"corporate_actions_status": "snapshot"', source)
+        self.assertIn(
+            'section.locator(".market-reports strong").all_text_contents() != ["Not loaded"] * 4',
+            source,
+        )
         self.assertIn('"dividend_cash": 0.25', source)
         self.assertIn('"snapshot": 1', source)
         self.assertIn('0 verified · 1 snapshot · 0 unknown rows', source)
