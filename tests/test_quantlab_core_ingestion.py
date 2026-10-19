@@ -1,7 +1,10 @@
+import json
 from datetime import date
+from unittest.mock import patch
 
 import pytest
 from quantlab_core import (
+    AlpacaMarketDataProvider,
     DailyOHLCV,
     FixtureMarketDataProvider,
     ParquetMarketDataStore,
@@ -110,6 +113,55 @@ def test_provider_marker_refreshes_old_actions_to_capture_corrections(tmp_path):
         actual = ingest_daily(provider, store, "SPY", first.session, last.session)
     assert provider.calls == [("SPY", first.session, last.session)]
     assert actual[0].dividend_cash == 0.5
+
+
+def test_alpaca_action_without_matching_bar_preserves_existing_snapshot(tmp_path):
+    class Response:
+        def __init__(self, payload):
+            self.payload = payload
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            pass
+
+        def read(self):
+            return json.dumps(self.payload).encode()
+
+    first, mismatched_session = date(2024, 1, 2), date(2024, 1, 3)
+    original = bar("2024-01-02", 99)
+    database = tmp_path / "market.duckdb"
+    parquet = database.with_suffix(".parquet")
+    with ParquetMarketDataStore(database) as store:
+        store.put([original])
+        previous_snapshot = parquet.read_bytes()
+        with patch(
+            "quantlab_core.market_data.urlopen",
+            side_effect=[
+                Response({
+                    "bars": [{"t": "2024-01-02T05:00:00Z", "o": 100, "h": 102,
+                             "l": 99, "c": 101, "v": 10}],
+                    "next_page_token": None,
+                }),
+                Response({
+                    "corporate_actions": {"cash_dividends": [{
+                        "id": "00000000-0000-0000-0000-000000000009",
+                        "symbol": "SPY", "cusip": "123456789", "rate": 0.1,
+                        "special": False, "foreign": False,
+                        "process_date": date(2024, 1, 4).isoformat(),
+                        "ex_date": mismatched_session.isoformat(), "currency": "USD",
+                    }]},
+                    "next_page_token": None,
+                }),
+            ],
+        ), pytest.raises(ValueError, match="no matching raw bar session"):
+            ingest_daily(
+                AlpacaMarketDataProvider("fixture-key", "fixture-secret"),
+                store, "SPY", first, mismatched_session,
+            )
+        assert store.get_daily("SPY", first, mismatched_session) == (original,)
+        assert parquet.read_bytes() == previous_snapshot
 
 
 def test_initial_range_with_corporate_actions_is_fetched_once(tmp_path):

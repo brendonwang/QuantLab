@@ -62,6 +62,7 @@ class ColabNotebookSetupTests(unittest.TestCase):
         self.assertIn('"python", "install", "3.12.10"', setup)
         self.assertIn('sysconfig.get_path("scripts")', setup)
         self.assertIn('uv_version.split()[:2] != ["uv", "0.11.14"]', setup)
+        self.assertIn('os.environ["PATH"] = f"{uv.parent}:{os.environ[\'PATH\']}"', setup)
         locked_python = '"--python",\n            "3.12.10"'
         self.assertIn('"--project",\n            str(DEST)', training_helper)
         self.assertIn("cwd=DEST", training_helper)
