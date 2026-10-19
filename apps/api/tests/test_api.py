@@ -3602,7 +3602,7 @@ class ApiTest(unittest.TestCase):
         api_key, secret_key = "alpaca-reconcile-key", "alpaca-reconcile-secret"
         start, end = date(2024, 1, 2), date(2024, 1, 4)
         sessions = (start, date(2024, 1, 3), end)
-        database = Path(self.temp_dir.name) / "market.duckdb"
+        database = Settings(Path(self.temp_dir.name)).market_data_dir / "market.duckdb"
         with ParquetMarketDataStore(database) as store:
             store.put(
                 tuple(
@@ -3730,7 +3730,7 @@ class ApiTest(unittest.TestCase):
                 corporate_actions_status="snapshot",
             ),
         )
-        database = Path(self.temp_dir.name) / "market.duckdb"
+        database = Settings(Path(self.temp_dir.name)).market_data_dir / "market.duckdb"
         with ParquetMarketDataStore(database) as store:
             store.put(original)
         parquet = database.with_suffix(".parquet")
