@@ -238,6 +238,47 @@ def test_explicit_refresh_reconciles_old_bars_and_actions(tmp_path):
     assert provider.calls == [("SPY", first.session, last.session)]
 
 
+def test_full_refresh_removes_omitted_sessions_only_in_requested_range(tmp_path):
+    first = bar("2024-01-02")
+    omitted = bar("2024-01-03", 103)
+    last = bar("2024-01-04", 104)
+    outside = bar("2024-01-05", 105)
+    other_symbol = DailyOHLCV(
+        "QQQ", omitted.session, 100, 102, 99, 101, 10, "fixture", "generated"
+    )
+    with ParquetMarketDataStore(tmp_path / "market.duckdb") as store:
+        store.put([first, omitted, last, outside, other_symbol])
+        actual = ingest_daily(
+            RecordingProvider([first, last]),
+            store,
+            "SPY",
+            first.session,
+            last.session,
+            refresh_existing=True,
+        )
+        assert actual == (first, last)
+        assert store.get_daily("SPY", outside.session, outside.session) == (outside,)
+        assert store.get_daily("QQQ", omitted.session, omitted.session) == (other_symbol,)
+
+
+def test_full_refresh_with_empty_provider_snapshot_clears_requested_range(tmp_path):
+    first = bar("2024-01-02")
+    last = bar("2024-01-03", 103)
+    with ParquetMarketDataStore(tmp_path / "market.duckdb") as store:
+        store.put([first, last])
+        assert (
+            ingest_daily(
+                RecordingProvider([]),
+                store,
+                "SPY",
+                first.session,
+                last.session,
+                refresh_existing=True,
+            )
+            == ()
+        )
+
+
 def test_ingestion_rejects_non_boolean_refresh_flag(tmp_path):
     with ParquetMarketDataStore(tmp_path / "market.duckdb") as store:
         with pytest.raises(ValueError, match="must be a boolean"):

@@ -42,7 +42,7 @@ class ColabNotebookSetupTests(unittest.TestCase):
         setup_index = next(
             index
             for index, cell in enumerate(cells)
-            if "!uv sync --locked --all-packages --all-groups --python 3.12.10"
+            if '"sync", "--locked", "--all-packages", "--all-groups"'
             in "".join(cell.get("source", []))
         )
         setup = "".join(cells[setup_index]["source"])
@@ -57,9 +57,11 @@ class ColabNotebookSetupTests(unittest.TestCase):
             for cell in cells
             if "def run_quantlab_with_training_inputs" in "".join(cell.get("source", []))
         )
-        self.assertIn("!uv sync --locked --all-packages --all-groups --python 3.12.10", setup)
+        self.assertIn('"sync", "--locked", "--all-packages", "--all-groups"', setup)
         self.assertLess(cd_index, setup_index)
-        self.assertIn("!uv python install 3.12.10", setup)
+        self.assertIn('"python", "install", "3.12.10"', setup)
+        self.assertIn('sysconfig.get_path("scripts")', setup)
+        self.assertIn('uv_version.split()[:2] != ["uv", "0.11.14"]', setup)
         locked_python = '"--python",\n            "3.12.10"'
         self.assertIn('"--project",\n            str(DEST)', training_helper)
         self.assertIn("cwd=DEST", training_helper)
@@ -124,7 +126,7 @@ class ColabNotebookSetupTests(unittest.TestCase):
     def test_colab_toolchains_and_browser_install_remain_pinned(self):
         notebook = json.loads(NOTEBOOK.read_text(encoding="utf-8"))
         cells = ["".join(cell.get("source", [])) for cell in notebook["cells"]]
-        setup = next(cell for cell in cells if "uv sync --locked" in cell)
+        setup = next(cell for cell in cells if '"sync", "--locked"' in cell)
         browser = next(
             cell
             for cell in cells
@@ -133,9 +135,9 @@ class ColabNotebookSetupTests(unittest.TestCase):
 
         for requirement in (
             "%pip -q install uv==0.11.14",
-            "uv python install 3.12.10",
-            "--python 3.12.10",
-            "nodeenv==1.9.1 nodeenv --node=22.14.0",
+            '"python", "install", "3.12.10"',
+            '"--python", "3.12.10"',
+            '"nodeenv==1.9.1", "nodeenv", "--node=22.14.0"',
             "pnpm@11.1.2",
             'subprocess.run(["pnpm", "install", "--frozen-lockfile"], check=True)',
         ):

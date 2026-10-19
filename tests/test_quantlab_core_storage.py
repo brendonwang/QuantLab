@@ -1,4 +1,5 @@
 from datetime import date
+from unittest.mock import patch
 
 import duckdb
 import pytest
@@ -187,6 +188,92 @@ def test_parquet_store_rejects_duplicate_batch_keys(tmp_path):
     with ParquetMarketDataStore(tmp_path / "market.duckdb") as store:
         with pytest.raises(ValueError, match="unique"):
             store.put([bar, bar])
+
+
+def test_snapshot_export_failure_rolls_back_catalog_and_preserves_parquet(tmp_path):
+    database = tmp_path / "market.duckdb"
+    parquet = database.with_suffix(".parquet")
+    original = DailyOHLCV("SPY", date(2024, 1, 2), 100, 102, 99, 101, 50, "p", "l")
+    revised = DailyOHLCV("SPY", original.session, 100, 103, 99, 102, 50, "p", "l")
+    with ParquetMarketDataStore(database) as store:
+        store.put([original])
+        previous_snapshot = parquet.read_bytes()
+        with (
+            patch("quantlab_core.storage.os.replace", side_effect=OSError("disk full")),
+            pytest.raises(RuntimeError, match="previous snapshot was preserved"),
+        ):
+            store.put([revised])
+        assert store.get_daily("SPY", original.session, original.session) == (original,)
+        assert parquet.read_bytes() == previous_snapshot
+
+
+def test_range_replacement_rolls_back_if_parquet_export_fails(tmp_path):
+    database = tmp_path / "market.duckdb"
+    parquet = database.with_suffix(".parquet")
+    original = DailyOHLCV("SPY", date(2024, 1, 2), 100, 102, 99, 101, 50, "p", "l")
+    replacement = DailyOHLCV("SPY", date(2024, 1, 3), 100, 103, 99, 102, 50, "p", "l")
+    with ParquetMarketDataStore(database) as store:
+        store.put([original])
+        previous_snapshot = parquet.read_bytes()
+        with (
+            patch("quantlab_core.storage.os.replace", side_effect=OSError("disk full")),
+            pytest.raises(RuntimeError, match="previous snapshot was preserved"),
+        ):
+            store.replace_range("SPY", original.session, replacement.session, [replacement])
+        assert store.get_daily("SPY", original.session, replacement.session) == (original,)
+        assert parquet.read_bytes() == previous_snapshot
+
+
+def test_range_replacement_allows_provider_and_feed_change(tmp_path):
+    session = date(2024, 1, 2)
+    previous = DailyOHLCV("SPY", session, 100, 102, 99, 101, 50, "Alpaca", "feed=iex")
+    replacement = DailyOHLCV("SPY", session, 100, 103, 99, 102, 50, "Alpaca", "feed=sip")
+    with ParquetMarketDataStore(tmp_path / "market.duckdb") as store:
+        store.put([previous])
+        store.replace_range("SPY", session, session, [replacement])
+        assert store.get_daily("SPY", session, session) == (replacement,)
+
+
+def test_failed_duckdb_commit_restores_the_previous_parquet_snapshot(tmp_path):
+    class FailCommitConnection:
+        def __init__(self, connection):
+            self.connection = connection
+
+        def execute(self, sql, *args, **kwargs):
+            if sql == "COMMIT":
+                raise RuntimeError("commit failed")
+            return self.connection.execute(sql, *args, **kwargs)
+
+        def __getattr__(self, name):
+            return getattr(self.connection, name)
+
+    database = tmp_path / "market.duckdb"
+    parquet = database.with_suffix(".parquet")
+    original = DailyOHLCV("SPY", date(2024, 1, 2), 100, 102, 99, 101, 50, "p", "l")
+    revised = DailyOHLCV("SPY", original.session, 100, 103, 99, 102, 50, "p", "l")
+    with ParquetMarketDataStore(database) as store:
+        store.put([original])
+        previous_snapshot = parquet.read_bytes()
+        store._connection = FailCommitConnection(store._connection)
+        with pytest.raises(RuntimeError, match="previous Parquet snapshot was restored"):
+            store.put([revised])
+        assert store.get_daily("SPY", original.session, original.session) == (original,)
+        assert parquet.read_bytes() == previous_snapshot
+
+
+def test_startup_rebuilds_stale_parquet_from_nonempty_catalog(tmp_path):
+    database = tmp_path / "market.duckdb"
+    parquet = database.with_suffix(".parquet")
+    original = DailyOHLCV("SPY", date(2024, 1, 2), 100, 102, 99, 101, 50, "p", "l")
+    with ParquetMarketDataStore(database) as store:
+        store.put([original])
+    parquet.write_bytes(b"snapshot from an interrupted transaction")
+
+    with ParquetMarketDataStore(database) as store:
+        assert store.get_daily("SPY", original.session, original.session) == (original,)
+    database.unlink()
+    with ParquetMarketDataStore(database) as store:
+        assert store.get_daily("SPY", original.session, original.session) == (original,)
 
 
 def test_existing_catalog_refreshes_its_parquet_snapshot(tmp_path):

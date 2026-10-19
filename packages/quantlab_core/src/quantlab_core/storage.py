@@ -1,6 +1,7 @@
 """Local Parquet persistence and DuckDB queries for daily bars."""
 
 import os
+import shutil
 import tempfile
 from datetime import date, datetime
 from pathlib import Path
@@ -20,7 +21,6 @@ class ParquetMarketDataStore:
         self._parquet_path = path.with_suffix(".parquet")
         self._connection = duckdb.connect(str(path))
         self._connection.execute("BEGIN TRANSACTION")
-        recovered_snapshot = False
         try:
             had_table = self._connection.execute(
                 "SELECT count(*) FROM information_schema.tables WHERE table_name = 'daily_bars'"
@@ -66,7 +66,6 @@ class ParquetMarketDataStore:
                         f"ALTER TABLE daily_bars ADD COLUMN {name} {kind} {default}"
                     )
             if (not had_table or empty_table) and self._parquet_path.exists():
-                recovered_snapshot = True
                 parquet = str(self._parquet_path).replace("'", "''")
                 snapshot_columns = {
                     row[0]
@@ -119,7 +118,7 @@ class ParquetMarketDataStore:
             self._connection.close()
             raise
         try:
-            self._write_snapshot(preserve_on_error=recovered_snapshot)
+            self._write_snapshot()
         except Exception:
             self._connection.close()
             raise
@@ -134,7 +133,39 @@ class ParquetMarketDataStore:
         self.close()
 
     def put(self, bars: Iterable[DailyOHLCV]) -> None:
+        self._put(tuple(bars))
+
+    def replace_range(
+        self,
+        symbol: str,
+        start: date,
+        end: date,
+        bars: Iterable[DailyOHLCV],
+    ) -> None:
+        ticker = _symbol(symbol)
+        if (
+            not isinstance(start, date)
+            or isinstance(start, datetime)
+            or not isinstance(end, date)
+            or isinstance(end, datetime)
+            or start > end
+        ):
+            raise ValueError("start and end must be dates with start <= end")
         records = tuple(bars)
+        if any(
+            not isinstance(bar, DailyOHLCV)
+            or bar.symbol != ticker
+            or not start <= bar.session <= end
+            for bar in records
+        ):
+            raise ValueError("replacement bars must match the symbol and range")
+        self._put(records, (ticker, start, end))
+
+    def _put(
+        self,
+        records: tuple[DailyOHLCV, ...],
+        replacement: tuple[str, date, date] | None = None,
+    ) -> None:
         keys = [(bar.symbol, bar.session) for bar in records]
         if len(keys) != len(set(keys)):
             raise ValueError("bars must have unique symbol/session pairs")
@@ -162,78 +193,117 @@ class ParquetMarketDataStore:
             )
             for b in records
         ]
-        if not rows:
+        if not rows and replacement is None:
             return
-        self._connection.execute("CREATE TEMP TABLE incoming AS SELECT * FROM daily_bars LIMIT 0")
+        self._connection.execute("BEGIN TRANSACTION")
         try:
-            self._connection.executemany(
-                "INSERT INTO incoming VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, "
-                "?, ?, ?)",
-                rows,
-            )
-            conflict = self._connection.execute(
-                """SELECT 1 FROM incoming i JOIN daily_bars d USING (symbol, session)
-                   WHERE i.provider IS DISTINCT FROM d.provider
-                      OR i.license IS DISTINCT FROM d.license
-                      OR (
-                          i.data_origin <> 'unspecified'
-                          AND d.data_origin <> 'unspecified'
-                          AND i.data_origin IS DISTINCT FROM d.data_origin
-                      ) LIMIT 1"""
-            ).fetchone()
-            if conflict:
-                raise ValueError(
-                    "stored bar provenance conflicts with incoming symbol/session pair"
+            if rows:
+                self._connection.execute(
+                    "CREATE TEMP TABLE incoming AS SELECT * FROM daily_bars LIMIT 0"
                 )
-            self._connection.execute(
-                """INSERT INTO daily_bars SELECT * FROM incoming
-                   ON CONFLICT (symbol, session) DO UPDATE SET
-                   open = excluded.open, high = excluded.high, low = excluded.low,
-                   close = excluded.close, volume = excluded.volume,
-                   provider = excluded.provider, license = excluded.license,
-                   adjusted_open = COALESCE(excluded.adjusted_open, daily_bars.adjusted_open),
-                   adjusted_high = COALESCE(excluded.adjusted_high, daily_bars.adjusted_high),
-                   adjusted_low = COALESCE(excluded.adjusted_low, daily_bars.adjusted_low),
-                   adjusted_close = COALESCE(excluded.adjusted_close, daily_bars.adjusted_close),
-                   adjusted_volume = COALESCE(excluded.adjusted_volume,
-                                              daily_bars.adjusted_volume),
-                   dividend_cash = excluded.dividend_cash,
-                   split_factor = excluded.split_factor,
-                   rights_review_json = COALESCE(excluded.rights_review_json,
-                                                 daily_bars.rights_review_json),
-                   data_origin = CASE WHEN excluded.data_origin = 'unspecified'
-                                      THEN daily_bars.data_origin
-                                      ELSE excluded.data_origin END,
-                   corporate_actions_status = excluded.corporate_actions_status"""
-            )
-        finally:
-            self._connection.execute("DROP TABLE incoming")
-        self._write_snapshot()
-
-    def _write_snapshot(self, preserve_on_error: bool = False) -> None:
-        try:
-            with tempfile.TemporaryDirectory(dir=self._parquet_path.parent) as directory:
-                snapshot = Path(directory) / self._parquet_path.name
-                parquet = str(snapshot).replace("'", "''")
-                self._connection.execute(f"COPY daily_bars TO '{parquet}' (FORMAT PARQUET)")
-                # shortcut: DB and snapshot lack atomic commit, upgrade for crash-safe recovery.
-                os.replace(snapshot, self._parquet_path)
-        except Exception as error:
-            if preserve_on_error:
-                raise RuntimeError(
-                    "Parquet recovery succeeded but snapshot refresh failed; "
-                    "the original snapshot was preserved"
-                ) from error
+                try:
+                    self._connection.executemany(
+                        "INSERT INTO incoming VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, "
+                        "?, ?, ?, ?, ?)",
+                        rows,
+                    )
+                    if replacement is None:
+                        conflict = self._connection.execute(
+                            """SELECT 1 FROM incoming i JOIN daily_bars d USING (symbol, session)
+                               WHERE i.provider IS DISTINCT FROM d.provider
+                                  OR i.license IS DISTINCT FROM d.license
+                                  OR (
+                                      i.data_origin <> 'unspecified'
+                                      AND d.data_origin <> 'unspecified'
+                                      AND i.data_origin IS DISTINCT FROM d.data_origin
+                                  ) LIMIT 1"""
+                        ).fetchone()
+                        if conflict:
+                            raise ValueError(
+                                "stored bar provenance conflicts with incoming symbol/session pair"
+                            )
+                    if replacement is not None:
+                        self._connection.execute(
+                            "DELETE FROM daily_bars WHERE symbol = ? AND session BETWEEN ? AND ?",
+                            replacement,
+                        )
+                    self._connection.execute(
+                        """INSERT INTO daily_bars SELECT * FROM incoming
+                           ON CONFLICT (symbol, session) DO UPDATE SET
+                           open = excluded.open, high = excluded.high, low = excluded.low,
+                           close = excluded.close, volume = excluded.volume,
+                           provider = excluded.provider, license = excluded.license,
+                           adjusted_open = COALESCE(excluded.adjusted_open,
+                                                    daily_bars.adjusted_open),
+                           adjusted_high = COALESCE(excluded.adjusted_high,
+                                                    daily_bars.adjusted_high),
+                           adjusted_low = COALESCE(excluded.adjusted_low,
+                                                   daily_bars.adjusted_low),
+                           adjusted_close = COALESCE(excluded.adjusted_close,
+                                                     daily_bars.adjusted_close),
+                           adjusted_volume = COALESCE(excluded.adjusted_volume,
+                                                      daily_bars.adjusted_volume),
+                           dividend_cash = excluded.dividend_cash,
+                           split_factor = excluded.split_factor,
+                           rights_review_json = COALESCE(excluded.rights_review_json,
+                                                         daily_bars.rights_review_json),
+                           data_origin = CASE WHEN excluded.data_origin = 'unspecified'
+                                              THEN daily_bars.data_origin
+                                              ELSE excluded.data_origin END,
+                           corporate_actions_status = excluded.corporate_actions_status"""
+                    )
+                finally:
+                    self._connection.execute("DROP TABLE incoming")
+            elif replacement is not None:
+                self._connection.execute(
+                    "DELETE FROM daily_bars WHERE symbol = ? AND session BETWEEN ? AND ?",
+                    replacement,
+                )
+            self._write_snapshot(commit_transaction=True)
+        except Exception:
             try:
-                self._parquet_path.unlink(missing_ok=True)
-            except OSError as cleanup_error:
+                self._connection.execute("ROLLBACK")
+            except duckdb.Error:
+                pass
+            raise
+
+    def _write_snapshot(self, *, commit_transaction: bool = False) -> None:
+        with tempfile.TemporaryDirectory(dir=self._parquet_path.parent) as directory:
+            snapshot = Path(directory) / self._parquet_path.name
+            backup = Path(directory) / f"previous-{self._parquet_path.name}"
+            parquet = str(snapshot).replace("'", "''")
+            self._connection.execute(f"COPY daily_bars TO '{parquet}' (FORMAT PARQUET)")
+            had_snapshot = self._parquet_path.exists()
+            if commit_transaction and had_snapshot:
+                try:
+                    os.link(self._parquet_path, backup)
+                except OSError:
+                    shutil.copy2(self._parquet_path, backup)
+            published = False
+            try:
+                # shortcut: startup reconciles the snapshots; no journal for readers before init.
+                os.replace(snapshot, self._parquet_path)
+                published = True
+                if commit_transaction:
+                    self._connection.execute("COMMIT")
+            except Exception as error:
+                if published:
+                    try:
+                        if had_snapshot:
+                            os.replace(backup, self._parquet_path)
+                        else:
+                            self._parquet_path.unlink(missing_ok=True)
+                    except OSError as restore_error:
+                        raise RuntimeError(
+                            "DuckDB snapshot commit failed and the previous Parquet snapshot "
+                            "could not be restored"
+                        ) from restore_error
+                    raise RuntimeError(
+                        "DuckDB snapshot commit failed; the previous Parquet snapshot was restored"
+                    ) from error
                 raise RuntimeError(
-                    "DuckDB was updated, Parquet export failed, and the stale "
-                    "snapshot could not be removed"
-                ) from cleanup_error
-            raise RuntimeError(
-                "DuckDB was updated but Parquet export failed; the stale snapshot was removed"
-            ) from error
+                    "Parquet snapshot publish failed; the previous snapshot was preserved"
+                ) from error
 
     def get_daily(self, symbol: str, start: date, end: date) -> tuple[DailyOHLCV, ...]:
         ticker = _symbol(symbol)
