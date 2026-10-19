@@ -951,6 +951,11 @@ def mock_market_data_ingestion(page) -> dict[str, int | bool]:
                     "missing_sessions": [],
                     "duplicate_sessions": [],
                     "unexpected_sessions": [],
+                    "corporate_actions_status_counts": {
+                        "verified": 0,
+                        "snapshot": 1,
+                        "unknown": 0,
+                    },
                     "snapshot_sha256": "a" * 64,
                 }
             )
@@ -972,8 +977,9 @@ def mock_market_data_ingestion(page) -> dict[str, int | bool]:
                         "adjusted_low": 9,
                         "adjusted_close": 11,
                         "adjusted_volume": 100,
-                        "dividend_cash": 0,
+                        "dividend_cash": 0.25,
                         "split_factor": 1,
+                        "corporate_actions_status": "snapshot",
                         "operator_rights_attestation": rights_review,
                     }
                 ]
@@ -1056,6 +1062,15 @@ def check_market_data_ingestion(page, state: dict[str, int | bool]) -> None:
     section.get_by_role("img", name="Daily OHLC and volume for QLPOLL").wait_for(
         timeout=10000
     )
+    section.get_by_text("0 verified · 1 snapshot · 0 unknown rows", exact=True).wait_for(
+        timeout=10000
+    )
+    action_row = section.get_by_role("row").filter(has_text="2024-01-02")
+    action_row.get_by_role("cell", name="0.25").wait_for(timeout=10000)
+    action_row.get_by_role("cell", name="1").wait_for(timeout=10000)
+    section.get_by_text(
+        "Corporate-action status is unverified for some or all rows.", exact=True
+    ).wait_for(timeout=10000)
     attestation = section.get_by_role("group", name="Provider rights attestations")
     attestation.get_by_text(
         "Unverified operator attestation. This does not establish legal clearance."
