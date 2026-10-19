@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import platform
 import re
@@ -12,7 +13,7 @@ import tempfile
 import time
 from datetime import date
 from pathlib import Path
-from urllib.error import URLError
+from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 import numpy as np
@@ -119,16 +120,31 @@ def main() -> None:
         bars = (
             DailyOHLCV("SPY", date(2024, 1, 2), 100, 102, 99, 101, 50, "fixture", "test"),
             DailyOHLCV("SPY", date(2024, 1, 3), 101, 103, 100, 102, 60, "fixture", "test"),
+            DailyOHLCV(
+                "QLARM64", date(2024, 1, 2), 100, 102, 99, 101, 100_000, "synthetic", "verifier"
+            ),
+            DailyOHLCV(
+                "QLARM64", date(2024, 1, 3), 110, 121, 109, 120, 100_000, "synthetic", "verifier"
+            ),
         )
         with ParquetMarketDataStore(market_db) as store:
             store.put(bars)
-            assert store.get_daily("SPY", bars[0].session, bars[-1].session) == bars
+            assert store.get_daily("SPY", bars[0].session, bars[1].session) == bars[:2]
+            assert store.get_daily("QLARM64", bars[2].session, bars[3].session) == bars[2:]
         assert market_db.with_suffix(".parquet").is_file()
 
         with socket.socket() as sock:
             sock.bind(("127.0.0.1", 0))
             port = sock.getsockname()[1]
         env = os.environ.copy()
+        for key in (
+            "TIINGO_API_TOKEN",
+            "ALPACA_PAPER_API_KEY",
+            "ALPACA_PAPER_SECRET_KEY",
+            "TIINGO_RIGHTS_REVIEW_JSON",
+            "ALPACA_MARKET_DATA_RIGHTS_REVIEW_JSON",
+        ):
+            env.pop(key, None)
         env["QUANTLAB_DATA_DIR"] = data_dir
         env["QUANTLAB_STATIC_DIR"] = str(static_dir)
         env["PYTHONPATH"] = os.pathsep.join(
@@ -153,6 +169,42 @@ def main() -> None:
             text=True,
         )
         base_url = f"http://127.0.0.1:{port}"
+
+        def restart_api(process, stage: str):
+            process.terminate()
+            process.wait(timeout=5)
+            process = subprocess.Popen(
+                [
+                    sys.executable,
+                    "-m",
+                    "uvicorn",
+                    "app.main:app",
+                    "--host",
+                    "127.0.0.1",
+                    "--port",
+                    str(port),
+                ],
+                cwd=ROOT,
+                env=env,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+            )
+            deadline = time.monotonic() + 15
+            while True:
+                if process.poll() is not None:
+                    raise RuntimeError(
+                        f"API server exited during {stage}:\n{process.stdout.read()}"
+                    )
+                try:
+                    with urlopen(f"{base_url}/api/health", timeout=1) as response:
+                        assert response.status == 200
+                        return process
+                except (URLError, TimeoutError):
+                    if time.monotonic() >= deadline:
+                        raise RuntimeError(f"API server did not recover during {stage}.")
+                    time.sleep(0.1)
+
         try:
             deadline = time.monotonic() + 15
             while True:
@@ -197,6 +249,154 @@ def main() -> None:
             with urlopen(f"{base_url}/api/strategies", timeout=3) as response:
                 assert json.load(response)[0]["id"] == created["id"]
 
+            with urlopen(
+                f"{base_url}/api/market-data/QLARM64?start=2024-01-02&end=2024-01-03"
+            ) as response:
+                synthetic_bars = json.load(response)
+            assert [bar["session"] for bar in synthetic_bars] == ["2024-01-02", "2024-01-03"]
+            execution_bar = synthetic_bars[-1]
+
+            request = Request(
+                f"{base_url}/api/paper-trading/accounts",
+                data=json.dumps({"initial_cash_usd": 10000.0}).encode(),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urlopen(request, timeout=5) as response:
+                account = json.load(response)
+            assert account["mode"] == "local_simulated"
+            account_id = account["id"]
+            account_url = f"{base_url}/api/paper-trading/accounts/{account_id}"
+            stop_url = f"{account_url}/emergency-stop"
+            with urlopen(Request(stop_url, data=b"", method="POST"), timeout=5) as response:
+                assert not json.load(response)["failures"]
+
+            def stopped_order(order_id: str) -> None:
+                payload = {
+                    "client_order_id": order_id,
+                    "symbol": "QLARM64",
+                    "side": "buy",
+                    "quantity": 1.0,
+                    "signal_session": "2024-01-02",
+                }
+                request = Request(
+                    f"{account_url}/orders",
+                    data=json.dumps(payload).encode(),
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                try:
+                    urlopen(request, timeout=5)
+                except HTTPError as error:
+                    assert error.code == 409
+                else:
+                    raise AssertionError("emergency stop accepted a local simulated order")
+
+            stopped_order("arm64-stop-before-restart")
+            with urlopen(account_url, timeout=5) as response:
+                first_detail = json.load(response)
+            assert (
+                next(
+                    o
+                    for o in first_detail["orders"]
+                    if o["client_order_id"] == "arm64-stop-before-restart"
+                )["rejection_reason"]
+                == "emergency_stop"
+            )
+
+            process = restart_api(process, "restart")
+
+            with urlopen(account_url, timeout=5) as response:
+                restarted_detail = json.load(response)
+            assert restarted_detail["emergency_stop"]
+            assert any(
+                o["client_order_id"] == "arm64-stop-before-restart"
+                and o["rejection_reason"] == "emergency_stop"
+                for o in restarted_detail["orders"]
+            )
+            stopped_order("arm64-stop-after-restart")
+            with urlopen(account_url, timeout=5) as response:
+                restarted_detail = json.load(response)
+            assert {
+                o["client_order_id"]
+                for o in restarted_detail["orders"]
+                if o["rejection_reason"] == "emergency_stop"
+            } >= {"arm64-stop-before-restart", "arm64-stop-after-restart"}
+            with urlopen(Request(stop_url, data=b"", method="DELETE"), timeout=5) as response:
+                assert json.load(response)["emergency_stop"] is False
+
+            accepted_payload = {
+                "client_order_id": "arm64-accepted-next-session",
+                "symbol": "QLARM64",
+                "side": "buy",
+                "quantity": 1.0,
+                "signal_session": "2024-01-02",
+            }
+            request = Request(
+                f"{account_url}/orders",
+                data=json.dumps(accepted_payload).encode(),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urlopen(request, timeout=5) as response:
+                accepted = json.load(response)
+            assert accepted["status"] == "accepted" and accepted["eligible_session"] == "2024-01-03"
+            with urlopen(
+                Request(f"{account_url}/process", data=b"", method="POST"), timeout=10
+            ) as response:
+                filled_detail = json.load(response)
+            filled = next(
+                o
+                for o in filled_detail["orders"]
+                if o["client_order_id"] == accepted_payload["client_order_id"]
+            )
+            fill_price = filled["average_fill_price_usd"]
+            assert filled["status"] == "filled"
+            assert math.isfinite(fill_price) and math.isclose(
+                fill_price, execution_bar["open"], rel_tol=0, abs_tol=1e-9
+            )
+            position = next(
+                p for p in filled_detail["account"]["positions"] if p["symbol"] == "QLARM64"
+            )
+            cash = filled_detail["account"]["cash_usd"]
+            equity = filled_detail["account"]["equity_usd"]
+            market_value = position["market_value_usd"]
+            assert math.isfinite(position["quantity"]) and math.isclose(
+                position["quantity"], 1.0, rel_tol=0, abs_tol=1e-9
+            )
+            assert math.isfinite(market_value) and math.isclose(
+                market_value, execution_bar["close"], rel_tol=0, abs_tol=1e-9
+            )
+            assert math.isfinite(cash) and math.isclose(
+                cash, 10000.0 - execution_bar["open"], rel_tol=0, abs_tol=1e-9
+            )
+            assert math.isfinite(equity) and math.isclose(
+                equity, cash + execution_bar["close"], rel_tol=0, abs_tol=1e-9
+            )
+            assert filled_detail["data_session"] == "2024-01-03"
+            assert filled_detail["execution_assumptions"]["commission_bps"] == 0
+            assert filled_detail["execution_assumptions"]["slippage_bps"] == 0
+
+            process = restart_api(process, "final restart")
+            with urlopen(account_url, timeout=5) as response:
+                persisted_detail = json.load(response)
+            assert not persisted_detail["emergency_stop"]
+            assert persisted_detail["account"]["mode"] == "local_simulated"
+            assert persisted_detail["account"] == filled_detail["account"]
+            assert persisted_detail["orders"] == filled_detail["orders"]
+            assert persisted_detail["data_session"] == "2024-01-03"
+            assert persisted_detail["execution_assumptions"]["commission_bps"] == 0
+            assert persisted_detail["execution_assumptions"]["slippage_bps"] == 0
+            print(
+                "PASS: local paper lifecycle "
+                f"fixture=QLARM64 account={account_id} "
+                "rejected=arm64-stop-before-restart,arm64-stop-after-restart "
+                f"accepted={accepted_payload['client_order_id']} "
+                f"signal={accepted['signal_session']} eligible={accepted['eligible_session']} "
+                f"data={persisted_detail['data_session']} raw_open_fill={fill_price:.6f} "
+                f"position_mark={market_value:.6f} cash={cash:.6f} equity={equity:.6f}"
+            )
+
             if args.model_bundle is not None:
                 request = Request(
                     f"{base_url}/api/models/import",
@@ -238,8 +438,7 @@ def main() -> None:
                 with urlopen(request, timeout=10) as response:
                     forecast = json.load(response)
                 assert any(
-                    prediction["symbol"] == "QLSMOKE"
-                    for prediction in forecast["predictions"]
+                    prediction["symbol"] == "QLSMOKE" for prediction in forecast["predictions"]
                 )
                 assert forecast["orders_created"] is False
         finally:
