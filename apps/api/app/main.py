@@ -2555,6 +2555,10 @@ def get_market_data_quality(symbol: str, start: date, end: date):
             "missing_sessions": report.missing_sessions,
             "duplicate_sessions": report.duplicate_sessions,
             "unexpected_sessions": report.unexpected_sessions,
+            "corporate_actions_status_counts": {
+                status: sum(bar.corporate_actions_status == status for bar in bars)
+                for status in ("unknown", "snapshot", "verified")
+            },
             "snapshot_sha256": input_bars_sha256(bars) if bars else None,
         }
     except ValueError as error:

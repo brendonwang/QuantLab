@@ -22,6 +22,12 @@ test("stored-symbol and corporate-action tables have identifying captions", () =
   assert.match(source, /<caption>Corporate actions reported in persisted daily bars<\/caption>/);
 });
 
+test("Market Data reports action-coverage counts without treating attestation as proof", () => {
+  assert.match(source, /quality\.corporate_actions_status_counts\.verified[\s\S]*?quality\.corporate_actions_status_counts\.snapshot[\s\S]*?quality\.corporate_actions_status_counts\.unknown/);
+  assert.match(source, /Verified is an operator attestation, not independent proof/);
+  assert.match(source, /Raw action-sensitive calculations require verified coverage for the full interval/);
+});
+
 test("operator-review coverage counts attested and legacy bars without a rights claim", () => {
   const coverage = operatorRightsReviewCoverage([
     { operator_rights_attestation: { provider: "fixture" } },

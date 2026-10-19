@@ -3624,6 +3624,33 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(report["unexpected_sessions"], ["2024-01-06"])
         self.assertEqual(report["missing_sessions"], ["2024-01-03", "2024-01-04", "2024-01-05"])
 
+    def test_market_data_quality_counts_corporate_action_statuses(self):
+        bars = (
+            DailyOHLCV("SPY", date(2024, 1, 2), 10, 12, 9, 11, 100, "Fixture", "local"),
+            DailyOHLCV(
+                "SPY", date(2024, 1, 3), 10, 12, 9, 11, 100, "Fixture", "local",
+                corporate_actions_status="snapshot",
+            ),
+            DailyOHLCV(
+                "SPY", date(2024, 1, 4), 10, 12, 9, 11, 100, "Fixture", "local",
+                corporate_actions_status="verified",
+            ),
+        )
+        database = Path(self.temp_dir.name) / "market-data" / "market.duckdb"
+        with ParquetMarketDataStore(database) as store:
+            store.put(bars)
+
+        response = self.client.get(
+            "/api/market-data/SPY/quality?start=2024-01-02&end=2024-01-04"
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        report = response.json()
+        self.assertTrue(report["valid"])
+        self.assertEqual(
+            report["corporate_actions_status_counts"],
+            {"unknown": 1, "snapshot": 1, "verified": 1},
+        )
+
     def test_synthetic_demo_is_idempotent_and_returns_complete_pit_strategy(self):
         url = "/api/market-data/demo?symbol=QQQ&start=2024-01-08&end=2024-01-12"
         first = self.client.post(url)

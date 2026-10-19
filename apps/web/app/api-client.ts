@@ -49,7 +49,8 @@ export type StorageUsage = { areas: Record<string, number>; total_bytes: number 
 export type MarketDataQuality = {
   symbol: string; start: string; end: string; expected_sessions: number; observed_sessions: number;
   valid: boolean; missing_sessions: string[]; duplicate_sessions: string[];
-  unexpected_sessions: string[]; snapshot_sha256: string | null;
+  unexpected_sessions: string[]; corporate_actions_status_counts: Record<"unknown" | "snapshot" | "verified", number>;
+  snapshot_sha256: string | null;
 };
 export type StoredInstrument = { symbol: string; first_session: string; last_session: string; bar_count: number };
 export type SyntheticDemo = { strategy: Strategy; symbol: string; start: string; end: string; row_count: number; provider: "synthetic"; license: "generated" };

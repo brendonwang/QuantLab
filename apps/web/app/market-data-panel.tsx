@@ -392,6 +392,7 @@ export default function MarketDataPanel({ onDemoCreated }: { onDemoCreated: (str
         <div><span>MISSING SESSIONS</span><strong>{quality ? `${quality.missing_sessions.length} missing · ${quality.observed_sessions} observed / ${quality.expected_sessions} expected` : qualityError ? "Report unavailable" : bars ? "Loading report…" : "Not loaded"}</strong>
           {quality && quality.missing_sessions.length > 0 && <details><summary>Show missing sessions</summary><ul>{quality.missing_sessions.map((session) => <li key={session}>{session}</li>)}</ul></details>}
         </div>
+        <div><span>CORPORATE-ACTION COVERAGE</span><strong>{quality ? `${quality.corporate_actions_status_counts.verified} verified · ${quality.corporate_actions_status_counts.snapshot} snapshot · ${quality.corporate_actions_status_counts.unknown} unknown rows` : qualityError ? "Report unavailable" : bars ? "Loading report…" : "Not loaded"}</strong><p className="market-help">Verified is an operator attestation, not independent proof. Raw action-sensitive calculations require verified coverage for the full interval.</p></div>
         <div><span>STORED RANGE FINGERPRINT</span><strong>{quality?.snapshot_sha256 ? `SHA-256 fingerprint of bars currently stored in the requested range: ${quality.snapshot_sha256}` : qualityError ? "Report unavailable" : bars ? "Fingerprint unavailable" : "Not loaded"}</strong></div>
       </div>
       {qualityError && <div className="market-help" role="status">Quality report unavailable: {qualityError} Retrieved bars are still shown above.</div>}
