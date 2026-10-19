@@ -3733,6 +3733,8 @@ class ApiTest(unittest.TestCase):
         database = Path(self.temp_dir.name) / "market.duckdb"
         with ParquetMarketDataStore(database) as store:
             store.put(original)
+        parquet = database.with_suffix(".parquet")
+        original_snapshot = parquet.read_bytes()
 
         class Response:
             def __init__(self, payload):
@@ -3802,6 +3804,7 @@ class ApiTest(unittest.TestCase):
              for bar in stored],
             [("2024-01-02", 91.0, 0.25, 0.5), ("2024-01-03", 96.0, 0.1, 1.0)],
         )
+        self.assertEqual(parquet.read_bytes(), original_snapshot)
         self.assertNotIn(api_key, response.text + completed.text + bars.text)
         self.assertNotIn(secret_key, response.text + completed.text + bars.text)
 
