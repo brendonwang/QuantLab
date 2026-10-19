@@ -912,6 +912,110 @@ def check_strategy_list_race(page) -> None:
     strategy_list.get_by_text(strategy["name"], exact=True).wait_for(timeout=10000)
 
 
+def check_strategy_membership_csv_import(page) -> None:
+    strategy = {
+        "id": 987654,
+        "version": 1,
+        "name": "Targeted membership CSV strategy",
+        "description": "Synthetic browser fixture.",
+        "config": {},
+        "archived": False,
+    }
+    def mock_strategy_save(route) -> None:
+        if route.request.method == "GET":
+            response = route.fetch()
+            rows = response.json()
+            route.fulfill(response=response, json=[*rows, strategy])
+            return
+        payload = route.request.post_data_json
+        if route.request.method == "POST" and route.request.url.endswith("/api/strategies"):
+            expected = {
+                "threshold": 0.15,
+                "max_weight": 0.3,
+                "eligibility_source": "Operator supplied CSV",
+                "eligible_symbols_by_session": {
+                    "2024-01-02": ["AAA", "BBB"],
+                    "2024-01-03": ["CCC"],
+                },
+            }
+            if payload["config"] != expected:
+                raise AssertionError("Creating the imported strategy lost config or membership")
+            strategy.update(payload)
+            route.fulfill(status=201, json=strategy)
+            return
+        if route.request.method == "PATCH" and route.request.url.endswith(
+            f"/api/strategies/{strategy['id']}"
+        ):
+            expected = {
+                "threshold": 0.15,
+                "max_weight": 0.3,
+                "eligibility_source": "Operator supplied CSV",
+                "eligible_symbols_by_session": {"2024-01-04": ["DDD"]},
+            }
+            if payload["config"] != expected:
+                raise AssertionError("Updating the imported strategy lost config or membership")
+            strategy.update(payload)
+            strategy["version"] += 1
+            route.fulfill(json=strategy)
+            return
+        raise AssertionError(f"Unexpected strategy membership request: {route.request.method}")
+
+    page.route("**/api/strategies**", mock_strategy_save)
+    page.locator("#strategy-name").fill(strategy["name"])
+    page.locator("#strategy-config").fill(json.dumps({"threshold": 0.15, "max_weight": 0.3}))
+    page.locator("#strategy-eligibility-csv").set_input_files(
+        {
+            "name": "membership.csv",
+            "mimeType": "text/csv",
+            "buffer": b"session,symbol\n2024-01-02,AAA\n2024-01-02,BBB\n2024-01-03,CCC\n",
+        }
+    )
+    page.get_by_role("status").filter(
+        has_text="Imported 3 memberships across 2 sessions into the unsaved draft."
+    ).wait_for(timeout=10000)
+    with page.expect_response(
+        lambda response: response.url.endswith("/api/strategies")
+        and response.request.method == "POST",
+        timeout=10000,
+    ) as created:
+        page.get_by_role("button", name="Create strategy").click()
+    if created.value.status != 201:
+        raise AssertionError("The membership CSV strategy was not created")
+
+    strategy_list = page.get_by_role("region", name="Strategies list")
+    strategy_list.get_by_text(strategy["name"], exact=True).wait_for(timeout=10000)
+    strategy_list.get_by_role("button", name=f"Edit {strategy['name']}").click()
+    page.locator("#strategy-eligibility-csv").set_input_files(
+        {
+            "name": "membership-update.csv",
+            "mimeType": "text/csv",
+            "buffer": b"session,symbol\n2024-01-04,DDD\n",
+        }
+    )
+    page.get_by_role("status").filter(
+        has_text="Imported 1 memberships across 1 sessions into the unsaved draft."
+    ).wait_for(timeout=10000)
+    with page.expect_response(
+        lambda response: response.url.endswith(f"/api/strategies/{strategy['id']}")
+        and response.request.method == "PATCH",
+        timeout=10000,
+    ) as updated:
+        page.get_by_role("button", name="Save changes").click()
+    if updated.value.status != 200 or updated.value.json()["version"] != 2:
+        raise AssertionError("The membership CSV strategy update did not create version 2")
+
+    page.get_by_role("navigation", name="Main navigation").get_by_role(
+        "link", name="Backtesting"
+    ).click()
+    backtest_strategy = page.locator("#bt-strategy")
+    backtest_strategy.locator(f'option[value="{strategy["id"]}"]').wait_for(
+        state="attached", timeout=10000
+    )
+    backtest_strategy.select_option(str(strategy["id"]))
+    if backtest_strategy.input_value() != str(strategy["id"]):
+        raise AssertionError("The imported membership strategy is not selectable for backtesting")
+
+
 def mock_market_data_ingestion(page) -> dict[str, int | bool]:
     state: dict[str, int | bool] = {"status_checks": 0, "completed": False}
     symbol, start, end, job_id = "QLPOLL", "2024-01-02", "2024-01-02", 93
@@ -1858,6 +1962,7 @@ def main() -> None:
                             check_backtest_progress(page, backtest_state)
                         if args.section == "strategies":
                             check_strategy_list_race(page)
+                            check_strategy_membership_csv_import(page)
                             check_strategy_model_list_race(page, strategy_model_artifact)
                             check_strategy_model_error_retry(
                                 page, strategy_model_artifact, strategy_model_requests

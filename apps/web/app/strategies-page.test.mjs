@@ -28,6 +28,17 @@ test("strategy model selector uses the dark form and focus styles", () => {
   assert.match(css, /\.form-panel input:focus,\.form-panel select:focus,\.form-panel textarea:focus\{border-color:#52735b\}/);
 });
 
+test("Strategies imports exact operator-supplied CSV membership into the draft config", () => {
+  const page = readFileSync(new URL("./page.tsx", import.meta.url), "utf8");
+
+  assert.match(page, /id="strategy-eligibility-csv" type="file" accept="\.csv,text\/csv"/);
+  assert.match(page, /parseEligibilityCsv\(await file\.text\(\)\)/);
+  assert.match(page, /eligibility_source: "Operator supplied CSV"/);
+  assert.match(page, /eligible_symbols_by_session: membership/);
+  assert.match(page, /provenance and complete point-in-time coverage are unverified/);
+  assert.match(page, /Imported \{Object\.values\(eligibilityPreview\)/);
+});
+
 test("canceling strategy archive returns before the archive API call", () => {
   const page = readFileSync(new URL("./page.tsx", import.meta.url), "utf8");
   const archive = page.match(/async function archiveStrategy\(strategy: Strategy\) \{([\s\S]*?)\n  \}/)?.[1];

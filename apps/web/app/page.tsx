@@ -1,7 +1,8 @@
 "use client";
 
-import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
+import { ChangeEvent, FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { api, RegisteredModel, Strategy } from "./api-client";
+import { parseEligibilityCsv } from "./eligibility-csv.mjs";
 import MarketDataPanel from "./market-data-panel";
 import BacktestingPanel from "./backtesting-panel";
 import BacktestOverview from "./backtest-overview";
@@ -24,6 +25,8 @@ export default function Home() {
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [configText, setConfigText] = useState("{}");
+  const [eligibilityPreview, setEligibilityPreview] = useState<Record<string, string[]> | null>(null);
+  const [eligibilityError, setEligibilityError] = useState("");
   const [modelArtifactId, setModelArtifactId] = useState("");
   const [editingId, setEditingId] = useState<number | null>(null);
   const [formError, setFormError] = useState("");
@@ -89,6 +92,8 @@ export default function Home() {
     setName(strategy.name);
     setDescription(strategy.description ?? "");
     setConfigText(JSON.stringify(strategy.config, null, 2));
+    setEligibilityPreview(null);
+    setEligibilityError("");
     setModelArtifactId(typeof strategy.config.model_artifact_id === "string" ? strategy.config.model_artifact_id : "");
     setFormError("");
     location.hash = "#strategies";
@@ -99,8 +104,33 @@ export default function Home() {
     setName("");
     setDescription("");
     setConfigText("{}");
+    setEligibilityPreview(null);
+    setEligibilityError("");
     setModelArtifactId("");
     setFormError("");
+  }
+
+  async function importEligibilityCsv(event: ChangeEvent<HTMLInputElement>) {
+    const input = event.currentTarget;
+    const file = input.files?.[0];
+    input.value = "";
+    if (!file) return;
+    setEligibilityError("");
+    try {
+      const membership = parseEligibilityCsv(await file.text());
+      const existing: unknown = JSON.parse(configText);
+      if (!existing || Array.isArray(existing) || typeof existing !== "object") {
+        throw new Error("Configuration must be a JSON object before importing membership.");
+      }
+      setConfigText(JSON.stringify({
+        ...(existing as Record<string, unknown>),
+        eligibility_source: "Operator supplied CSV",
+        eligible_symbols_by_session: membership,
+      }, null, 2));
+      setEligibilityPreview(membership);
+    } catch (err) {
+      setEligibilityError(err instanceof Error ? err.message : "Could not import membership CSV.");
+    }
   }
 
   async function saveStrategy(event: FormEvent<HTMLFormElement>) {
@@ -216,8 +246,16 @@ export default function Home() {
                 </select>
                 {modelsError && <div className="form-error" role="alert">{modelsError} <button type="button" className="market-button secondary" onClick={() => void loadModels()}>Retry model list</button></div>}
                 <p className="config-help">Selected models use the exact registered artifact SHA-256. Model provenance is unverified; selection is explicit and does not follow the active model.</p>
+                <label htmlFor="strategy-eligibility-csv">POINT-IN-TIME MEMBERSHIP CSV <span>SESSION, SYMBOL</span></label>
+                <input id="strategy-eligibility-csv" type="file" accept=".csv,text/csv" onChange={importEligibilityCsv} aria-describedby="strategy-eligibility-help" />
+                <p className="config-help" id="strategy-eligibility-help">Choose a CSV with exactly `session,symbol` columns. Each row adds one symbol for that ISO date. Import replaces this draft’s membership map and keeps other configuration fields. The source is labeled “Operator supplied CSV”; provenance and complete point-in-time coverage are unverified. Include every requested and warm-up session needed by a backtest.</p>
+                {eligibilityError && <div className="form-error" role="alert">{eligibilityError}</div>}
+                {eligibilityPreview && <div className="config-help" role="status" aria-live="polite">
+                  <p>Imported {Object.values(eligibilityPreview).reduce((count, symbols) => count + symbols.length, 0)} memberships across {Object.keys(eligibilityPreview).length} sessions into the unsaved draft.</p>
+                  <details><summary>Review imported membership map</summary><pre>{JSON.stringify(eligibilityPreview, null, 2)}</pre></details>
+                </div>}
                 <label htmlFor="strategy-config">CONFIGURATION JSON <span>OBJECT</span></label>
-                <textarea id="strategy-config" className="config-editor" value={configText} onChange={(event) => setConfigText(event.target.value)} rows={7} spellCheck={false} aria-describedby="strategy-config-help" />
+                <textarea id="strategy-config" className="config-editor" value={configText} onChange={(event) => { setConfigText(event.target.value); setEligibilityPreview(null); setEligibilityError(""); }} rows={7} spellCheck={false} aria-describedby="strategy-config-help" />
               <p className="config-help" id="strategy-config-help">Backtests snapshot this version and require `eligibility_source` plus `eligible_symbols_by_session` for each requested and warm-up session. For mean-variance allocation, set `allocation_method`, positive `risk_aversion`, and nonnegative `turnover_penalty`; optional cash, symbol, and point-in-time sector limits are supported. <a href="#backtesting">Configure a backtest</a>.</p>
                 {formError && <div className="form-error" role="alert">{formError}</div>}
                 <button className="submit" type="submit" disabled={saving || !name.trim()}>{saving ? "Saving…" : editingId === null ? "Create strategy" : "Save changes"}<span>↗</span></button>

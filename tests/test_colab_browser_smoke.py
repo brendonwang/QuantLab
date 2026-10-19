@@ -554,6 +554,23 @@ class ColabBrowserSmokeTests(unittest.TestCase):
             2,
         )
 
+    def test_targeted_strategy_membership_csv_import_covers_preview_and_saved_strategy(self):
+        targeted = SCRIPT.parents[1] / "scripts" / "colab_browser_targeted.py"
+        source = targeted.read_text(encoding="utf-8")
+        check = source.split("def check_strategy_membership_csv_import(page)", 1)[1].split(
+            "\ndef mock_market_data_ingestion", 1
+        )[0]
+
+        self.assertIn('#strategy-eligibility-csv', check)
+        self.assertIn('buffer": b"session,symbol\\n', check)
+        self.assertIn("Imported 3 memberships across 2 sessions into the unsaved draft.", check)
+        self.assertIn('"eligibility_source": "Operator supplied CSV"', check)
+        self.assertIn('"eligible_symbols_by_session": {', check)
+        self.assertIn('route.request.method == "POST"', check)
+        self.assertIn('route.request.method == "PATCH"', check)
+        self.assertIn('check_strategy_membership_csv_import(page)', source)
+        self.assertIn('option[value="{strategy["id"]}"]', check)
+
     def test_targeted_strategies_check_covers_model_catalog_failure_and_retry(self):
         targeted = SCRIPT.parents[1] / "scripts" / "colab_browser_targeted.py"
         source = targeted.read_text(encoding="utf-8")
