@@ -3709,6 +3709,102 @@ class ApiTest(unittest.TestCase):
         self.assertNotIn(api_key, response.text + completed.text + bars.text)
         self.assertNotIn(secret_key, response.text + completed.text + bars.text)
 
+    def test_queued_alpaca_invalid_action_preserves_existing_snapshot(self):
+        api_key, secret_key = "alpaca-atomic-key", "alpaca-atomic-secret"
+        start, end = date(2024, 1, 2), date(2024, 1, 3)
+        original = (
+            DailyOHLCV(
+                "SPY", start, 90, 92, 89, 91, 10, "Alpaca",
+                "Alpaca historical bars feed=iex; rights unverified",
+                dividend_cash=0.25,
+                split_factor=0.5,
+                data_origin="provider_api",
+                corporate_actions_status="snapshot",
+            ),
+            DailyOHLCV(
+                "SPY", end, 95, 97, 94, 96, 12, "Alpaca",
+                "Alpaca historical bars feed=iex; rights unverified",
+                dividend_cash=0.1,
+                split_factor=1,
+                data_origin="provider_api",
+                corporate_actions_status="snapshot",
+            ),
+        )
+        database = Path(self.temp_dir.name) / "market.duckdb"
+        with ParquetMarketDataStore(database) as store:
+            store.put(original)
+
+        class Response:
+            def __init__(self, payload):
+                self.payload = payload
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                pass
+
+            def read(self):
+                return json.dumps(self.payload).encode()
+
+        responses = [
+            Response({
+                "bars": [{
+                    "t": "2024-01-02T05:00:00Z", "o": 100, "h": 102,
+                    "l": 99, "c": 101, "v": 10,
+                }],
+                "next_page_token": None,
+            }),
+            Response({
+                "corporate_actions": {"cash_dividends": [{
+                    "id": "00000000-0000-0000-0000-000000000041",
+                    "symbol": "SPY", "cusip": "123456789", "rate": 0.1,
+                    "special": False, "foreign": False,
+                    "process_date": "2024-01-04", "ex_date": end.isoformat(),
+                    "currency": "USD",
+                }]},
+                "next_page_token": None,
+            }),
+        ]
+        with (
+            patch.dict(
+                os.environ,
+                {
+                    "QUANTLAB_DATA_DIR": self.temp_dir.name,
+                    "ALPACA_PAPER_API_KEY": api_key,
+                    "ALPACA_PAPER_SECRET_KEY": secret_key,
+                    "ALPACA_MARKET_DATA_RIGHTS_REVIEW_JSON": ALPACA_REVIEW,
+                },
+                clear=True,
+            ),
+            patch("quantlab_core.market_data.urlopen", side_effect=responses),
+        ):
+            response = self.client.post(
+                f"/api/market-data/SPY/ingest?start={start}&end={end}&provider=alpaca"
+            )
+            self.assertEqual(response.status_code, 202, response.text)
+            queued = response.json()
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                completed = self.client.get(f"/api/market-data/ingestions/{queued['id']}")
+                if completed.json()["status"] in {"completed", "failed"}:
+                    break
+                time.sleep(0.02)
+
+        self.assertEqual(completed.json()["status"], "failed", completed.text)
+        self.assertEqual(completed.json()["error"], "market-data ingestion failed")
+        bars = self.client.get(f"/api/market-data/SPY?start={start}&end={end}")
+        self.assertEqual(bars.status_code, 200, bars.text)
+        stored = bars.json()
+        self.assertEqual(len(stored), 2)
+        self.assertEqual(
+            [(bar["session"], bar["close"], bar["dividend_cash"], bar["split_factor"])
+             for bar in stored],
+            [("2024-01-02", 91.0, 0.25, 0.5), ("2024-01-03", 96.0, 0.1, 1.0)],
+        )
+        self.assertNotIn(api_key, response.text + completed.text + bars.text)
+        self.assertNotIn(secret_key, response.text + completed.text + bars.text)
+
     def test_queued_alpaca_ingestion_requires_the_same_provider_feed_review(self):
         review = json.loads(ALPACA_REVIEW)
         with patch.dict(
