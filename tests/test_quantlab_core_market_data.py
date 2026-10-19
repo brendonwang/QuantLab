@@ -433,6 +433,48 @@ class MarketDataTests(unittest.TestCase):
         self.assertEqual(second_query["page_token"], ["actions-page-2"])
         self.assertNotIn("secret", action_requests[0].full_url)
 
+    def test_alpaca_maps_reverse_split_using_raw_bar_session(self):
+        class Response:
+            def __init__(self, payload):
+                self.payload = payload
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                pass
+
+            def read(self):
+                return json.dumps(self.payload).encode()
+
+        session = date(2024, 1, 3)
+        process_date = date(2024, 1, 4)
+        with patch(
+            "quantlab_core.market_data.urlopen",
+            side_effect=[
+                Response({
+                    "bars": [{"t": "2024-01-03T05:00:00Z", "o": 100, "h": 102,
+                             "l": 99, "c": 101, "v": 10}],
+                    "next_page_token": None,
+                }),
+                Response({
+                    "corporate_actions": {"reverse_splits": [{
+                        "id": "00000000-0000-0000-0000-000000000010",
+                        "symbol": "SPY", "old_cusip": "123456789",
+                        "new_cusip": "123456789", "new_rate": 1, "old_rate": 4,
+                        "process_date": process_date.isoformat(),
+                        "ex_date": session.isoformat(),
+                    }]},
+                    "next_page_token": None,
+                }),
+            ],
+        ):
+            bars = AlpacaMarketDataProvider("key", "secret").get_daily("SPY", session, session)
+
+        self.assertEqual(bars[0].session, session)
+        self.assertEqual(bars[0].split_factor, 0.25)
+        self.assertEqual(bars[0].corporate_actions_status, "snapshot")
+
     def test_alpaca_rejects_revised_or_unsupported_corporate_actions(self):
         class Response:
             def __init__(self, payload):

@@ -3508,6 +3508,96 @@ class ApiTest(unittest.TestCase):
         self.assertNotIn(api_key, response.text + completed.text + bars.text)
         self.assertNotIn(secret_key, response.text + completed.text + bars.text)
 
+    def test_queued_alpaca_ingestion_persists_provider_mapped_actions(self):
+        api_key, secret_key = "alpaca-fixture-key", "alpaca-fixture-secret"
+        session = date(2024, 1, 3)
+
+        class Response:
+            def __init__(self, payload):
+                self.payload = payload
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                pass
+
+            def read(self):
+                return json.dumps(self.payload).encode()
+
+        responses = [
+            Response({
+                "bars": [{
+                    "t": "2024-01-03T05:00:00Z", "o": 100, "h": 102, "l": 99,
+                    "c": 101, "v": 10,
+                }],
+                "next_page_token": None,
+            }),
+            Response({
+                "corporate_actions": {
+                    "cash_dividends": [{
+                        "id": "00000000-0000-0000-0000-000000000021",
+                        "process_date": "2024-01-04", "symbol": "SPY",
+                        "cusip": "123456789", "rate": 0.3, "currency": "USD",
+                        "special": False, "foreign": False, "ex_date": session.isoformat(),
+                    }],
+                    "reverse_splits": [{
+                        "id": "00000000-0000-0000-0000-000000000022",
+                        "process_date": "2024-01-04", "symbol": "SPY",
+                        "old_cusip": "123456789", "new_cusip": "123456789",
+                        "new_rate": 1, "old_rate": 4, "ex_date": session.isoformat(),
+                    }],
+                },
+                "next_page_token": None,
+            }),
+        ]
+        with (
+            patch.dict(
+                os.environ,
+                {
+                    "QUANTLAB_DATA_DIR": self.temp_dir.name,
+                    "ALPACA_PAPER_API_KEY": api_key,
+                    "ALPACA_PAPER_SECRET_KEY": secret_key,
+                    "ALPACA_MARKET_DATA_RIGHTS_REVIEW_JSON": ALPACA_REVIEW,
+                },
+                clear=True,
+            ),
+            patch("quantlab_core.market_data.urlopen", side_effect=responses) as fetch,
+        ):
+            response = self.client.post(
+                f"/api/market-data/SPY/ingest?start={session}&end={session}&provider=alpaca"
+            )
+            self.assertEqual(response.status_code, 202, response.text)
+            queued = response.json()
+            self.assertEqual(queued["rights_review"], json.loads(ALPACA_REVIEW))
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                completed = self.client.get(f"/api/market-data/ingestions/{queued['id']}")
+                if completed.json()["status"] in {"completed", "failed"}:
+                    break
+                time.sleep(0.02)
+
+        self.assertEqual(completed.json()["status"], "completed", completed.text)
+        self.assertEqual(completed.json()["row_count"], 1)
+        self.assertEqual(fetch.call_count, 2)
+        bars = self.client.get(f"/api/market-data/SPY?start={session}&end={session}")
+        self.assertEqual(bars.status_code, 200, bars.text)
+        stored = bars.json()[0]
+        self.assertEqual(
+            (stored["open"], stored["high"], stored["low"], stored["close"], stored["volume"]),
+            (100.0, 102.0, 99.0, 101.0, 10.0),
+        )
+        self.assertEqual(stored["provider"], "Alpaca")
+        self.assertEqual(stored["data_origin"], "provider_api")
+        self.assertIn("feed=iex", stored["license"])
+        self.assertIn("rights unverified", stored["license"])
+        self.assertEqual(stored["dividend_cash"], 0.3)
+        self.assertEqual(stored["split_factor"], 0.25)
+        self.assertEqual(stored["corporate_actions_status"], "snapshot")
+        self.assertEqual(stored["operator_rights_attestation"], json.loads(ALPACA_REVIEW))
+        self.assertNotIn(api_key, response.text + completed.text + bars.text)
+        self.assertNotIn(secret_key, response.text + completed.text + bars.text)
+
     def test_queued_alpaca_ingestion_requires_the_same_provider_feed_review(self):
         review = json.loads(ALPACA_REVIEW)
         with patch.dict(
