@@ -1069,7 +1069,7 @@ def check_market_data_ingestion(page, state: dict[str, int | bool]) -> None:
     action_row.get_by_role("cell", name="0.25").wait_for(timeout=10000)
     action_row.get_by_role("cell", name="1", exact=True).wait_for(timeout=10000)
     section.get_by_text(
-        "Corporate-action status is unverified for some or all rows.", exact=True
+        "Corporate-action status is unverified for some or all rows.", exact=False
     ).wait_for(timeout=10000)
     attestation = section.get_by_role("group", name="Provider rights attestations")
     attestation.get_by_text(

@@ -1028,7 +1028,10 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         self.assertIn('0 verified · 1 snapshot · 0 unknown rows', source)
         self.assertIn('action_row.get_by_role("cell", name="0.25")', source)
         self.assertIn('action_row.get_by_role("cell", name="1", exact=True)', source)
-        self.assertIn('Corporate-action status is unverified for some or all rows.', source)
+        self.assertIn(
+            '"Corporate-action status is unverified for some or all rows.", exact=False',
+            source,
+        )
         self.assertIn('Stored-symbol selection left previous query results visible', source)
         self.assertIn('Alpaca\'s mandatory full-range refresh control must be disabled', source)
         panel_source = panel.read_text(encoding="utf-8")
