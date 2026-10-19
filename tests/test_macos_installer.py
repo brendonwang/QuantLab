@@ -206,6 +206,13 @@ class MacOSInstallerTests(unittest.TestCase):
         self.assertLess(hide_package, installed_launch)
         self.assertIn('test ! -e "$SOURCE"', source[hide_package:installed_launch])
 
+    def test_release_acceptance_serves_the_supplied_static_export_homepage(self):
+        source = RELEASE_SCRIPT.read_text(encoding="utf-8")
+        self.assertIn(
+            'if ! cmp -s "$STATIC_EXPORT/index.html" "$TEST_ROOT/index.html"; then',
+            source,
+        )
+
     def test_launcher_ignores_external_pythonpath(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

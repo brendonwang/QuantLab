@@ -159,7 +159,10 @@ test ! -e "$SOURCE"
 "$APP/scripts/quantlab" start
 "$APP/scripts/quantlab" status | grep -Fx running
 curl --fail --silent --show-error http://127.0.0.1:8765/ > "$TEST_ROOT/index.html"
-grep -Eiq '<!doctype html|<html' "$TEST_ROOT/index.html"
+if ! cmp -s "$STATIC_EXPORT/index.html" "$TEST_ROOT/index.html"; then
+  echo "Installed app did not serve the supplied static export homepage." >&2
+  exit 1
+fi
 
 curl --fail --silent --show-error \
   -H 'Content-Type: application/json' \
