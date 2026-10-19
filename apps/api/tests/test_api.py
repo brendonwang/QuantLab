@@ -3595,6 +3595,16 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(stored["split_factor"], 0.25)
         self.assertEqual(stored["corporate_actions_status"], "snapshot")
         self.assertEqual(stored["operator_rights_attestation"], json.loads(ALPACA_REVIEW))
+        database = Settings(Path(self.temp_dir.name)).market_data_dir / "market.duckdb"
+        with ParquetMarketDataStore(database) as store:
+            persisted = store.get_daily("SPY", session, session)[0]
+        parquet = pl.read_parquet(database.with_suffix(".parquet")).row(0, named=True)
+        self.assertEqual(persisted.dividend_cash, 0.3)
+        self.assertEqual(persisted.split_factor, 0.25)
+        self.assertEqual(persisted.corporate_actions_status, "snapshot")
+        self.assertEqual(parquet["dividend_cash"], 0.3)
+        self.assertEqual(parquet["split_factor"], 0.25)
+        self.assertEqual(parquet["corporate_actions_status"], "snapshot")
         self.assertNotIn(api_key, response.text + completed.text + bars.text)
         self.assertNotIn(secret_key, response.text + completed.text + bars.text)
 
