@@ -137,11 +137,22 @@ class ColabNotebookSetupTests(unittest.TestCase):
             "%pip -q install uv==0.11.14",
             '"python", "install", "3.12.10"',
             '"--python", "3.12.10"',
-            '"nodeenv==1.9.1", "nodeenv", "--node=22.14.0"',
-            "pnpm@11.1.2",
-            'subprocess.run(["pnpm", "install", "--frozen-lockfile"], check=True)',
+            '"--with", "nodeenv==1.9.1"',
+            '"nodeenv", "--node=22.14.0", "/content/nodeenv"',
+            'node_bin = Path("/content/nodeenv/bin")',
+            'if node.is_file() and (node_bin / "npm").is_file()',
+            '"--prefix", "/content/nodeenv", "pnpm@11.1.2"',
+            '[node, "--version"], check=True, capture_output=True',
+            '[pnpm, "--version"], check=True, capture_output=True',
+            'subprocess.run([pnpm, "install", "--frozen-lockfile"], check=True)',
         ):
             self.assertIn(requirement, setup)
+        self.assertIn('!= "v22.14.0"', setup)
+        self.assertIn('!= "11.1.2"', setup)
+        self.assertIn(
+            "compatible Node 22.14.0/pnpm 11.1.2 install",
+            cells[cells.index(setup) - 1],
+        )
         self.assertIn("playwright==1.63.0", browser)
         self.assertIn('"install", "--with-deps", "chromium"', browser)
         self.assertIn('"python", "-c",', browser)
