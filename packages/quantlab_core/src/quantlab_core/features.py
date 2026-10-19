@@ -77,6 +77,14 @@ def build_point_in_time_features(
         adjusted_volume = [history[s].adjusted_volume is not None for s in sessions]
         if any(adjusted_volume) and not all(adjusted_volume):
             raise ValueError(f"partial adjusted volume history for {symbol}")
+        if not all(adjusted_flags) and any(
+            history[s].corporate_actions_status != "verified" for s in sessions
+        ):
+            raise ValueError(f"raw prices require verified corporate actions for {symbol}")
+        if not all(adjusted_volume) and any(
+            history[s].corporate_actions_status != "verified" for s in sessions
+        ):
+            raise ValueError(f"raw volume requires verified corporate actions for {symbol}")
         if not all(adjusted_flags) and any(history[s].dividend_cash for s in sessions):
             raise ValueError(f"raw-only dividend history for {symbol}")
         if not all(adjusted_flags) and any(history[s].split_factor != 1 for s in sessions):

@@ -69,7 +69,9 @@ def export_smoke(source_revision: str, output_directory: Path) -> dict[str, obje
         "target": job["target"]["name"],
         "synthetic_only": True,
         "performance_claim": False,
-        "training_result_import": "pending eligible Tiingo snapshot and rights review",
+        "training_result_import": (
+            "pending eligible provider snapshot and affirmative data-rights review"
+        ),
         "synthetic_fixture_manifest_sha256": job["dataset"]["manifest_sha256"],
         "model_bundle_sha256": hashlib.sha256(bundle).hexdigest(),
     }

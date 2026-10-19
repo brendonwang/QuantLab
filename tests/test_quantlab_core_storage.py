@@ -26,6 +26,7 @@ def test_parquet_store_round_trips_metadata_and_rejects_provenance_conflicts(tmp
         0.25,
         2,
         rights_review,
+        corporate_actions_status="snapshot",
     )
 
     with ParquetMarketDataStore(database) as store:
@@ -178,6 +179,7 @@ def test_migrates_legacy_database_and_parquet_snapshot(tmp_path):
         assert recovered.split_factor == 1
         assert recovered.rights_review_json is None
         assert recovered.data_origin == "unspecified"
+        assert recovered.corporate_actions_status == "unknown"
 
 
 def test_parquet_store_rejects_duplicate_batch_keys(tmp_path):
@@ -201,7 +203,9 @@ def test_existing_catalog_refreshes_its_parquet_snapshot(tmp_path):
     connection.close()
 
     with ParquetMarketDataStore(database) as store:
-        assert len(store.get_daily("SPY", date(2024, 1, 2), date(2024, 1, 2))) == 1
+        migrated = store.get_daily("SPY", date(2024, 1, 2), date(2024, 1, 2))
+        assert len(migrated) == 1
+        assert migrated[0].corporate_actions_status == "unknown"
     database.unlink()
     with ParquetMarketDataStore(database) as store:
         assert len(store.get_daily("SPY", date(2024, 1, 2), date(2024, 1, 2))) == 1

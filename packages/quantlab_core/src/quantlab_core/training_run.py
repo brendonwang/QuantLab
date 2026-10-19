@@ -34,9 +34,11 @@ from .training_job import load_training_job_bundle
 _HEX = re.compile(r"^[0-9a-f]{64}$")
 _MANIFEST_FORMAT = "quantlab-training-dataset-v2"
 _BAR_FIELDS = {field.name for field in fields(DailyOHLCV)}
-_TRAINING_BAR_FIELDS = _BAR_FIELDS - {"rights_review_json"}
-_LEGACY_BAR_FIELDS = _BAR_FIELDS - {"rights_review_json", "data_origin"}
-_INTERMEDIATE_BAR_FIELDS = _BAR_FIELDS - {"data_origin"}
+_BAR_METADATA_DEFAULTS = {
+    "rights_review_json": None,
+    "data_origin": "unspecified",
+    "corporate_actions_status": "unknown",
+}
 _BAR_REQUIRED = {
     "session",
     "symbol",
@@ -49,6 +51,7 @@ _BAR_REQUIRED = {
     "license",
     "dividend_cash",
     "split_factor",
+    "corporate_actions_status",
 }
 _BAR_NUMERIC = _BAR_FIELDS - {
     "session",
@@ -57,6 +60,7 @@ _BAR_NUMERIC = _BAR_FIELDS - {
     "license",
     "rights_review_json",
     "data_origin",
+    "corporate_actions_status",
 }
 _NUMERIC_DTYPES = {
     pl.Int8,
@@ -354,28 +358,22 @@ def _load_training_inputs(
     except Exception as exc:
         raise ValueError("training dataset Parquet files are invalid") from exc
     bar_columns = set(bars_frame.columns)
-    if bar_columns in (_LEGACY_BAR_FIELDS, _INTERMEDIATE_BAR_FIELDS):
-        # Older snapshots predate per-bar attestation and/or application origin.
-        if "data_origin" not in bar_columns:
-            bars_frame = bars_frame.with_columns(pl.lit("unspecified").alias("data_origin"))
-        if "rights_review_json" not in bar_columns:
+    missing_fields = _BAR_FIELDS - bar_columns
+    if not bar_columns <= _BAR_FIELDS or not missing_fields <= _BAR_METADATA_DEFAULTS.keys():
+        raise ValueError("bars.parquet schema does not match DailyOHLCV")
+    for name, default in _BAR_METADATA_DEFAULTS.items():
+        if name not in bar_columns:
             bars_frame = bars_frame.with_columns(
-                pl.lit(None, dtype=pl.String).alias("rights_review_json")
+                pl.lit(default, dtype=pl.String).alias(name)
             )
     if (
-        bar_columns
-        not in (
-            _TRAINING_BAR_FIELDS,
-            _INTERMEDIATE_BAR_FIELDS,
-            _LEGACY_BAR_FIELDS,
-            _BAR_FIELDS,
-        )
-        or bars_frame.schema.get("session") != pl.Date
+        bars_frame.schema.get("session") != pl.Date
         or bars_frame.schema.get("symbol") != pl.String
         or bars_frame.schema.get("provider") != pl.String
         or bars_frame.schema.get("license") != pl.String
         or bars_frame.schema.get("rights_review_json") not in (pl.String, pl.Null)
         or bars_frame.schema.get("data_origin") != pl.String
+        or bars_frame.schema.get("corporate_actions_status") != pl.String
         or any(
             bars_frame.schema.get(name) not in _NUMERIC_DTYPES
             and not (name.startswith("adjusted_") and bars_frame.schema.get(name) == pl.Null)

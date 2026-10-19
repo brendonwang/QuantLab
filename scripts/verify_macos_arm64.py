@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import os
 import platform
+import re
 import socket
 import sqlite3
 import subprocess
@@ -18,6 +19,7 @@ import numpy as np
 import polars as pl
 from quantlab_core import (
     FEATURE_COLUMNS,
+    MAX_MODEL_BUNDLE_BYTES,
     CovarianceEstimate,
     DailyOHLCV,
     ExpectedReturns,
@@ -26,6 +28,7 @@ from quantlab_core import (
     PortfolioConstraints,
     TransactionCostModel,
     five_session_forward_return,
+    load_model_bundle,
     optimize_portfolio,
 )
 
@@ -33,8 +36,32 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def main() -> None:
+    import argparse
+
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--model-bundle", type=Path)
+    parser.add_argument("--source-sha")
+    args = parser.parse_args()
+    if (args.model_bundle is None) != (args.source_sha is None):
+        parser.error("--model-bundle and --source-sha must be supplied together")
+    if args.source_sha is not None and not re.fullmatch(
+        r"(?:[0-9a-f]{40}|[0-9a-f]{64})", args.source_sha
+    ):
+        parser.error("--source-sha must be a full lowercase Git SHA")
+
     if platform.system() != "Darwin" or platform.machine() != "arm64":
         raise SystemExit("This check must run on macOS ARM64.")
+
+    bundle = None
+    if args.model_bundle is not None:
+        if args.model_bundle.is_symlink() or not args.model_bundle.is_file():
+            raise ValueError("model bundle must be a regular non-symlink file")
+        if args.model_bundle.stat().st_size > MAX_MODEL_BUNDLE_BYTES:
+            raise ValueError("model bundle exceeds the size limit")
+        bundle = args.model_bundle.read_bytes()
+        _, metadata = load_model_bundle(bundle)
+        if metadata.get("source_revision") != args.source_sha:
+            raise ValueError("model bundle source revision does not match --source-sha")
 
     prices = five_session_forward_return([100, 101, 102, 103, 104, 105, 106])
     assert len(prices) == 1 and round(float(prices[0]), 8) == round(106 / 101 - 1, 8)
@@ -169,6 +196,52 @@ def main() -> None:
                 created = json.load(response)
             with urlopen(f"{base_url}/api/strategies", timeout=3) as response:
                 assert json.load(response)[0]["id"] == created["id"]
+
+            if args.model_bundle is not None:
+                request = Request(
+                    f"{base_url}/api/models/import",
+                    data=bundle,
+                    headers={"Content-Type": "application/octet-stream"},
+                    method="POST",
+                )
+                with urlopen(request, timeout=10) as response:
+                    assert response.status == 201
+                    artifact_id = json.load(response)["artifact_id"]
+                request = Request(
+                    f"{base_url}/api/models/{artifact_id}/register",
+                    data=b"",
+                    method="POST",
+                )
+                with urlopen(request, timeout=10) as response:
+                    assert response.status == 201
+
+                request = Request(
+                    f"{base_url}/api/market-data/demo?symbol=QLSMOKE&start=2024-01-02&end=2024-01-02",
+                    data=b"",
+                    method="POST",
+                )
+                with urlopen(request, timeout=10) as response:
+                    demo = json.load(response)
+                    assert demo["symbol"] == "QLSMOKE" and demo["provider"] == "synthetic"
+                request = Request(
+                    f"{base_url}/api/models/{artifact_id}/predict",
+                    data=json.dumps(
+                        {
+                            "as_of": "2024-01-02",
+                            "eligible_symbols": ["QLSMOKE"],
+                            "eligibility_source": "synthetic ARM64 verifier",
+                        }
+                    ).encode(),
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with urlopen(request, timeout=10) as response:
+                    forecast = json.load(response)
+                assert any(
+                    prediction["symbol"] == "QLSMOKE"
+                    for prediction in forecast["predictions"]
+                )
+                assert forecast["orders_created"] is False
         finally:
             process.terminate()
             try:

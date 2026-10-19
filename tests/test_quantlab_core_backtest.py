@@ -1,4 +1,5 @@
 import unittest
+from dataclasses import replace
 from datetime import date
 from unittest.mock import patch
 
@@ -26,6 +27,7 @@ def bar(symbol, session, open_price=100, close=100, volume=100_000, split=1):
         adjusted_low=0.5,
         adjusted_close=1,
         split_factor=split,
+        corporate_actions_status="verified",
     )
 
 
@@ -34,6 +36,15 @@ def event(signal, targets):
 
 
 class HistoricalBacktestTests(unittest.TestCase):
+    def test_backtest_rejects_unverified_action_snapshot(self):
+        with self.assertRaisesRegex(ValueError, "must be verified"):
+            run_historical_backtest(
+                [replace(bar("SPY", date(2024, 4, 1)), corporate_actions_status="snapshot")],
+                [],
+                1000,
+                TransactionCostModel(0, 0),
+            )
+
     def test_progress_callback_reports_xnys_sessions_without_changing_result(self):
         bars = [bar("SPY", date(2024, 4, 1)), bar("SPY", date(2024, 4, 2))]
         expected = run_historical_backtest(bars, [], 1000, TransactionCostModel(0, 0))

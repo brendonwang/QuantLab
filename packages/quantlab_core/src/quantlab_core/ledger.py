@@ -182,6 +182,8 @@ class PortfolioLedger:
         """Apply the bar's split then ex-date dividend from raw action fields."""
         if not isinstance(bar, DailyOHLCV):
             raise TypeError("bar must be a DailyOHLCV")
+        if bar.corporate_actions_status != "verified":
+            raise ValueError("corporate actions must be verified before applying ledger events")
         symbol = _symbol(bar.symbol)
         if not is_xnys_session(bar.session):
             raise ValueError("corporate action session must be an XNYS session")

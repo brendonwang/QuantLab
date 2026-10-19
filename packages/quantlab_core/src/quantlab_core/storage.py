@@ -41,6 +41,7 @@ class ParquetMarketDataStore:
                     split_factor DOUBLE NOT NULL DEFAULT 1,
                     rights_review_json VARCHAR,
                     data_origin VARCHAR NOT NULL DEFAULT 'unspecified',
+                    corporate_actions_status VARCHAR NOT NULL DEFAULT 'unknown',
                     PRIMARY KEY (symbol, session)
                 )"""
             )
@@ -58,6 +59,7 @@ class ParquetMarketDataStore:
                 ("split_factor", "DOUBLE", "DEFAULT 1"),
                 ("rights_review_json", "VARCHAR", ""),
                 ("data_origin", "VARCHAR", "DEFAULT 'unspecified'"),
+                ("corporate_actions_status", "VARCHAR", "DEFAULT 'unknown'"),
             ):
                 if name not in columns:
                     self._connection.execute(
@@ -91,6 +93,7 @@ class ParquetMarketDataStore:
                     "split_factor",
                     "rights_review_json",
                     "data_origin",
+                    "corporate_actions_status",
                 )
                 defaults = {
                     "adjusted_open": "NULL",
@@ -102,6 +105,7 @@ class ParquetMarketDataStore:
                     "split_factor": "1",
                     "rights_review_json": "NULL",
                     "data_origin": "'unspecified'",
+                    "corporate_actions_status": "'unknown'",
                 }
                 select_fields = ", ".join(
                     field if field in snapshot_columns else defaults[field] for field in fields
@@ -154,6 +158,7 @@ class ParquetMarketDataStore:
                 b.split_factor,
                 b.rights_review_json,
                 b.data_origin,
+                b.corporate_actions_status,
             )
             for b in records
         ]
@@ -163,7 +168,7 @@ class ParquetMarketDataStore:
         try:
             self._connection.executemany(
                 "INSERT INTO incoming VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, "
-                "?, ?)",
+                "?, ?, ?)",
                 rows,
             )
             conflict = self._connection.execute(
@@ -198,7 +203,8 @@ class ParquetMarketDataStore:
                                                  daily_bars.rights_review_json),
                    data_origin = CASE WHEN excluded.data_origin = 'unspecified'
                                       THEN daily_bars.data_origin
-                                      ELSE excluded.data_origin END"""
+                                      ELSE excluded.data_origin END,
+                   corporate_actions_status = excluded.corporate_actions_status"""
             )
         finally:
             self._connection.execute("DROP TABLE incoming")
@@ -242,7 +248,8 @@ class ParquetMarketDataStore:
         rows = self._connection.execute(
             """SELECT symbol, session, open, high, low, close, volume, provider, license,
                       adjusted_open, adjusted_high, adjusted_low, adjusted_close, adjusted_volume,
-                      dividend_cash, split_factor, rights_review_json, data_origin
+                      dividend_cash, split_factor, rights_review_json, data_origin,
+                      corporate_actions_status
                FROM daily_bars WHERE symbol = ? AND session BETWEEN ? AND ? ORDER BY session""",
             [ticker, start, end],
         ).fetchall()

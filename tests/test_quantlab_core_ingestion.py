@@ -94,6 +94,24 @@ def test_corporate_action_full_refetch_keeps_operator_review(tmp_path):
     assert [item.rights_review_json for item in actual] == [review, review, review]
 
 
+def test_provider_marker_refreshes_old_actions_to_capture_corrections(tmp_path):
+    class FullRangeProvider(RecordingProvider):
+        requires_full_range_refresh = True
+
+    first = bar("2024-01-02")
+    corrected = DailyOHLCV(
+        "SPY", first.session, 100, 102, 99, 101, 10, "fixture", "generated",
+        dividend_cash=0.5,
+    )
+    last = bar("2024-01-03", 103)
+    provider = FullRangeProvider([corrected, last])
+    with ParquetMarketDataStore(tmp_path / "market.duckdb") as store:
+        store.put([first, last])
+        actual = ingest_daily(provider, store, "SPY", first.session, last.session)
+    assert provider.calls == [("SPY", first.session, last.session)]
+    assert actual[0].dividend_cash == 0.5
+
+
 def test_initial_range_with_corporate_actions_is_fetched_once(tmp_path):
     bars = [
         bar("2024-01-02"),

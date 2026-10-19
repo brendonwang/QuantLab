@@ -23,7 +23,10 @@ def ingest_daily(
     refresh_existing: bool = False,
     rights_review_json: str | None = None,
 ) -> tuple[DailyOHLCV, ...]:
-    """Fetch missing sessions or explicitly refresh the full requested range.
+    """Fetch missing sessions or refresh the full requested range.
+
+    Providers marked ``requires_full_range_refresh`` force a full refresh so
+    late corporate-action revisions can replace older stored action fields.
 
     This low-level helper does not enforce provider terms or require a rights
     attestation before writing fetched bars to the supplied store. When supplied,
@@ -32,6 +35,10 @@ def ingest_daily(
     """
     if not isinstance(refresh_existing, bool):
         raise ValueError("refresh_existing must be a boolean")
+    provider_refresh = getattr(provider, "requires_full_range_refresh", False)
+    if not isinstance(provider_refresh, bool):
+        raise ValueError("provider full-range refresh marker must be a boolean")
+    refresh_existing = refresh_existing or provider_refresh
     _validate_rights_review_json(rights_review_json)
     existing = store.get_daily(symbol, start, end)
     ticker = _symbol(symbol)

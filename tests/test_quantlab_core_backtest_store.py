@@ -30,6 +30,7 @@ def bar(
     symbol="SPY",
     session=date(2024, 4, 1),
     data_origin="unspecified",
+    corporate_actions_status="unknown",
 ):
     return DailyOHLCV(
         symbol,
@@ -46,6 +47,7 @@ def bar(
         provider=provider,
         license=license,
         data_origin=data_origin,
+        corporate_actions_status=corporate_actions_status,
     )
 
 
@@ -223,11 +225,17 @@ class BacktestArtifactStoreTests(unittest.TestCase):
             }
             unspecified_id = store.write(bars=[bar()], **common)
             api_id = store.write(bars=[bar(data_origin="provider_api")], **common)
+            snapshot_id = store.write(
+                bars=[bar(corporate_actions_status="snapshot")], **common
+            )
             unspecified = store.read(unspecified_id)["manifest"]
             api = store.read(api_id)["manifest"]
+            snapshot = store.read(snapshot_id)["manifest"]
             self.assertEqual(unspecified["data_origins"], ["unspecified"])
             self.assertEqual(api["data_origins"], ["provider_api"])
             self.assertNotEqual(unspecified["input_bars_sha256"], api["input_bars_sha256"])
+            self.assertEqual(snapshot["corporate_actions_statuses"], ["snapshot"])
+            self.assertNotEqual(unspecified["input_bars_sha256"], snapshot["input_bars_sha256"])
 
     def test_manifest_records_deduplicated_unverified_operator_attestations(self):
         first_review = '{"plan_tier":"Team","provider":"Tiingo","reviewed_on":"2026-10-17"}'

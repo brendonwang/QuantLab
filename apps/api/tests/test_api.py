@@ -2198,15 +2198,28 @@ class ApiTest(unittest.TestCase):
     def test_paper_held_actions_replay_before_fill_and_cancel_stop_reconcile_clear(self):
         bars_by_symbol = {
             "AAA": [
-                DailyOHLCV("AAA", date(2025, 1, 2), 10, 10, 10, 10, 10000),
-                DailyOHLCV("AAA", date(2025, 1, 3), 10, 10, 10, 10, 10000),
                 DailyOHLCV(
-                    "AAA", date(2025, 1, 6), 5, 5, 5, 5, 10000, dividend_cash=1, split_factor=2
+                    "AAA", date(2025, 1, 2), 10, 10, 10, 10, 10000,
+                    corporate_actions_status="verified",
+                ),
+                DailyOHLCV(
+                    "AAA", date(2025, 1, 3), 10, 10, 10, 10, 10000,
+                    corporate_actions_status="verified",
+                ),
+                DailyOHLCV(
+                    "AAA", date(2025, 1, 6), 5, 5, 5, 5, 10000, dividend_cash=1, split_factor=2,
+                    corporate_actions_status="verified",
                 ),
             ],
             "BBB": [
-                DailyOHLCV("BBB", date(2025, 1, 3), 10, 10, 10, 10, 10000),
-                DailyOHLCV("BBB", date(2025, 1, 6), 10, 10, 10, 10, 10000),
+                DailyOHLCV(
+                    "BBB", date(2025, 1, 3), 10, 10, 10, 10, 10000,
+                    corporate_actions_status="verified",
+                ),
+                DailyOHLCV(
+                    "BBB", date(2025, 1, 6), 10, 10, 10, 10, 10000,
+                    corporate_actions_status="verified",
+                ),
             ],
         }
 
@@ -3040,6 +3053,7 @@ class ApiTest(unittest.TestCase):
             95,
             0.25,
             2,
+            corporate_actions_status="snapshot",
         )
         database = Path(self.temp_dir.name) / "market-data" / "market.duckdb"
         with ParquetMarketDataStore(database) as store:
@@ -3068,6 +3082,7 @@ class ApiTest(unittest.TestCase):
                     "adjusted_volume": 95,
                     "dividend_cash": 0.25,
                     "split_factor": 2,
+                    "corporate_actions_status": "snapshot",
                     "operator_rights_attestation": None,
                 }
             ],
@@ -3289,6 +3304,7 @@ class ApiTest(unittest.TestCase):
             local_only_review["cloud_processing_allowed"] = False
             os.environ["TIINGO_RIGHTS_REVIEW_JSON"] = json.dumps(local_only_review)
             with patch("app.main.TiingoMarketDataProvider") as provider_type:
+                provider_type.return_value.requires_full_range_refresh = False
                 provider_type.return_value.get_daily.return_value = (bar,)
                 response = self.client.post(
                     "/api/market-data/SPY/ingest?start=2024-01-01&end=2024-01-03"
@@ -3447,6 +3463,7 @@ class ApiTest(unittest.TestCase):
             "SPY", date(2024, 1, 2), 10, 12, 9, 11, 100,
             "Alpaca", "Alpaca historical bars feed=iex; rights unverified",
             data_origin="provider_api",
+            corporate_actions_status="snapshot",
         )
         with (
             patch.dict(
@@ -3461,6 +3478,7 @@ class ApiTest(unittest.TestCase):
             ),
             patch("app.main.AlpacaMarketDataProvider") as provider_type,
         ):
+            provider_type.return_value.requires_full_range_refresh = True
             provider_type.return_value.get_daily.return_value = (bar,)
             response = self.client.post(
                 "/api/market-data/SPY/ingest?start=2024-01-01&end=2024-01-03&provider=alpaca"
@@ -3485,6 +3503,7 @@ class ApiTest(unittest.TestCase):
         self.assertIsNone(stored["adjusted_close"])
         self.assertEqual(stored["dividend_cash"], 0)
         self.assertEqual(stored["split_factor"], 1)
+        self.assertEqual(stored["corporate_actions_status"], "snapshot")
         self.assertEqual(stored["operator_rights_attestation"], review)
         self.assertNotIn(api_key, response.text + completed.text + bars.text)
         self.assertNotIn(secret_key, response.text + completed.text + bars.text)

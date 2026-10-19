@@ -19,7 +19,18 @@ class PointInTimeFeaturesTests(unittest.TestCase):
                 close = 100 * (1 + growth) ** index
                 if change_future and index >= 215:
                     close *= 20
-                result.append(DailyOHLCV(symbol, session, close, close + 1, close - 1, close, 1000))
+                result.append(
+                    DailyOHLCV(
+                        symbol,
+                        session,
+                        close,
+                        close + 1,
+                        close - 1,
+                        close,
+                        1000,
+                        corporate_actions_status="verified",
+                    )
+                )
         return result
 
     def test_future_bars_do_not_change_prior_features_and_ranks_use_eligibility(self):
@@ -53,7 +64,10 @@ class PointInTimeFeaturesTests(unittest.TestCase):
         baseline = build_point_in_time_features(self.bars(), baseline_membership)
         extra_bars = self.bars()
         extra_bars.extend(
-            DailyOHLCV("NEW", session, 50, 51, 49, 50, 1000) for session in self.sessions[-50:]
+            DailyOHLCV(
+                "NEW", session, 50, 51, 49, 50, 1000, corporate_actions_status="verified"
+            )
+            for session in self.sessions[-50:]
         )
         membership = {
             session: ("AAA", "BBB", "NEW") if session in self.sessions[-50:] else ("AAA", "BBB")
@@ -92,6 +106,7 @@ class PointInTimeFeaturesTests(unittest.TestCase):
                         adjusted_volume=adjusted_volume,
                     )
                 )
+        self.assertTrue(all(bar.corporate_actions_status == "unknown" for bar in bars))
         membership = {session: ("AAA",) for session in self.sessions}
         result = build_point_in_time_features(bars, membership)
         row = result.filter((pl.col("session") == self.sessions[-1]) & (pl.col("symbol") == "AAA"))
@@ -130,6 +145,7 @@ class PointInTimeFeaturesTests(unittest.TestCase):
                         close - (i % 3 + 1) / 10,
                         close,
                         1000 + (i % 17),
+                        corporate_actions_status="verified",
                     )
                 )
         result = build_point_in_time_features(
@@ -168,7 +184,10 @@ class PointInTimeFeaturesTests(unittest.TestCase):
     def test_empty_result_has_stable_columns(self):
         short_sessions = self.sessions[:100]
         bars = [
-            DailyOHLCV(symbol, session, 100, 101, 99, 100, 1000)
+            DailyOHLCV(
+                symbol, session, 100, 101, 99, 100, 1000,
+                corporate_actions_status="verified",
+            )
             for symbol in ("SPY", "AAA")
             for session in short_sessions
         ]
@@ -179,10 +198,32 @@ class PointInTimeFeaturesTests(unittest.TestCase):
         self.assertEqual(result.columns[:2], ["session", "symbol"])
         self.assertIn("spy_ma_200_distance", result.columns)
 
+    def test_raw_features_reject_unverified_action_snapshot(self):
+        sessions = self.sessions[:2]
+        bars = [
+            DailyOHLCV(
+                symbol,
+                session,
+                100,
+                101,
+                99,
+                100,
+                1000,
+                corporate_actions_status="snapshot",
+            )
+            for symbol in ("SPY", "AAA")
+            for session in sessions
+        ]
+        with self.assertRaisesRegex(ValueError, "raw prices require verified corporate actions"):
+            build_point_in_time_features(bars, {session: ("AAA",) for session in sessions})
+
     def test_spy_200_session_feature_uses_trailing_200_closes(self):
         sessions = self.sessions[:200]
         bars = [
-            DailyOHLCV(symbol, session, 100 + i, 101 + i, 99 + i, 100 + i, 1000)
+            DailyOHLCV(
+                symbol, session, 100 + i, 101 + i, 99 + i, 100 + i, 1000,
+                corporate_actions_status="verified",
+            )
             for symbol in ("SPY", "AAA")
             for i, session in enumerate(sessions)
         ]

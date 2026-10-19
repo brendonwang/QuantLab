@@ -1,4 +1,5 @@
 import unittest
+from dataclasses import replace
 from datetime import date
 
 from quantlab_core import DailyOHLCV, PortfolioLedger, SimulatedOrderFill
@@ -27,10 +28,17 @@ def action(split_factor=1, dividend_cash=0.5, symbol="SPY", session=date(2024, 4
         adjusted_close=98,
         dividend_cash=dividend_cash,
         split_factor=split_factor,
+        corporate_actions_status="verified",
     )
 
 
 class PortfolioLedgerTests(unittest.TestCase):
+    def test_unverified_corporate_action_status_is_rejected(self):
+        with self.assertRaisesRegex(ValueError, "must be verified"):
+            PortfolioLedger(100).apply_corporate_action(
+                replace(action(), corporate_actions_status="snapshot")
+            )
+
     def test_applies_fills_and_marks_equity_without_rounding(self):
         ledger = PortfolioLedger(100).apply_fill(fill(), fee=0.25)
         self.assertEqual(ledger.cash, 79.75)

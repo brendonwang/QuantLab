@@ -185,10 +185,18 @@ class TrainingRunTests(unittest.TestCase):
     def test_training_accepts_legacy_bars_and_keeps_review_metadata_out_of_features(self):
         bars_path = self.directory / "bars.parquet"
         current_bars = pl.read_parquet(bars_path)
+        current_origin = current_bars["data_origin"][0]
         review = '{"provider":"Tiingo","reviewed_on":"2026-10-17"}'
-        for dropped_fields, expected_review in (
-            (("data_origin",), review),
-            (("rights_review_json", "data_origin"), None),
+        for dropped_fields, expected_review, expected_action_status, expected_origin in (
+            (("data_origin",), review, "verified", "unspecified"),
+            (("rights_review_json", "data_origin"), None, "verified", "unspecified"),
+            (("corporate_actions_status",), review, "unknown", current_origin),
+            (
+                ("rights_review_json", "data_origin", "corporate_actions_status"),
+                None,
+                "unknown",
+                "unspecified",
+            ),
         ):
             legacy_bars = current_bars
             if "rights_review_json" not in dropped_fields:
@@ -209,8 +217,11 @@ class TrainingRunTests(unittest.TestCase):
             )
             _, _, bars, _ = _load_training_inputs(_job(manifest), manifest, self.directory)
             self.assertTrue(bars)
-            self.assertTrue(all(bar.data_origin == "unspecified" for bar in bars))
+            self.assertTrue(all(bar.data_origin == expected_origin for bar in bars))
             self.assertTrue(all(bar.rights_review_json == expected_review for bar in bars))
+            self.assertTrue(
+                all(bar.corporate_actions_status == expected_action_status for bar in bars)
+            )
         self.assertNotIn("rights_review_json", FEATURE_COLUMNS)
 
     def test_training_validates_new_per_bar_review_metadata(self):

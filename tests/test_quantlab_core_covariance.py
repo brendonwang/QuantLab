@@ -1,3 +1,4 @@
+from dataclasses import replace
 from datetime import date
 
 import numpy as np
@@ -29,6 +30,7 @@ def bars_for(sessions, symbols=("AAA", "BBB"), *, adjusted=True):
                     adjusted_high=opening + 1 if adjusted else None,
                     adjusted_low=opening - 1 if adjusted else None,
                     adjusted_close=opening if adjusted else None,
+                    corporate_actions_status="verified",
                 )
             )
     return result
@@ -112,7 +114,10 @@ def test_raw_fallback_requires_neutral_actions_and_mixed_prices_rejected():
         adjusted_low=99,
         adjusted_close=100,
     )
-    raw_action = DailyOHLCV("AAA", relevant[1], 100, 101, 99, 100, 1000, dividend_cash=1)
+    raw_action = DailyOHLCV(
+        "AAA", relevant[1], 100, 101, 99, 100, 1000, dividend_cash=1,
+        corporate_actions_status="verified",
+    )
     with pytest.raises(ValueError, match="neutral corporate actions"):
         estimate_5d_covariance(
             [b for b in bars if b.session != raw_action.session] + [raw_action], expected
@@ -122,6 +127,21 @@ def test_raw_fallback_requires_neutral_actions_and_mixed_prices_rejected():
     mixed[target] = action
     with pytest.raises(ValueError, match="mixed adjusted and raw"):
         estimate_5d_covariance(mixed, expected)
+
+
+def test_unverified_snapshot_blocks_raw_covariance_but_not_fully_adjusted_prices():
+    sessions = xnys_sessions(date(2020, 1, 1), date(2026, 1, 1))
+    as_of = sessions[-1]
+    expected = ExpectedReturns(as_of, {"AAA": 0.01})
+    raw_bars = bars_for(sessions, ("AAA",), adjusted=False)
+    raw_bars[-1] = replace(raw_bars[-1], corporate_actions_status="snapshot")
+    with pytest.raises(ValueError, match="verified corporate actions"):
+        estimate_5d_covariance(raw_bars, expected)
+
+    adjusted_bars = [
+        replace(bar, corporate_actions_status="snapshot") for bar in bars_for(sessions, ("AAA",))
+    ]
+    assert estimate_5d_covariance(adjusted_bars, expected).symbols == ("AAA",)
 
 
 def test_single_symbol_oas_uses_population_variance_of_non_overlapping_returns():

@@ -24,6 +24,7 @@ def bar(session, *, open_price=100, close=100, split=1, dividend=0):
         adjusted_close=1,
         dividend_cash=dividend,
         split_factor=split,
+        corporate_actions_status="verified",
     )
 
 

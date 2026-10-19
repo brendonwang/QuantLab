@@ -1038,6 +1038,12 @@ def accelerate_market_data_timeout(page) -> None:
 def check_market_data_ingestion(page, state: dict[str, int | bool]) -> None:
     section = page.get_by_role("region", name="Market data lookup")
     section.get_by_label("Historical data provider").select_option("alpaca")
+    refresh = section.get_by_label("Refresh the full selected date range")
+    if refresh.is_enabled():
+        raise AssertionError("Alpaca's mandatory full-range refresh control must be disabled")
+    section.get_by_text(
+        "Alpaca always refetches the selected raw-bar range and action snapshot", exact=False
+    ).wait_for(timeout=10000)
     section.get_by_label("Instrument symbol").fill("QLPOLL")
     section.get_by_label("Start date").fill("2024-01-02")
     section.get_by_label("End date").fill("2024-01-02")
@@ -1164,6 +1170,8 @@ def check_market_data_csv_import(page, base_url: str) -> None:
     bars = bars_response.json()
     if len(bars) != 2 or [bar["session"] for bar in bars] != [start, end]:
         raise AssertionError("Imported synthetic bars were not persisted for the selected range")
+    if any(bar["corporate_actions_status"] != "unknown" for bar in bars):
+        raise AssertionError("CSV rows without an action status did not default to unknown")
     if any(
         bar["provider"] != provider
         or bar["license"] != license_label
@@ -1193,6 +1201,12 @@ def check_market_data_csv_import(page, base_url: str) -> None:
     section.get_by_text(
         "Stored operator-review metadata: 0 of 2 returned bars have an attestation; 2 have none.",
         exact=False,
+    ).wait_for(timeout=10000)
+    section.locator(".market-actions").get_by_text(
+        "Corporate-action status is unverified for some or all rows.", exact=False
+    ).wait_for(timeout=10000)
+    section.get_by_text(
+        "Mark a row verified only as an operator attestation", exact=False
     ).wait_for(timeout=10000)
     section.get_by_text("Valid · 0 duplicate · 0 unexpected", exact=True).wait_for(
         timeout=10000

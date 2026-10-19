@@ -62,6 +62,10 @@ def estimate_5d_covariance_with_inputs(
     if any(adjusted_flags) and not all(adjusted_flags):
         raise ValueError("mixed adjusted and raw price bases")
     adjusted = all(adjusted_flags)
+    if not adjusted and any(
+        bar.corporate_actions_status != "verified" for bar in window_bars
+    ):
+        raise ValueError("raw opens require verified corporate actions")
     if not adjusted and any(bar.dividend_cash != 0 or bar.split_factor != 1 for bar in window_bars):
         raise ValueError("raw opens require neutral corporate actions")
 

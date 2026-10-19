@@ -134,7 +134,10 @@ class BacktestPerformanceTests(unittest.TestCase):
             SimulatedOrderFill("buy", "SPY", SESSIONS[0], "buy", 2, 2, 0, 10), 2
         )
         ledger = ledger.apply_corporate_action(
-            DailyOHLCV("SPY", SESSIONS[1], 5, 6, 4, 5, 100, split_factor=2, dividend_cash=1)
+            DailyOHLCV(
+                "SPY", SESSIONS[1], 5, 6, 4, 5, 100, split_factor=2, dividend_cash=1,
+                corporate_actions_status="verified",
+            )
         )
         ledger = ledger.apply_fill(
             SimulatedOrderFill("sell", "SPY", SESSIONS[2], "sell", 2, 2, 0, 5.5), 1

@@ -1012,6 +1012,10 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         self.assertIn("INGESTION_WAIT_WINDOW_MS = 60_000", panel.read_text(encoding="utf-8"))
         self.assertIn('Daily OHLC and volume for QLPOLL', source)
         self.assertIn('Stored-symbol selection left previous query results visible', source)
+        self.assertIn('Alpaca\'s mandatory full-range refresh control must be disabled', source)
+        panel_source = panel.read_text(encoding="utf-8")
+        self.assertIn('disabled={!!busy || provider === "alpaca"}', panel_source)
+        self.assertIn("all-date corporate-action snapshot", panel_source)
 
     def test_market_data_targeted_check_requires_one_computed_grid_column(self):
         class Controls:
@@ -1065,6 +1069,9 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         self.assertIn('/api/market-data/{symbol}/quality?start={start}&end={end}', source)
         self.assertIn('"operator_rights_attestation"] is not None', source)
         self.assertIn('"data_origin"] != "operator_csv"', source)
+        self.assertIn('bar["corporate_actions_status"] != "unknown"', source)
+        self.assertIn("Corporate-action status is unverified for some or all rows.", source)
+        self.assertIn("Mark a row verified only as an operator attestation", source)
         self.assertIn('Operator-supplied CSV (unverified)', source)
         self.assertIn('"These labels do not establish legal clearance."', source)
         self.assertIn("0 of 2 returned bars have an attestation; 2 have none", source)

@@ -2,13 +2,15 @@
 
 import csv
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime
+from decimal import Decimal, InvalidOperation
 from math import isfinite
 from pathlib import Path
 from typing import Iterable
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
+from uuid import UUID
 
 
 def _finite_number(value: object) -> bool:
@@ -96,6 +98,7 @@ class DailyOHLCV:
     # Opaque operator attestation metadata; it does not establish legal clearance.
     rights_review_json: str | None = None
     data_origin: str = "unspecified"
+    corporate_actions_status: str = "unknown"
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "symbol", _symbol(self.symbol))
@@ -134,6 +137,10 @@ class DailyOHLCV:
             "provider_api", "operator_csv", "synthetic_generated", "unspecified"
         }:
             raise ValueError("data_origin must be a supported origin value")
+        if not isinstance(self.corporate_actions_status, str) or (
+            self.corporate_actions_status not in {"unknown", "snapshot", "verified"}
+        ):
+            raise ValueError("corporate_actions_status must be unknown, snapshot, or verified")
 
 
 class FixtureMarketDataProvider:
@@ -172,6 +179,7 @@ class CsvDailyMarketDataProvider:
     _OPTIONAL_COLUMNS = {
         "adjusted_open", "adjusted_high", "adjusted_low", "adjusted_close",
         "adjusted_volume", "dividend_cash", "split_factor",
+        "corporate_actions_status",
     }
 
     def __init__(self, path: str | Path, *, provider: str, license: str) -> None:
@@ -241,6 +249,7 @@ class CsvDailyMarketDataProvider:
                         dividend_cash=number("dividend_cash", 0),
                         split_factor=number("split_factor", 1),
                         data_origin="operator_csv",
+                        corporate_actions_status=row.get("corporate_actions_status") or "unknown",
                     )
                     if row_symbol == ticker and start <= session <= end:
                         bars.append(bar)
@@ -323,6 +332,7 @@ class TiingoMarketDataProvider:
                     float(record.get("divCash", 0)),
                     float(record.get("splitFactor", 1)),
                     data_origin="provider_api",
+                    corporate_actions_status="snapshot",
                 )
                 bars.append(bar)
         except (KeyError, TypeError, ValueError, OverflowError):
@@ -334,11 +344,81 @@ class TiingoMarketDataProvider:
 
 
 class AlpacaMarketDataProvider:
-    """Fetch raw daily bars; corporate actions and retention rights need separate review."""
+    """Fetch raw bars and full-range actions; this costs more API calls and REST snapshots
+    may be delayed and do not provide update or deletion tombstones.
+    """
 
     _ENDPOINT = "https://data.alpaca.markets/v2/stocks/{symbol}/bars"
     _FEEDS = frozenset({"iex", "sip", "boats", "overnight"})
     _BAR_FIELDS = frozenset({"t", "o", "h", "l", "c", "v", "n", "vw"})
+    _ACTIONS_ENDPOINT = "https://data.alpaca.markets/v1/corporate-actions"
+    requires_full_range_refresh = True
+    _ACTION_FIELDS = {
+        "cash_dividends": ({"symbol", "cusip", "rate", "special", "foreign", "ex_date"},
+                           {"currency", "isin", "sub_type", "record_date", "payable_date",
+                            "due_bill_on_date", "due_bill_off_date"}),
+        "forward_splits": ({"symbol", "cusip", "new_rate", "old_rate", "ex_date"},
+                           {"currency", "isin", "record_date", "payable_date",
+                            "due_bill_redemption_date"}),
+        "reverse_splits": ({"symbol", "old_cusip", "new_cusip", "new_rate", "old_rate",
+                            "ex_date"}, {"new_symbol", "currency", "isin", "record_date",
+                                         "payable_date"}),
+        "unit_splits": ({"old_symbol", "old_cusip", "old_rate", "new_symbol", "new_cusip",
+                         "new_rate", "alternate_symbol", "alternate_cusip", "alternate_rate",
+                         "effective_date"}, {"payable_date", "currency", "isin", "old_isin",
+                                            "new_isin", "alternate_isin"}),
+        "stock_dividends": ({"symbol", "cusip", "rate", "ex_date"},
+                            {"currency", "isin", "record_date", "payable_date"}),
+        "spin_offs": ({"source_symbol", "source_cusip", "source_rate", "new_symbol", "new_cusip",
+                       "new_rate", "ex_date"}, {"currency", "isin", "record_date", "payable_date",
+                                                  "due_bill_redemption_date", "source_isin",
+                                                  "new_isin"}),
+        "cash_mergers": ({"acquiree_symbol", "acquiree_cusip", "rate", "effective_date"},
+                         {"acquirer_symbol", "acquirer_cusip", "acquirer_isin", "acquiree_isin",
+                          "currency", "payable_date"}),
+        "stock_mergers": ({"acquirer_symbol", "acquirer_cusip", "acquirer_rate", "acquiree_symbol",
+                           "acquiree_cusip", "acquiree_rate", "effective_date"},
+                          {"acquirer_isin", "acquiree_isin", "currency", "payable_date"}),
+        "stock_and_cash_mergers": ({"acquirer_symbol", "acquirer_cusip", "acquirer_rate",
+                                    "acquiree_symbol", "acquiree_cusip", "acquiree_rate",
+                                    "cash_rate", "effective_date"},
+                                   {"acquirer_isin", "acquiree_isin", "currency", "payable_date"}),
+        "redemptions": ({"symbol", "cusip", "rate"}, {"currency", "isin", "payable_date"}),
+        "name_changes": ({"old_symbol", "old_cusip", "new_symbol", "new_cusip"},
+                         {"old_isin", "new_isin", "currency"}),
+        "worthless_removals": ({"symbol", "cusip"}, {"currency", "isin"}),
+        "rights_distributions": (
+            {"source_symbol", "source_cusip", "new_symbol", "new_cusip", "rate", "ex_date"},
+            {
+                "currency", "record_date", "payable_date", "expiration_date",
+                "source_isin", "new_isin",
+            },
+        ),
+        "partial_calls": ({"symbol"}, {"cusip", "isin", "currency", "ex_date", "record_date",
+                                       "payable_date", "results_publication_date", "price",
+                                       "lottery_date", "lottery_type", "dividend_rate"}),
+        "reorganizations": (set(), {"symbol", "old_symbol", "new_symbol", "source_symbol",
+                                    "acquirer_symbol", "acquiree_symbol", "cusip", "old_cusip",
+                                    "new_cusip", "source_cusip", "effective_date", "ex_date",
+                                    "payable_date", "currency", "isin", "sub_type"}),
+        "capital_gains_distributions": ({"symbol", "cusip", "ex_date"},
+                                       {"currency", "isin", "record_date", "payable_date",
+                                        "long_term_rate", "short_term_rate"}),
+    }
+    _ACTION_COMMON_FIELDS = {"id", "process_date"}
+    _ACTION_OPTIONAL_FIELDS = {
+        "currency", "isin", "sub_type", "record_date", "payable_date", "due_bill_on_date",
+        "due_bill_off_date", "due_bill_redemption_date", "effective_date", "ex_date",
+        "expiration_date",
+        "old_isin", "new_isin", "source_isin", "acquirer_isin", "acquiree_isin",
+        "alternate_isin", "results_publication_date", "lottery_date", "lottery_type",
+        "price", "dividend_rate", "long_term_rate", "short_term_rate", "new_symbol",
+        "old_symbol", "source_symbol", "acquirer_symbol", "acquiree_symbol", "symbol",
+        "new_cusip", "old_cusip", "source_cusip", "acquirer_cusip", "acquiree_cusip",
+        "cusip", "old_rate", "new_rate", "alternate_rate", "source_rate", "acquirer_rate",
+        "acquiree_rate", "cash_rate", "rate", "special", "foreign", "alternate_symbol",
+        "alternate_cusip",
+    }
 
     def __init__(self, api_key: str, secret_key: str, *, feed: str = "iex") -> None:
         if not isinstance(api_key, str) or not api_key.strip():
@@ -436,6 +516,7 @@ class AlpacaMarketDataProvider:
                             provider="Alpaca",
                             license=f"Alpaca historical bars feed={self._feed}; rights unverified",
                             data_origin="provider_api",
+                            corporate_actions_status="snapshot",
                         )
                     )
                     sessions.add(session)
@@ -448,4 +529,191 @@ class AlpacaMarketDataProvider:
                 raise ValueError("invalid Alpaca pagination token")
             seen_tokens.add(next_token)
             page_token = next_token
-        return tuple(sorted(bars, key=lambda bar: bar.session))
+        actions = self._get_corporate_actions(ticker, start, end)
+        by_session = {bar.session: bar for bar in bars}
+        for session, (dividend_cash, split_factor) in actions.items():
+            if session not in by_session:
+                raise ValueError("Alpaca corporate action has no matching raw bar session")
+            by_session[session] = replace(
+                by_session[session], dividend_cash=dividend_cash, split_factor=split_factor
+            )
+        return tuple(sorted(by_session.values(), key=lambda bar: bar.session))
+
+    def _get_corporate_actions(
+        self, ticker: str, start: date, end: date
+    ) -> dict[date, tuple[float, float]]:
+        actions_endpoint = self._ACTIONS_ENDPOINT
+        query = {
+            "symbols": ticker,
+            # Fetch all process dates; the API interval is not the requested ex-date interval.
+            "start": date.min.isoformat(),
+            "end": date.today().isoformat(),
+            "data_quality": "complete",
+            "sort": "asc",
+            "limit": "1000",
+        }
+        revisions: dict[str, str] = {}
+        by_session: dict[date, list[Decimal]] = {}
+        page_token: str | None = None
+        seen_tokens: set[str] = set()
+        while True:
+            page_query = dict(query)
+            if page_token is not None:
+                page_query["page_token"] = page_token
+            request = Request(
+                actions_endpoint + "?" + urlencode(page_query),
+                headers={
+                    "APCA-API-KEY-ID": self._api_key,
+                    "APCA-API-SECRET-KEY": self._secret_key,
+                },
+            )
+            try:
+                with urlopen(request, timeout=30) as response:
+                    payload = json.loads(response.read())
+            except Exception:
+                raise RuntimeError("Alpaca corporate-actions request failed") from None
+            if (
+                not isinstance(payload, dict)
+                or set(payload) != {"corporate_actions", "next_page_token"}
+                or not isinstance(payload["corporate_actions"], dict)
+            ):
+                raise ValueError("invalid Alpaca corporate-actions response")
+            try:
+                for action_type, records in payload["corporate_actions"].items():
+                    if not isinstance(records, list):
+                        raise ValueError
+                    if action_type not in self._ACTION_FIELDS and not records:
+                        continue
+                    for record in records:
+                        if not isinstance(record, dict):
+                            raise ValueError
+                        supported = action_type in {
+                            "cash_dividends",
+                            "forward_splits",
+                            "reverse_splits",
+                        }
+                        if supported:
+                            required, optional = self._ACTION_FIELDS[action_type]
+                        else:
+                            required, optional = set(), set()
+                        required = required | self._ACTION_COMMON_FIELDS
+                        optional = optional | self._ACTION_OPTIONAL_FIELDS
+                        if not required.issubset(record) or (
+                            supported and set(record) - required - optional
+                        ):
+                            raise ValueError
+                        event_id = record["id"]
+                        if not isinstance(event_id, str):
+                            raise ValueError
+                        event_id = str(UUID(event_id))
+                        fingerprint = json.dumps(record, sort_keys=True, separators=(",", ":"))
+                        if event_id in revisions:
+                            if revisions[event_id] != fingerprint:
+                                raise ValueError("revised duplicate")
+                            raise ValueError("duplicate event")
+                        revisions[event_id] = fingerprint
+                        process_date = record["process_date"]
+                        if date.fromisoformat(process_date).isoformat() != process_date:
+                            raise ValueError
+                        fields_to_validate = (
+                            required | optional
+                            if supported
+                            else {
+                                name
+                                for name in record
+                                if name == "process_date"
+                                or name.endswith(("_date", "_symbol"))
+                                or name == "symbol"
+                            }
+                        )
+                        for name in fields_to_validate:
+                            value = record.get(name)
+                            if value is None:
+                                if name in required:
+                                    raise ValueError
+                                continue
+                            if name.endswith("_date") or name == "process_date":
+                                if date.fromisoformat(value).isoformat() != value:
+                                    raise ValueError
+                            elif name in {"special", "foreign"}:
+                                if not isinstance(value, bool):
+                                    raise ValueError
+                            elif name.endswith("_rate") or name in {"rate", "price"}:
+                                number = Decimal(str(value))
+                                if not number.is_finite():
+                                    raise ValueError
+                            elif name in {"currency", "sub_type", "lottery_type"} or name.endswith(
+                                ("symbol", "cusip", "isin")
+                            ):
+                                if not isinstance(value, str):
+                                    raise ValueError
+                        symbols = {
+                            value for name, value in record.items()
+                            if name.endswith("symbol") and isinstance(value, str)
+                        }
+                        if symbols and ticker not in symbols:
+                            continue
+                        date_field = "ex_date" if "ex_date" in record else "effective_date"
+                        if date_field not in record:
+                            # process_date describes API availability, not when an event
+                            # applies. Without an event date its overlap is unknowable.
+                            if action_type not in {
+                                "cash_dividends",
+                                "forward_splits",
+                                "reverse_splits",
+                            }:
+                                raise ValueError("unsupported action has no effective date")
+                            raise ValueError("supported action has no ex-date")
+                        effective_text = record[date_field]
+                        effective = date.fromisoformat(effective_text)
+                        if effective.isoformat() != effective_text:
+                            raise ValueError
+                        if not start <= effective <= end:
+                            continue
+                        if action_type == "cash_dividends" and record.get("currency") != "USD":
+                            raise ValueError("unsupported dividend currency")
+                        if action_type not in {
+                            "cash_dividends",
+                            "forward_splits",
+                            "reverse_splits",
+                        }:
+                            raise ValueError("unsupported corporate action")
+                        if action_type == "cash_dividends":
+                            cash = Decimal(str(record["rate"]))
+                            factor = Decimal(1)
+                        elif action_type in {"forward_splits", "reverse_splits"}:
+                            cash = Decimal(0)
+                            factor = Decimal(str(record["new_rate"])) / Decimal(
+                                str(record["old_rate"])
+                            )
+                        else:
+                            raise ValueError("unsupported corporate action")
+                        if (
+                            not cash.is_finite()
+                            or cash < 0
+                            or not factor.is_finite()
+                            or factor <= 0
+                        ):
+                            raise ValueError
+                        by_session.setdefault(effective, [Decimal(0), Decimal(1)])
+                        by_session[effective][0] += cash
+                        by_session[effective][1] *= factor
+            except (
+                KeyError,
+                TypeError,
+                ValueError,
+                InvalidOperation,
+                OverflowError,
+                ZeroDivisionError,
+            ):
+                raise ValueError("invalid or ambiguous Alpaca corporate-action record") from None
+            next_token = payload["next_page_token"]
+            if next_token is None:
+                break
+            if not isinstance(next_token, str) or not next_token or next_token in seen_tokens:
+                raise ValueError("invalid Alpaca corporate-actions pagination token")
+            seen_tokens.add(next_token)
+            page_token = next_token
+        return {
+            session: (float(values[0]), float(values[1])) for session, values in by_session.items()
+        }

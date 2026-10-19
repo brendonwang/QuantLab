@@ -6,6 +6,7 @@ export type DailyBar = {
   adjusted_open: number | null;
   adjusted_high: number | null; adjusted_low: number | null; adjusted_close: number | null;
   adjusted_volume: number | null; dividend_cash: number; split_factor: number;
+  corporate_actions_status: "unknown" | "snapshot" | "verified";
   operator_rights_attestation: RightsReview | null;
 };
 export type BackgroundJobStatus = "queued" | "running" | "completed" | "failed";
@@ -17,6 +18,7 @@ export type BacktestManifest = {
   provider_labels: string[];
   license_labels: string[];
   data_origins?: ("provider_api" | "operator_csv" | "synthetic_generated" | "unspecified")[];
+  corporate_actions_statuses?: ("unknown" | "snapshot" | "verified")[];
   parameters: { allocation_method?: string; [key: string]: unknown };
   events: { signal_session: string; execution_session: string; weights: Record<string, number>; cash_weight: number; signals: { symbol: string; expected_absolute_return_5d: number; expected_benchmark_return_5d: number; expected_excess_return_5d: number }[] }[];
 };

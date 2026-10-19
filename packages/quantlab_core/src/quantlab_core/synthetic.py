@@ -49,6 +49,7 @@ def synthetic_daily_bars(
                     "synthetic",
                     "generated",
                     data_origin="synthetic_generated",
+                    corporate_actions_status="verified",
                 )
             )
             price = closing

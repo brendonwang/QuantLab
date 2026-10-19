@@ -2307,6 +2307,7 @@ def _bar_payload(bar):
         "adjusted_volume": bar.adjusted_volume,
         "dividend_cash": bar.dividend_cash,
         "split_factor": bar.split_factor,
+        "corporate_actions_status": bar.corporate_actions_status,
         "operator_rights_attestation": (
             json.loads(bar.rights_review_json) if bar.rights_review_json is not None else None
         ),

@@ -13,14 +13,14 @@ class ColabNotebookSetupTests(unittest.TestCase):
         milestone = next(
             cell
             for cell in cells
-            if "## Next vertical milestone — Synthetic Ridge portability" in cell
+            if "## Synthetic Ridge portability check" in cell
         )
         check = next(
             cell for cell in cells if '"focused-ridge-model-export"' in cell
         )
         self.assertIn("exact checked-out SHA", milestone)
         self.assertIn(
-            "canonical training-job/result-import path still requires a Tiingo snapshot",
+            "Provider-backed training and result import remain pending an eligible data snapshot",
             milestone,
         )
         self.assertIn('"scripts/export_synthetic_model_smoke.py"', check)
