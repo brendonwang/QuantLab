@@ -164,7 +164,9 @@ def test_alpaca_action_without_matching_bar_preserves_existing_snapshot(tmp_path
         assert parquet.read_bytes() == previous_snapshot
 
 
-@pytest.mark.parametrize("scenario", ["undated", "non-usd", "unit-split", "revised"])
+@pytest.mark.parametrize(
+    "scenario", ["undated", "non-usd", "unit-split", "revised", "duplicate"]
+)
 def test_invalid_alpaca_actions_preserve_existing_snapshot(tmp_path, scenario):
     class Response:
         def __init__(self, payload):
@@ -226,6 +228,11 @@ def test_invalid_alpaca_actions_preserve_existing_snapshot(tmp_path, scenario):
                 },
                 "next_page_token": None,
             },
+        ]
+    elif scenario == "duplicate":
+        action_pages = [
+            {"corporate_actions": {"cash_dividends": [action]}, "next_page_token": "page-2"},
+            {"corporate_actions": {"cash_dividends": [action]}, "next_page_token": None},
         ]
 
     database = tmp_path / "market.duckdb"

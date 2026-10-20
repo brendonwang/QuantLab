@@ -11,6 +11,7 @@ matches_source_revision = PACKAGE_HELPERS["matches_source_revision"]
 write_package = PACKAGE_HELPERS["write_package"]
 blocked_path = PACKAGE_HELPERS["blocked_path"]
 copy_export_file = PACKAGE_HELPERS["copy_export_file"]
+resolve_output_path = PACKAGE_HELPERS["resolve_output_path"]
 
 
 class MacOSPackageTests(unittest.TestCase):
@@ -56,6 +57,20 @@ class MacOSPackageTests(unittest.TestCase):
             self.assertEqual(target.read_text(encoding="utf-8"), "keep")
             with tarfile.open(output, "r:gz") as archive:
                 self.assertEqual(archive.extractfile("QuantLab/file.txt").read(), b"package")
+
+    def test_package_rejects_symlink_output_without_replacing_target(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            output = root / "release.tar.gz"
+            target = root / "protected.txt"
+            target.write_text("keep", encoding="utf-8")
+            output.symlink_to(target)
+
+            with self.assertRaisesRegex(ValueError, "output archive must not be a symlink"):
+                resolve_output_path(output)
+
+            self.assertTrue(output.is_symlink())
+            self.assertEqual(target.read_text(encoding="utf-8"), "keep")
 
     def test_export_hash_covers_the_bytes_written_to_package(self):
         with tempfile.TemporaryDirectory() as directory:

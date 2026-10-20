@@ -17,6 +17,11 @@ from fastapi.testclient import TestClient
 
 
 class ServiceTests(unittest.TestCase):
+    def test_pid_read_propagates_permission_errors(self):
+        with patch.object(service.os, "open", side_effect=PermissionError("denied")):
+            with self.assertRaisesRegex(PermissionError, "denied"):
+                service._pid(Path("/unreadable/service.pid"))
+
     def test_status_waits_for_lifecycle_operation_lock(self):
         with tempfile.TemporaryDirectory() as data_dir:
             settings = Settings(Path(data_dir))

@@ -50,7 +50,7 @@ def _pid(path: Path) -> int | None:
     except OSError as error:
         if error.errno == errno.ELOOP:
             raise RuntimeError("refusing symlinked service PID file") from error
-        return None
+        raise
     with os.fdopen(descriptor, "r", encoding="utf-8") as pid_file:
         _validate_pid_descriptor(pid_file.fileno())
         try:

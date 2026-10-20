@@ -90,6 +90,12 @@ def matches_source_revision(static_export: Path, revision: str) -> bool:
     )
 
 
+def resolve_output_path(path: Path) -> Path:
+    if path.is_symlink():
+        raise ValueError("output archive must not be a symlink")
+    return path.resolve()
+
+
 def copy_export_file(source: Path, target: Path, relative: str, digest) -> None:
     data = source.read_bytes()
     target.write_bytes(data)
@@ -138,9 +144,12 @@ def main() -> None:
         [sys.executable, str(root / "scripts/validate_static_export.py"), str(static_export)],
         check=True,
     )
-    output = (
-        args.output or root / "dist" / f"QuantLab-macos-arm64-{revision[:12]}.tar.gz"
-    ).resolve()
+    try:
+        output = resolve_output_path(
+            args.output or root / "dist" / f"QuantLab-macos-arm64-{revision[:12]}.tar.gz"
+        )
+    except ValueError as error:
+        parser.error(str(error))
     if output.is_relative_to(static_export):
         parser.error("output archive must be outside the static export directory")
     output.parent.mkdir(parents=True, exist_ok=True)
