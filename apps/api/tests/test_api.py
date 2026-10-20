@@ -4294,6 +4294,8 @@ class ApiTest(unittest.TestCase):
                         close * 1.01,
                         close * 0.99,
                         close,
+                        adjusted_volume=100_000,
+                        corporate_actions_status="verified",
                     )
                 )
         settings = Settings(Path(self.temp_dir.name))
