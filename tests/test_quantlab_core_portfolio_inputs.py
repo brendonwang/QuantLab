@@ -1,3 +1,4 @@
+from dataclasses import replace
 from datetime import date, datetime, timedelta
 from unittest.mock import patch
 
@@ -99,15 +100,39 @@ def test_average_daily_dollar_volume_means_raw_close_times_volume():
             adjusted_low=close * 2,
             adjusted_close=close * 2,
             adjusted_volume=volume * 2,
+            corporate_actions_status="verified",
         )
         for symbol, close, volume in (("AAA", 2.0, 10.0), ("BBB", 4.0, 5.0))
         for day in sessions
     ]
+    bars.append(
+        DailyOHLCV(
+            "AAA", sessions[0] - timedelta(days=1), 1.0, 1.0, 1.0, 1.0, 10.0,
+            corporate_actions_status="unknown",
+        )
+    )
 
     assert average_daily_dollar_volume(bars, ("AAA", "BBB"), signal_session) == {
         "AAA": 20.0,
         "BBB": 20.0,
     }
+
+
+@pytest.mark.parametrize("status", ["unknown", "snapshot"])
+def test_average_daily_dollar_volume_requires_verified_actions_in_window(status):
+    signal_session = date(2024, 12, 31)
+    sessions = xnys_sessions(signal_session - timedelta(days=40), signal_session)[-20:]
+    bars = [
+        DailyOHLCV(
+            "AAA", day, 1.0, 1.0, 1.0, 1.0, 10.0,
+            corporate_actions_status="verified",
+        )
+        for day in sessions
+    ]
+    bars[-1] = replace(bars[-1], corporate_actions_status=status)
+
+    with pytest.raises(ValueError, match="verified corporate actions"):
+        average_daily_dollar_volume(bars, ("AAA",), signal_session)
 
 
 @pytest.mark.parametrize("signal_session", [date(2024, 12, 28), datetime(2024, 12, 31)])

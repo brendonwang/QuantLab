@@ -43,6 +43,12 @@ def average_daily_dollar_volume(
     }
     if missing:
         raise ValueError("missing bars for signal-date liquidity estimates")
+    if any(
+        by_key[(symbol, session)].corporate_actions_status != "verified"
+        for symbol in symbols
+        for session in sessions
+    ):
+        raise ValueError("liquidity estimates require verified corporate actions")
     result = {
         symbol: fsum(
             by_key[(symbol, session)].close * by_key[(symbol, session)].volume
