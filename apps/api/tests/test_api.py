@@ -3772,7 +3772,7 @@ class ApiTest(unittest.TestCase):
                     "id": "00000000-0000-0000-0000-000000000041",
                     "symbol": "SPY", "cusip": "123456789", "rate": 0.1,
                     "special": False, "foreign": False,
-                    "process_date": "2024-01-04", "ex_date": end.isoformat(),
+                    "process_date": "2024-01-04",
                     "currency": "USD",
                 }]},
                 "next_page_token": None,
