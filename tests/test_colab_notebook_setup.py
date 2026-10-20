@@ -381,7 +381,7 @@ class ColabNotebookSetupTests(unittest.TestCase):
             'gate_response.status != 503',
             'name in os.environ for name in FORBIDDEN_ENV',
             'bar.rights_review_json is not None',
-            '"target"))',
+            'for part in ("order", "portfolio", "target")',
             'if target_writes:',
             'daily.get_by_role("row").all()[1:]',
             "market_data_response = page.request.get(",
