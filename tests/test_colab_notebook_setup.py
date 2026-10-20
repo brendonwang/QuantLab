@@ -364,6 +364,14 @@ class ColabNotebookSetupTests(unittest.TestCase):
         self.assertIn("run_verification_check", check)
         runner = NOTEBOOK.parents[1] / "scripts" / "verify_alpaca_fixture_vertical.py"
         source = runner.read_text(encoding="utf-8")
+        for name in (
+            "TIINGO_API_TOKEN",
+            "TIINGO_RIGHTS_REVIEW_JSON",
+            "ALPACA_PAPER_API_KEY",
+            "ALPACA_PAPER_SECRET_KEY",
+            "ALPACA_MARKET_DATA_RIGHTS_REVIEW_JSON",
+        ):
+            self.assertIn(f'"{name}"', source)
         for expected in (
             "store.put(stale_bars)",
             '"next_page_token": "bars-page-2"',
