@@ -190,6 +190,14 @@ class ColabNotebookSetupTests(unittest.TestCase):
         self.assertIn("--force-reinstall --prefix /content/quantlab-tools/uv-0.11.14", setup)
         self.assertIn('[uv, "sync", "--locked"', sync)
         self.assertIn("subprocess.check_output([{str(uv)!r}, '--version']", clean_runtime)
+        self.assertIn('uv_version.split()[:2] != ["uv", "0.11.14"]', setup)
+        self.assertIn(".strip().split()[:2] == ['uv', '0.11.14']", clean_runtime)
+        for output, expected in (
+            ("uv 0.11.14 (x86_64-unknown-linux-gnu)", True),
+            ("uv 0.11.14", True),
+            ("uv 0.11.13 (x86_64-unknown-linux-gnu)", False),
+        ):
+            self.assertEqual(output.split()[:2] == ["uv", "0.11.14"], expected)
         for source in cells:
             self.assertNotRegex(source, r'(?m)^\s*\["uv",\s*"(?:run|sync)"')
             self.assertNotRegex(source, r'(?m)^\s*"uv",\s*"(?:run|sync)"')
