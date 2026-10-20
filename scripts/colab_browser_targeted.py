@@ -103,9 +103,10 @@ def seed_targeted_model_data(data_dir: Path) -> str:
     return sessions[-1].isoformat()
 
 
-def open_server_socket() -> socket.socket:
+def open_server_socket(port: int = 0) -> socket.socket:
     server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    server.bind((HOST, 0))
+    server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    server.bind((HOST, port))
     server.listen(128)
     return server
 
@@ -1868,10 +1869,15 @@ def check_research_models(
     process.wait(timeout=10)
     port = urlsplit(base_url).port
     with log_path.open("ab") as log:
-        process = subprocess.Popen(
-            [sys.executable, "-m", "uvicorn", "app.main:app", "--host", HOST, "--port", str(port)],
-            cwd=ROOT, env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
-        )
+        server = open_server_socket(port)
+        try:
+            process = subprocess.Popen(
+                [sys.executable, "-m", "uvicorn", "app.main:app", "--fd", str(server.fileno())],
+                cwd=ROOT, env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
+                pass_fds=(server.fileno(),),
+            )
+        finally:
+            server.close()
     try:
         deadline = time.monotonic() + 30
         while time.monotonic() < deadline:

@@ -482,14 +482,29 @@ class ColabBrowserSmokeTests(unittest.TestCase):
             server = TARGETED.open_server_socket()
 
         create_socket.assert_called_once_with(socket.AF_INET, socket.SOCK_STREAM)
+        server.setsockopt.assert_called_once_with(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         server.bind.assert_called_once_with(("127.0.0.1", 0))
         server.listen.assert_called_once_with(128)
+
+    def test_targeted_browser_server_can_reserve_requested_port(self):
+        with patch.object(TARGETED.socket, "socket"):
+            server = TARGETED.open_server_socket(43210)
+
+        server.setsockopt.assert_called_once_with(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        server.bind.assert_called_once_with(("127.0.0.1", 43210))
 
     def test_targeted_browser_hands_reserved_socket_to_uvicorn(self):
         source = TARGETED_SCRIPT.read_text(encoding="utf-8")
 
         self.assertIn('"--fd",\n                        str(server.fileno())', source)
         self.assertIn('pass_fds=(server.fileno(),)', source)
+        restart_function = source.index("def check_research_models")
+        restart_start = source.index("    process.terminate()", restart_function)
+        restart_end = source.index("        deadline = time.monotonic() + 30", restart_start)
+        restart = source[restart_start:restart_end]
+        self.assertIn("server = open_server_socket(port)", restart)
+        self.assertIn('"--fd", str(server.fileno())', restart)
+        self.assertIn("pass_fds=(server.fileno(),)", restart)
         self.assertNotIn("PORT = 8766", source)
 
     def test_targeted_navigation_waits_for_requested_active_link(self):
