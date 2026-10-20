@@ -22,8 +22,11 @@ START = date(2024, 1, 2)
 SESSION = date(2024, 1, 3)
 END = date(2024, 1, 4)
 SESSIONS = (START, SESSION, END)
-API_KEY = "quantlab-fixture-api-key"
-SECRET_KEY = "quantlab-fixture-secret-key"
+FORBIDDEN_ENV = (
+    "ALPACA_PAPER_API_KEY",
+    "ALPACA_PAPER_SECRET_KEY",
+    "ALPACA_MARKET_DATA_RIGHTS_REVIEW_JSON",
+)
 
 
 class FixtureResponse:
@@ -91,18 +94,13 @@ def main() -> None:
     if len(revision) not in {40, 64} or any(char not in "0123456789abcdef" for char in revision):
         raise RuntimeError("Could not resolve the checked-out source to a full Git SHA.")
 
-    review = json.dumps({
-        "provider": "Alpaca", "plan_tier": "Synthetic test fixture", "feed": "iex",
-        "terms_url": "https://docs.alpaca.markets/us/docs/about-market-data-api",
-        "reviewed_on": date.today().isoformat(), "local_retention_allowed": True,
-        "derived_artifacts_allowed": False, "cloud_processing_allowed": False,
-    })
     env = {
         "QUANTLAB_STATIC_DIR": str(static_dir),
-        "ALPACA_PAPER_API_KEY": API_KEY,
-        "ALPACA_PAPER_SECRET_KEY": SECRET_KEY,
-        "ALPACA_MARKET_DATA_RIGHTS_REVIEW_JSON": review,
     }
+    if any(name in os.environ for name in FORBIDDEN_ENV):
+        raise RuntimeError(
+            "fixture acceptance requires Alpaca credentials and review env to be absent"
+        )
     with tempfile.TemporaryDirectory(prefix="quantlab-alpaca-fixture-") as data_dir:
         env["QUANTLAB_DATA_DIR"] = data_dir
         server_socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -112,12 +110,23 @@ def main() -> None:
         base_url = f"http://127.0.0.1:{server_socket.getsockname()[1]}"
         env["QUANTLAB_DEV_FRONTEND_ORIGIN"] = base_url
         with patch.dict(os.environ, env):
+            for name in FORBIDDEN_ENV:
+                os.environ.pop(name, None)
+            if any(name in os.environ for name in FORBIDDEN_ENV):
+                raise RuntimeError(
+                    "fixture acceptance must not expose provider credentials or review"
+                )
             import app.main as api
             import polars as pl
             import uvicorn
             from app.config import Settings
             from playwright.sync_api import sync_playwright
-            from quantlab_core import DailyOHLCV, ParquetMarketDataStore
+            from quantlab_core import (
+                AlpacaMarketDataProvider,
+                DailyOHLCV,
+                ParquetMarketDataStore,
+                ingest_daily,
+            )
 
             settings = Settings.from_env()
             database_key = str(settings.database_path.resolve())
@@ -181,153 +190,156 @@ def main() -> None:
                         )
                 return fixture_responses[len(fixture_calls) - 1]
 
-            observations: dict[str, object] = {"responses": []}
+            with patch("quantlab_core.market_data.urlopen", side_effect=fixture_urlopen):
+                with ParquetMarketDataStore(database) as store:
+                    persisted = ingest_daily(
+                        AlpacaMarketDataProvider("fixture-key", "fixture-secret", feed="iex"),
+                        store,
+                        "SPY",
+                        START,
+                        END,
+                        rights_review_json=None,
+                    )
+            if len(persisted) != 3 or any(bar.rights_review_json is not None for bar in persisted):
+                raise AssertionError("Fixture ingestion did not persist three unreviewed rows.")
+
+            observations: dict[str, object] = {}
+            target_writes: list[str] = []
             server = uvicorn.Server(uvicorn.Config(api.app, log_level="error"))
             server_thread = threading.Thread(
                 target=server.run, kwargs={"sockets": [server_socket]}, daemon=True
             )
-            with patch("quantlab_core.market_data.urlopen", side_effect=fixture_urlopen):
-                server_thread.start()
-                try:
-                    deadline = time.monotonic() + 30
-                    while time.monotonic() < deadline:
-                        if not server_thread.is_alive():
-                            raise RuntimeError("QuantLab API exited during startup.")
-                        try:
-                            with health_urlopen(f"{base_url}/api/health", timeout=1) as response:
-                                if response.status == 200:
-                                    break
-                        except OSError:
-                            time.sleep(0.1)
-                    else:
-                        raise RuntimeError("QuantLab API did not become healthy within 30 seconds.")
+            server_thread.start()
+            try:
+                deadline = time.monotonic() + 30
+                while time.monotonic() < deadline:
+                    if not server_thread.is_alive():
+                        raise RuntimeError("QuantLab API exited during startup.")
+                    try:
+                        with health_urlopen(f"{base_url}/api/health", timeout=1) as response:
+                            if response.status == 200:
+                                break
+                    except OSError:
+                        time.sleep(0.1)
+                else:
+                    raise RuntimeError("QuantLab API did not become healthy within 30 seconds.")
 
-                    with sync_playwright() as playwright:
-                        browser = playwright.chromium.launch(headless=True)
-                        try:
-                            page = browser.new_page(viewport={"width": 1280, "height": 900})
+                with sync_playwright() as playwright:
+                    browser = playwright.chromium.launch(headless=True)
+                    try:
+                        page = browser.new_page(viewport={"width": 1280, "height": 900})
 
-                            def observe_api_response(response) -> None:
-                                parsed = urlsplit(response.url)
-                                if not parsed.path.startswith("/api/"):
-                                    return
-                                body = response.text()
-                                observations["responses"].append(body)
-                                if (
-                                    response.request.method == "GET"
-                                    and "/api/market-data/ingestions/" in parsed.path
+                        def record_target_write(request) -> None:
+                            if request.method in {"POST", "PUT", "PATCH", "DELETE"}:
+                                path = urlsplit(request.url).path
+                                if any(
+                                    part in path.lower()
+                                    for part in ("order", "portfolio", "target")
                                 ):
-                                    job = json.loads(body)
-                                    if job.get("status") in {"completed", "failed"}:
-                                        observations["completed"] = job
+                                    target_writes.append(f"{request.method} {path}")
 
-                            page.on("response", observe_api_response)
-                            page.goto(f"{base_url}/#market-data", wait_until="domcontentloaded")
-                            section = page.get_by_role("region", name="Market data lookup")
-                            section.get_by_label("Instrument symbol").fill("SPY")
-                            section.get_by_label("Start date").fill(START.isoformat())
-                            section.get_by_label("End date").fill(END.isoformat())
-                            section.get_by_label("Historical data provider").select_option("alpaca")
-                            with page.expect_response(
-                                lambda response: response.url.split("?")[0].endswith(
-                                    "/api/market-data/SPY/ingest"
-                                ) and response.request.method == "POST",
-                                timeout=10000,
-                            ) as queued_response:
-                                section.get_by_role("button", name="Download / update").click()
-                            if queued_response.value.status != 202:
-                                raise AssertionError(
-                                    "Alpaca ingestion was not queued: "
-                                    f"HTTP {queued_response.value.status}"
-                                )
-                            queued = queued_response.value.json()
-                            observations["queued"] = queued
+                        page.on("request", record_target_write)
 
-                            actions = section.get_by_role(
-                                "table", name="Corporate actions reported in persisted daily bars"
+                        page.goto(f"{base_url}/#market-data", wait_until="domcontentloaded")
+                        section = page.get_by_role("region", name="Market data lookup")
+                        section.get_by_label("Instrument symbol").fill("SPY")
+                        section.get_by_label("Start date").fill(START.isoformat())
+                        section.get_by_label("End date").fill(END.isoformat())
+                        section.get_by_label("Historical data provider").select_option("alpaca")
+                        section.get_by_role("button", name="Retrieve history").click()
+
+                        actions = section.get_by_role(
+                            "table", name="Corporate actions reported in persisted daily bars"
+                        )
+                        row = actions.get_by_role("row").filter(has_text=SESSION.isoformat())
+                        row.get_by_role("cell").nth(1).wait_for(timeout=15000)
+                        if [
+                            cell.inner_text() for cell in row.get_by_role("cell").all()
+                        ] != [SESSION.isoformat(), "0.3", "0.25"]:
+                            raise AssertionError(
+                                "Browser did not render the mapped dividend and split."
                             )
-                            row = actions.get_by_role("row").filter(has_text=SESSION.isoformat())
-                            row.get_by_role("cell").nth(1).wait_for(timeout=15000)
-                            if [
-                                cell.inner_text() for cell in row.get_by_role("cell").all()
-                            ] != [SESSION.isoformat(), "0.3", "0.25"]:
-                                raise AssertionError(
-                                    "Browser did not render the mapped dividend and split."
-                                )
-                            section.get_by_text(
-                                "0 verified · 3 snapshot · 0 unknown rows", exact=True
-                            ).wait_for()
-                            section.get_by_text(
-                                "Alpaca · Synthetic test fixture", exact=False
-                            ).wait_for()
-                            section.get_by_text(
-                                "Unverified operator attestation. "
-                                "This does not establish legal clearance."
-                            ).wait_for()
-                            section.get_by_text(
-                                "Corporate-action status is unverified for some or all rows.",
-                                exact=False,
-                            ).wait_for()
-                            section.get_by_text("View daily OHLCV records", exact=True).click()
-                            daily = section.get_by_role(
-                                "table",
-                                name=(
-                                    "Persisted daily bars · price currency unspecified · "
-                                    "volume in shares"
-                                ),
-                            )
-                            daily_rows = [
-                                [cell.inner_text() for cell in row.get_by_role("cell").all()]
-                                for row in daily.get_by_role("row").all()[1:]
+                        section.get_by_text(
+                            "0 verified · 3 snapshot · 0 unknown rows", exact=True
+                        ).wait_for()
+                        section.get_by_text("Alpaca", exact=False).wait_for()
+                        section.get_by_text(
+                            "Stored operator-review metadata: 0 of 3 returned bars have an "
+                            "attestation; 3 have none.",
+                            exact=True,
+                        ).wait_for()
+                        section.get_by_text(
+                            "Corporate-action status is unverified for some or all rows.",
+                            exact=False,
+                        ).wait_for()
+                        section.get_by_text("View daily OHLCV records", exact=True).click()
+                        daily = section.get_by_role(
+                            "table",
+                            name=(
+                                "Persisted daily bars · price currency unspecified · "
+                                "volume in shares"
+                            ),
+                        )
+                        daily_rows = [
+                            [cell.inner_text() for cell in row.get_by_role("cell").all()]
+                            for row in daily.get_by_role("row").all()[1:]
+                        ]
+                        expected_daily_rows = [
+                            [
+                                day.isoformat(),
+                                str(99 + index),
+                                str(101 + index),
+                                str(98 + index),
+                                str(100 + index),
+                                str(10 + index),
                             ]
-                            expected_daily_rows = [
-                                [
-                                    day.isoformat(),
-                                    str(99 + index),
-                                    str(101 + index),
-                                    str(98 + index),
-                                    str(100 + index),
-                                    str(10 + index),
-                                ]
-                                for index, day in enumerate(SESSIONS)
-                            ]
-                            if daily_rows != expected_daily_rows:
-                                raise AssertionError(
-                                    "Browser did not render all refreshed OHLCV sessions."
-                                )
-                            market_data_response = page.request.get(
-                                f"{base_url}/api/market-data/SPY?start={START}&end={END}"
+                            for index, day in enumerate(SESSIONS)
+                        ]
+                        if daily_rows != expected_daily_rows:
+                            raise AssertionError(
+                                "Browser did not render all refreshed OHLCV sessions."
                             )
-                            if market_data_response.status != 200:
-                                raise AssertionError(
-                                    "Refreshed market-data API read failed: "
-                                    f"HTTP {market_data_response.status}"
-                                )
-                            observations["market_data"] = market_data_response.json()
-                        finally:
-                            browser.close()
-                finally:
-                    server.should_exit = True
-                    server_thread.join(timeout=60)
-                    if server_thread.is_alive():
-                        server.force_exit = True
-                        server_thread.join(timeout=5)
-                    server_socket.close()
-                    if server_thread.is_alive():
-                        raise RuntimeError("QuantLab API did not shut down cleanly.")
+                        market_data_response = page.request.get(
+                            f"{base_url}/api/market-data/SPY?start={START}&end={END}"
+                        )
+                        if market_data_response.status != 200:
+                            raise AssertionError(
+                                "Refreshed market-data API read failed: "
+                                f"HTTP {market_data_response.status}"
+                            )
+                        observations["market_data"] = market_data_response.json()
+                        gate_response = page.request.post(
+                            f"{base_url}/api/market-data/SPY/ingest",
+                            params={
+                                "start": START.isoformat(),
+                                "end": END.isoformat(),
+                                "provider": "alpaca",
+                            },
+                        )
+                        if gate_response.status != 503:
+                            raise AssertionError(
+                                "Gated Alpaca ingestion did not fail closed: "
+                                f"HTTP {gate_response.status}"
+                            )
+                        observations["gated_ingestion"] = gate_response.status
+                    finally:
+                        browser.close()
+            finally:
+                server.should_exit = True
+                server_thread.join(timeout=60)
+                if server_thread.is_alive():
+                    server.force_exit = True
+                    server_thread.join(timeout=5)
+                server_socket.close()
+                if server_thread.is_alive():
+                    raise RuntimeError("QuantLab API did not shut down cleanly.")
 
-            queued = observations.get("queued")
-            completed = observations.get("completed")
-            if not isinstance(queued, dict) or queued.get("status") != "queued":
-                raise AssertionError("The browser did not create a queued ingestion job.")
-            if (
-                not isinstance(completed, dict)
-                or completed.get("id") != queued.get("id")
-                or completed.get("status") != "completed"
-                or completed.get("row_count") != 3
-            ):
+            if observations.get("gated_ingestion") != 503:
+                raise AssertionError("The rights-gated Alpaca endpoint was not rejected.")
+            if target_writes:
                 raise AssertionError(
-                    "The browser did not observe the same completed ingestion job."
+                    "Fixture vertical issued an order or portfolio write: "
+                    f"{target_writes}"
                 )
             if len(fixture_calls) != len(expected_requests):
                 raise AssertionError(
@@ -341,6 +353,11 @@ def main() -> None:
                 raise AssertionError(
                     "Ingestion did not replace the full three-session DuckDB and Parquet range."
                 )
+            if any(bar.rights_review_json is not None for bar in persisted) or (
+                "rights_review_json" not in parquet.columns
+                or parquet.get_column("rights_review_json").null_count() != parquet.height
+            ):
+                raise AssertionError("Fixture rows unexpectedly contain rights-review metadata.")
             expected_rows = [
                 (
                     day,
@@ -390,6 +407,10 @@ def main() -> None:
                 ).rows()
             ]
             api_bars = observations.get("market_data")
+            if not isinstance(api_bars, list) or any(
+                bar.get("operator_rights_attestation") is not None for bar in api_bars
+            ):
+                raise AssertionError("API exposed fabricated rights-review metadata.")
             api_rows = (
                 [
                     (
@@ -418,14 +439,8 @@ def main() -> None:
                 raise AssertionError(
                     "The refreshed API, DuckDB, or Parquet snapshot differs from the fixture."
                 )
-            output = json.dumps({
-                "queued": queued,
-                "completed": completed,
-                "responses": observations["responses"],
-                "market_data": api_bars,
-            })
-            if API_KEY in output or SECRET_KEY in output:
-                raise AssertionError("A fixture credential appeared in an API response.")
+            if any(name in os.environ for name in FORBIDDEN_ENV):
+                raise AssertionError("Alpaca credential or rights-review env was present.")
 
             engine = api._engines.pop(database_key, None)
             api._migrated_databases.discard(database_key)
@@ -434,7 +449,7 @@ def main() -> None:
 
     print(
         "ALPACA_FIXTURE_VERTICAL=PASS "
-        f"SOURCE_SHA={revision} JOB_ID={queued['id']} "
+        f"SOURCE_SHA={revision} GATED_INGESTION=503 "
         f"BAR_FIXTURE_CALLS={len(fixture_calls)} DUCKDB_ROWS=3 PARQUET_ROWS=3"
     )
 

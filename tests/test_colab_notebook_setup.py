@@ -356,6 +356,9 @@ class ColabNotebookSetupTests(unittest.TestCase):
         self.assertIn("seeds a stale three-session DuckDB/Parquet snapshot", instructions)
         self.assertIn("verifies corrected OHLCV/action values", instructions)
         self.assertIn("proves no provider rights or action completeness", instructions)
+        self.assertIn(
+            "rights review and provider credential environment values are absent", instructions
+        )
         self.assertIn('"playwright==1.63.0"', check)
         self.assertIn('"focused-alpaca-fixture-vertical"', check)
         self.assertIn("run_verification_check", check)
@@ -372,6 +375,14 @@ class ColabNotebookSetupTests(unittest.TestCase):
             'query.get("start") != [f"{START.isoformat()}T00:00:00Z"]',
             'query.get("end") != [f"{END.isoformat()}T23:59:59Z"]',
             'query.get("data_quality") != ["complete"]',
+            'AlpacaMarketDataProvider("fixture-key", "fixture-secret", feed="iex")',
+            "ingest_daily(",
+            "rights_review_json=None",
+            'gate_response.status != 503',
+            'name in os.environ for name in FORBIDDEN_ENV',
+            'bar.rights_review_json is not None',
+            '"target"))',
+            'if target_writes:',
             'daily.get_by_role("row").all()[1:]',
             "market_data_response = page.request.get(",
             "persisted_rows != expected_rows",
