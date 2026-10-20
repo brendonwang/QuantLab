@@ -82,6 +82,8 @@ def simulate_market_order_fill(
         raise ValueError("bar symbol must match order symbol")
     if bar.session != order.eligible_session:
         raise ValueError("bar session must equal the order's next eligible XNYS session")
+    if bar.corporate_actions_status != "verified":
+        raise ValueError("bar corporate actions status must be verified")
     filled = min(float(order.quantity), bar.volume * participation_rate)
     return SimulatedOrderFill(
         order.order_id,
