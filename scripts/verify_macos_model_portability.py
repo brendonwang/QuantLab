@@ -20,6 +20,7 @@ from dataclasses import replace
 from datetime import date, timedelta
 from pathlib import Path
 from urllib.error import URLError
+from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 
 from quantlab_core import (
@@ -121,44 +122,200 @@ def _require_checkout_source_sha(source_sha: str, checkout_sha: str) -> None:
         raise ValueError("--source-sha does not match checked-out HEAD")
 
 
+def _packaged_source_sha(root: Path) -> str:
+    if (root / ".git").exists():
+        raise ValueError("--packaged-app must target an installed package without Git metadata")
+    try:
+        manifest = json.loads((root / "release-manifest.json").read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        raise ValueError("installed release manifest is unavailable") from None
+    if not isinstance(manifest, dict):
+        raise ValueError("installed release manifest is unavailable")
+    source_sha = manifest.get("source_commit")
+    if not isinstance(source_sha, str) or not SOURCE_SHA.fullmatch(source_sha):
+        raise ValueError("installed release manifest has no full source SHA")
+    return source_sha
+
+
+def _market_bars(signal_session: date, market_symbol: str):
+    sessions = xnys_sessions(date(2023, 1, 2), date(2024, 1, 3))
+    return tuple(
+        replace(
+            bar,
+            adjusted_open=bar.open,
+            adjusted_high=bar.high,
+            adjusted_low=bar.low,
+            adjusted_close=bar.close,
+            adjusted_volume=bar.volume,
+        )
+        for bar in synthetic_daily_bars({"QLSMOKE", market_symbol}, sessions, seed=2026)
+    )
+
+
+def _seed_market_data(data_dir: Path, bars) -> None:
+    if not data_dir.is_absolute():
+        raise ValueError("--data-dir must be an absolute path")
+    if data_dir.is_symlink() or (data_dir.exists() and not data_dir.is_dir()):
+        raise ValueError("--data-dir must be a real directory")
+    data_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    market_data_dir = data_dir / "market-data"
+    if market_data_dir.is_symlink() or (market_data_dir.exists() and not market_data_dir.is_dir()):
+        raise ValueError("synthetic model acceptance requires a real market-data directory")
+    market_data_dir.mkdir(mode=0o700, exist_ok=True)
+    market_db = market_data_dir / "market.duckdb"
+    parquet_snapshot = market_db.with_suffix(".parquet")
+    if any(path.exists() or path.is_symlink() for path in (market_db, parquet_snapshot)):
+        raise ValueError("synthetic model acceptance refuses to replace existing market data")
+    with ParquetMarketDataStore(market_db) as store:
+        store.put(bars)
+
+
+def _reference_value(model, bars, signal_session: date, market_symbol: str) -> float:
+    history_start = xnys_sessions(signal_session - timedelta(days=365), signal_session)[-200]
+    reference_bars = tuple(bar for bar in bars if history_start <= bar.session <= signal_session)
+    value = infer_five_session_returns(
+        model, reference_bars, signal_session, ["QLSMOKE"], market_symbol
+    ).row(0, named=True)["expected_absolute_return_5d"]
+    if not math.isfinite(value):
+        raise ValueError("synthetic model reference inference was not finite")
+    return value
+
+
+def _check_no_orders(base_url: str, data_dir: Path) -> None:
+    assert _request(base_url, "/api/paper-trading/accounts") == []
+    with sqlite3.connect(data_dir / "quantlab.db") as db:
+        assert db.execute("select count(*) from broker_order_intents").fetchone() == (0,)
+        assert db.execute("select count(*) from simulated_accounts").fetchone() == (0,)
+
+
+def _local_base_url(value: str) -> str:
+    parsed = urlsplit(value)
+    if (
+        parsed.scheme != "http"
+        or parsed.hostname not in {"127.0.0.1", "localhost", "::1"}
+        or parsed.path not in {"", "/"}
+        or parsed.query
+        or parsed.fragment
+    ):
+        raise ValueError("--base-url must be a local HTTP URL")
+    return value.rstrip("/")
+
+
+def _read_receipt(path: Path, bundle_sha: str) -> tuple[str, float]:
+    if path.is_symlink() or not path.is_file():
+        raise ValueError("model acceptance receipt must be a regular file")
+    try:
+        receipt = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        raise ValueError("model acceptance receipt is unavailable") from None
+    if (
+        not isinstance(receipt, dict)
+        or receipt.get("artifact_id") != bundle_sha
+        or not isinstance(receipt.get("forecast"), (int, float))
+        or isinstance(receipt.get("forecast"), bool)
+        or not math.isfinite(receipt["forecast"])
+    ):
+        raise ValueError("model acceptance receipt does not match this bundle")
+    return bundle_sha, float(receipt["forecast"])
+
+
+def _write_receipt(path: Path, artifact_id: str, forecast: float) -> None:
+    if path.is_symlink():
+        raise ValueError("model acceptance receipt must not be a symlink")
+    try:
+        with path.open("x", encoding="utf-8") as receipt_file:
+            json.dump({"artifact_id": artifact_id, "forecast": forecast}, receipt_file)
+    except FileExistsError:
+        raise ValueError("model acceptance receipt already exists") from None
+
+
+def _check_registered_model(base_url: str, artifact_id: str) -> None:
+    assert any(row["artifact_id"] == artifact_id for row in _request(base_url, "/api/models"))
+    assert any(
+        row["artifact_id"] == artifact_id for row in _request(base_url, "/api/models/active")
+    )
+
+
+def _import_activate(base_url: str, bundle: bytes, bundle_sha: str) -> None:
+    imported = _request(
+        base_url,
+        "/api/models/import",
+        body=bundle,
+        content_type="application/octet-stream",
+    )
+    assert imported["artifact_id"] == bundle_sha and imported["integrity_validated"] is True
+    registered = _request(base_url, f"/api/models/{bundle_sha}/register", body=b"")
+    assert registered["artifact_id"] == bundle_sha
+    activated = _request(base_url, f"/api/models/{bundle_sha}/activate", body=b"")
+    assert activated["artifact_id"] == bundle_sha
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--model-bundle", type=Path, required=True)
     parser.add_argument("--source-sha", required=True)
+    parser.add_argument(
+        "--mode", choices=("full", "prepare-data", "import", "restart"), default="full"
+    )
+    parser.add_argument("--data-dir", type=Path)
+    parser.add_argument("--base-url")
+    parser.add_argument("--receipt-file", type=Path)
+    parser.add_argument(
+        "--packaged-app",
+        action="store_true",
+        help="verify the source SHA from this installed package's release manifest",
+    )
     args = parser.parse_args()
     if not SOURCE_SHA.fullmatch(args.source_sha):
         parser.error("--source-sha must be a full lowercase Git SHA")
+    if args.mode == "full":
+        if args.data_dir or args.base_url or args.receipt_file:
+            parser.error("--data-dir, --base-url, and --receipt-file require a non-full mode")
+    elif args.data_dir is None:
+        parser.error(f"--mode {args.mode} requires --data-dir")
+    elif args.mode in {"import", "restart"}:
+        if not args.packaged_app or not args.base_url or not args.receipt_file:
+            parser.error(
+                "import and restart modes require --packaged-app, --base-url, and --receipt-file"
+            )
+    elif args.base_url or args.receipt_file:
+        parser.error("prepare-data mode does not accept --base-url or --receipt-file")
     if platform.system() != "Darwin" or platform.machine() != "arm64":
         raise SystemExit("This check must run on macOS ARM64.")
-    checkout_sha = subprocess.run(
-        ["git", "rev-parse", "HEAD"], cwd=ROOT, check=True, capture_output=True, text=True
-    ).stdout.strip()
-    if not SOURCE_SHA.fullmatch(checkout_sha):
-        raise SystemExit("Could not resolve a full local Git source SHA.")
-    _require_checkout_source_sha(args.source_sha, checkout_sha)
-    dirty_sources = subprocess.run(
-        [
-            "git",
-            "status",
-            "--porcelain",
-            "--untracked-files=all",
-            "--",
-            "apps/api",
-            "packages/quantlab_core",
-            "scripts/verify_macos_model_portability.py",
-            "tests/test_verify_macos_model_portability.py",
-            "pyproject.toml",
-            "uv.lock",
-        ],
-        cwd=ROOT,
-        check=True,
-        capture_output=True,
-        text=True,
-    ).stdout.strip()
-    if dirty_sources:
-        raise SystemExit(
-            "Commit API, shared-core, verifier, and dependency sources before acceptance."
+    if args.packaged_app:
+        checkout_sha = _packaged_source_sha(ROOT)
+        if args.source_sha != checkout_sha:
+            raise ValueError("--source-sha does not match installed release manifest")
+    else:
+        checkout_sha = subprocess.run(
+            ["git", "rev-parse", "HEAD"], cwd=ROOT, check=True, capture_output=True, text=True
+        ).stdout.strip()
+        if not SOURCE_SHA.fullmatch(checkout_sha):
+            raise SystemExit("Could not resolve a full local Git source SHA.")
+        _require_checkout_source_sha(args.source_sha, checkout_sha)
+        dirty_sources = subprocess.run(
+            [
+                "git",
+                "status",
+                "--porcelain",
+                "--untracked-files=all",
+                "--",
+                "apps/api",
+                "packages/quantlab_core",
+                "scripts/verify_macos_model_portability.py",
+                "tests/test_verify_macos_model_portability.py",
+                "pyproject.toml",
+                "uv.lock",
+            ],
+            cwd=ROOT,
+            check=True,
+            capture_output=True,
+            text=True,
         )
+        if dirty_sources.stdout.strip():
+            raise SystemExit(
+                "Commit API, shared-core, verifier, and dependency sources before acceptance."
+            )
     if args.model_bundle.is_symlink() or not args.model_bundle.is_file():
         raise ValueError("model bundle must be a regular non-symlink file")
     if args.model_bundle.stat().st_size > MAX_MODEL_BUNDLE_BYTES:
@@ -176,6 +333,42 @@ def main() -> None:
     signal_session = date(2024, 1, 2)
     market_symbol = job["strategy"]["market_symbol"]
     bundle_sha = hashlib.sha256(bundle).hexdigest()
+    bars = _market_bars(signal_session, market_symbol)
+    reference_value = _reference_value(model, bars, signal_session, market_symbol)
+
+    if args.mode == "prepare-data":
+        _seed_market_data(args.data_dir, bars)
+        print(
+            "PASS: prepared synthetic-only packaged model data "
+            f"APP_SOURCE_SHA={checkout_sha} BUNDLE_SHA256={bundle_sha}"
+        )
+        return
+
+    if args.mode in {"import", "restart"}:
+        base_url = _local_base_url(args.base_url)
+        if args.data_dir.is_symlink() or not args.data_dir.is_dir():
+            raise ValueError("--data-dir must be a real existing directory")
+        if args.mode == "import":
+            _import_activate(base_url, bundle, bundle_sha)
+            _check_registered_model(base_url, bundle_sha)
+        else:
+            artifact_id, prior_value = _read_receipt(args.receipt_file, bundle_sha)
+            _check_registered_model(base_url, artifact_id)
+        current_value = _check_forecast(
+            _forecast(base_url, bundle_sha), bundle_sha, reference_value
+        )
+        if args.mode == "import":
+            _write_receipt(args.receipt_file, bundle_sha, current_value)
+        else:
+            assert current_value == prior_value
+        _check_no_orders(base_url, args.data_dir)
+        print(
+            "PASS: packaged synthetic Ridge model "
+            f"MODE={args.mode} APP_SOURCE_SHA={checkout_sha} BUNDLE_SOURCE_SHA={args.source_sha} "
+            f"MODEL_SHA256={bundle_sha} QLSMOKE_RETURN_5D={current_value:.12f} "
+            "orders=0 targets=absent"
+        )
+        return
 
     with tempfile.TemporaryDirectory(prefix="quantlab-model-arm64-") as temp_dir:
         data_dir = Path(temp_dir) / "data"
@@ -197,6 +390,7 @@ def main() -> None:
         env["PYTHONPATH"] = os.pathsep.join(
             [str(ROOT / "apps" / "api"), str(ROOT / "packages" / "quantlab_core" / "src")]
         )
+        _seed_market_data(data_dir, bars)
         with socket.socket() as sock:
             sock.bind(("127.0.0.1", 0))
             port = sock.getsockname()[1]
@@ -204,64 +398,21 @@ def main() -> None:
         process = _start_api(port, env)
         try:
             _wait_ready(process, base_url)
-            imported = _request(
-                base_url,
-                "/api/models/import",
-                body=bundle,
-                content_type="application/octet-stream",
+            _import_activate(base_url, bundle, bundle_sha)
+            first_value = _check_forecast(
+                _forecast(base_url, bundle_sha), bundle_sha, reference_value
             )
-            artifact_id = imported["artifact_id"]
-            assert artifact_id == bundle_sha and imported["integrity_validated"] is True
-            registered = _request(base_url, f"/api/models/{artifact_id}/register", body=b"")
-            assert registered["artifact_id"] == artifact_id
-            activated = _request(base_url, f"/api/models/{artifact_id}/activate", body=b"")
-            assert activated["artifact_id"] == artifact_id
-            sessions = xnys_sessions(date(2023, 1, 2), date(2024, 1, 3))
-            bars = tuple(
-                replace(
-                    bar,
-                    adjusted_open=bar.open,
-                    adjusted_high=bar.high,
-                    adjusted_low=bar.low,
-                    adjusted_close=bar.close,
-                    adjusted_volume=bar.volume,
-                )
-                for bar in synthetic_daily_bars({"QLSMOKE", "SPY"}, sessions, seed=2026)
-            )
-            with ParquetMarketDataStore(data_dir / "market-data" / "market.duckdb") as store:
-                store.put(bars)
-            history_start = xnys_sessions(
-                signal_session - timedelta(days=365), signal_session
-            )[-200]
-            reference_bars = tuple(
-                bar for bar in bars if history_start <= bar.session <= signal_session
-            )
-            reference_value = infer_five_session_returns(
-                model, reference_bars, signal_session, ["QLSMOKE"], market_symbol
-            ).row(0, named=True)["expected_absolute_return_5d"]
-            assert math.isfinite(reference_value)
-            first_forecast = _forecast(base_url, artifact_id)
-            first_value = _check_forecast(first_forecast, artifact_id, reference_value)
-            assert _request(base_url, "/api/paper-trading/accounts") == []
+            _check_no_orders(base_url, data_dir)
 
             _stop(process)
             process = _start_api(port, env)
             _wait_ready(process, base_url)
-            assert any(
-                row["artifact_id"] == artifact_id for row in _request(base_url, "/api/models")
-            )
-            assert any(
-                row["artifact_id"] == artifact_id
-                for row in _request(base_url, "/api/models/active")
-            )
+            _check_registered_model(base_url, bundle_sha)
             second_value = _check_forecast(
-                _forecast(base_url, artifact_id), artifact_id, reference_value
+                _forecast(base_url, bundle_sha), bundle_sha, reference_value
             )
             assert second_value == first_value
-            assert _request(base_url, "/api/paper-trading/accounts") == []
-            with sqlite3.connect(data_dir / "quantlab.db") as db:
-                assert db.execute("select count(*) from broker_order_intents").fetchone() == (0,)
-                assert db.execute("select count(*) from simulated_accounts").fetchone() == (0,)
+            _check_no_orders(base_url, data_dir)
         finally:
             _stop(process)
 

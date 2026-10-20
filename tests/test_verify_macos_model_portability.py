@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 from pathlib import Path
 
 import pytest
@@ -52,3 +53,59 @@ def test_model_portability_checks_forecast_and_no_order_flow() -> None:
     forecast["predictions"][0]["expected_absolute_return_5d"] = 0.06
     with pytest.raises(AssertionError):
         _check_forecast(forecast, "a" * 64, 0.05)
+
+
+def test_packaged_source_sha_requires_a_manifest_without_git_metadata(tmp_path: Path) -> None:
+    revision = "b" * 40
+    manifest = tmp_path / "release-manifest.json"
+    manifest.write_text(json.dumps({"source_commit": revision}), encoding="utf-8")
+    assert MODULE._packaged_source_sha(tmp_path) == revision
+    (tmp_path / ".git").mkdir()
+    with pytest.raises(ValueError, match="without Git metadata"):
+        MODULE._packaged_source_sha(tmp_path)
+
+
+def test_packaged_model_verifier_accepts_only_loopback_http() -> None:
+    assert MODULE._local_base_url("http://127.0.0.1:8765/") == "http://127.0.0.1:8765"
+    with pytest.raises(ValueError, match="local HTTP URL"):
+        MODULE._local_base_url("https://example.com")
+
+
+def test_restart_receipt_must_match_the_bundle_and_hold_a_finite_forecast(tmp_path: Path) -> None:
+    receipt = tmp_path / "model.json"
+    bundle_sha = "c" * 64
+    receipt.write_text(json.dumps({"artifact_id": bundle_sha, "forecast": 0.05}), encoding="utf-8")
+    assert MODULE._read_receipt(receipt, bundle_sha) == (bundle_sha, 0.05)
+    receipt.write_text(json.dumps({"artifact_id": bundle_sha, "forecast": True}), encoding="utf-8")
+    with pytest.raises(ValueError, match="does not match this bundle"):
+        MODULE._read_receipt(receipt, bundle_sha)
+
+
+def test_synthetic_market_seed_refuses_an_existing_database(tmp_path: Path) -> None:
+    data_dir = tmp_path / "data"
+    market_db = data_dir / "market-data" / "market.duckdb"
+    market_db.parent.mkdir(parents=True)
+    market_db.touch()
+    with pytest.raises(ValueError, match="refuses to replace existing market data"):
+        MODULE._seed_market_data(data_dir, ())
+
+
+def test_synthetic_market_seed_refuses_an_existing_parquet_snapshot(tmp_path: Path) -> None:
+    data_dir = tmp_path / "data"
+    snapshot = data_dir / "market-data" / "market.parquet"
+    snapshot.parent.mkdir(parents=True)
+    snapshot.touch()
+
+    with pytest.raises(ValueError, match="refuses to replace existing market data"):
+        MODULE._seed_market_data(data_dir, ())
+
+
+def test_synthetic_market_seed_refuses_a_symlinked_market_data_directory(tmp_path: Path) -> None:
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    external = tmp_path / "external"
+    external.mkdir()
+    (data_dir / "market-data").symlink_to(external, target_is_directory=True)
+
+    with pytest.raises(ValueError, match="real market-data directory"):
+        MODULE._seed_market_data(data_dir, ())

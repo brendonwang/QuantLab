@@ -16,6 +16,10 @@ if [ "$REQUIRE_STATIC_EXPORT" = 1 ] && [ -z "${QUANTLAB_STATIC_EXPORT:-}" ]; the
   echo "Set QUANTLAB_STATIC_EXPORT to the current Colab build before production acceptance." >&2
   exit 1
 fi
+if [ "$REQUIRE_STATIC_EXPORT" = 1 ] && [ -z "${QUANTLAB_MODEL_BUNDLE:-}" ]; then
+  echo "Set QUANTLAB_MODEL_BUNDLE to the same-SHA synthetic Ridge bundle before production acceptance." >&2
+  exit 1
+fi
 
 if [ "$(uname -s)" != Darwin ] || [ "$(uname -m)" != arm64 ]; then
   echo "QuantLab release acceptance requires macOS on Apple Silicon (ARM64)." >&2
@@ -41,6 +45,15 @@ PACKAGE="$TEST_ROOT/QuantLab-macos-arm64.tar.gz"
 REPEAT_PACKAGE="$TEST_ROOT/QuantLab-macos-arm64-repeat.tar.gz"
 SOURCE="$TEST_ROOT/package/QuantLab"
 APP="$TEST_HOME/Library/Application Support/QuantLab/app"
+MODEL_SOURCE_SHA=$(git -C "$ROOT" rev-parse HEAD)
+MODEL_VERIFIER="$APP/scripts/verify_macos_model_portability.py"
+MODEL_PYTHONPATH="$APP/apps/api:$APP/packages/quantlab_core/src"
+run_packaged_model_check() {
+  PYTHONPATH="$MODEL_PYTHONPATH" "$APP/.venv/bin/python" "$MODEL_VERIFIER" \
+    --model-bundle "$QUANTLAB_MODEL_BUNDLE" \
+    --source-sha "$MODEL_SOURCE_SHA" \
+    --packaged-app "$@"
+}
 cleanup() {
   exit_status=$?
   if [ -x "$APP/scripts/quantlab" ]; then
@@ -156,12 +169,24 @@ test -x "$TEST_HOME/Applications/QuantLab Stop.command"
 mv "$TEST_ROOT/package" "$TEST_ROOT/package-unavailable"
 test ! -e "$SOURCE"
 
+if [ "$REQUIRE_STATIC_EXPORT" = 1 ]; then
+  run_packaged_model_check --mode prepare-data --data-dir "$QUANTLAB_DATA_DIR"
+fi
+
 "$APP/scripts/quantlab" start
 "$APP/scripts/quantlab" status | grep -Fx running
 curl --fail --silent --show-error http://127.0.0.1:8765/ > "$TEST_ROOT/index.html"
 if ! cmp -s "$STATIC_EXPORT/index.html" "$TEST_ROOT/index.html"; then
   echo "Installed app did not serve the supplied static export homepage." >&2
   exit 1
+fi
+
+if [ "$REQUIRE_STATIC_EXPORT" = 1 ]; then
+  run_packaged_model_check \
+    --mode import \
+    --base-url http://127.0.0.1:8765 \
+    --data-dir "$QUANTLAB_DATA_DIR" \
+    --receipt-file "$TEST_ROOT/model-acceptance.json"
 fi
 
 curl --fail --silent --show-error \
@@ -179,6 +204,13 @@ created = json.load(open(sys.argv[1], encoding="utf-8"))
 strategies = json.load(open(sys.argv[2], encoding="utf-8"))
 assert any(item["id"] == created["id"] for item in strategies), "SQLite data did not persist after restart"
 PY
+if [ "$REQUIRE_STATIC_EXPORT" = 1 ]; then
+  run_packaged_model_check \
+    --mode restart \
+    --base-url http://127.0.0.1:8765 \
+    --data-dir "$QUANTLAB_DATA_DIR" \
+    --receipt-file "$TEST_ROOT/model-acceptance.json"
+fi
 "$APP/scripts/quantlab" status | grep -Fx running
 "$APP/scripts/quantlab" stop
 if "$APP/scripts/quantlab" status >/dev/null 2>&1; then
@@ -196,7 +228,7 @@ if "$APP/scripts/quantlab" status >/dev/null 2>&1; then
 fi
 
 if [ "$REQUIRE_STATIC_EXPORT" = 1 ]; then
-  echo "macOS release smoke passed with the required Colab static export; full browser acceptance is separate."
+  echo "macOS release smoke passed with the required Colab static export and synthetic Ridge model; full browser acceptance is separate."
 elif [ -n "${QUANTLAB_STATIC_EXPORT:-}" ]; then
   echo "macOS staged installer smoke passed with a supplied Colab static export; full browser acceptance is separate."
 else

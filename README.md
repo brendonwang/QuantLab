@@ -57,6 +57,7 @@ python3 scripts/import_colab_static_export.py \
   --receipt "/path/to/quantlab-static-export-<run-id>.json"
 QUANTLAB_REQUIRE_STATIC_EXPORT=1 \
   QUANTLAB_STATIC_EXPORT="$export_dir" \
+  QUANTLAB_MODEL_BUNDLE="/path/to/model.qmodel" \
   sh scripts/verify_macos_release.sh
 ```
 
@@ -66,7 +67,7 @@ Receipt import checks the archive filename and SHA-256, the source revision mark
 
 Run this only after installing a package built from the current commit with its matching Colab export. The walkthrough is local and uses synthetic bars; it does not establish market performance or verify a licensed data source.
 
-Before the walkthrough, run the **Synthetic Ridge portability check** cell in `colab/00_setup.ipynb` against the same full source SHA as the static export. Its ZIP contains `model.qmodel`, `training-result.json`, and `smoke-result.json`. Check that the receipt's `source_sha` matches the package source SHA, `synthetic_only` is `true`, `performance_claim` is `false`, and the recorded model hash matches `model.qmodel`. Use `model.qmodel` for this acceptance flow; do not import `training-result.json`, which remains a separate rights-controlled workflow. On the Mac, run `uv run --package quantlab-api python scripts/verify_macos_model_portability.py --model-bundle /path/to/model.qmodel --source-sha <full-source-sha>` as the model/API portability check, then exercise the same bundle in the installed app below.
+Before the walkthrough, run the **Synthetic Ridge portability check** cell in `colab/00_setup.ipynb` against the same full source SHA as the static export. Its ZIP contains `model.qmodel`, `training-result.json`, and `smoke-result.json`. Check that the receipt's `source_sha` matches the package source SHA, `synthetic_only` is `true`, `performance_claim` is `false`, and the recorded model hash matches `model.qmodel`. Use `model.qmodel` for this acceptance flow; do not import `training-result.json`, which remains a separate rights-controlled workflow. The production release command above uses the installed package and isolated Mac data directory to seed synthetic bars before startup, import/register/activate the bundle through the running packaged API, verify forecast-only inference against the shared core, restart the app, and confirm the identical forecast and zero orders. The full Research / Models browser interaction remains a separate acceptance step.
 
 1. Start the installed app, check its status, and open the local site:
 

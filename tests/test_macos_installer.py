@@ -213,6 +213,19 @@ class MacOSInstallerTests(unittest.TestCase):
             source,
         )
 
+    def test_release_model_acceptance_prepares_imports_and_rechecks_after_restart(self):
+        source = RELEASE_SCRIPT.read_text(encoding="utf-8")
+        prepare = source.index("--mode prepare-data --data-dir")
+        first_start = source.index('"$APP/scripts/quantlab" start')
+        import_model = source.index("--mode import")
+        stop = source.index('"$APP/scripts/quantlab" stop', first_start)
+        restart = source.index("--mode restart")
+
+        self.assertLess(prepare, first_start)
+        self.assertLess(first_start, import_model)
+        self.assertLess(import_model, stop)
+        self.assertLess(stop, restart)
+
     def test_launcher_ignores_external_pythonpath(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -242,12 +255,26 @@ class MacOSInstallerTests(unittest.TestCase):
     def test_production_acceptance_requires_a_colab_static_export(self):
         environment = os.environ.copy()
         environment.pop("QUANTLAB_STATIC_EXPORT", None)
+        environment.pop("QUANTLAB_MODEL_BUNDLE", None)
         environment["QUANTLAB_REQUIRE_STATIC_EXPORT"] = "1"
         result = subprocess.run(
             ["/bin/sh", RELEASE_SCRIPT], capture_output=True, text=True, env=environment
         )
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("Set QUANTLAB_STATIC_EXPORT to the current Colab build", result.stderr)
+
+    def test_production_acceptance_requires_a_same_sha_synthetic_model(self):
+        environment = os.environ.copy()
+        environment["QUANTLAB_REQUIRE_STATIC_EXPORT"] = "1"
+        environment["QUANTLAB_STATIC_EXPORT"] = "/tmp/quantlab-static-export"
+        environment.pop("QUANTLAB_MODEL_BUNDLE", None)
+        result = subprocess.run(
+            ["/bin/sh", RELEASE_SCRIPT], capture_output=True, text=True, env=environment
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(
+            "Set QUANTLAB_MODEL_BUNDLE to the same-SHA synthetic Ridge bundle", result.stderr
+        )
 
     def test_checkout_installer_rejects_stale_colab_export_before_copy(self):
         with tempfile.TemporaryDirectory() as directory:
