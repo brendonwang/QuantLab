@@ -14,11 +14,14 @@ import time
 from datetime import date
 from pathlib import Path
 from unittest.mock import patch
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 from urllib.request import urlopen as health_urlopen
 
 ROOT = Path(__file__).resolve().parents[1]
+START = date(2024, 1, 2)
 SESSION = date(2024, 1, 3)
+END = date(2024, 1, 4)
+SESSIONS = (START, SESSION, END)
 API_KEY = "quantlab-fixture-api-key"
 SECRET_KEY = "quantlab-fixture-secret-key"
 
@@ -41,10 +44,13 @@ def provider_fixtures() -> list[FixtureResponse]:
     session = SESSION.isoformat()
     return [
         FixtureResponse({
-            "bars": [{
-                "t": f"{session}T05:00:00Z", "o": 100, "h": 102, "l": 99,
-                "c": 101, "v": 10,
-            }],
+            "bars": [
+                {
+                    "t": f"{day.isoformat()}T05:00:00Z", "o": 99 + index,
+                    "h": 101 + index, "l": 98 + index, "c": 100 + index, "v": 10 + index,
+                }
+                for index, day in enumerate(SESSIONS)
+            ],
             "next_page_token": None,
         }),
         FixtureResponse({
@@ -105,21 +111,59 @@ def main() -> None:
             import uvicorn
             from app.config import Settings
             from playwright.sync_api import sync_playwright
-            from quantlab_core import ParquetMarketDataStore
+            from quantlab_core import DailyOHLCV, ParquetMarketDataStore
 
-            database_key = str(Settings.from_env().database_path.resolve())
+            settings = Settings.from_env()
+            database_key = str(settings.database_path.resolve())
+            database = settings.market_data_dir / "market.duckdb"
+            stale_bars = tuple(
+                DailyOHLCV(
+                    "SPY", day, 80 + index, 83 + index, 79 + index, 81 + index, 1,
+                    "Alpaca", "Alpaca historical bars feed=iex; rights unverified",
+                    dividend_cash=0.1 + index / 10,
+                    split_factor=0.5 if day == SESSION else 1,
+                    data_origin="provider_api",
+                    corporate_actions_status="snapshot",
+                )
+                for index, day in enumerate(SESSIONS)
+            )
+            with ParquetMarketDataStore(database) as store:
+                store.put(stale_bars)
+
             fixture_responses = provider_fixtures()
             fixture_calls: list[str] = []
 
             def fixture_urlopen(request, timeout=30):
                 url = request.full_url
                 fixture_calls.append(url)
-                if len(fixture_calls) == 1 and "/v2/stocks/SPY/bars?" not in url:
-                    raise AssertionError("Expected the fixture Alpaca bar request.")
-                if len(fixture_calls) == 2 and "/v1/corporate-actions?" not in url:
-                    raise AssertionError("Expected the fixture corporate-action request.")
-                if len(fixture_calls) > len(fixture_responses):
+                parsed = urlsplit(url)
+                expected_paths = ["/v2/stocks/SPY/bars", "/v1/corporate-actions"]
+                if len(fixture_calls) > len(expected_paths):
                     raise AssertionError("Unexpected provider request in fixture-only run.")
+                if parsed.path != expected_paths[len(fixture_calls) - 1]:
+                    raise AssertionError("Unexpected request path in fixture-only run.")
+                if parsed.path == "/v2/stocks/SPY/bars":
+                    query = parse_qs(parsed.query)
+                    if (
+                        query.get("start") != [f"{START.isoformat()}T00:00:00Z"]
+                        or query.get("end") != [f"{END.isoformat()}T23:59:59Z"]
+                        or query.get("adjustment") != ["raw"]
+                        or query.get("feed") != ["iex"]
+                    ):
+                        raise AssertionError(
+                            "Alpaca did not receive the full raw-bar request range."
+                        )
+                else:
+                    query = parse_qs(parsed.query)
+                    if (
+                        query.get("symbols") != ["SPY"]
+                        or query.get("start") != [date.min.isoformat()]
+                        or query.get("end") != [date.today().isoformat()]
+                        or query.get("data_quality") != ["complete"]
+                    ):
+                        raise AssertionError(
+                            "Alpaca did not receive the complete corporate-action snapshot request."
+                        )
                 return fixture_responses[len(fixture_calls) - 1]
 
             observations: dict[str, object] = {"responses": []}
@@ -166,8 +210,8 @@ def main() -> None:
                             page.goto(f"{base_url}/#market-data", wait_until="domcontentloaded")
                             section = page.get_by_role("region", name="Market data lookup")
                             section.get_by_label("Instrument symbol").fill("SPY")
-                            section.get_by_label("Start date").fill(SESSION.isoformat())
-                            section.get_by_label("End date").fill(SESSION.isoformat())
+                            section.get_by_label("Start date").fill(START.isoformat())
+                            section.get_by_label("End date").fill(END.isoformat())
                             section.get_by_label("Historical data provider").select_option("alpaca")
                             with page.expect_response(
                                 lambda response: response.url.split("?")[0].endswith(
@@ -196,7 +240,7 @@ def main() -> None:
                                     "Browser did not render the mapped dividend and split."
                                 )
                             section.get_by_text(
-                                "0 verified · 1 snapshot · 0 unknown rows", exact=True
+                                "0 verified · 3 snapshot · 0 unknown rows", exact=True
                             ).wait_for()
                             section.get_by_text(
                                 "Alpaca · Synthetic test fixture", exact=False
@@ -209,6 +253,42 @@ def main() -> None:
                                 "Corporate-action status is unverified for some or all rows.",
                                 exact=False,
                             ).wait_for()
+                            section.get_by_text("View daily OHLCV records", exact=True).click()
+                            daily = section.get_by_role(
+                                "table",
+                                name=(
+                                    "Persisted daily bars · price currency unspecified · "
+                                    "volume in shares"
+                                ),
+                            )
+                            daily_rows = [
+                                [cell.inner_text() for cell in row.get_by_role("cell").all()]
+                                for row in daily.get_by_role("row").all()[1:]
+                            ]
+                            expected_daily_rows = [
+                                [
+                                    day.isoformat(),
+                                    str(99 + index),
+                                    str(101 + index),
+                                    str(98 + index),
+                                    str(100 + index),
+                                    str(10 + index),
+                                ]
+                                for index, day in enumerate(SESSIONS)
+                            ]
+                            if daily_rows != expected_daily_rows:
+                                raise AssertionError(
+                                    "Browser did not render all refreshed OHLCV sessions."
+                                )
+                            market_data_response = page.request.get(
+                                f"{base_url}/api/market-data/SPY?start={START}&end={END}"
+                            )
+                            if market_data_response.status != 200:
+                                raise AssertionError(
+                                    "Refreshed market-data API read failed: "
+                                    f"HTTP {market_data_response.status}"
+                                )
+                            observations["market_data"] = market_data_response.json()
                         finally:
                             browser.close()
                 finally:
@@ -229,48 +309,105 @@ def main() -> None:
                 not isinstance(completed, dict)
                 or completed.get("id") != queued.get("id")
                 or completed.get("status") != "completed"
-                or completed.get("row_count") != 1
+                or completed.get("row_count") != 3
             ):
                 raise AssertionError(
                     "The browser did not observe the same completed ingestion job."
                 )
-            if (
-                len(fixture_calls) != 2
-                or not any("/v2/stocks/SPY/bars?" in url for url in fixture_calls)
-                or not any("/v1/corporate-actions?" in url for url in fixture_calls)
-            ):
+            if len(fixture_calls) != 2:
                 raise AssertionError(
                     "The fixture-only Alpaca bar/action requests were not both used."
                 )
 
-            settings = Settings.from_env()
-            database = settings.market_data_dir / "market.duckdb"
             with ParquetMarketDataStore(database) as store:
-                persisted = store.get_daily("SPY", SESSION, SESSION)
-            parquet = pl.read_parquet(database.with_suffix(".parquet"))
-            if len(persisted) != 1 or parquet.height != 1:
+                persisted = store.get_daily("SPY", START, END)
+            parquet = pl.read_parquet(database.with_suffix(".parquet")).sort("session")
+            if len(persisted) != 3 or parquet.height != 3:
                 raise AssertionError(
-                    "Ingestion did not persist exactly one DuckDB and Parquet row."
+                    "Ingestion did not replace the full three-session DuckDB and Parquet range."
                 )
-            bar = persisted[0]
-            parquet_row = parquet.row(0, named=True)
+            expected_rows = [
+                (
+                    day,
+                    99.0 + index,
+                    101.0 + index,
+                    98.0 + index,
+                    100.0 + index,
+                    10.0 + index,
+                    0.3 if day == SESSION else 0.0,
+                    0.25 if day == SESSION else 1.0,
+                    "snapshot",
+                    "Alpaca",
+                    "provider_api",
+                )
+                for index, day in enumerate(SESSIONS)
+            ]
+            persisted_rows = [
+                (
+                    bar.session,
+                    bar.open,
+                    bar.high,
+                    bar.low,
+                    bar.close,
+                    bar.volume,
+                    bar.dividend_cash,
+                    bar.split_factor,
+                    bar.corporate_actions_status,
+                    bar.provider,
+                    bar.data_origin,
+                )
+                for bar in persisted
+            ]
+            parquet_rows = [
+                tuple(row)
+                for row in parquet.select(
+                    "session",
+                    "open",
+                    "high",
+                    "low",
+                    "close",
+                    "volume",
+                    "dividend_cash",
+                    "split_factor",
+                    "corporate_actions_status",
+                    "provider",
+                    "data_origin",
+                ).rows()
+            ]
+            api_bars = observations.get("market_data")
+            api_rows = (
+                [
+                    (
+                        date.fromisoformat(bar["session"]),
+                        bar["open"],
+                        bar["high"],
+                        bar["low"],
+                        bar["close"],
+                        bar["volume"],
+                        bar["dividend_cash"],
+                        bar["split_factor"],
+                        bar["corporate_actions_status"],
+                        bar["provider"],
+                        bar["data_origin"],
+                    )
+                    for bar in api_bars
+                ]
+                if isinstance(api_bars, list)
+                else []
+            )
             if (
-                bar.provider != "Alpaca"
-                or bar.data_origin != "provider_api"
-                or bar.dividend_cash != 0.3
-                or bar.split_factor != 0.25
-                or bar.corporate_actions_status != "snapshot"
-                or parquet_row["dividend_cash"] != 0.3
-                or float(parquet_row["split_factor"]) != 0.25
-                or parquet_row["corporate_actions_status"] != "snapshot"
+                persisted_rows != expected_rows
+                or parquet_rows != expected_rows
+                or api_rows != expected_rows
             ):
                 raise AssertionError(
-                    "Persisted provider/action provenance differs from the fixtures."
+                    "The refreshed API, DuckDB, or Parquet snapshot differs from the fixture."
                 )
             output = json.dumps({
                 "queued": queued,
                 "completed": completed,
                 "responses": observations["responses"],
+                "market_data": api_bars,
             })
             if API_KEY in output or SECRET_KEY in output:
                 raise AssertionError("A fixture credential appeared in an API response.")
@@ -283,7 +420,7 @@ def main() -> None:
     print(
         "ALPACA_FIXTURE_VERTICAL=PASS "
         f"SOURCE_SHA={revision} JOB_ID={queued['id']} "
-        f"BAR_FIXTURE_CALLS={len(fixture_calls)} DUCKDB_ROWS=1 PARQUET_ROWS=1"
+        f"BAR_FIXTURE_CALLS={len(fixture_calls)} DUCKDB_ROWS=3 PARQUET_ROWS=3"
     )
 
 

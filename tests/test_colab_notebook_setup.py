@@ -334,10 +334,26 @@ class ColabNotebookSetupTests(unittest.TestCase):
             cell for cell in cells if "scripts/verify_alpaca_fixture_vertical.py" in cell
         )
         self.assertIn("synthetic Alpaca response fixtures", instructions)
+        self.assertIn("seeds a stale three-session DuckDB/Parquet snapshot", instructions)
+        self.assertIn("verifies corrected OHLCV/action values", instructions)
         self.assertIn("proves no provider rights or action completeness", instructions)
         self.assertIn('"playwright==1.63.0"', check)
         self.assertIn('"focused-alpaca-fixture-vertical"', check)
         self.assertIn("run_verification_check", check)
+        runner = NOTEBOOK.parents[1] / "scripts" / "verify_alpaca_fixture_vertical.py"
+        source = runner.read_text(encoding="utf-8")
+        for expected in (
+            "store.put(stale_bars)",
+            'query.get("start") != [f"{START.isoformat()}T00:00:00Z"]',
+            'query.get("end") != [f"{END.isoformat()}T23:59:59Z"]',
+            'query.get("data_quality") != ["complete"]',
+            'daily.get_by_role("row").all()[1:]',
+            "market_data_response = page.request.get(",
+            "persisted_rows != expected_rows",
+            "parquet_rows != expected_rows",
+            "api_rows != expected_rows",
+        ):
+            self.assertIn(expected, source)
 
     def test_verification_evidence_index_is_written_before_zip_closes(self):
         notebook = json.loads(NOTEBOOK.read_text(encoding="utf-8"))
