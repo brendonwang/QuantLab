@@ -350,6 +350,12 @@ class ColabNotebookSetupTests(unittest.TestCase):
         source = runner.read_text(encoding="utf-8")
         for expected in (
             "store.put(stale_bars)",
+            '"next_page_token": "bars-page-2"',
+            '"next_page_token": "actions-page-2"',
+            '("/v2/stocks/SPY/bars", "bars-page-2")',
+            '("/v1/corporate-actions", "actions-page-2")',
+            'query.get("page_token") != ([expected_token] if expected_token else None)',
+            'len(fixture_calls) != len(expected_requests)',
             'query.get("start") != [f"{START.isoformat()}T00:00:00Z"]',
             'query.get("end") != [f"{END.isoformat()}T23:59:59Z"]',
             'query.get("data_quality") != ["complete"]',

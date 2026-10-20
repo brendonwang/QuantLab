@@ -42,32 +42,38 @@ class FixtureResponse:
 
 def provider_fixtures() -> list[FixtureResponse]:
     session = SESSION.isoformat()
+    bars = [
+        {
+            "t": f"{day.isoformat()}T05:00:00Z", "o": 99 + index,
+            "h": 101 + index, "l": 98 + index, "c": 100 + index, "v": 10 + index,
+        }
+        for index, day in enumerate(SESSIONS)
+    ]
+    dividend = {
+        "id": "00000000-0000-0000-0000-000000000021",
+        "process_date": "2024-01-04", "symbol": "SPY",
+        "cusip": "123456789", "rate": 0.3, "currency": "USD",
+        "special": False, "foreign": False, "ex_date": session,
+    }
+    reverse_split = {
+        "id": "00000000-0000-0000-0000-000000000022",
+        "process_date": "2024-01-04", "symbol": "SPY",
+        "old_cusip": "123456789", "new_cusip": "123456789",
+        "new_rate": 1, "old_rate": 4, "ex_date": session,
+    }
     return [
         FixtureResponse({
-            "bars": [
-                {
-                    "t": f"{day.isoformat()}T05:00:00Z", "o": 99 + index,
-                    "h": 101 + index, "l": 98 + index, "c": 100 + index, "v": 10 + index,
-                }
-                for index, day in enumerate(SESSIONS)
-            ],
-            "next_page_token": None,
+            "bars": bars[:2], "next_page_token": "bars-page-2",
         }),
         FixtureResponse({
-            "corporate_actions": {
-                "cash_dividends": [{
-                    "id": "00000000-0000-0000-0000-000000000021",
-                    "process_date": "2024-01-04", "symbol": "SPY",
-                    "cusip": "123456789", "rate": 0.3, "currency": "USD",
-                    "special": False, "foreign": False, "ex_date": session,
-                }],
-                "reverse_splits": [{
-                    "id": "00000000-0000-0000-0000-000000000022",
-                    "process_date": "2024-01-04", "symbol": "SPY",
-                    "old_cusip": "123456789", "new_cusip": "123456789",
-                    "new_rate": 1, "old_rate": 4, "ex_date": session,
-                }],
-            },
+            "bars": bars[2:], "next_page_token": None,
+        }),
+        FixtureResponse({
+            "corporate_actions": {"cash_dividends": [dividend]},
+            "next_page_token": "actions-page-2",
+        }),
+        FixtureResponse({
+            "corporate_actions": {"reverse_splits": [reverse_split]},
             "next_page_token": None,
         }),
     ]
@@ -132,18 +138,28 @@ def main() -> None:
 
             fixture_responses = provider_fixtures()
             fixture_calls: list[str] = []
+            expected_requests = [
+                ("/v2/stocks/SPY/bars", None),
+                ("/v2/stocks/SPY/bars", "bars-page-2"),
+                ("/v1/corporate-actions", None),
+                ("/v1/corporate-actions", "actions-page-2"),
+            ]
 
             def fixture_urlopen(request, timeout=30):
                 url = request.full_url
                 fixture_calls.append(url)
                 parsed = urlsplit(url)
-                expected_paths = ["/v2/stocks/SPY/bars", "/v1/corporate-actions"]
-                if len(fixture_calls) > len(expected_paths):
+                if len(fixture_calls) > len(expected_requests):
                     raise AssertionError("Unexpected provider request in fixture-only run.")
-                if parsed.path != expected_paths[len(fixture_calls) - 1]:
+                expected_path, expected_token = expected_requests[len(fixture_calls) - 1]
+                query = parse_qs(parsed.query)
+                if parsed.path != expected_path:
                     raise AssertionError("Unexpected request path in fixture-only run.")
+                if query.get("page_token") != ([expected_token] if expected_token else None):
+                    raise AssertionError(
+                        "Alpaca pagination token differs from the fixture sequence."
+                    )
                 if parsed.path == "/v2/stocks/SPY/bars":
-                    query = parse_qs(parsed.query)
                     if (
                         query.get("start") != [f"{START.isoformat()}T00:00:00Z"]
                         or query.get("end") != [f"{END.isoformat()}T23:59:59Z"]
@@ -154,7 +170,6 @@ def main() -> None:
                             "Alpaca did not receive the full raw-bar request range."
                         )
                 else:
-                    query = parse_qs(parsed.query)
                     if (
                         query.get("symbols") != ["SPY"]
                         or query.get("start") != [date.min.isoformat()]
@@ -314,9 +329,9 @@ def main() -> None:
                 raise AssertionError(
                     "The browser did not observe the same completed ingestion job."
                 )
-            if len(fixture_calls) != 2:
+            if len(fixture_calls) != len(expected_requests):
                 raise AssertionError(
-                    "The fixture-only Alpaca bar/action requests were not both used."
+                    "The fixture-only Alpaca page sequence was not fully consumed."
                 )
 
             with ParquetMarketDataStore(database) as store:
