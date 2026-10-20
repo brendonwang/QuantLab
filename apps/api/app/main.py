@@ -1622,6 +1622,15 @@ def _code_revision() -> str:
             ).stdout.strip()
         except Exception:
             revision = ""
+            try:
+                manifest = json.loads(
+                    (Path(__file__).resolve().parents[3] / "release-manifest.json").read_text()
+                )
+                if manifest.get("format") == "quantlab-macos-arm64-v1":
+                    candidate = manifest.get("source_commit")
+                    revision = candidate if isinstance(candidate, str) else ""
+            except Exception:
+                pass
     if not re.fullmatch(r"(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})", revision):
         raise ValueError("code revision unavailable")
     return revision.lower()

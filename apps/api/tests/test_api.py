@@ -380,6 +380,44 @@ class ApiTest(unittest.TestCase):
             engine.dispose()
         self.temp_dir.cleanup()
 
+    def test_code_revision_uses_valid_package_manifest_when_git_is_unavailable(self):
+        package_root = Path(self.temp_dir.name)
+        (package_root / "apps/api/app").mkdir(parents=True)
+        fake_module = package_root / "apps/api/app/main.py"
+        fake_module.touch()
+        (package_root / "release-manifest.json").write_text(
+            json.dumps({"format": "quantlab-macos-arm64-v1", "source_commit": "A" * 40})
+        )
+        with (
+            patch.dict(os.environ, {}, clear=True),
+            patch.object(main, "__file__", str(fake_module)),
+            patch("app.main.subprocess.run", side_effect=FileNotFoundError),
+        ):
+            self.assertEqual(main._code_revision(), "a" * 40)
+
+    def test_code_revision_rejects_missing_or_invalid_package_manifest(self):
+        package_root = Path(self.temp_dir.name)
+        (package_root / "apps/api/app").mkdir(parents=True)
+        fake_module = package_root / "apps/api/app/main.py"
+        fake_module.touch()
+        for manifest in (
+            None,
+            {"format": "other", "source_commit": "a" * 40},
+            {"format": "quantlab-macos-arm64-v1", "source_commit": "not-a-revision"},
+            {"format": "quantlab-macos-arm64-v1", "source_commit": 123},
+        ):
+            with self.subTest(manifest=manifest):
+                manifest_path = package_root / "release-manifest.json"
+                if manifest is None:
+                    manifest_path.unlink(missing_ok=True)
+                else:
+                    manifest_path.write_text(json.dumps(manifest))
+                with patch.dict(os.environ, {}, clear=True), patch.object(
+                    main, "__file__", str(fake_module)
+                ), patch("app.main.subprocess.run", side_effect=FileNotFoundError):
+                    with self.assertRaisesRegex(ValueError, "code revision unavailable"):
+                        main._code_revision()
+
     def test_local_frontend_origin_is_allowed_and_foreign_origin_is_rejected(self):
         allowed = self.client.get("/api/health", headers={"Origin": "http://127.0.0.1:8765"})
         self.assertEqual(allowed.status_code, 200)
