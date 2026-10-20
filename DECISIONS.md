@@ -477,6 +477,8 @@ Strategy backtests may pin a registered bundle by its exact SHA. Validate the re
 
 **Reason:** Alpaca is the user's preferred next provider candidate because Tiingo is unavailable to them, while mock-only acceptance lets the local ingestion and safety boundary be completed without implying data rights or completeness.
 
+**Verification method:** `scripts/verify_alpaca_fixture_vertical.py` drives the static Market Data UI in Chromium and routes browser requests through the FastAPI `TestClient` while the real queued worker processes two guarded synthetic Alpaca responses. It checks the same completed job, API/UI action mapping, snapshot warning, and DuckDB/Parquet writes in an isolated temporary data root. This focused integration does not exercise the Uvicorn TCP boundary; retain the real-server browser smoke as a separate release gate. The focused Colab/Linux and macOS ARM64 runs remain pending until recorded against their exact source SHAs.
+
 ## D-068 — Report corporate-action coverage separately from bar completeness
 
 **Status:** Accepted

@@ -293,6 +293,7 @@ class ColabNotebookSetupTests(unittest.TestCase):
             'os.environ.get("QUANTLAB_BROWSER_SECTION", "").strip()',
             targeted_browser,
         )
+
         self.assertIn(
             "Set QUANTLAB_BROWSER_SECTION to the changed frontend section",
             targeted_browser,
@@ -322,6 +323,21 @@ class ColabNotebookSetupTests(unittest.TestCase):
         )
         self.assertIn("setup-only gate", clean_gate)
         self.assertIn("Record full-suite, Ruff, browser-smoke", clean_gate)
+
+    def test_alpaca_fixture_vertical_runs_as_a_pinned_linux_browser_check(self):
+        notebook = json.loads(NOTEBOOK.read_text(encoding="utf-8"))
+        cells = ["".join(cell.get("source", [])) for cell in notebook["cells"]]
+        instructions = next(
+            cell for cell in cells if "## Fixture-only Alpaca ingestion vertical" in cell
+        )
+        check = next(
+            cell for cell in cells if "scripts/verify_alpaca_fixture_vertical.py" in cell
+        )
+        self.assertIn("synthetic Alpaca response fixtures", instructions)
+        self.assertIn("proves no provider rights or action completeness", instructions)
+        self.assertIn('"playwright==1.63.0"', check)
+        self.assertIn('"focused-alpaca-fixture-vertical"', check)
+        self.assertIn("run_verification_check", check)
 
     def test_verification_evidence_index_is_written_before_zip_closes(self):
         notebook = json.loads(NOTEBOOK.read_text(encoding="utf-8"))
