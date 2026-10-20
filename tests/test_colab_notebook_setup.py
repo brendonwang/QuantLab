@@ -61,7 +61,7 @@ class ColabNotebookSetupTests(unittest.TestCase):
         self.assertLess(cd_index, setup_index)
         self.assertIn('"python", "install", "3.12.10"', setup)
         self.assertIn('UV_PREFIX = Path("/content/quantlab-tools/uv-0.11.14")', setup)
-        self.assertIn('uv = UV_PREFIX / "bin" / "uv"', setup)
+        self.assertIn('uv = UV_PREFIX / "local" / "bin" / "uv"', setup)
         self.assertIn('uv_version.split()[:2] != ["uv", "0.11.14"]', setup)
         self.assertIn('os.environ["PATH"] = f"{uv.parent}:{os.environ[\'PATH\']}"', setup)
         locked_python = '"--python",\n            "3.12.10"'
@@ -186,7 +186,7 @@ class ColabNotebookSetupTests(unittest.TestCase):
         )
 
         self.assertIn('[uv, "python", "install", "3.12.10"]', setup)
-        self.assertIn('uv = UV_PREFIX / "bin" / "uv"', setup)
+        self.assertIn('uv = UV_PREFIX / "local" / "bin" / "uv"', setup)
         self.assertIn("--force-reinstall --prefix /content/quantlab-tools/uv-0.11.14", setup)
         self.assertIn('[uv, "sync", "--locked"', sync)
         self.assertIn("subprocess.check_output([{str(uv)!r}, '--version']", clean_runtime)
