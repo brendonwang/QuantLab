@@ -1,9 +1,12 @@
 import hashlib
+import io
 import runpy
+import sys
 import tarfile
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "package_macos.py"
 PACKAGE_HELPERS = runpy.run_path(str(SCRIPT))
@@ -69,6 +72,48 @@ class MacOSPackageTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "output archive must not be a symlink"):
                 resolve_output_path(output)
 
+            self.assertTrue(output.is_symlink())
+            self.assertEqual(target.read_text(encoding="utf-8"), "keep")
+
+    def test_cli_rejects_symlink_output_before_replacing_target(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            export = root / "export"
+            export.mkdir()
+            revision = "a" * 40
+            (export / "quantlab-source-revision.txt").write_text(
+                revision + "\n", encoding="ascii"
+            )
+            output = root / "release.tar.gz"
+            target = root / "protected.txt"
+            target.write_text("keep", encoding="utf-8")
+            output.symlink_to(target)
+            uv = root / "uv"
+            uv.touch()
+            uv.chmod(0o755)
+
+            def fake_run(*command):
+                if command[0] == "git":
+                    return {"status": "", "rev-parse": revision, "show": "1"}[command[3]]
+                if command[0] == "file":
+                    return "Mach-O 64-bit arm64"
+                if command[0] == str(uv):
+                    return "uv 0.11.14"
+                raise AssertionError(command)
+
+            with (
+                patch.dict(PACKAGE_HELPERS, {"run": fake_run}),
+                patch.object(PACKAGE_HELPERS["platform"], "system", return_value="Darwin"),
+                patch.object(PACKAGE_HELPERS["platform"], "machine", return_value="arm64"),
+                patch.object(PACKAGE_HELPERS["subprocess"], "run"),
+                patch.dict(PACKAGE_HELPERS["os"].environ, {"UV_BIN": str(uv)}),
+                patch.object(sys, "argv", [str(SCRIPT), str(export), str(output)]),
+                patch.object(sys, "stderr", io.StringIO()),
+            ):
+                with self.assertRaises(SystemExit) as error:
+                    PACKAGE_HELPERS["main"]()
+
+            self.assertEqual(error.exception.code, 2)
             self.assertTrue(output.is_symlink())
             self.assertEqual(target.read_text(encoding="utf-8"), "keep")
 
