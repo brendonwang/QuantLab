@@ -164,6 +164,106 @@ def test_alpaca_action_without_matching_bar_preserves_existing_snapshot(tmp_path
         assert parquet.read_bytes() == previous_snapshot
 
 
+@pytest.mark.parametrize("scenario", ["undated", "non-usd", "unit-split", "revised"])
+def test_invalid_alpaca_actions_preserve_existing_snapshot(tmp_path, scenario):
+    class Response:
+        def __init__(self, payload):
+            self.payload = payload
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            pass
+
+        def read(self):
+            return json.dumps(self.payload).encode()
+
+    session = date(2024, 1, 3)
+    original = bar("2024-01-02", 99)
+    action = {
+        "id": "ab000000-0000-0000-0000-000000000051",
+        "symbol": "SPY",
+        "cusip": "123456789",
+        "rate": 0.1,
+        "special": False,
+        "foreign": False,
+        "process_date": "2024-01-04",
+        "ex_date": session.isoformat(),
+        "currency": "USD",
+    }
+    action_pages = [{"corporate_actions": {"cash_dividends": [action]}, "next_page_token": None}]
+    if scenario == "undated":
+        del action["ex_date"]
+    elif scenario == "non-usd":
+        action["currency"] = "EUR"
+    elif scenario == "unit-split":
+        action_pages = [{
+            "corporate_actions": {
+                "unit_splits": [{
+                    "id": action["id"],
+                    "process_date": action["process_date"],
+                    "effective_date": session.isoformat(),
+                    "old_symbol": "SPY",
+                    "old_cusip": "123456789",
+                    "old_rate": 1,
+                    "new_symbol": "SPY",
+                    "new_cusip": "123456789",
+                    "new_rate": 1,
+                    "alternate_symbol": "SPY.WS",
+                    "alternate_cusip": "987654321",
+                    "alternate_rate": 1,
+                }]
+            },
+            "next_page_token": None,
+        }]
+    elif scenario == "revised":
+        action_pages = [
+            {"corporate_actions": {"cash_dividends": [action]}, "next_page_token": "page-2"},
+            {
+                "corporate_actions": {
+                    "cash_dividends": [{**action, "id": action["id"].upper(), "rate": 0.2}]
+                },
+                "next_page_token": None,
+            },
+        ]
+
+    database = tmp_path / "market.duckdb"
+    parquet = database.with_suffix(".parquet")
+    with ParquetMarketDataStore(database) as store:
+        store.put([original])
+        previous_snapshot = parquet.read_bytes()
+        with (
+            patch(
+                "quantlab_core.market_data.urlopen",
+                side_effect=[
+                    Response({
+                        "bars": [{
+                            "t": f"{session.isoformat()}T05:00:00Z",
+                            "o": 100,
+                            "h": 102,
+                            "l": 99,
+                            "c": 101,
+                            "v": 10,
+                        }],
+                        "next_page_token": None,
+                    }),
+                    *(Response(page) for page in action_pages),
+                ],
+            ),
+            pytest.raises(ValueError, match="ambiguous"),
+        ):
+            ingest_daily(
+                AlpacaMarketDataProvider("fixture-key", "fixture-secret"),
+                store,
+                "SPY",
+                session,
+                session,
+            )
+        assert store.get_daily("SPY", original.session, session) == (original,)
+        assert parquet.read_bytes() == previous_snapshot
+
+
 def test_initial_range_with_corporate_actions_is_fetched_once(tmp_path):
     bars = [
         bar("2024-01-02"),
