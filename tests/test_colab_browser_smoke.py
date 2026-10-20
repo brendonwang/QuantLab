@@ -1027,7 +1027,7 @@ class ColabBrowserSmokeTests(unittest.TestCase):
 
         self.assertIn("def mock_market_data_ingestion(page)", source)
         self.assertIn("def accelerate_market_data_timeout(page)", source)
-        self.assertIn("def check_market_data_ingestion(page, state", source)
+        self.assertIn("def check_market_data_ingestion(", source)
         self.assertIn('Market data job #93 is still running.', source)
         self.assertIn('get_by_role("button", name="Job #93 active")', source)
         self.assertRegex(
@@ -1039,12 +1039,21 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         self.assertIn("waitForIngestion", panel.read_text(encoding="utf-8"))
         self.assertIn("INGESTION_WAIT_WINDOW_MS = 60_000", panel.read_text(encoding="utf-8"))
         self.assertIn('Daily OHLC and volume for QLPOLL', source)
-        self.assertIn('"corporate_actions_status": "snapshot"', source)
+        self.assertIn("def seed_targeted_market_data(data_dir: Path)", source)
+        self.assertIn('dividend_cash=0.25', source)
+        self.assertIn('corporate_actions_status="snapshot"', source)
+        self.assertIn('/api/market-data/QLPOLL?start=2024-01-02&end=2024-01-02', source)
+        self.assertIn('/api/market-data/QLPOLL/quality?start=2024-01-02&end=2024-01-02', source)
+        self.assertIn("rights_review_json=json.dumps(", source)
+        self.assertIn('name="Provider rights attestations"', source)
+        self.assertIn(
+            "Unverified operator attestation. This does not establish legal clearance.",
+            source,
+        )
         self.assertIn(
             'section.locator(".market-reports strong").all_text_contents() != ["Not loaded"] * 4',
             source,
         )
-        self.assertIn('"dividend_cash": 0.25', source)
         self.assertIn('"snapshot": 1', source)
         self.assertIn('0 verified · 1 snapshot · 0 unknown rows', source)
         self.assertIn('action_row.get_by_role("cell", name="0.25")', source)
@@ -1058,6 +1067,9 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         panel_source = panel.read_text(encoding="utf-8")
         self.assertIn('disabled={!!busy || provider === "alpaca"}', panel_source)
         self.assertIn("all-date corporate-action snapshot", panel_source)
+        self.assertIn('path.endswith("/ingest") and route.request.method == "POST"', source)
+        self.assertIn("route.continue_()", source)
+        self.assertNotIn('page.route("**/api/market-data/search**"', source)
 
     def test_market_data_targeted_check_requires_one_computed_grid_column(self):
         class Controls:
@@ -1087,22 +1099,6 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         page.controls.evaluate_all = lambda expression: ["160px 160px"]
         with self.assertRaisesRegex(AssertionError, "single column at 320px"):
             TARGETED.check_market_controls_single_column(page, 320)
-
-    def test_market_data_targeted_browser_checks_unverified_rights_attestation(self):
-        targeted = SCRIPT.parents[1] / "scripts" / "colab_browser_targeted.py"
-        source = targeted.read_text(encoding="utf-8")
-
-        self.assertIn('"terms_url": "https://example.invalid/terms"', source)
-        self.assertIn('"operator_rights_attestation": rights_review', source)
-        self.assertIn('name="Provider rights attestations"', source)
-        self.assertIn(
-            "Unverified operator attestation. This does not establish legal clearance.",
-            source,
-        )
-        self.assertIn('attestation.get_by_text("Synthetic test plan", exact=False)', source)
-        self.assertIn('attestation.get_by_text("2026-10-17", exact=False)', source)
-        self.assertIn('get_by_label("Historical data provider")', source)
-        self.assertIn('parse_qs(urlsplit(submit_response.value.url).query).get("provider")', source)
 
     def test_market_data_targeted_browser_checks_csv_import_persistence_and_unverified_labels(self):
         source = TARGETED_SCRIPT.read_text(encoding="utf-8")

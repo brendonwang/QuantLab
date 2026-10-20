@@ -51,6 +51,46 @@ def check_market_controls_single_column(page, width: int) -> None:
         )
 
 
+def seed_targeted_market_data(data_dir: Path) -> None:
+    from datetime import date
+
+    from quantlab_core import DailyOHLCV, ParquetMarketDataStore
+
+    rights_review = {
+        "provider": "Synthetic fixture",
+        "plan_tier": "Synthetic test plan",
+        "terms_url": "https://example.invalid/terms",
+        "reviewed_on": "2026-10-17",
+        "local_retention_allowed": True,
+        "derived_artifacts_allowed": True,
+        "cloud_processing_allowed": True,
+    }
+    bar = DailyOHLCV(
+        symbol="QLPOLL",
+        session=date(2024, 1, 2),
+        open=10,
+        high=12,
+        low=9,
+        close=11,
+        volume=100,
+        provider="Synthetic fixture",
+        license="Generated synthetic data; test only",
+        adjusted_open=10,
+        adjusted_high=12,
+        adjusted_low=9,
+        adjusted_close=11,
+        adjusted_volume=100,
+        dividend_cash=0.25,
+        rights_review_json=json.dumps(
+            rights_review, sort_keys=True, separators=(",", ":"), allow_nan=False
+        ),
+        data_origin="synthetic_generated",
+        corporate_actions_status="snapshot",
+    )
+    with ParquetMarketDataStore(data_dir / "market-data" / "market.duckdb") as store:
+        store.put([bar])
+
+
 def open_server_socket() -> socket.socket:
     server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     server.bind((HOST, 0))
@@ -1019,16 +1059,6 @@ def check_strategy_membership_csv_import(page) -> None:
 def mock_market_data_ingestion(page) -> dict[str, int | bool]:
     state: dict[str, int | bool] = {"status_checks": 0, "completed": False}
     symbol, start, end, job_id = "QLPOLL", "2024-01-02", "2024-01-02", 93
-    rights_review = {
-        "provider": "Fixture",
-        "plan_tier": "Synthetic test plan",
-        "terms_url": "https://example.invalid/terms",
-        "reviewed_on": "2026-10-17",
-        "local_retention_allowed": True,
-        "derived_artifacts_allowed": True,
-        "cloud_processing_allowed": True,
-    }
-
     def mock_market_data(route) -> None:
         path = route.request.url.split("?", 1)[0]
         if path.endswith("/ingest") and route.request.method == "POST":
@@ -1043,51 +1073,8 @@ def mock_market_data_ingestion(page) -> dict[str, int | bool]:
                     "refresh_existing": False,
                 },
             )
-        elif path.endswith("/quality"):
-            route.fulfill(
-                json={
-                    "symbol": symbol,
-                    "start": start,
-                    "end": end,
-                    "expected_sessions": 1,
-                    "observed_sessions": 1,
-                    "valid": True,
-                    "missing_sessions": [],
-                    "duplicate_sessions": [],
-                    "unexpected_sessions": [],
-                    "corporate_actions_status_counts": {
-                        "verified": 0,
-                        "snapshot": 1,
-                        "unknown": 0,
-                    },
-                    "snapshot_sha256": "a" * 64,
-                }
-            )
         else:
-            route.fulfill(
-                json=[
-                    {
-                        "symbol": symbol,
-                        "session": start,
-                        "open": 10,
-                        "high": 12,
-                        "low": 9,
-                        "close": 11,
-                        "volume": 100,
-                        "provider": "Fixture",
-                        "license": "local only",
-                        "adjusted_open": 10,
-                        "adjusted_high": 12,
-                        "adjusted_low": 9,
-                        "adjusted_close": 11,
-                        "adjusted_volume": 100,
-                        "dividend_cash": 0.25,
-                        "split_factor": 1,
-                        "corporate_actions_status": "snapshot",
-                        "operator_rights_attestation": rights_review,
-                    }
-                ]
-            )
+            route.continue_()
 
     def mock_ingestion_status(route) -> None:
         state["status_checks"] += 1
@@ -1109,20 +1096,7 @@ def mock_market_data_ingestion(page) -> dict[str, int | bool]:
             }
         )
 
-    def mock_stored_search(route) -> None:
-        route.fulfill(
-            json=[
-                {
-                    "symbol": "SPY",
-                    "first_session": "2024-01-02",
-                    "last_session": "2024-01-02",
-                    "bar_count": 1,
-                }
-            ]
-        )
-
     page.route("**/api/market-data/QLPOLL**", mock_market_data)
-    page.route("**/api/market-data/search**", mock_stored_search)
     page.route("**/api/market-data/ingestions/93", mock_ingestion_status)
     return state
 
@@ -1145,7 +1119,9 @@ def accelerate_market_data_timeout(page) -> None:
     )
 
 
-def check_market_data_ingestion(page, state: dict[str, int | bool]) -> None:
+def check_market_data_ingestion(
+    page, state: dict[str, int | bool], base_url: str
+) -> None:
     section = page.get_by_role("region", name="Market data lookup")
     section.get_by_label("Historical data provider").select_option("alpaca")
     refresh = section.get_by_label("Refresh the full selected date range")
@@ -1163,6 +1139,33 @@ def check_market_data_ingestion(page, state: dict[str, int | bool]) -> None:
         timeout=10000,
     ):
         section.get_by_role("button", name="Retrieve history").click()
+    bars_response = page.request.get(
+        f"{base_url}/api/market-data/QLPOLL?start=2024-01-02&end=2024-01-02"
+    )
+    if bars_response.status != 200:
+        raise AssertionError(f"Persisted synthetic bars read returned HTTP {bars_response.status}")
+    bars = bars_response.json()
+    if (
+        len(bars) != 1
+        or bars[0]["dividend_cash"] != 0.25
+        or bars[0]["corporate_actions_status"] != "snapshot"
+        or bars[0]["data_origin"] != "synthetic_generated"
+    ):
+        raise AssertionError("The real bars endpoint did not return the persisted action snapshot")
+    quality_response = page.request.get(
+        f"{base_url}/api/market-data/QLPOLL/quality?start=2024-01-02&end=2024-01-02"
+    )
+    if quality_response.status != 200:
+        raise AssertionError(
+            f"Persisted synthetic quality read returned HTTP {quality_response.status}"
+        )
+    quality = quality_response.json()
+    if quality["corporate_actions_status_counts"] != {
+        "unknown": 0,
+        "snapshot": 1,
+        "verified": 0,
+    }:
+        raise AssertionError("The real quality endpoint did not count the persisted snapshot")
     section.get_by_role("img", name="Daily OHLC and volume for QLPOLL").wait_for(
         timeout=10000
     )
@@ -1181,16 +1184,19 @@ def check_market_data_ingestion(page, state: dict[str, int | bool]) -> None:
     ).wait_for(timeout=10000)
     attestation.get_by_text("Synthetic test plan", exact=False).wait_for(timeout=10000)
     attestation.get_by_text("2026-10-17", exact=False).wait_for(timeout=10000)
-    section.get_by_label("Search stored symbols").fill("SP")
+    section.locator(".market-actions").get_by_text(
+        "No reported values do not confirm that no events occurred.", exact=False
+    ).wait_for(timeout=10000)
+    section.get_by_label("Search stored symbols").fill("QL")
     with page.expect_response(
         lambda response: response.url.split("?", 1)[0].endswith("/api/market-data/search")
         and response.request.method == "GET",
         timeout=10000,
     ):
         section.get_by_role("button", name="Search locally stored").click()
-    stored_symbol = section.get_by_role("row").filter(has_text="SPY")
+    stored_symbol = section.get_by_role("row").filter(has_text="QLPOLL")
     stored_symbol.get_by_role("button", name="Use symbol").click()
-    if section.get_by_label("Instrument symbol").input_value() != "SPY":
+    if section.get_by_label("Instrument symbol").input_value() != "QLPOLL":
         raise AssertionError("Stored-symbol selection did not update the instrument input")
     section.locator("svg.ohlcv-chart").wait_for(state="detached", timeout=10000)
     if (
@@ -1855,6 +1861,8 @@ def main() -> None:
                 str(ROOT / "packages" / "quantlab_core" / "src"),
             )
         )
+        if args.section == "market-data":
+            seed_targeted_market_data(temporary_path / "data")
         uvicorn_log_path = temporary_path / "uvicorn.log"
         with uvicorn_log_path.open("wb") as log:
             server = open_server_socket()
@@ -1955,7 +1963,9 @@ def main() -> None:
                         check_navigation(page, args.section, SECTIONS[args.section], mobile=False)
                         if args.section == "market-data":
                             assert market_data_state is not None
-                            check_market_data_ingestion(page, market_data_state)
+                            check_market_data_ingestion(
+                                page, market_data_state, base_url
+                            )
                             check_market_data_csv_import(page, base_url)
                         if args.section == "backtesting":
                             assert backtest_state is not None
