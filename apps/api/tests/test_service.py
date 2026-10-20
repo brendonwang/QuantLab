@@ -3,6 +3,7 @@ import io
 import os
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from threading import Event
@@ -16,6 +17,30 @@ from fastapi.testclient import TestClient
 
 
 class ServiceTests(unittest.TestCase):
+    def test_status_waits_for_lifecycle_operation_lock(self):
+        with tempfile.TemporaryDirectory() as data_dir:
+            settings = Settings(Path(data_dir))
+            settings.ensure_directories()
+            entered = Event()
+            checked_pid = Event()
+            operation_lock = service._operation_lock
+
+            def observed_operation_lock(candidate_settings):
+                entered.set()
+                return operation_lock(candidate_settings)
+
+            with ThreadPoolExecutor(max_workers=1) as executor:
+                with (
+                    patch.object(service, "_operation_lock", side_effect=observed_operation_lock),
+                    patch.object(service, "_pid", side_effect=lambda _: checked_pid.set() or None),
+                ):
+                    with advisory_lock(settings.config_dir / "service-operation.lock"):
+                        future = executor.submit(service.status, settings)
+                        self.assertTrue(entered.wait(timeout=2))
+                        self.assertFalse(checked_pid.is_set())
+                    self.assertFalse(future.result(timeout=2))
+                    self.assertTrue(checked_pid.is_set())
+
     def test_backup_state_reports_owned_live_pid_running_when_unhealthy(self):
         with tempfile.TemporaryDirectory() as data_dir:
             settings = Settings(Path(data_dir))

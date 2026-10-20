@@ -187,8 +187,9 @@ def _start(settings: Settings) -> bool:
 
 
 def status(settings: Settings) -> bool:
-    pid = _pid(_pid_path(settings))
-    return bool(pid and _alive(pid) and _owns_service(pid) and _healthy())
+    with _operation_lock(settings):
+        pid = _pid(_pid_path(settings))
+        return bool(pid and _alive(pid) and _owns_service(pid) and _healthy())
 
 
 def backup_state(settings: Settings) -> str:
