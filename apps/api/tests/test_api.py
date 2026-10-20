@@ -4514,7 +4514,7 @@ class ApiTest(unittest.TestCase):
                             close * 1.01,
                             close * 0.99,
                             close,
-                            data_origin="synthetic",
+                            data_origin="synthetic_generated",
                             corporate_actions_status="verified",
                         )
                     )
@@ -4532,7 +4532,7 @@ class ApiTest(unittest.TestCase):
                 91,
                 89,
                 90,
-                data_origin="synthetic",
+                data_origin="synthetic_generated",
                 corporate_actions_status="verified",
             )
             used_history_bar = replace(unused_history_bar, session=date(2017, 1, 4))
@@ -5305,7 +5305,7 @@ class ApiTest(unittest.TestCase):
                         1000,
                         provider="synthetic",
                         license="fixture",
-                        data_origin="synthetic",
+                        data_origin="synthetic_generated",
                         corporate_actions_status="verified",
                     )
                 )
