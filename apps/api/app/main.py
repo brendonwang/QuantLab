@@ -2757,8 +2757,6 @@ def health():
 @app.get("/api/settings/diagnostics")
 def settings_diagnostics(session: Session = Depends(get_session)):
     max_symbol_weight = _local_paper_max_symbol_weight(session)
-    if max_symbol_weight is None:
-        raise HTTPException(503, "local_risk_settings_unavailable")
     settings = Settings.from_env()
     _require_safe_configured_data_dir(settings)
     usage = shutil.disk_usage(settings.data_dir)

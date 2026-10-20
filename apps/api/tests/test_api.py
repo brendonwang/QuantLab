@@ -1287,9 +1287,13 @@ class ApiTest(unittest.TestCase):
         with Session(engine) as session:
             session.delete(session.get(LocalPaperRiskSettings, 1))
             session.commit()
-        self.assertEqual(
-            self.client.get("/api/settings/diagnostics").status_code, 503
+        diagnostics = self.client.get("/api/settings/diagnostics")
+        self.assertEqual(diagnostics.status_code, 200)
+        self.assertIsNone(
+            diagnostics.json()["risk_limits"]["local_paper_max_symbol_weight"]
         )
+        self.assertIn("free_bytes", diagnostics.json()["storage"])
+        self.assertIn("lines", diagnostics.json()["log"])
         signal = DailyOHLCV("AAA", date(2025, 1, 2), 100, 100, 100, 100, 10000)
         with patch("app.main._paper_market_bars", return_value=(signal,)):
             response = self.client.post(

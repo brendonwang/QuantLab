@@ -46,6 +46,7 @@ export default function SettingsPanel() {
   const [credentialError, setCredentialError] = useState("");
 
   const commands = settingsCommands(diagnostics?.data_dir);
+  const maxSymbolWeight = diagnostics?.risk_limits.local_paper_max_symbol_weight ?? null;
 
   useEffect(() => {
     api.diagnostics().then(setDiagnostics).catch((err: unknown) => {
@@ -233,13 +234,14 @@ export default function SettingsPanel() {
       <section className="settings-box" aria-label="Local paper trading risk limits">
         <h3>Risk limits</h3>
         <dl className="settings-facts">
-          <div><dt>LOCAL PAPER MAX SYMBOL WEIGHT</dt><dd>{(diagnostics.risk_limits.local_paper_max_symbol_weight * 100).toFixed(0)}% of equity</dd></div>
+          <div><dt>LOCAL PAPER MAX SYMBOL WEIGHT</dt><dd>{maxSymbolWeight === null ? "Unavailable" : `${(maxSymbolWeight * 100).toFixed(0)}% of equity`}</dd></div>
         </dl>
-        <p className="settings-state">The limit includes held shares and pending or proposed buys.</p>
+        <p className="settings-state">{maxSymbolWeight === null ? "Paper trading remains blocked until this risk limit is restored." : "The limit includes held shares and pending or proposed buys."}</p>
         <form onSubmit={async event => {
           event.preventDefault();
+          if (maxSymbolWeight === null) return;
           const percent = riskWeight === null
-            ? diagnostics.risk_limits.local_paper_max_symbol_weight * 100
+            ? maxSymbolWeight * 100
             : Number(riskWeight);
           const weight = percent / 100;
           if (!Number.isFinite(weight) || weight < 0 || weight > 0.2) {
@@ -262,11 +264,11 @@ export default function SettingsPanel() {
           }
         }}>
           <label htmlFor="local-paper-symbol-weight">Maximum symbol weight (%)</label>
-          <input id="local-paper-symbol-weight" type="number" min="0" max="20" step="0.1" required disabled={riskBusy}
-            value={riskWeight ?? (diagnostics.risk_limits.local_paper_max_symbol_weight * 100).toFixed(1)}
+          <input id="local-paper-symbol-weight" type="number" min="0" max="20" step="0.1" required disabled={riskBusy || maxSymbolWeight === null}
+            value={maxSymbolWeight === null ? "" : riskWeight ?? (maxSymbolWeight * 100).toFixed(1)}
             onChange={event => { setRiskWeight(event.target.value); setRiskSaved(false); }} />
           <p className="settings-state">The service enforces a hard 20% ceiling. A 0% limit blocks new buys. Lowering this limit does not liquidate holdings or cancel accepted orders.</p>
-          <button type="submit" className="market-button secondary" disabled={riskBusy || credentialBusy || logRefreshBusy || logClearBusy}>{riskBusy ? "Saving…" : "Save risk limit"}</button>
+          <button type="submit" className="market-button secondary" disabled={riskBusy || maxSymbolWeight === null || credentialBusy || logRefreshBusy || logClearBusy}>{riskBusy ? "Saving…" : "Save risk limit"}</button>
           {riskError && <p className="error-banner" role="alert">{riskError}</p>}
           {riskSaved && <p className="settings-state" role="status">Risk limit saved.</p>}
         </form>

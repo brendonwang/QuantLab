@@ -7,7 +7,7 @@ const source = readFileSync(new URL("./settings-panel.tsx", import.meta.url), "u
 test("risk limit input is disabled while its save is pending", () => {
   const input = source.match(/<input id="local-paper-symbol-weight"[^>]*>/)?.[0];
   assert.ok(input, "risk limit input must exist");
-  assert.match(input, /disabled=\{riskBusy\}/);
+  assert.match(input, /disabled=\{riskBusy \|\| maxSymbolWeight === null\}/);
 });
 
 test("storage table has an accessible caption and column headers", () => {
@@ -15,4 +15,10 @@ test("storage table has an accessible caption and column headers", () => {
   assert.ok(table, "storage table must exist");
   assert.match(table, /<caption>Managed storage locations and usage<\/caption>/);
   assert.equal((table.match(/<th scope="col">/g) ?? []).length, 4);
+});
+
+test("missing paper risk settings leave diagnostics visible and risk editing disabled", () => {
+  assert.match(source, /maxSymbolWeight === null \? "Unavailable"/);
+  assert.match(source, /Paper trading remains blocked until this risk limit is restored\./);
+  assert.match(source, /disabled=\{riskBusy \|\| maxSymbolWeight === null \|\| credentialBusy/);
 });
