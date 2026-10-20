@@ -1,7 +1,9 @@
 import ast
+import importlib.util
 import json
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 NOTEBOOK = Path(__file__).resolve().parents[1] / "colab" / "00_setup.ipynb"
 
@@ -388,6 +390,7 @@ class ColabNotebookSetupTests(unittest.TestCase):
             "store.put(stale_bars)",
             '"next_page_token": "bars-page-2"',
             '"next_page_token": "actions-page-2"',
+            '"forward_splits": [forward_split]',
             '("/v2/stocks/SPY/bars", "bars-page-2")',
             '("/v1/corporate-actions", "actions-page-2")',
             'query.get("page_token") != ([expected_token] if expected_token else None)',
@@ -402,6 +405,7 @@ class ColabNotebookSetupTests(unittest.TestCase):
             'name in os.environ for name in FORBIDDEN_ENV',
             'bar.rights_review_json is not None',
             'for part in ("order", "portfolio", "target")',
+            'Browser did not render the mapped forward split.',
             'if target_writes:',
             'daily.get_by_role("row").all()[1:]',
             "market_data_response = page.request.get(",
@@ -410,6 +414,49 @@ class ColabNotebookSetupTests(unittest.TestCase):
             "api_rows != expected_rows",
         ):
             self.assertIn(expected, source)
+
+    def test_alpaca_fixture_runner_maps_actions_by_effective_date(self):
+        runner_path = NOTEBOOK.parents[1] / "scripts" / "verify_alpaca_fixture_vertical.py"
+        spec = importlib.util.spec_from_file_location("alpaca_fixture_vertical", runner_path)
+        assert spec is not None and spec.loader is not None
+        runner = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(runner)
+        responses = runner.provider_fixtures()
+        actions = {
+            record["id"]: record
+            for response in responses[2:]
+            for records in response.payload["corporate_actions"].values()
+            for record in records
+        }
+        self.assertEqual(
+            (
+                actions["00000000-0000-0000-0000-000000000021"]["process_date"],
+                actions["00000000-0000-0000-0000-000000000021"]["ex_date"],
+            ),
+            ("2023-12-29", runner.SESSION.isoformat()),
+        )
+        self.assertEqual(
+            (
+                actions["00000000-0000-0000-0000-000000000024"]["process_date"],
+                actions["00000000-0000-0000-0000-000000000024"]["ex_date"],
+            ),
+            (runner.END.isoformat(), "2024-01-05"),
+        )
+
+        from quantlab_core import AlpacaMarketDataProvider
+
+        with patch("quantlab_core.market_data.urlopen", side_effect=responses):
+            bars = AlpacaMarketDataProvider("fixture-key", "fixture-secret").get_daily(
+                "SPY", runner.START, runner.END
+            )
+        self.assertEqual(
+            [(bar.session, bar.dividend_cash, bar.split_factor) for bar in bars],
+            [
+                (runner.START, 0.0, 1.0),
+                (runner.SESSION, 0.3, 0.25),
+                (runner.END, 0.0, 2.0),
+            ],
+        )
 
     def test_verification_evidence_index_is_written_before_zip_closes(self):
         notebook = json.loads(NOTEBOOK.read_text(encoding="utf-8"))

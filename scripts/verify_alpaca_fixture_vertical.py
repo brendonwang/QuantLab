@@ -56,15 +56,27 @@ def provider_fixtures() -> list[FixtureResponse]:
     ]
     dividend = {
         "id": "00000000-0000-0000-0000-000000000021",
-        "process_date": "2024-01-04", "symbol": "SPY",
+        "process_date": "2023-12-29", "symbol": "SPY",
         "cusip": "123456789", "rate": 0.3, "currency": "USD",
         "special": False, "foreign": False, "ex_date": session,
+    }
+    out_of_range_dividend = {
+        "id": "00000000-0000-0000-0000-000000000024",
+        "process_date": "2024-01-04", "symbol": "SPY",
+        "cusip": "123456789", "rate": 0.7, "currency": "USD",
+        "special": False, "foreign": False, "ex_date": "2024-01-05",
     }
     reverse_split = {
         "id": "00000000-0000-0000-0000-000000000022",
         "process_date": "2024-01-04", "symbol": "SPY",
         "old_cusip": "123456789", "new_cusip": "123456789",
         "new_rate": 1, "old_rate": 4, "ex_date": session,
+    }
+    forward_split = {
+        "id": "00000000-0000-0000-0000-000000000023",
+        "process_date": "2024-01-04", "symbol": "SPY",
+        "cusip": "123456789", "new_rate": 2, "old_rate": 1,
+        "ex_date": END.isoformat(),
     }
     return [
         FixtureResponse({
@@ -74,11 +86,16 @@ def provider_fixtures() -> list[FixtureResponse]:
             "bars": bars[2:], "next_page_token": None,
         }),
         FixtureResponse({
-            "corporate_actions": {"cash_dividends": [dividend]},
+            "corporate_actions": {
+                "cash_dividends": [dividend, out_of_range_dividend],
+            },
             "next_page_token": "actions-page-2",
         }),
         FixtureResponse({
-            "corporate_actions": {"reverse_splits": [reverse_split]},
+            "corporate_actions": {
+                "reverse_splits": [reverse_split],
+                "forward_splits": [forward_split],
+            },
             "next_page_token": None,
         }),
     ]
@@ -261,6 +278,16 @@ def main() -> None:
                             raise AssertionError(
                                 "Browser did not render the mapped dividend and split."
                             )
+                        forward_row = actions.get_by_role("row").filter(
+                            has_text=END.isoformat()
+                        )
+                        if [
+                            cell.inner_text()
+                            for cell in forward_row.get_by_role("cell").all()
+                        ] != [END.isoformat(), "0", "2"]:
+                            raise AssertionError(
+                                "Browser did not render the mapped forward split."
+                            )
                         section.get_by_text(
                             "0 verified · 3 snapshot · 0 unknown rows", exact=True
                         ).wait_for()
@@ -369,7 +396,7 @@ def main() -> None:
                     100.0 + index,
                     10.0 + index,
                     0.3 if day == SESSION else 0.0,
-                    0.25 if day == SESSION else 1.0,
+                    0.25 if day == SESSION else 2.0 if day == END else 1.0,
                     "snapshot",
                     "Alpaca",
                     "provider_api",
