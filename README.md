@@ -66,6 +66,8 @@ Receipt import checks the archive filename and SHA-256, the source revision mark
 
 Run this only after installing a package built from the current commit with its matching Colab export. The walkthrough is local and uses synthetic bars; it does not establish market performance or verify a licensed data source.
 
+Before the walkthrough, run the **Synthetic Ridge portability check** cell in `colab/00_setup.ipynb` against the same full source SHA as the static export. Its ZIP contains `model.qmodel`, `training-result.json`, and `smoke-result.json`. Check that the receipt's `source_sha` matches the package source SHA, `synthetic_only` is `true`, `performance_claim` is `false`, and the recorded model hash matches `model.qmodel`. Use `model.qmodel` for this acceptance flow; do not import `training-result.json`, which remains a separate rights-controlled workflow. On the Mac, run `uv run --package quantlab-api python scripts/verify_macos_model_portability.py --model-bundle /path/to/model.qmodel --source-sha <full-source-sha>` as the model/API portability check, then exercise the same bundle in the installed app below.
+
 1. Start the installed app, check its status, and open the local site:
 
    ```sh
@@ -81,13 +83,13 @@ Run this only after installing a package built from the current commit with its 
 
 3. Open **Strategies** and confirm the generated baseline strategy is listed. Open **Backtesting**, confirm the strategy and date range are preselected, submit the backtest, and wait for a completed status. Inspect the equity/drawdown charts and fills, then export the result JSON. If you compare runs, use only completed runs with matching data and execution assumptions.
 
-4. Open **Portfolio** and confirm its values correspond to the latest completed run and use the displayed run-period and unit labels. In **Research / Models**, verify the empty state if no rights-approved model is installed. If a permitted model is available, import/register it, run forecast-only local inference, and confirm that inference creates no orders.
+4. Open **Portfolio** and confirm its values correspond to the latest completed run and use the displayed run-period and unit labels. In **Research / Models**, import `model.qmodel`, confirm integrity validation while provenance remains unverified, register it, and explicitly activate it. Run forecast-only inference for the demo symbol using an XNYS signal session covered by the generated bars. Confirm a finite prediction, no orders or portfolio targets, and the synthetic/unverified labels. Restart the app and browser, confirm the model remains registered and active, then repeat the same inference and confirm the prediction is unchanged.
 
 5. Open **Paper Trading**, create a local simulated account with sufficient cash, and submit one small order for the demo symbol. Choose a signal session whose next eligible XNYS session is no later than the most recently completed XNYS session; for a demo ending today, choose a signal session at least two XNYS sessions before today. Process due orders and confirm the fill and position appear. Restart the app with `"$APP" stop` then `"$APP" start`; verify the backtest and simulated account still appear. Alpaca checks are separate and must use paper credentials only.
 
 6. Open **Settings**, confirm the app version, data path, available storage, and bounded diagnostics. Finish with `"$APP" stop` and confirm `"$APP" status` reports stopped.
 
-Record the package source SHA, export SHA, app status, and any failed step. Keep T090 open until this walkthrough passes against the current-revision Colab export; a fixture-based release smoke or synthetic browser run alone is not production acceptance.
+Record the package source SHA, export content SHA, model archive SHA, model bundle SHA, app status, before/after forecast, no-order result, and any failed step. Keep T090 open until this walkthrough passes against the current-revision Colab export and matching synthetic Ridge bundle; a fixture-based release smoke or Linux browser run alone is not packaged Mac acceptance.
 
 The GitHub token used during initial setup was exposed. The old token has since been revoked, and the user confirmed a replacement with repository-only `Contents: Read-only` access was saved as the Colab Secret `QUANTLAB_GITHUB_TOKEN` with Notebook access. Its value has not been inspected. Never print or copy the value into the notebook, source, or chat. If a future rotation is needed, follow the steps in [`colab/README.md`](colab/README.md#private-source-sync-and-secret-rotation).
 
