@@ -164,6 +164,31 @@ class ColabNotebookSetupTests(unittest.TestCase):
         self.assertIn("COLAB_SETUP_SOURCE_SHA=", setup)
         self.assertLess(cells.index(setup), cells.index(browser))
 
+    def test_notebook_commands_use_the_pinned_uv_executable(self):
+        notebook = json.loads(NOTEBOOK.read_text(encoding="utf-8"))
+        cells = ["".join(cell.get("source", [])) for cell in notebook["cells"]]
+        setup = next(
+            cell for cell in cells if 'uv = Path(sysconfig.get_path("scripts"))' in cell
+        )
+        sync = next(
+            cell
+            for cell in cells
+            if '"Dependency manifests changed; synchronized locked dependencies."' in cell
+        )
+        clean_runtime = next(
+            cell
+            for cell in cells
+            if '"release-clean-runtime-setup"' in cell and "check_script = " in cell
+        )
+
+        self.assertIn('[uv, "python", "install", "3.12.10"]', setup)
+        self.assertIn('[uv, "sync", "--locked"', sync)
+        self.assertIn("subprocess.check_output([{str(uv)!r}, '--version']", clean_runtime)
+        for source in cells:
+            self.assertNotRegex(source, r'(?m)^\s*\["uv",\s*"(?:run|sync)"')
+            self.assertNotRegex(source, r'(?m)^\s*"uv",\s*"(?:run|sync)"')
+            self.assertNotIn("check_output(['uv', '--version']", source)
+
     def test_change_based_verification_is_sha_pinned_and_keeps_release_gates(self):
         notebook = json.loads(NOTEBOOK.read_text(encoding="utf-8"))
         cells = ["".join(cell.get("source", [])) for cell in notebook["cells"]]
