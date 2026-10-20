@@ -65,6 +65,33 @@ class FakeDatePage:
 
 
 class ColabBrowserSmokeTests(unittest.TestCase):
+    def test_research_models_fixture_uses_verified_synthetic_history(self):
+        from datetime import date
+
+        from quantlab_core import (
+            ParquetMarketDataStore,
+            build_point_in_time_features,
+        )
+
+        with tempfile.TemporaryDirectory() as temporary:
+            data_dir = Path(temporary)
+            signal_date = TARGETED.seed_targeted_model_data(data_dir)
+            with ParquetMarketDataStore(
+                data_dir / "market-data" / "market.duckdb"
+            ) as store:
+                signal_session = date.fromisoformat(signal_date)
+                target = store.get_daily("QLTARGET", date(2024, 1, 2), signal_session)
+                spy = store.get_daily("SPY", date(2024, 1, 2), signal_session)
+
+            self.assertEqual(len(target), len(spy))
+            self.assertGreaterEqual(len(target), 200)
+            self.assertTrue(all(bar.corporate_actions_status == "verified" for bar in target + spy))
+            features = build_point_in_time_features(
+                target + spy,
+                {bar.session: ("QLTARGET",) for bar in target},
+            )
+            self.assertGreater(features.height, 0)
+
     def test_targeted_research_models_script_asserts_synthetic_persistence_contract(self):
         source = TARGETED_SCRIPT.read_text(encoding="utf-8")
         flow = source.split("def check_research_models(", 1)[1].split("\ndef main(", 1)[0]

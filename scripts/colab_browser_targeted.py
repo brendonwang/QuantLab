@@ -94,15 +94,10 @@ def seed_targeted_market_data(data_dir: Path) -> None:
 def seed_targeted_model_data(data_dir: Path) -> str:
     from datetime import date
 
-    from quantlab_core import DailyOHLCV, ParquetMarketDataStore, xnys_sessions
+    from quantlab_core import ParquetMarketDataStore, synthetic_daily_bars, xnys_sessions
 
     sessions = xnys_sessions(date(2024, 1, 2), date(2024, 12, 31))
-    bars = [
-        DailyOHLCV(symbol, session, close, close + 1, close - 1, close, 1000)
-        for symbol, growth in (("SPY", 0.001), ("QLTARGET", 0.002))
-        for index, session in enumerate(sessions)
-        for close in [100 * (1 + growth) ** index]
-    ]
+    bars = synthetic_daily_bars(("SPY", "QLTARGET"), sessions, seed=20261020)
     with ParquetMarketDataStore(data_dir / "market-data" / "market.duckdb") as store:
         store.put(bars)
     return sessions[-1].isoformat()
