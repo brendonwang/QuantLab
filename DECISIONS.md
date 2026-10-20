@@ -470,10 +470,10 @@ Strategy backtests may pin a registered bundle by its exact SHA. Validate the re
 
 **Reason:** A provider's snapshot label is not proof that all economically relevant actions have arrived; explicitly separating snapshot, unknown, and verified provenance prevents incomplete raw inputs from silently entering action-sensitive analysis.
 
-## D-067 — Alpaca snapshot ingestion as the next vertical
+## D-067 — Alpaca snapshot ingestion as the fixture-only second vertical
 
 **Status:** Accepted
-**Decision:** After the synthetic Ridge portability/backtest and local simulated paper-order slices, prioritize the Alpaca market-data ingestion workflow before static-export packaging. Keep acceptance fixture-only until the user's actual Alpaca plan and retention, derived-artifact, and Colab-processing rights are independently reviewed. The vertical must exercise the queued API path, supported raw-bar and corporate-action mapping, rejection of unsupported or ambiguous actions without partial writes, full-range snapshot reconciliation, persistence through DuckDB/Parquet and API/UI reads, and fail-closed behavior of action-sensitive consumers when status is `snapshot`. Any positive rights-review object used in tests is fixture authorization only and proves no actual provider entitlement. Do not use live Alpaca credentials/data or run provider-backed training as part of this vertical; keep T021 open until rights and corporate-action completeness meet product requirements. Record focused Colab/Linux and macOS ARM64 evidence separately at their exact source SHAs; release gates remain separate.
+**Decision:** Following the synthetic Ridge portability vertical, prioritize the Alpaca market-data ingestion workflow as a fixture-only second vertical, then production static-export packaging as the third. Keep acceptance fixture-only until the user's actual Alpaca plan and retention, derived-artifact, and Colab-processing rights are independently reviewed. The vertical must exercise the queued API path, supported raw-bar and corporate-action mapping, rejection of unsupported or ambiguous actions without partial writes, full-range snapshot reconciliation, persistence through DuckDB/Parquet and API/UI reads, and fail-closed behavior of action-sensitive consumers when status is `snapshot`. Any positive rights-review object used in tests is fixture authorization only and proves no actual provider entitlement. Do not use live Alpaca credentials/data or run provider-backed training as part of this vertical; keep T021 open until rights and corporate-action completeness meet product requirements. Record focused Colab/Linux and macOS ARM64 evidence separately at their exact source SHAs; release gates remain pending unless exact verified evidence already exists.
 
 **Reason:** Alpaca is the user's preferred next provider candidate because Tiingo is unavailable to them, while mock-only acceptance lets the local ingestion and safety boundary be completed without implying data rights or completeness.
 
@@ -483,3 +483,10 @@ Strategy backtests may pin a registered bundle by its exact SHA. Validate the re
 **Decision:** The market-data quality response reports counts of stored rows marked `unknown`, `snapshot`, and `verified`; display those counts in the Market Data panel. Keep the existing `valid` field limited to session coverage, duplicates, and unexpected rows. A `verified` value remains an operator attestation, not independent proof of source rights or action completeness, and the report must not promote snapshot or unknown rows or weaken action-sensitive consumer gates.
 
 **Reason:** Operators need to see which persisted rows remain ineligible for raw action-sensitive analysis without conflating corporate-action coverage with bar-session completeness or provider entitlement.
+
+## D-069 — Synthetic Ridge, fixture ingestion, and packaging sequence
+
+**Status:** Accepted
+**Decision:** Sequence the next verticals as synthetic Ridge train/export in Colab followed by hash-verified import, registration, and forecast-only inference on macOS ARM64; Alpaca snapshot ingestion using fixtures only; then static-export packaging. Ridge acceptance creates no orders and makes no performance claim. Keep provider-backed training-result import blocked until local-retention, derived-artifact, and Colab-processing rights are independently verified. Preserve all 92 task IDs and leave every release gate pending unless exact-SHA evidence already verifies it.
+
+**Reason:** This advances portable synthetic evidence and provider-boundary implementation without treating fixture authorization as data rights or partial milestone checks as release acceptance.
