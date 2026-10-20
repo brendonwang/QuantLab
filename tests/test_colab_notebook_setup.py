@@ -363,15 +363,27 @@ class ColabNotebookSetupTests(unittest.TestCase):
         self.assertIn('"focused-alpaca-fixture-vertical"', check)
         self.assertIn("run_verification_check", check)
         runner = NOTEBOOK.parents[1] / "scripts" / "verify_alpaca_fixture_vertical.py"
+        tree = ast.parse(runner.read_text(encoding="utf-8"))
+        forbidden_env = next(
+            ast.literal_eval(node.value)
+            for node in tree.body
+            if isinstance(node, ast.Assign)
+            and any(
+                isinstance(target, ast.Name) and target.id == "FORBIDDEN_ENV"
+                for target in node.targets
+            )
+        )
+        self.assertEqual(
+            forbidden_env,
+            (
+                "TIINGO_API_TOKEN",
+                "TIINGO_RIGHTS_REVIEW_JSON",
+                "ALPACA_PAPER_API_KEY",
+                "ALPACA_PAPER_SECRET_KEY",
+                "ALPACA_MARKET_DATA_RIGHTS_REVIEW_JSON",
+            ),
+        )
         source = runner.read_text(encoding="utf-8")
-        for name in (
-            "TIINGO_API_TOKEN",
-            "TIINGO_RIGHTS_REVIEW_JSON",
-            "ALPACA_PAPER_API_KEY",
-            "ALPACA_PAPER_SECRET_KEY",
-            "ALPACA_MARKET_DATA_RIGHTS_REVIEW_JSON",
-        ):
-            self.assertIn(f'"{name}"', source)
         for expected in (
             "store.put(stale_bars)",
             '"next_page_token": "bars-page-2"',
