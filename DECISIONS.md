@@ -449,6 +449,8 @@ Strategy backtests may pin a registered bundle by its exact SHA. Validate the re
 
 **Reason:** This sequence moves one complete workflow boundary at a time while keeping local execution, risk controls, persistence, and broker-mode boundaries explicit.
 
+**Sequencing update (2026-10-20):** The paper-order milestone remains required across T074–T080, but its earlier immediate-next ordering is superseded by D-067 and D-069. Complete the fixture-only Alpaca ingestion vertical and production static-export packaging vertical first; retain all paper-order acceptance criteria above for the later milestone.
+
 ## D-064 — Gated Alpaca raw-bar ingestion candidate
 
 **Status:** Accepted
