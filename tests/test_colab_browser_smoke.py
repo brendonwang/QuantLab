@@ -65,6 +65,38 @@ class FakeDatePage:
 
 
 class ColabBrowserSmokeTests(unittest.TestCase):
+    def test_targeted_research_models_script_asserts_synthetic_persistence_contract(self):
+        source = TARGETED_SCRIPT.read_text(encoding="utf-8")
+        flow = source.split("def check_research_models(", 1)[1].split("\ndef main(", 1)[0]
+        for expected in (
+            "synthetic_model_bundle(checked_out_source_revision())",
+            'name="Register this artifact"',
+            'name="Activate explicitly"',
+            'name="Run local forecast"',
+            'page.reload(wait_until="domcontentloaded")',
+            'name="Active models"',
+            "/api/health",
+            "process.terminate()",
+            'payload.get("forecast_only") is not True',
+            'payload.get("orders_created") is not False',
+            'or payload.get("provenance_verified") is not False',
+            'or payload.get("data_freshness_verified") is not False',
+            'or payload.get("eligibility_source_verified") is not False',
+            'len(payload.get("predictions", [])) != 1',
+            'payload["predictions"][0].get("symbol") != "QLTARGET"',
+            "isfinite(value)",
+            "infer_five_session_returns(",
+            "isclose(value, expected, rel_tol=1e-12, abs_tol=1e-12)",
+            (
+                'inference.get_by_label("ELIGIBILITY SOURCE").fill('
+                '"changed synthetic browser fixture")'
+            ),
+            "restarted_prediction = run_forecast()",
+            "Forecast changed after API restart",
+        ):
+            self.assertIn(expected, flow)
+        self.assertNotIn("page.route(", flow)
+
     def test_model_bundle_output_option_and_receipt_fields(self):
         args = SMOKE.parse_args(["--model-backtest-bundle-archive", "/tmp/quantlab-evidence.zip"])
         self.assertEqual(args.model_backtest_bundle_archive, "/tmp/quantlab-evidence.zip")

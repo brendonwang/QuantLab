@@ -91,6 +91,23 @@ def seed_targeted_market_data(data_dir: Path) -> None:
         store.put([bar])
 
 
+def seed_targeted_model_data(data_dir: Path) -> str:
+    from datetime import date
+
+    from quantlab_core import DailyOHLCV, ParquetMarketDataStore, xnys_sessions
+
+    sessions = xnys_sessions(date(2024, 1, 2), date(2024, 12, 31))
+    bars = [
+        DailyOHLCV(symbol, session, close, close + 1, close - 1, close, 1000)
+        for symbol, growth in (("SPY", 0.001), ("QLTARGET", 0.002))
+        for index, session in enumerate(sessions)
+        for close in [100 * (1 + growth) ** index]
+    ]
+    with ParquetMarketDataStore(data_dir / "market-data" / "market.duckdb") as store:
+        store.put(bars)
+    return sessions[-1].isoformat()
+
+
 def open_server_socket() -> socket.socket:
     server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     server.bind((HOST, 0))
@@ -1743,84 +1760,158 @@ def check_backtest_progress(page, state: dict[str, object]) -> None:
     job_status.get_by_text("Strategy 77 · version 2", exact=True).wait_for(timeout=10000)
 
 
-def mock_research_models(page) -> None:
-    artifact_ids = ["a" * 64, "b" * 64]
-    models = [
-        {
-            "artifact_id": artifact_id,
-            "model_type": "ridge",
-            "registry_version": index,
-            "target": "five_session_absolute_return",
-            "bundle_version": 1,
-            "validation_mse": 0.01,
-            "feature_columns": [],
-        }
-        for index, artifact_id in enumerate(artifact_ids, start=1)
-    ]
+def check_research_models(
+    page, base_url: str, process, env: dict[str, str], log_path: Path, signal_date: str
+):
+    from datetime import date, timedelta
+    from math import isclose, isfinite
 
-    def mock_models(route) -> None:
-        route.fulfill(json=models)
-
-    def mock_forecast(route) -> None:
-        artifact_id = route.request.url.rsplit("/", 2)[-2]
-        route.fulfill(
-            json={
-                "artifact_id": artifact_id,
-                "model_type": "ridge",
-                "model_version": "1",
-                "target": "five_session_absolute_return",
-                "signal_session": "2024-01-02",
-                "market_symbol": "SPY",
-                "eligibility_source": "synthetic-test",
-                "eligibility_source_verified": False,
-                "data_freshness_verified": False,
-                "provenance_verified": False,
-                "forecast_only": True,
-                "orders_created": False,
-                "predictions": [{"symbol": "AAA", "expected_absolute_return_5d": 0.01}],
-            }
-        )
-
-    page.route("**/api/models", mock_models)
-    page.route("**/api/models/*/predict", mock_forecast)
-    page.route("**/api/models/active", lambda route: route.fulfill(json=[]))
-    page.route("**/api/experiments", lambda route: route.fulfill(json=[]))
-    page.route("**/api/model-comparisons", lambda route: route.fulfill(json={"reports": []}))
-    page.route("**/api/training-results", lambda route: route.fulfill(json=[]))
-
-
-def check_stale_inference_clears(page) -> None:
-    section = page.get_by_role("region", name="Local model inference")
-    section.get_by_label("REGISTERED MODEL").select_option("a" * 64)
-    section.get_by_label("SIGNAL SESSION (XNYS)").fill("2024-01-02")
-    section.get_by_label("ELIGIBLE SYMBOLS (comma or space separated)").fill("AAA")
-    section.get_by_label("ELIGIBILITY SOURCE").fill("synthetic-test")
-    submit = section.get_by_role("button", name="Run local forecast")
-    result = section.get_by_role("status")
-
-    changes = (
-        lambda: section.get_by_label("REGISTERED MODEL").select_option("b" * 64),
-        lambda: section.get_by_label("SIGNAL SESSION (XNYS)").fill("2024-01-03"),
-        lambda: section.get_by_label("ELIGIBLE SYMBOLS (comma or space separated)").fill("BBB"),
-        lambda: section.get_by_label("ELIGIBILITY SOURCE").fill("changed-source"),
+    from colab_browser_smoke import checked_out_source_revision, synthetic_model_bundle
+    from quantlab_core import (
+        ParquetMarketDataStore,
+        infer_five_session_returns,
+        load_model_bundle,
+        xnys_sessions,
     )
-    for change in changes:
-        submit.click()
-        result.get_by_text(
-            "Forecast only · provenance, eligibility, and freshness unverified"
-        ).wait_for(timeout=10000)
-        change()
-        if result.count():
-            raise AssertionError("Changing inference inputs left a stale forecast visible")
 
-    date = section.get_by_label("SIGNAL SESSION (XNYS)")
-    date.fill("")
-    submit.click()
-    error = section.get_by_role("alert")
-    error.get_by_text("Choose a registered model, signal date", exact=False).wait_for()
-    date.fill("2024-01-02")
-    if error.count():
-        raise AssertionError("Changing inference inputs left a stale validation error visible")
+    section = page.locator("#research-models")
+    with tempfile.TemporaryDirectory(prefix="quantlab-targeted-model-") as temporary:
+        bundle_path = Path(temporary) / "synthetic.qmodel"
+        bundle = synthetic_model_bundle(checked_out_source_revision())
+        bundle_path.write_bytes(bundle)
+        section.get_by_label("MODEL BUNDLE (.zip or .qmodel)").set_input_files(str(bundle_path))
+        imported = section.get_by_role("region", name="Model bundle import")
+        imported.get_by_text(
+            "Content integrity validated · provenance unverified"
+        ).wait_for(timeout=30000)
+        artifact_id = imported.locator("code").first.inner_text()
+        with page.expect_response(
+            lambda response: response.url.endswith(
+                f"/api/models/{artifact_id}/register"
+            )
+            and response.request.method == "POST"
+        ) as registered:
+            imported.get_by_role("button", name="Register this artifact").click()
+        if registered.value.status != 201:
+            raise AssertionError(
+                f"Synthetic model registration failed: HTTP {registered.value.status}"
+            )
+        registry = section.get_by_role("region", name="Registered models").filter(
+            has_text=artifact_id
+        )
+        registry.get_by_role("button", name="Activate explicitly").click()
+        section.get_by_role("region", name="Active models").filter(has_text=artifact_id).wait_for()
+        inference = section.get_by_role("region", name="Local model inference")
+        inference.get_by_label("REGISTERED MODEL").select_option(artifact_id)
+        inference.get_by_label("SIGNAL SESSION (XNYS)").fill(signal_date)
+        inference.get_by_label("ELIGIBLE SYMBOLS (comma or space separated)").fill("QLTARGET")
+        inference.get_by_label("ELIGIBILITY SOURCE").fill("synthetic browser fixture")
+        signal_session = date.fromisoformat(signal_date)
+        history_sessions = xnys_sessions(signal_session - timedelta(days=365), signal_session)
+        with ParquetMarketDataStore(
+            Path(env["QUANTLAB_DATA_DIR"]) / "market-data" / "market.duckdb"
+        ) as store:
+            bars = store.get_daily("QLTARGET", history_sessions[-200], signal_session)
+            bars += store.get_daily("SPY", history_sessions[-200], signal_session)
+        model, _ = load_model_bundle(bundle)
+        expected = infer_five_session_returns(
+            model, bars, signal_session, ["QLTARGET"], "SPY"
+        )["expected_absolute_return_5d"][0]
+
+        def run_forecast():
+            with page.expect_response(
+                lambda response: response.url.endswith(
+                    f"/api/models/{artifact_id}/predict"
+                ) and response.request.method == "POST"
+            ) as prediction_response:
+                inference.get_by_role("button", name="Run local forecast").click()
+            if prediction_response.value.status != 200:
+                raise AssertionError(
+                    f"Synthetic inference failed: HTTP {prediction_response.value.status}"
+                )
+            payload = prediction_response.value.json()
+            if (
+                payload.get("forecast_only") is not True
+                or payload.get("orders_created") is not False
+                or payload.get("provenance_verified") is not False
+                or payload.get("data_freshness_verified") is not False
+                or payload.get("eligibility_source_verified") is not False
+                or len(payload.get("predictions", [])) != 1
+                or payload["predictions"][0].get("symbol") != "QLTARGET"
+            ):
+                raise AssertionError("Forecast response violated the forecast-only contract")
+            value = payload["predictions"][0].get("expected_absolute_return_5d")
+            if not isinstance(value, (int, float)) or not isfinite(value):
+                raise AssertionError("Synthetic forecast did not return a finite prediction")
+            if not isclose(value, expected, rel_tol=1e-12, abs_tol=1e-12):
+                raise AssertionError("API forecast differs from quantlab_core inference")
+            result = inference.get_by_role("status")
+            result.get_by_text(
+                "Forecast only · provenance, eligibility, and freshness unverified"
+            ).wait_for(timeout=30000)
+            result.get_by_text("no orders created", exact=False).wait_for()
+            if result.get_by_role("row").nth(1).inner_text().split()[0] != "QLTARGET":
+                raise AssertionError("Synthetic forecast did not return the eligible symbol")
+            return value
+
+        first_prediction = run_forecast()
+        inference.get_by_label("ELIGIBILITY SOURCE").fill("changed synthetic browser fixture")
+        if inference.get_by_role("status").count():
+            raise AssertionError("Editing inference input left a stale forecast visible")
+        inference.get_by_label("ELIGIBILITY SOURCE").fill("synthetic browser fixture")
+
+        page.reload(wait_until="domcontentloaded")
+        section = page.locator("#research-models")
+        section.get_by_role("region", name="Registered models").filter(
+            has_text=artifact_id
+        ).wait_for(timeout=30000)
+        section.get_by_role("region", name="Active models").filter(
+            has_text=artifact_id
+        ).wait_for(timeout=30000)
+
+    process.terminate()
+    process.wait(timeout=10)
+    port = urlsplit(base_url).port
+    with log_path.open("ab") as log:
+        process = subprocess.Popen(
+            [sys.executable, "-m", "uvicorn", "app.main:app", "--host", HOST, "--port", str(port)],
+            cwd=ROOT, env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
+        )
+    try:
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline:
+            if process.poll() is not None:
+                raise RuntimeError("QuantLab API exited during Research / Models restart")
+            try:
+                with urlopen(f"{base_url}/api/health", timeout=1) as response:
+                    if response.status == 200:
+                        break
+            except (OSError, URLError):
+                time.sleep(0.25)
+        else:
+            raise RuntimeError("QuantLab API did not recover after Research / Models restart")
+        page.reload(wait_until="domcontentloaded")
+        section = page.locator("#research-models")
+        section.get_by_role("region", name="Registered models").filter(
+            has_text=artifact_id
+        ).wait_for(timeout=30000)
+        section.get_by_role("region", name="Active models").filter(
+            has_text=artifact_id
+        ).wait_for(timeout=30000)
+        inference = section.get_by_role("region", name="Local model inference")
+        inference.get_by_label("REGISTERED MODEL").select_option(artifact_id)
+        inference.get_by_label("SIGNAL SESSION (XNYS)").fill(signal_date)
+        inference.get_by_label("ELIGIBLE SYMBOLS (comma or space separated)").fill("QLTARGET")
+        inference.get_by_label("ELIGIBILITY SOURCE").fill("synthetic browser fixture")
+        restarted_prediction = run_forecast()
+        if not isclose(restarted_prediction, first_prediction, rel_tol=0, abs_tol=0):
+            raise AssertionError("Forecast changed after API restart")
+    except Exception:
+        if process.poll() is None:
+            process.terminate()
+            process.wait(timeout=10)
+        raise
+    return process
 
 
 def main() -> None:
@@ -1861,6 +1952,9 @@ def main() -> None:
                 str(ROOT / "packages" / "quantlab_core" / "src"),
             )
         )
+        model_signal_date = None
+        if args.section == "research-models":
+            model_signal_date = seed_targeted_model_data(temporary_path / "data")
         if args.section == "market-data":
             seed_targeted_market_data(temporary_path / "data")
         uvicorn_log_path = temporary_path / "uvicorn.log"
@@ -1948,8 +2042,6 @@ def main() -> None:
                                 })();
                                 """
                             )
-                        if args.section == "research-models":
-                            mock_research_models(page)
                         dashboard_paper_state = None
                         if args.section == "overview":
                             mock_dashboard_alerts(page)
@@ -1978,7 +2070,10 @@ def main() -> None:
                                 page, strategy_model_artifact, strategy_model_requests
                             )
                         if args.section == "research-models":
-                            check_stale_inference_clears(page)
+                            process = check_research_models(
+                                page, base_url, process, env, uvicorn_log_path,
+                                model_signal_date or "",
+                            )
                         if args.section == "overview":
                             check_dashboard_alerts(page)
                             assert dashboard_paper_state is not None
