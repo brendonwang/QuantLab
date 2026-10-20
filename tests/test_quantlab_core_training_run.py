@@ -2,6 +2,7 @@ import ast
 import hashlib
 import importlib.util
 import json
+import math
 import tempfile
 import unittest
 from dataclasses import asdict, replace
@@ -13,6 +14,7 @@ import polars as pl
 from quantlab_core import (
     FEATURE_COLUMNS,
     load_model_bundle,
+    make_synthetic_training_dataset_manifest,
     make_training_dataset_manifest,
     make_training_job_bundle,
     run_hyperparameter_search,
@@ -22,7 +24,7 @@ from quantlab_core import (
     xnys_sessions,
 )
 from quantlab_core.training_job import SYNTHETIC_RETRIEVAL
-from quantlab_core.training_run import _load_training_inputs
+from quantlab_core.training_run import _load_dataset_manifest, _load_training_inputs
 
 WORKFLOWS_SPEC = importlib.util.spec_from_file_location(
     "colab_workflows", Path(__file__).resolve().parents[1] / "scripts" / "colab_workflows.py"
@@ -263,13 +265,122 @@ class TrainingRunTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "invalid OHLCV records"):
             _load_training_inputs(_job(invalid_manifest), invalid_manifest, self.directory)
 
-    def test_synthetic_smoke_job_cannot_run_through_training_pipeline(self):
-        job = json.loads(_job(self.manifest))
-        job["dataset"]["provider"] = "synthetic"
-        job["dataset"]["retrieval"] = SYNTHETIC_RETRIEVAL
-        job_bundle = make_training_job_bundle(job)
-        with self.assertRaisesRegex(ValueError, "cannot be used for training execution"):
-            run_training_job(job_bundle, self.manifest, self.directory)
+    def test_synthetic_fixture_runs_shared_ridge_training_and_hashes_outputs(self):
+        sessions = xnys_sessions(date(2022, 1, 3), date(2024, 12, 31))[:337]
+        with tempfile.TemporaryDirectory() as first, tempfile.TemporaryDirectory() as second:
+            first_dir, second_dir = Path(first), Path(second)
+            manifest = make_synthetic_training_dataset_manifest(
+                first_dir, symbols=("AAA", "SPY"), sessions=sessions, seed=17
+            )
+            repeated_manifest = make_synthetic_training_dataset_manifest(
+                second_dir, symbols=("AAA", "SPY"), sessions=sessions, seed=17
+            )
+            self.assertEqual(manifest, repeated_manifest)
+            for name in ("bars.parquet", "eligibility.parquet"):
+                self.assertEqual((first_dir / name).read_bytes(), (second_dir / name).read_bytes())
+
+            job = json.loads(_job(manifest))
+            job["dataset"]["provider"] = "synthetic"
+            job["dataset"]["retrieval"] = SYNTHETIC_RETRIEVAL
+            job_bundle = make_training_job_bundle(job)
+            source_revision = "c" * 40
+            bundle, result_bytes = run_training_job(
+                job_bundle, manifest, first_dir, source_revision=source_revision
+            )
+            result = json.loads(result_bytes)
+            model, metadata = load_model_bundle(bundle)
+            self.assertEqual(metadata["source_revision"], source_revision)
+            self.assertEqual(metadata["training_job"]["dataset"]["provider"], "synthetic")
+            self.assertTrue(math.isfinite(result["validation_mse"]))
+            self.assertGreater(result["train_rows"], 0)
+            self.assertGreater(result["validation_rows"], 0)
+            self.assertEqual(result["model_bundle_sha256"], hashlib.sha256(bundle).hexdigest())
+            self.assertEqual(
+                result["dataset_manifest_sha256"], hashlib.sha256(manifest).hexdigest()
+            )
+            self.assertEqual(
+                result["input_files_sha256"],
+                {
+                    name: hashlib.sha256((first_dir / name).read_bytes()).hexdigest()
+                    for name in ("bars.parquet", "eligibility.parquet")
+                },
+            )
+            again_bundle, again_result = run_training_job(
+                job_bundle, manifest, first_dir, source_revision=source_revision
+            )
+            self.assertEqual(json.loads(again_result)["validation_mse"], result["validation_mse"])
+            self.assertEqual(
+                load_model_bundle(again_bundle)[0]._coefficients.tolist(),
+                model._coefficients.tolist(),
+            )
+            with self.assertRaisesRegex(ValueError, "Tiingo source review"):
+                _load_dataset_manifest(manifest, job)
+            with self.assertRaisesRegex(ValueError, "requires reviewed Tiingo source data"):
+                run_hyperparameter_search(job_bundle, manifest, first_dir, [{"alpha": 1.0}])
+            with self.assertRaisesRegex(ValueError, "requires reviewed Tiingo source data"):
+                run_walk_forward_comparison(job_bundle, manifest, first_dir)
+
+    def test_synthetic_training_rejects_provider_bars_and_fake_generator_metadata(self):
+        sessions = xnys_sessions(date(2022, 1, 3), date(2024, 12, 31))[:337]
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            manifest = make_synthetic_training_dataset_manifest(
+                directory, symbols=("AAA", "SPY"), sessions=sessions, seed=17
+            )
+            job = json.loads(_job(manifest))
+            job["dataset"]["provider"] = "synthetic"
+            job["dataset"]["retrieval"] = SYNTHETIC_RETRIEVAL
+
+            bars_path = directory / "bars.parquet"
+            pl.read_parquet(bars_path).with_columns(
+                pl.lit("tiingo").alias("provider"),
+                pl.lit("licensed test fixture").alias("license"),
+            ).write_parquet(bars_path)
+            provider_manifest = json.loads(manifest)
+            provider_manifest["files"]["bars.parquet"] = hashlib.sha256(
+                bars_path.read_bytes()
+            ).hexdigest()
+            provider_bytes = (
+                json.dumps(provider_manifest, sort_keys=True, separators=(",", ":")) + "\n"
+            ).encode()
+            job["dataset"]["manifest_sha256"] = hashlib.sha256(provider_bytes).hexdigest()
+            with self.assertRaisesRegex(ValueError, "reviewed provider"):
+                run_training_job(make_training_job_bundle(job), provider_bytes, directory)
+
+            # Restore the generated bytes before checking a forged seed declaration.
+            bars_path.unlink()
+            (directory / "eligibility.parquet").unlink()
+            manifest = make_synthetic_training_dataset_manifest(
+                directory, symbols=("AAA", "SPY"), sessions=sessions, seed=17
+            )
+            fake_manifest = json.loads(manifest)
+            fake_manifest["generator"]["seed"] = 18
+            fake_bytes = (
+                json.dumps(fake_manifest, sort_keys=True, separators=(",", ":")) + "\n"
+            ).encode()
+            job = json.loads(_job(fake_bytes))
+            job["dataset"]["provider"] = "synthetic"
+            job["dataset"]["retrieval"] = SYNTHETIC_RETRIEVAL
+            with self.assertRaisesRegex(ValueError, "do not match the declared generator"):
+                run_training_job(make_training_job_bundle(job), fake_bytes, directory)
+
+    def test_synthetic_manifest_requires_exact_schema(self):
+        sessions = xnys_sessions(date(2022, 1, 3), date(2024, 12, 31))[:337]
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            manifest = make_synthetic_training_dataset_manifest(
+                directory, symbols=("AAA", "SPY"), sessions=sessions, seed=17
+            )
+            malformed = json.loads(manifest)
+            malformed["license_review"] = {"source_retention_allowed": True}
+            malformed_bytes = (
+                json.dumps(malformed, sort_keys=True, separators=(",", ":")) + "\n"
+            ).encode()
+            job = json.loads(_job(malformed_bytes))
+            job["dataset"]["provider"] = "synthetic"
+            job["dataset"]["retrieval"] = SYNTHETIC_RETRIEVAL
+            with self.assertRaisesRegex(ValueError, "synthetic dataset manifest fields"):
+                run_training_job(make_training_job_bundle(job), malformed_bytes, directory)
 
     def test_hyperparameter_search_returns_unverified_provenance(self):
         payload = run_hyperparameter_search(
@@ -647,6 +758,7 @@ class ColabSyntheticBacktestNotebookTests(unittest.TestCase):
         namespace = {
             "Path": Path,
             "DEST": Path("/content/QuantLab"),
+            "uv": "uv",
             "SOURCE_REVISION": revision,
             "run_verification_check": run_verification_check,
         }

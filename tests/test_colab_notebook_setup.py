@@ -20,12 +20,14 @@ class ColabNotebookSetupTests(unittest.TestCase):
         )
         self.assertIn("exact checked-out SHA", milestone)
         self.assertIn(
-            "Provider-backed training and result import remain pending an eligible data snapshot",
+            "runs the shared `quantlab_core.run_training_job` pipeline",
             milestone,
         )
         self.assertIn('"scripts/export_synthetic_model_smoke.py"', check)
         self.assertIn('"--source-revision", SOURCE_REVISION', check)
         self.assertIn('"--output-directory", str(model_smoke_directory)', check)
+        self.assertIn('archive.write(training_result_path, "training-result.json")', check)
+        self.assertIn('receipt.get("training_result_sha256")', check)
         self.assertIn('files.download(str(model_smoke_archive))', check)
         self.assertLess(
             cells.index(check),

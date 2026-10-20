@@ -452,12 +452,17 @@ class ColabBrowserSmokeTests(unittest.TestCase):
 
         self.assertIn("def synthetic_model_bundle(source_revision: str)", source)
         self.assertIn("source_revision=source_revision", source)
-        self.assertIn("synthetic_model_bundle(source_revision)", source)
         self.assertIn("checked_out_source_revision()", source)
         self.assertIn('env["QUANTLAB_CODE_REVISION"] = source_revision', source)
+        self.assertIn(
+            "make_synthetic_training_dataset_manifest(\n            training_directory,",
+            exporter,
+        )
+        self.assertIn("run_training_job(", exporter)
         self.assertIn("metadata.get(\"source_revision\") != source_revision", exporter)
         self.assertIn("\"synthetic_only\": True", exporter)
         self.assertIn("\"performance_claim\": False", exporter)
+        self.assertIn("\"training_result_sha256\"", exporter)
 
     def test_targeted_backtest_mock_lists_jobs_before_any_submission(self):
         routes = {}

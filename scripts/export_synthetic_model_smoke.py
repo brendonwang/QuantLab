@@ -6,14 +6,16 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import platform
 import re
 import subprocess
 import sys
 import tempfile
+from datetime import date
 from pathlib import Path
 
-from colab_browser_smoke import ROOT, synthetic_model_bundle
+from colab_browser_smoke import ROOT
 
 SHA = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})\Z")
 
@@ -48,14 +50,109 @@ def export_smoke(source_revision: str, output_directory: Path) -> dict[str, obje
         raise ValueError("smoke artifacts must be written outside the source checkout")
     output_directory = resolved_parent / output_directory.name
 
-    bundle = synthetic_model_bundle(source_revision)
     core_source = str(ROOT / "packages" / "quantlab_core" / "src")
     if core_source not in sys.path:
         sys.path.insert(0, core_source)
-    from quantlab_core import load_model_bundle
+    from quantlab_core import (
+        FEATURE_COLUMNS,
+        load_model_bundle,
+        make_synthetic_training_dataset_manifest,
+        make_training_job_bundle,
+        run_training_job,
+        xnys_sessions,
+    )
+    from quantlab_core.training_job import SYNTHETIC_RETRIEVAL
+
+    sessions = xnys_sessions(date(2022, 1, 3), date(2024, 12, 31))
+    data_sessions = sessions[:337]
+    training_temporary = tempfile.TemporaryDirectory(
+        prefix=f".{output_directory.name}-inputs-", dir=parent
+    )
+    training_directory = Path(training_temporary.name)
+    try:
+        dataset_manifest = make_synthetic_training_dataset_manifest(
+            training_directory,
+            symbols=("SPY", "AAA", "BBB"),
+            sessions=data_sessions,
+            seed=42,
+        )
+        job_bundle = make_training_job_bundle(
+            {
+                "format": "quantlab-training-job-v1",
+                "job_id": "quantlab-ridge-synthetic-smoke",
+                "strategy": {"name": "momentum_baseline", "market_symbol": "SPY"},
+                "features": list(FEATURE_COLUMNS),
+                "target": {
+                    "name": "absolute_five_session_open_to_open_return",
+                    "horizon_sessions": 5,
+                    "entry": "next_open",
+                    "exit": "open_after_five_sessions",
+                },
+                "dataset": {
+                    "provider": "synthetic",
+                    "manifest_sha256": hashlib.sha256(dataset_manifest).hexdigest(),
+                    "retrieval": SYNTHETIC_RETRIEVAL,
+                    "development_start": sessions[0].isoformat(),
+                    "development_end": sessions[337].isoformat(),
+                    "holdout_start": sessions[338].isoformat(),
+                    "holdout_end": sessions[370].isoformat(),
+                },
+                "split": {
+                    "train_start": sessions[205].isoformat(),
+                    "train_end": sessions[270].isoformat(),
+                    "validation_start": sessions[282].isoformat(),
+                    "validation_end": sessions[330].isoformat(),
+                    "purge_sessions": 6,
+                },
+                "seed": 42,
+                "model": {"type": "ridge", "alpha": 1.0},
+                "output_schema": {
+                    "format": "quantlab-training-result-v1",
+                    "required": [
+                        "job_id",
+                        "model_type",
+                        "settings",
+                        "train_rows",
+                        "validation_rows",
+                        "validation_mse",
+                        "model_bundle_sha256",
+                        "dataset_manifest_sha256",
+                        "input_files_sha256",
+                    ],
+                },
+            }
+        )
+        bundle, training_result = run_training_job(
+            job_bundle,
+            dataset_manifest,
+            training_directory,
+            source_revision=source_revision,
+        )
+    finally:
+        training_temporary.cleanup()
 
     _, metadata = load_model_bundle(bundle)
     job = metadata["training_job"]
+    result = json.loads(training_result)
+    bundle_sha256 = hashlib.sha256(bundle).hexdigest()
+    if (
+        result.get("job_id") != job["job_id"]
+        or result.get("model_type") != "ridge"
+        or result.get("model_bundle_sha256") != bundle_sha256
+        or result.get("dataset_manifest_sha256") != job["dataset"]["manifest_sha256"]
+        or result.get("input_files_sha256") != json.loads(dataset_manifest)["files"]
+        or any(
+            isinstance(result.get(key), bool)
+            or not isinstance(result.get(key), int)
+            or result[key] < 1
+            for key in ("train_rows", "validation_rows")
+        )
+        or isinstance(result.get("validation_mse"), bool)
+        or not isinstance(result.get("validation_mse"), (int, float))
+        or not math.isfinite(result["validation_mse"])
+        or result["validation_mse"] < 0
+    ):
+        raise ValueError("synthetic training result does not match the exported model")
     if (
         metadata.get("source_revision") != source_revision
         or job["dataset"]["provider"] != "synthetic"
@@ -70,15 +167,17 @@ def export_smoke(source_revision: str, output_directory: Path) -> dict[str, obje
         "synthetic_only": True,
         "performance_claim": False,
         "training_result_import": (
-            "pending eligible provider snapshot and affirmative data-rights review"
+            "not attempted; provider-backed import remains rights-gated"
         ),
         "synthetic_fixture_manifest_sha256": job["dataset"]["manifest_sha256"],
-        "model_bundle_sha256": hashlib.sha256(bundle).hexdigest(),
+        "training_result_sha256": hashlib.sha256(training_result).hexdigest(),
+        "model_bundle_sha256": bundle_sha256,
     }
     with tempfile.TemporaryDirectory(prefix=".quantlab-ridge-smoke-", dir=parent) as temporary:
         stage = Path(temporary) / output_directory.name
         stage.mkdir(mode=0o700)
         (stage / "model.qmodel").write_bytes(bundle)
+        (stage / "training-result.json").write_bytes(training_result)
         (stage / "smoke-result.json").write_text(
             json.dumps(receipt, sort_keys=True, indent=2) + "\n", encoding="utf-8"
         )

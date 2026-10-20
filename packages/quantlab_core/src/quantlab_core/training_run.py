@@ -9,8 +9,9 @@ import math
 import os
 import re
 import stat
+import tempfile
 from dataclasses import asdict, fields
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -18,7 +19,7 @@ from urllib.parse import urlsplit
 import numpy as np
 import polars as pl
 
-from .calendar import xnys_sessions
+from .calendar import is_xnys_session, xnys_sessions
 from .features import FEATURE_COLUMNS, build_point_in_time_features
 from .labels import five_session_forward_return
 from .lightgbm_regression import LightGBMRegressor
@@ -28,11 +29,14 @@ from .model_evaluation import compare_walk_forward_predictions
 from .model_search import bounded_hyperparameter_search
 from .ridge import RidgeRegressor
 from .strategies import momentum_baseline_predictions
+from .synthetic import synthetic_daily_bars
 from .temporal_split import purged_walk_forward_splits
 from .training_job import load_training_job_bundle
 
 _HEX = re.compile(r"^[0-9a-f]{64}$")
 _MANIFEST_FORMAT = "quantlab-training-dataset-v2"
+_SYNTHETIC_MANIFEST_FORMAT = "quantlab-synthetic-training-dataset-v1"
+_SYNTHETIC_GENERATOR = "quantlab_core.synthetic_daily_bars"
 _BAR_FIELDS = {field.name for field in fields(DailyOHLCV)}
 _BAR_METADATA_DEFAULTS = {
     "rights_review_json": None,
@@ -128,6 +132,78 @@ def make_training_dataset_manifest(
     return _canonical_json(manifest)
 
 
+def make_synthetic_training_dataset_manifest(
+    dataset_directory: str | Path,
+    *,
+    symbols: list[str] | tuple[str, ...],
+    sessions: list[date] | tuple[date, ...],
+    seed: int = 0,
+) -> bytes:
+    """Create a generated-only Parquet fixture and its strict content manifest."""
+    root = _data_directory(dataset_directory)
+    if not isinstance(seed, int) or isinstance(seed, bool):
+        raise ValueError("synthetic generator seed must be an int")
+    if any(not isinstance(symbol, str) for symbol in symbols):
+        raise ValueError("synthetic symbols must be strings")
+    tickers = tuple(sorted({_symbol(symbol) for symbol in symbols}))
+    if len(tickers) != len(symbols) or "SPY" not in tickers or len(tickers) < 2:
+        raise ValueError("synthetic symbols must be unique and include SPY plus one asset")
+    if any(not isinstance(day, date) or isinstance(day, datetime) for day in sessions):
+        raise ValueError("synthetic sessions must be XNYS dates")
+    dates = tuple(sorted(sessions))
+    if (
+        len(dates) != len(sessions)
+        or not dates
+        or any(not isinstance(day, date) or not is_xnys_session(day) for day in dates)
+    ):
+        raise ValueError("synthetic sessions must be unique XNYS dates")
+    if any(
+        (root / name).exists() or (root / name).is_symlink()
+        for name in ("bars.parquet", "eligibility.parquet")
+    ):
+        raise FileExistsError("synthetic training dataset files already exist")
+
+    bars = synthetic_daily_bars(tickers, dates, seed)
+    bars_frame = pl.DataFrame([asdict(bar) for bar in bars])
+    eligible_symbols = [symbol for symbol in tickers if symbol != "SPY"]
+    eligibility_frame = pl.DataFrame(
+        {"session": dates, "symbols": [eligible_symbols for _ in dates]},
+        schema=_ELIGIBILITY_SCHEMA,
+    )
+    created: list[Path] = []
+    with tempfile.TemporaryDirectory(prefix=".quantlab-synthetic-", dir=root) as temporary:
+        temporary_root = Path(temporary)
+        staged = (temporary_root / "bars.parquet", temporary_root / "eligibility.parquet")
+        bars_frame.write_parquet(staged[0])
+        eligibility_frame.write_parquet(staged[1])
+        destinations = (root / "bars.parquet", root / "eligibility.parquet")
+        try:
+            for source, destination in zip(staged, destinations):
+                os.link(source, destination)
+                created.append(destination)
+        except OSError:
+            for destination in created:
+                destination.unlink(missing_ok=True)
+            raise
+
+    manifest = {
+        "format": _SYNTHETIC_MANIFEST_FORMAT,
+        "provider": "synthetic",
+        "eligibility_source": "all non-benchmark generated symbols per session",
+        "generator": {
+            "name": _SYNTHETIC_GENERATOR,
+            "seed": seed,
+            "symbols": list(tickers),
+            "sessions": [day.isoformat() for day in dates],
+            "eligibility_policy": "all_non_benchmark_symbols_each_session",
+        },
+        "files": {
+            name: _sha256_file(root / name) for name in ("bars.parquet", "eligibility.parquet")
+        },
+    }
+    return _canonical_json(manifest)
+
+
 def run_training_job(
     job_bundle: bytes,
     dataset_manifest: bytes,
@@ -181,6 +257,8 @@ def run_hyperparameter_search(
     candidates: Any,
 ) -> bytes:
     """Search declared development partitions; validation scores remain unverified."""
+    if load_training_job_bundle(job_bundle)["dataset"]["provider"] != "tiingo":
+        raise ValueError("hyperparameter search requires reviewed Tiingo source data")
     job, manifest, bars, eligible_by_session = _load_training_inputs(
         job_bundle, dataset_manifest, dataset_directory
     )
@@ -267,6 +345,8 @@ def run_walk_forward_comparison(
     dataset_directory: str | Path,
 ) -> bytes:
     """Compare configured-model forecasts with momentum on purged development folds."""
+    if load_training_job_bundle(job_bundle)["dataset"]["provider"] != "tiingo":
+        raise ValueError("model comparison requires reviewed Tiingo source data")
     job, manifest, bars, eligible_by_session = _load_training_inputs(
         job_bundle, dataset_manifest, dataset_directory
     )
@@ -344,9 +424,9 @@ def _load_training_inputs(
     job_bundle: bytes, job_manifest: bytes, dataset_directory: str | Path
 ) -> tuple[dict[str, Any], dict[str, Any], tuple[DailyOHLCV, ...], dict[date, tuple[str, ...]]]:
     job = load_training_job_bundle(job_bundle)
-    if job["dataset"]["provider"] != "tiingo":
-        raise ValueError("synthetic smoke jobs cannot be used for training execution")
-    manifest = _load_dataset_manifest(job_manifest, job)
+    manifest = _load_dataset_manifest(
+        job_manifest, job, allow_synthetic=job["dataset"]["provider"] == "synthetic"
+    )
     root = _data_directory(dataset_directory)
     bars_bytes = _read_hashed_file(root / "bars.parquet", manifest["files"]["bars.parquet"])
     eligibility_bytes = _read_hashed_file(
@@ -411,6 +491,21 @@ def _load_training_inputs(
         eligible_by_session[session] = normalized
     if set(eligible_by_session) != sessions:
         raise ValueError("eligibility sessions must exactly match bar sessions")
+    if manifest["provider"] == "synthetic":
+        generator = manifest["generator"]
+        expected_bars = synthetic_daily_bars(
+            generator["symbols"],
+            [date.fromisoformat(value) for value in generator["sessions"]],
+            generator["seed"],
+        )
+        expected_eligibility = {
+            date.fromisoformat(value): tuple(
+                symbol for symbol in generator["symbols"] if symbol != "SPY"
+            )
+            for value in generator["sessions"]
+        }
+        if bars != expected_bars or eligible_by_session != expected_eligibility:
+            raise ValueError("synthetic training inputs do not match the declared generator")
     return job, manifest, bars, eligible_by_session
 
 
@@ -465,11 +560,16 @@ def _dates_to_iso(value: Any) -> Any:
     return value
 
 
-def _load_dataset_manifest(data: bytes, job: dict[str, Any]) -> dict[str, Any]:
+def _load_dataset_manifest(
+    data: bytes, job: dict[str, Any], *, allow_synthetic: bool = False
+) -> dict[str, Any]:
     if not isinstance(data, bytes) or not data or len(data) > 64 * 1024:
         raise ValueError("dataset manifest must be nonempty bytes under 64 KiB")
-    if job["dataset"]["provider"] != "tiingo":
+    provider = job["dataset"]["provider"]
+    if provider == "synthetic" and not allow_synthetic:
         raise ValueError("dataset manifests and training results require Tiingo source review")
+    if provider not in ("tiingo", "synthetic"):
+        raise ValueError("unsupported training dataset provider")
     if hashlib.sha256(data).hexdigest() != job["dataset"]["manifest_sha256"]:
         raise ValueError("dataset manifest does not match the training job")
     try:
@@ -480,6 +580,48 @@ def _load_dataset_manifest(data: bytes, job: dict[str, Any]) -> dict[str, Any]:
         )
     except (UnicodeDecodeError, json.JSONDecodeError, ValueError) as exc:
         raise ValueError("dataset manifest must be valid JSON") from exc
+    if provider == "synthetic":
+        expected_fields = {"format", "provider", "eligibility_source", "generator", "files"}
+        generator = manifest.get("generator") if isinstance(manifest, dict) else None
+        if (
+            not isinstance(manifest, dict)
+            or set(manifest) != expected_fields
+            or manifest["format"] != _SYNTHETIC_MANIFEST_FORMAT
+            or manifest["provider"] != "synthetic"
+            or manifest["eligibility_source"]
+            != "all non-benchmark generated symbols per session"
+            or not isinstance(generator, dict)
+            or set(generator)
+            != {"name", "seed", "symbols", "sessions", "eligibility_policy"}
+            or generator["name"] != _SYNTHETIC_GENERATOR
+            or not isinstance(generator["seed"], int)
+            or isinstance(generator["seed"], bool)
+            or generator["eligibility_policy"]
+            != "all_non_benchmark_symbols_each_session"
+            or not isinstance(generator["symbols"], list)
+            or not isinstance(generator["sessions"], list)
+        ):
+            raise ValueError("synthetic dataset manifest fields are invalid")
+        try:
+            if any(not isinstance(value, str) for value in generator["symbols"]):
+                raise ValueError
+            symbols = [_symbol(value) for value in generator["symbols"]]
+            sessions = [date.fromisoformat(value) for value in generator["sessions"]]
+        except (AttributeError, TypeError, ValueError) as exc:
+            raise ValueError("synthetic generator metadata is invalid") from exc
+        if (
+            symbols != generator["symbols"]
+            or symbols != sorted(set(symbols))
+            or len(symbols) < 2
+            or "SPY" not in symbols
+            or not sessions
+            or [value.isoformat() for value in sessions] != generator["sessions"]
+            or sessions != sorted(set(sessions))
+            or any(not is_xnys_session(value) for value in sessions)
+        ):
+            raise ValueError("synthetic generator metadata is invalid")
+        _validate_manifest_file_hashes(manifest["files"])
+        return manifest
     if not isinstance(manifest, dict) or set(manifest) != {
         "format",
         "provider",
@@ -497,14 +639,9 @@ def _load_dataset_manifest(data: bytes, job: dict[str, Any]) -> dict[str, Any]:
         or len(manifest["eligibility_source"]) > 256
         or "\n" in manifest["eligibility_source"]
         or "\r" in manifest["eligibility_source"]
-        or not isinstance(manifest["files"], dict)
-        or set(manifest["files"]) != {"bars.parquet", "eligibility.parquet"}
-        or any(
-            not isinstance(value, str) or not _HEX.fullmatch(value)
-            for value in manifest["files"].values()
-        )
     ):
         raise ValueError("dataset manifest source or file digests are invalid")
+    _validate_manifest_file_hashes(manifest["files"])
     review = manifest["license_review"]
     if not isinstance(review, dict) or set(review) != {
         "provider_plan",
@@ -531,6 +668,15 @@ def _load_dataset_manifest(data: bytes, job: dict[str, Any]) -> dict[str, Any]:
         raise ValueError("training requires an affirmative cloud-processing attestation")
     _short_description(review["provider_plan"], "provider_plan")
     return manifest
+
+
+def _validate_manifest_file_hashes(files: Any) -> None:
+    if (
+        not isinstance(files, dict)
+        or set(files) != {"bars.parquet", "eligibility.parquet"}
+        or any(not isinstance(value, str) or not _HEX.fullmatch(value) for value in files.values())
+    ):
+        raise ValueError("dataset manifest source or file digests are invalid")
 
 
 def _validate_terms_review(

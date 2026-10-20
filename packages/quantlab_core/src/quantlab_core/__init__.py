@@ -77,6 +77,7 @@ from .temporal_split import (
 )
 from .training_job import load_training_job_bundle, make_training_job_bundle, validate_training_job
 from .training_run import (
+    make_synthetic_training_dataset_manifest,
     make_training_dataset_manifest,
     run_hyperparameter_search,
     run_training_job,
@@ -169,6 +170,7 @@ __all__ = [
     "make_training_job_bundle",
     "validate_training_job",
     "make_training_dataset_manifest",
+    "make_synthetic_training_dataset_manifest",
     "run_hyperparameter_search",
     "run_training_job",
     "run_walk_forward_comparison",
