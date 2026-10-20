@@ -4514,6 +4514,8 @@ class ApiTest(unittest.TestCase):
                             close * 1.01,
                             close * 0.99,
                             close,
+                            data_origin="synthetic",
+                            corporate_actions_status="verified",
                         )
                     )
             unused_history_bar = DailyOHLCV(
@@ -4530,6 +4532,8 @@ class ApiTest(unittest.TestCase):
                 91,
                 89,
                 90,
+                data_origin="synthetic",
+                corporate_actions_status="verified",
             )
             used_history_bar = replace(unused_history_bar, session=date(2017, 1, 4))
             bars.extend((unused_history_bar, used_history_bar))
@@ -5290,7 +5294,21 @@ class ApiTest(unittest.TestCase):
         for symbol, growth in (("SPY", 0.001), ("AAA", 0.002), ("BBB", -0.001)):
             for index, session in enumerate(sessions):
                 close = 100 * (1 + growth) ** index
-                bars.append(DailyOHLCV(symbol, session, close, close + 1, close - 1, close, 1000))
+                bars.append(
+                    DailyOHLCV(
+                        symbol,
+                        session,
+                        close,
+                        close + 1,
+                        close - 1,
+                        close,
+                        1000,
+                        provider="synthetic",
+                        license="fixture",
+                        data_origin="synthetic",
+                        corporate_actions_status="verified",
+                    )
+                )
         database = Path(self.temp_dir.name) / "market-data" / "market.duckdb"
         with ParquetMarketDataStore(database) as store:
             store.put(bars)
