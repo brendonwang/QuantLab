@@ -458,6 +458,8 @@ Strategy backtests may pin a registered bundle by its exact SHA. Validate the re
 
 **Reason:** A provider preference can guide integration work without authorizing data use or weakening the product's price-adjustment, persistence, and compute-rights requirements. See the [Alpaca market-data authentication and plan documentation](https://docs.alpaca.markets/us/docs/about-market-data-api).
 
+**Rights-review note (2026-10-20):** Alpaca's current [Terms and Conditions](https://files.alpaca.markets/disclosures/library/TermsAndConditions.pdf) classify market data as Content, state that Content is for personal/non-commercial use, and restrict copying or uploading it to another computer, server, or medium for publication/distribution or commercial enterprise without express prior written consent. That text does not clearly resolve personal Mac retention, retention of derived artifacts, or processing on Colab. The current [Customer Agreement](https://files.alpaca.markets/disclosures/library/AcctAppMarginAndCustAgmt.pdf) incorporates the Nasdaq and NYSE market-data agreements where data is provided; their current terms and this account's exact market-data entitlement have not been verified. The [Market Data API plan documentation](https://docs.alpaca.markets/us/docs/about-market-data-api) describes technical access, not a storage or cloud-processing grant. Keep real-data ingestion, retained derived results, and Colab transfer gated pending written clarification. This is a product-rights gate, not a legal determination.
+
 ## D-065 — Verify Colab static-export receipts as a pair
 
 **Status:** Accepted
