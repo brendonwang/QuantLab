@@ -1978,7 +1978,10 @@ class ApiTest(unittest.TestCase):
             )
 
     def test_paper_risk_rejection_is_persisted_and_idempotent(self):
-        signal = DailyOHLCV("AAA", date(2025, 1, 2), 100, 100, 100, 100, 10000)
+        signal = DailyOHLCV(
+            "AAA", date(2025, 1, 2), 100, 100, 100, 100, 10000,
+            corporate_actions_status="verified",
+        )
         account = self.client.post(
             "/api/paper-trading/accounts", json={"initial_cash_usd": 10000}
         ).json()
@@ -2073,10 +2076,22 @@ class ApiTest(unittest.TestCase):
         )
 
     def test_paper_orders_are_idempotent_and_open_gap_buys_scale_proportionally(self):
-        signal = DailyOHLCV("AAA", date(2025, 1, 2), 10, 10, 10, 10, 10000)
-        execution = DailyOHLCV("AAA", date(2025, 1, 3), 80, 80, 80, 80, 10000)
-        signal_b = DailyOHLCV("BBB", date(2025, 1, 2), 10, 10, 10, 10, 10000)
-        execution_b = DailyOHLCV("BBB", date(2025, 1, 3), 80, 80, 80, 80, 10000)
+        signal = DailyOHLCV(
+            "AAA", date(2025, 1, 2), 10, 10, 10, 10, 10000,
+            corporate_actions_status="verified",
+        )
+        execution = DailyOHLCV(
+            "AAA", date(2025, 1, 3), 80, 80, 80, 80, 10000,
+            corporate_actions_status="verified",
+        )
+        signal_b = DailyOHLCV(
+            "BBB", date(2025, 1, 2), 10, 10, 10, 10, 10000,
+            corporate_actions_status="verified",
+        )
+        execution_b = DailyOHLCV(
+            "BBB", date(2025, 1, 3), 80, 80, 80, 80, 10000,
+            corporate_actions_status="verified",
+        )
         fixture = {
             ("AAA", signal.session): signal,
             ("AAA", execution.session): execution,
@@ -2126,13 +2141,125 @@ class ApiTest(unittest.TestCase):
         self.assertAlmostEqual(fills["BBB"]["filled_quantity"], 6.25)
         self.assertAlmostEqual(result.json()["account"]["cash_usd"], 0)
 
+    def test_local_paper_rejects_unverified_execution_bar_without_persisting_fill(self):
+        signal = DailyOHLCV(
+            "AAA", date(2025, 1, 2), 10, 10, 10, 10, 10000,
+            corporate_actions_status="verified",
+        )
+        execution = DailyOHLCV("AAA", date(2025, 1, 3), 10, 10, 10, 10, 10000)
+        fixture = {signal.session: signal, execution.session: execution}
+
+        def bars(symbol, start, end):
+            return tuple(
+                bar for day, bar in fixture.items()
+                if symbol == "AAA" and start <= day <= end
+            )
+
+        account = self.client.post(
+            "/api/paper-trading/accounts", json={"initial_cash_usd": 1000}
+        ).json()
+        payload = {
+            "client_order_id": "unverified-execution",
+            "symbol": "AAA",
+            "side": "buy",
+            "quantity": 1.0,
+            "signal_session": signal.session.isoformat(),
+        }
+        with patch("app.main._paper_market_bars", side_effect=bars):
+            accepted = self.client.post(
+                f"/api/paper-trading/accounts/{account['id']}/orders", json=payload
+            )
+            self.assertEqual(accepted.status_code, 200, accepted.text)
+            rejected = self.client.post(
+                f"/api/paper-trading/accounts/{account['id']}/process"
+            )
+            self.assertEqual(
+                (rejected.status_code, rejected.json()["detail"]),
+                (409, "unverified_corporate_actions"),
+            )
+            unchanged = self.client.get(
+                f"/api/paper-trading/accounts/{account['id']}"
+            ).json()
+            self.assertEqual(unchanged["account"]["cash_usd"], 1000)
+            self.assertEqual(unchanged["account"]["positions"], [])
+            self.assertEqual(unchanged["orders"][0]["status"], "accepted")
+
+            fixture[execution.session] = DailyOHLCV(
+                "AAA", execution.session, 10, 10, 10, 10, 10000,
+                corporate_actions_status="verified",
+            )
+            completed = self.client.post(
+                f"/api/paper-trading/accounts/{account['id']}/process"
+            )
+
+        self.assertEqual(completed.status_code, 200, completed.text)
+        self.assertEqual(completed.json()["orders"][0]["status"], "filled")
+        self.assertEqual(completed.json()["account"]["positions"][0]["quantity"], 1)
+
+    def test_local_paper_replay_rejects_unverified_held_position_bar(self):
+        signal = DailyOHLCV(
+            "AAA", date(2025, 1, 2), 10, 10, 10, 10, 10000,
+            corporate_actions_status="verified",
+        )
+        execution = DailyOHLCV(
+            "AAA", date(2025, 1, 3), 10, 10, 10, 10, 10000,
+            corporate_actions_status="verified",
+        )
+        held = DailyOHLCV("AAA", date(2025, 1, 6), 10, 10, 10, 10, 10000)
+        fixture = {bar.session: bar for bar in (signal, execution, held)}
+
+        def bars(symbol, start, end):
+            return tuple(
+                bar for day, bar in fixture.items()
+                if symbol == "AAA" and start <= day <= end
+            )
+
+        account = self.client.post(
+            "/api/paper-trading/accounts", json={"initial_cash_usd": 1000}
+        ).json()
+        with patch("app.main._paper_market_bars", side_effect=bars):
+            accepted = self.client.post(
+                f"/api/paper-trading/accounts/{account['id']}/orders",
+                json={
+                    "client_order_id": "held-unverified-action",
+                    "symbol": "AAA",
+                    "side": "buy",
+                    "quantity": 1.0,
+                    "signal_session": signal.session.isoformat(),
+                },
+            )
+            self.assertEqual(accepted.status_code, 200, accepted.text)
+            with patch("app.main._paper_session_cutoff", return_value=execution.session):
+                filled = self.client.post(
+                    f"/api/paper-trading/accounts/{account['id']}/process"
+                )
+            self.assertEqual(filled.status_code, 200, filled.text)
+
+            with patch("app.main._paper_session_cutoff", return_value=held.session):
+                detail = self.client.get(
+                    f"/api/paper-trading/accounts/{account['id']}"
+                )
+        self.assertEqual((detail.status_code, detail.json()["detail"]),
+                         (409, "paper_ledger_data_unavailable"))
+        engine = _engines[str((Path(self.temp_dir.name) / "quantlab.db").resolve())]
+        with Session(engine) as session:
+            order = session.scalar(
+                select(BrokerOrderIntent).where(
+                    BrokerOrderIntent.broker_mode == "local_simulated",
+                    BrokerOrderIntent.broker_account_id == account["id"],
+                    BrokerOrderIntent.client_order_id == "held-unverified-action",
+                )
+            )
+            self.assertEqual(order.snapshot["status"], "filled")
+
     def test_paper_buy_scaling_keeps_sequential_cash_nonnegative(self):
         signal_session = date(2025, 1, 2)
         execution_session = date(2025, 1, 3)
         opens = {"AAA": 636.8513677121638, "BBB": 86.96664131253505}
         fixture = {
             (symbol, day): DailyOHLCV(
-                symbol, day, open_price, open_price, open_price, open_price, 10000
+                symbol, day, open_price, open_price, open_price, open_price, 10000,
+                corporate_actions_status="verified",
             )
             for symbol, execution_open in opens.items()
             for day, open_price in (
@@ -2170,8 +2297,14 @@ class ApiTest(unittest.TestCase):
         self.assertGreaterEqual(result.json()["account"]["cash_usd"], 0)
 
     def test_paper_volume_cap_is_aggregated_and_missing_execution_bar_can_retry(self):
-        signal = DailyOHLCV("AAA", date(2025, 1, 2), 10, 10, 10, 10, 10000)
-        execution = DailyOHLCV("AAA", date(2025, 1, 3), 10, 10, 10, 10, 1000)
+        signal = DailyOHLCV(
+            "AAA", date(2025, 1, 2), 10, 10, 10, 10, 10000,
+            corporate_actions_status="verified",
+        )
+        execution = DailyOHLCV(
+            "AAA", date(2025, 1, 3), 10, 10, 10, 10, 1000,
+            corporate_actions_status="verified",
+        )
         fixture = {signal.session: signal, execution.session: execution}
 
         def bars(symbol, start, end):

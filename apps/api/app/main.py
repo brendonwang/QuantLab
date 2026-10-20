@@ -3203,11 +3203,15 @@ def _paper_ledger(
             bar = bars[symbol].get(day)
             if bar is None:
                 raise ValueError("missing_held_symbol_session")
+            if bar.corporate_actions_status != "verified":
+                raise ValueError("unverified_corporate_actions")
             ledger = ledger.apply_corporate_action(bar)
         for order in (order for order in filled if order.eligible_session == day):
             bar = bars[order.symbol].get(day)
             if bar is None:
                 raise ValueError("missing_fill_session")
+            if bar.corporate_actions_status != "verified":
+                raise ValueError("unverified_corporate_actions")
             fill = SimulatedOrderFill(
                 order.client_order_id,
                 order.symbol,
@@ -3740,6 +3744,8 @@ def _process_local_paper_orders(
                 if any(bars.get(symbol) is None for symbol in ledger.positions):
                     raise HTTPException(409, "missing_held_symbol_session")
                 raise HTTPException(409, "missing_exact_execution_bar")
+            if any(bar.corporate_actions_status != "verified" for bar in bars.values()):
+                raise HTTPException(409, "unverified_corporate_actions")
             for symbol in tuple(ledger.positions):
                 ledger = ledger.apply_corporate_action(bars[symbol])
             # A daily bar cannot map a new order's quantity across an execution-day split.

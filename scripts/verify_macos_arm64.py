@@ -36,6 +36,11 @@ from quantlab_core import (
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def _require_checkout_source_sha(source_sha: str, checkout_sha: str) -> None:
+    if source_sha != checkout_sha:
+        raise ValueError("--source-sha does not match checked-out HEAD")
+
+
 def main() -> None:
     import argparse
 
@@ -55,6 +60,10 @@ def main() -> None:
 
     bundle = None
     if args.model_bundle is not None:
+        checkout_sha = subprocess.run(
+            ["git", "rev-parse", "HEAD"], cwd=ROOT, check=True, capture_output=True, text=True
+        ).stdout.strip()
+        _require_checkout_source_sha(args.source_sha, checkout_sha)
         if args.model_bundle.is_symlink() or not args.model_bundle.is_file():
             raise ValueError("model bundle must be a regular non-symlink file")
         if args.model_bundle.stat().st_size > MAX_MODEL_BUNDLE_BYTES:
@@ -121,10 +130,28 @@ def main() -> None:
             DailyOHLCV("SPY", date(2024, 1, 2), 100, 102, 99, 101, 50, "fixture", "test"),
             DailyOHLCV("SPY", date(2024, 1, 3), 101, 103, 100, 102, 60, "fixture", "test"),
             DailyOHLCV(
-                "QLARM64", date(2024, 1, 2), 100, 102, 99, 101, 100_000, "synthetic", "verifier"
+                "QLARM64",
+                date(2024, 1, 2),
+                100,
+                102,
+                99,
+                101,
+                100_000,
+                "synthetic",
+                "verifier",
+                corporate_actions_status="verified",
             ),
             DailyOHLCV(
-                "QLARM64", date(2024, 1, 3), 110, 121, 109, 120, 100_000, "synthetic", "verifier"
+                "QLARM64",
+                date(2024, 1, 3),
+                110,
+                121,
+                109,
+                120,
+                100_000,
+                "synthetic",
+                "verifier",
+                corporate_actions_status="verified",
             ),
         )
         with ParquetMarketDataStore(market_db) as store:

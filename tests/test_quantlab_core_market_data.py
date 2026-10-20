@@ -580,6 +580,7 @@ class MarketDataTests(unittest.TestCase):
         self.assertEqual(result[0].dividend_cash, 0)
 
         event["effective_date"] = "2024-01-03"
+        event["ex_date"] = "2024-01-02"
         with patch(
             "quantlab_core.market_data.urlopen",
             side_effect=[

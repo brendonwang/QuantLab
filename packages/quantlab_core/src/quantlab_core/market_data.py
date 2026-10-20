@@ -653,31 +653,28 @@ class AlpacaMarketDataProvider:
                         }
                         if symbols and ticker not in symbols:
                             continue
-                        date_field = "ex_date" if "ex_date" in record else "effective_date"
-                        if date_field not in record:
-                            # process_date describes API availability, not when an event
-                            # applies. Without an event date its overlap is unknowable.
-                            if action_type not in {
-                                "cash_dividends",
-                                "forward_splits",
-                                "reverse_splits",
-                            }:
+                        if supported:
+                            if "ex_date" not in record:
+                                raise ValueError("supported action has no ex-date")
+                            effective = date.fromisoformat(record["ex_date"])
+                            if not start <= effective <= end:
+                                continue
+                        else:
+                            # Unsupported event types may expose both dates; either
+                            # interval overlap must fail closed.
+                            event_dates = [
+                                date.fromisoformat(record[field])
+                                for field in ("ex_date", "effective_date")
+                                if field in record
+                            ]
+                            if not event_dates:
+                                # process_date is API availability, not event timing.
                                 raise ValueError("unsupported action has no effective date")
-                            raise ValueError("supported action has no ex-date")
-                        effective_text = record[date_field]
-                        effective = date.fromisoformat(effective_text)
-                        if effective.isoformat() != effective_text:
-                            raise ValueError
-                        if not start <= effective <= end:
-                            continue
+                            if not any(start <= event_date <= end for event_date in event_dates):
+                                continue
+                            raise ValueError("unsupported corporate action")
                         if action_type == "cash_dividends" and record.get("currency") != "USD":
                             raise ValueError("unsupported dividend currency")
-                        if action_type not in {
-                            "cash_dividends",
-                            "forward_splits",
-                            "reverse_splits",
-                        }:
-                            raise ValueError("unsupported corporate action")
                         if action_type == "cash_dividends":
                             cash = Decimal(str(record["rate"]))
                             factor = Decimal(1)

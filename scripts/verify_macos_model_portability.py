@@ -116,6 +116,11 @@ def _check_forecast(forecast: dict, artifact_id: str, expected_value: float) -> 
     return value
 
 
+def _require_checkout_source_sha(source_sha: str, checkout_sha: str) -> None:
+    if source_sha != checkout_sha:
+        raise ValueError("--source-sha does not match checked-out HEAD")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--model-bundle", type=Path, required=True)
@@ -130,6 +135,7 @@ def main() -> None:
     ).stdout.strip()
     if not SOURCE_SHA.fullmatch(checkout_sha):
         raise SystemExit("Could not resolve a full local Git source SHA.")
+    _require_checkout_source_sha(args.source_sha, checkout_sha)
     dirty_sources = subprocess.run(
         [
             "git",

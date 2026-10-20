@@ -98,7 +98,10 @@ class SupervisedPaperSessionTest(unittest.TestCase):
         if symbol != "AAA":
             return ()
         rows = tuple(
-            DailyOHLCV("AAA", day, 10, 10, 10, 10, 100000)
+            DailyOHLCV(
+                "AAA", day, 10, 10, 10, 10, 100000,
+                corporate_actions_status="verified",
+            )
             for day in (SIGNAL_SESSION, date(2025, 1, 6))
         )
         return tuple(row for row in rows if start <= row.session <= end)
@@ -322,6 +325,7 @@ class SupervisedPaperSessionTest(unittest.TestCase):
                         max(open_price, close) * 1.01,
                         min(open_price, close) * 0.99,
                         close,
+                        corporate_actions_status="verified",
                     )
                 )
         future_close = 1_000_000_000.0
@@ -339,6 +343,7 @@ class SupervisedPaperSessionTest(unittest.TestCase):
             future_close,
             future_close,
             future_close,
+            corporate_actions_status="verified",
         )
 
         class InMemoryMarketDataStore:

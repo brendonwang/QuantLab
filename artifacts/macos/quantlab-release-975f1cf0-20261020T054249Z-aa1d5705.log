@@ -1,0 +1,86 @@
+Static export valid: /private/tmp/quantlab-static-export-975f1cf0-20261020T054249Z-aa1d5705/export
+Packaged /private/var/folders/4_/98m6j3hs3zb_bby23_77b7f80000gn/T/quantlab-release.saLgSq/QuantLab-macos-arm64.tar.gz from 975f1cf0ec2fe0e9c1ae852e076517105fca1c67 with uv 0.11.14
+Static export valid: /private/tmp/quantlab-static-export-975f1cf0-20261020T054249Z-aa1d5705/export
+Packaged /private/var/folders/4_/98m6j3hs3zb_bby23_77b7f80000gn/T/quantlab-release.saLgSq/QuantLab-macos-arm64-repeat.tar.gz from 975f1cf0ec2fe0e9c1ae852e076517105fca1c67 with uv 0.11.14
+uv 0.11.14 (3fdfdc7d4 2026-05-12 aarch64-apple-darwin)
+Static export valid: /var/folders/4_/98m6j3hs3zb_bby23_77b7f80000gn/T/quantlab-release.saLgSq/package/QuantLab/apps/web/out
+Validated quantlab-macos-arm64-v1 package from 975f1cf0ec2fe0e9c1ae852e076517105fca1c67
+warning: `VIRTUAL_ENV=/Users/paul.wang/workspace/brendon/trading/.venv` does not match the project environment path `.venv` and will be ignored; use `--active` to target the active environment instead
+Using CPython 3.12.9 interpreter at: /opt/homebrew/opt/python@3.12/bin/python3.12
+Creating virtual environment at: .venv
+Resolved 69 packages in 3ms
+   Building quantlab-api @ file:///private/var/folders/4_/98m6j3hs3zb_bby23_77b7f80000gn/T/quantlab-release.saLgSq/home/Library/Application%20Support/QuantLab/.app-install-whezv8dz/apps/api
+   Building quantlab-core @ file:///private/var/folders/4_/98m6j3hs3zb_bby23_77b7f80000gn/T/quantlab-release.saLgSq/home/Library/Application%20Support/QuantLab/.app-install-whezv8dz/packages/quantlab_core
+      Built quantlab-api @ file:///private/var/folders/4_/98m6j3hs3zb_bby23_77b7f80000gn/T/quantlab-release.saLgSq/home/Library/Application%20Support/QuantLab/.app-install-whezv8dz/apps/api
+      Built quantlab-core @ file:///private/var/folders/4_/98m6j3hs3zb_bby23_77b7f80000gn/T/quantlab-release.saLgSq/home/Library/Application%20Support/QuantLab/.app-install-whezv8dz/packages/quantlab_core
+Prepared 2 packages in 267ms
+Installed 55 packages in 224ms
+ + alembic==1.20.0
+ + annotated-doc==0.0.5
+ + annotated-types==0.8.0
+ + anyio==4.15.1
+ + cffi==2.1.1
+ + clarabel==0.11.1
+ + click==8.5.0
+ + cloudpickle==3.1.2
+ + cvxpy==1.9.3
+ + duckdb==1.5.6
+ + exchange-calendars==4.13.2
+ + fastapi==0.143.0
+ + h11==0.16.0
+ + highspy==1.15.1
+ + httptools==0.9.0
+ + idna==3.20
+ + jinja2==3.1.6
+ + joblib==1.6.0
+ + korean-lunar-calendar==0.4.0
+ + lightgbm==4.7.0
+ + mako==1.4.3
+ + markupsafe==3.0.4
+ + narwhals==2.27.1
+ + numpy==2.5.4
+ + opentelemetry-api==1.45.1
+ + osqp==1.1.3
+ + pandas==2.3.3
+ + polars==1.44.2
+ + polars-runtime-32==1.44.2
+ + pycparser==3.11
+ + pydantic==2.14.0
+ + pydantic-core==2.50.0
+ + pyluach==2.3.0
+ + python-dateutil==2.9.0.post0
+ + python-dotenv==1.2.4
+ + pytz==2026.5
+ + pyyaml==6.0.3
+ + qdldl==0.1.9.post1
+ + quantlab-api==0.1.0 (from file:///private/var/folders/4_/98m6j3hs3zb_bby23_77b7f80000gn/T/quantlab-release.saLgSq/home/Library/Application%20Support/QuantLab/.app-install-whezv8dz/apps/api)
+ + quantlab-core==0.1.0 (from file:///private/var/folders/4_/98m6j3hs3zb_bby23_77b7f80000gn/T/quantlab-release.saLgSq/home/Library/Application%20Support/QuantLab/.app-install-whezv8dz/packages/quantlab_core)
+ + scipy==1.18.1
+ + scs==3.3.1
+ + setuptools==84.0.0
+ + six==1.17.0
+ + sparsediffpy==0.6.1
+ + sqlalchemy==2.1.4
+ + starlette==1.7.0
+ + toolz==1.2.0
+ + typing-extensions==4.16.0
+ + typing-inspection==0.4.4
+ + tzdata==2026.5
+ + uvicorn==0.54.0
+ + uvloop==0.23.0
+ + watchfiles==1.3.0
+ + websockets==17.2
+Validated quantlab-macos-arm64-v1 package from 975f1cf0ec2fe0e9c1ae852e076517105fca1c67
+Static export valid: apps/web/out
+Installed QuantLab. Launch with /var/folders/4_/98m6j3hs3zb_bby23_77b7f80000gn/T//quantlab-release.saLgSq/home/Applications/QuantLab.command
+running
+running
+stopped
+running
+running
+stopped
+running
+running
+http://127.0.0.1:8765
+stopped
+macOS release smoke passed with the required Colab static export; full browser acceptance is separate.

@@ -1,0 +1,62 @@
+{
+  "base_sha": "cbede3b71b2cc2ff7de4b404227d0871d999a95e",
+  "colab": {
+    "build_run_id": "20261018T164832Z-b45481c2",
+    "build_run_status": "failed at temporary archive packaging after static frontend build and static export validation passed",
+    "export_recovery": {
+      "archive": "artifacts/colab/verification/quantlab-static-export-704480dde95ba4a076bb9e615d0fcc53f1bc671f-20261018T165614Z-b8dedea3-evidence.zip",
+      "content_sha256": "ed3a3d888a14ed47c4afc0e5cb688d9d37a8e005c924bc2c23dc4b7b4ec7be90",
+      "evidence_archive_sha256": "e94735b5dbb18dc3e666a267e697be8d9239b007bf622ba80511dff645a93c4e",
+      "export_archive_sha256": "934c756948ddbf21c72665808ea48daac3b5890c75c6d805da42525d4f2488ff",
+      "reused_build_run_id": "20261018T164832Z-b45481c2",
+      "run_id": "20261018T165614Z-b8dedea3",
+      "static_export_file_count": 19,
+      "status": "passed"
+    },
+    "focused_checks_passed": [
+      "uv Python bootstrap",
+      "locked workspace sync",
+      "focused Mac installer regression: 1 passed, 19 deselected",
+      "focused Ruff",
+      "Mac release shell syntax",
+      "Node 22.14.0 reuse",
+      "pnpm bootstrap",
+      "frozen frontend install",
+      "static frontend build",
+      "static export validation"
+    ],
+    "release_gates": {
+      "41_symbol_synthetic_historical_backtest": "pending",
+      "full_browser_smoke": "pending",
+      "full_python_suite_pytest_durations_20": "pending",
+      "full_ruff": "pending",
+      "separate_clean_runtime_setup": "pending"
+    },
+    "runtime": "free Colab Linux CPU"
+  },
+  "macos_arm64_acceptance": {
+    "attempt_notes": [
+      "Initial attempt stopped because the working tree contained an existing TASKS.md edit; the edit was preserved and a clean temporary clone at this SHA was used.",
+      "The first clean-clone attempt selected uv 0.12.17; the passing run explicitly selected the existing ARM64 uv 0.11.14 binary."
+    ],
+    "browser_walkthrough": "pending; acceptance launcher uses a stubbed open command and does not establish a real Chrome walkthrough",
+    "checks_passed": [
+      "receipt-backed static export import and source/hash validation",
+      "reproducible package generation (two archives matched)",
+      "package manifest and static export validation",
+      "offline app installation from staged package",
+      "local server start and static frontend HTTP response",
+      "strategy creation and SQLite persistence across server restart",
+      "launcher start/stop and expected local URL capture",
+      "server shutdown"
+    ],
+    "host_architecture": "arm64",
+    "offline": true,
+    "python": "3.12.9",
+    "static_export_required": true,
+    "status": "passed",
+    "uv": "0.11.14"
+  },
+  "recorded_date": "2026-10-18",
+  "source_sha": "704480dde95ba4a076bb9e615d0fcc53f1bc671f"
+}
