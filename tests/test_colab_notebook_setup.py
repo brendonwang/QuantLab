@@ -458,6 +458,7 @@ class ColabNotebookSetupTests(unittest.TestCase):
             "scripts/validate_static_export.py",
             "path.is_symlink()",
             "key=lambda path: path.relative_to(export).as_posix()",
+            "if any(not path.is_file() and not path.is_dir() for path in paths):",
             "date_time=(1980, 1, 1, 0, 0, 0)",
             "info.external_attr = (stat.S_IFREG | 0o644) << 16",
             "datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')",
@@ -474,6 +475,7 @@ class ColabNotebookSetupTests(unittest.TestCase):
         ):
             self.assertIn(required, handoff)
         self.assertEqual(handoff.count("persist_artifact("), 2)
+        self.assertNotIn("if len(files) != len(paths):", handoff)
         self.assertNotIn('archive = Path("/content/quantlab-static-export.zip")', handoff)
         instructions = "".join(notebook["cells"][handoff_index - 1].get("source", []))
         self.assertIn("before the notebook output is rendered", instructions)
