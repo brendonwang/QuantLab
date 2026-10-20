@@ -86,6 +86,10 @@ class ColabBrowserSmokeTests(unittest.TestCase):
             self.assertEqual(len(target), len(spy))
             self.assertGreaterEqual(len(target), 200)
             self.assertTrue(all(bar.corporate_actions_status == "verified" for bar in target + spy))
+            self.assertTrue(all(bar.data_origin == "synthetic_generated" for bar in target + spy))
+            self.assertTrue(
+                all(bar.dividend_cash == 0 and bar.split_factor == 1 for bar in target + spy)
+            )
             features = build_point_in_time_features(
                 target + spy,
                 {bar.session: ("QLTARGET",) for bar in target},
