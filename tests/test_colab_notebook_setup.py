@@ -60,7 +60,8 @@ class ColabNotebookSetupTests(unittest.TestCase):
         self.assertIn('"sync", "--locked", "--all-packages", "--all-groups"', setup)
         self.assertLess(cd_index, setup_index)
         self.assertIn('"python", "install", "3.12.10"', setup)
-        self.assertIn('sysconfig.get_path("scripts")', setup)
+        self.assertIn('UV_PREFIX = Path("/content/quantlab-tools/uv-0.11.14")', setup)
+        self.assertIn('uv = UV_PREFIX / "bin" / "uv"', setup)
         self.assertIn('uv_version.split()[:2] != ["uv", "0.11.14"]', setup)
         self.assertIn('os.environ["PATH"] = f"{uv.parent}:{os.environ[\'PATH\']}"', setup)
         locked_python = '"--python",\n            "3.12.10"'
@@ -135,7 +136,8 @@ class ColabNotebookSetupTests(unittest.TestCase):
         )
 
         for requirement in (
-            "%pip -q install uv==0.11.14",
+            "%pip -q install --no-deps --force-reinstall --prefix "
+            "/content/quantlab-tools/uv-0.11.14 uv==0.11.14",
             '"python", "install", "3.12.10"',
             '"--python", "3.12.10"',
             '"--with", "nodeenv==1.9.1"',
@@ -168,7 +170,9 @@ class ColabNotebookSetupTests(unittest.TestCase):
         notebook = json.loads(NOTEBOOK.read_text(encoding="utf-8"))
         cells = ["".join(cell.get("source", [])) for cell in notebook["cells"]]
         setup = next(
-            cell for cell in cells if 'uv = Path(sysconfig.get_path("scripts"))' in cell
+            cell
+            for cell in cells
+            if 'UV_PREFIX = Path("/content/quantlab-tools/uv-0.11.14")' in cell
         )
         sync = next(
             cell
@@ -182,6 +186,8 @@ class ColabNotebookSetupTests(unittest.TestCase):
         )
 
         self.assertIn('[uv, "python", "install", "3.12.10"]', setup)
+        self.assertIn('uv = UV_PREFIX / "bin" / "uv"', setup)
+        self.assertIn("--force-reinstall --prefix /content/quantlab-tools/uv-0.11.14", setup)
         self.assertIn('[uv, "sync", "--locked"', sync)
         self.assertIn("subprocess.check_output([{str(uv)!r}, '--version']", clean_runtime)
         for source in cells:
