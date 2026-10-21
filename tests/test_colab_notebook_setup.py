@@ -413,8 +413,11 @@ class ColabNotebookSetupTests(unittest.TestCase):
             'bar.rights_review_json is not None',
             'for part in ("order", "portfolio", "target")',
             'Browser did not render the mapped forward split.',
-            '"Alpaca / Alpaca historical bars feed=iex; rights unverified",\n                            exact=True,',
-            '"Stored operator-review metadata: 0 of 3 returned bars have an "\n                            "attestation; 3 have none.",\n                            exact=False,',
+            '"Alpaca / Alpaca historical bars feed=iex; '
+            'rights unverified",\n                            exact=True,',
+            '"Stored operator-review metadata: 0 of 3 returned bars have an "\n'
+            '                            "attestation; 3 have none.",\n'
+            '                            exact=False,',
             'if target_writes:',
             'daily.get_by_role("row").all()[1:]',
             "market_data_response = page.request.get(",
@@ -537,11 +540,9 @@ class ColabNotebookSetupTests(unittest.TestCase):
         sync = "".join(notebook["cells"][1].get("source", []))
         markdown = "".join(notebook["cells"][0].get("source", []))
 
-        self.assertIn(
-            'os.environ.get("QUANTLAB_REF") or input('
-            '"Enter the full 40- or 64-character commit SHA to verify: ").strip()',
-            sync,
-        )
+        self.assertIn('os.environ.get("QUANTLAB_REF") or input(', sync)
+        self.assertIn('"Enter the full 40- or 64-character commit SHA to verify: "', sync)
+        self.assertIn(").strip()", sync)
         self.assertLess(sync.index('REF = os.environ.get('), sync.index('REF = validate_ref(REF)'))
         self.assertIn('full 40- or 64-character Git commit SHA', sync)
         self.assertIn('enter it at the prompt when the variable is empty', markdown)

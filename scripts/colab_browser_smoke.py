@@ -975,7 +975,7 @@ def main() -> None:
                             market_panel.locator(".market-facts strong").all_text_contents()
                             != ["Not loaded"] * 3
                             or market_panel.locator(".market-reports strong").all_text_contents()
-                            != ["Not loaded"] * 3
+                            != ["Not loaded"] * 4
                         ):
                             raise RuntimeError(
                                 "Selecting SPY left the previous symbol's coverage or "
