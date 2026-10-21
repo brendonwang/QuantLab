@@ -54,6 +54,13 @@ def provider_fixtures() -> list[FixtureResponse]:
         }
         for index, day in enumerate(SESSIONS)
     ]
+    adjusted_bars = [
+        {
+            "t": f"{day.isoformat()}T05:00:00Z", "o": 89 + index,
+            "h": 91 + index, "l": 88 + index, "c": 90 + index, "v": 20 + index,
+        }
+        for index, day in enumerate(SESSIONS)
+    ]
     dividend = {
         "id": "00000000-0000-0000-0000-000000000021",
         "process_date": "2023-12-29", "symbol": "SPY",
@@ -84,6 +91,12 @@ def provider_fixtures() -> list[FixtureResponse]:
         }),
         FixtureResponse({
             "bars": bars[2:], "next_page_token": None,
+        }),
+        FixtureResponse({
+            "bars": adjusted_bars[:2], "next_page_token": "adjusted-page-2",
+        }),
+        FixtureResponse({
+            "bars": adjusted_bars[2:], "next_page_token": None,
         }),
         FixtureResponse({
             "corporate_actions": {
@@ -153,7 +166,7 @@ def main() -> None:
             stale_bars = tuple(
                 DailyOHLCV(
                     "SPY", day, 80 + index, 83 + index, 79 + index, 81 + index, 1,
-                    "Alpaca", "Alpaca historical bars feed=iex; rights unverified",
+                    "Alpaca", "Alpaca historical bars feed=iex; adjustment=all; rights unverified",
                     dividend_cash=0.1 + index / 10,
                     split_factor=0.5 if day == SESSION else 1,
                     data_origin="provider_api",
@@ -169,6 +182,8 @@ def main() -> None:
             expected_requests = [
                 ("/v2/stocks/SPY/bars", None),
                 ("/v2/stocks/SPY/bars", "bars-page-2"),
+                ("/v2/stocks/SPY/bars", None),
+                ("/v2/stocks/SPY/bars", "adjusted-page-2"),
                 ("/v1/corporate-actions", None),
                 ("/v1/corporate-actions", "actions-page-2"),
             ]
@@ -188,14 +203,16 @@ def main() -> None:
                         "Alpaca pagination token differs from the fixture sequence."
                     )
                 if parsed.path == "/v2/stocks/SPY/bars":
+                    bar_page_index = len(fixture_calls) - 1
+                    expected_adjustment = "raw" if bar_page_index < 2 else "all"
                     if (
                         query.get("start") != [f"{START.isoformat()}T00:00:00Z"]
                         or query.get("end") != [f"{END.isoformat()}T23:59:59Z"]
-                        or query.get("adjustment") != ["raw"]
+                        or query.get("adjustment") != [expected_adjustment]
                         or query.get("feed") != ["iex"]
                     ):
                         raise AssertionError(
-                            "Alpaca did not receive the full raw-bar request range."
+                            "Alpaca did not receive the expected raw/adjusted-bar request range."
                         )
                 else:
                     if (
@@ -292,7 +309,8 @@ def main() -> None:
                             "0 verified · 3 snapshot · 0 unknown rows", exact=True
                         ).wait_for()
                         section.get_by_text(
-                            "Alpaca / Alpaca historical bars feed=iex; rights unverified",
+                            "Alpaca / Alpaca historical bars feed=iex; adjustment=all; "
+                            "rights unverified",
                             exact=True,
                         ).wait_for()
                         section.get_by_text(
@@ -409,11 +427,17 @@ def main() -> None:
                     98.0 + index,
                     100.0 + index,
                     10.0 + index,
+                    89.0 + index,
+                    91.0 + index,
+                    88.0 + index,
+                    90.0 + index,
+                    20.0 + index,
                     0.3 if day == SESSION else 0.0,
                     0.25 if day == SESSION else 2.0 if day == END else 1.0,
                     "snapshot",
                     "Alpaca",
                     "provider_api",
+                    "Alpaca historical bars feed=iex; adjustment=all; rights unverified",
                 )
                 for index, day in enumerate(SESSIONS)
             ]
@@ -425,11 +449,17 @@ def main() -> None:
                     bar.low,
                     bar.close,
                     bar.volume,
+                    bar.adjusted_open,
+                    bar.adjusted_high,
+                    bar.adjusted_low,
+                    bar.adjusted_close,
+                    bar.adjusted_volume,
                     bar.dividend_cash,
                     bar.split_factor,
                     bar.corporate_actions_status,
                     bar.provider,
                     bar.data_origin,
+                    bar.license,
                 )
                 for bar in persisted
             ]
@@ -442,11 +472,17 @@ def main() -> None:
                     "low",
                     "close",
                     "volume",
+                    "adjusted_open",
+                    "adjusted_high",
+                    "adjusted_low",
+                    "adjusted_close",
+                    "adjusted_volume",
                     "dividend_cash",
                     "split_factor",
                     "corporate_actions_status",
                     "provider",
                     "data_origin",
+                    "license",
                 ).rows()
             ]
             api_bars = observations.get("market_data")
@@ -463,11 +499,17 @@ def main() -> None:
                         bar["low"],
                         bar["close"],
                         bar["volume"],
+                        bar["adjusted_open"],
+                        bar["adjusted_high"],
+                        bar["adjusted_low"],
+                        bar["adjusted_close"],
+                        bar["adjusted_volume"],
                         bar["dividend_cash"],
                         bar["split_factor"],
                         bar["corporate_actions_status"],
                         bar["provider"],
                         bar["data_origin"],
+                        bar["license"],
                     )
                     for bar in api_bars
                 ]

@@ -396,14 +396,17 @@ class ColabNotebookSetupTests(unittest.TestCase):
         for expected in (
             "store.put(stale_bars)",
             '"next_page_token": "bars-page-2"',
+            '"next_page_token": "adjusted-page-2"',
             '"next_page_token": "actions-page-2"',
             '"forward_splits": [forward_split]',
             '("/v2/stocks/SPY/bars", "bars-page-2")',
+            '("/v2/stocks/SPY/bars", "adjusted-page-2")',
             '("/v1/corporate-actions", "actions-page-2")',
             'query.get("page_token") != ([expected_token] if expected_token else None)',
             'len(fixture_calls) != len(expected_requests)',
             'query.get("start") != [f"{START.isoformat()}T00:00:00Z"]',
             'query.get("end") != [f"{END.isoformat()}T23:59:59Z"]',
+            'query.get("adjustment") != [expected_adjustment]',
             'query.get("data_quality") != ["complete"]',
             'AlpacaMarketDataProvider("fixture-key", "fixture-secret", feed="iex")',
             "ingest_daily(",
@@ -414,8 +417,8 @@ class ColabNotebookSetupTests(unittest.TestCase):
             'bar.rights_review_json is not None',
             'for part in ("order", "portfolio", "target")',
             'Browser did not render the mapped forward split.',
-            '"Alpaca / Alpaca historical bars feed=iex; '
-            'rights unverified",\n                            exact=True,',
+            '"Alpaca / Alpaca historical bars feed=iex; adjustment=all; "',
+            '"rights unverified",\n                            exact=True,',
             '"Stored operator-review metadata: 0 of 3 returned bars have an "\n'
             '                            "attestation; 3 have none.",\n'
             '                            exact=False,',
@@ -437,7 +440,7 @@ class ColabNotebookSetupTests(unittest.TestCase):
         responses = runner.provider_fixtures()
         actions = {
             record["id"]: record
-            for response in responses[2:]
+            for response in responses[4:]
             for records in response.payload["corporate_actions"].values()
             for record in records
         }
@@ -469,6 +472,17 @@ class ColabNotebookSetupTests(unittest.TestCase):
                 (runner.SESSION, 0.3, 0.25),
                 (runner.END, 0.0, 2.0),
             ],
+        )
+        self.assertEqual(
+            [(bar.adjusted_close, bar.adjusted_volume) for bar in bars],
+            [(90.0, 20.0), (91.0, 21.0), (92.0, 22.0)],
+        )
+        self.assertTrue(
+            all(
+                bar.license
+                == "Alpaca historical bars feed=iex; adjustment=all; rights unverified"
+                for bar in bars
+            )
         )
 
     def test_verification_evidence_index_is_written_before_zip_closes(self):

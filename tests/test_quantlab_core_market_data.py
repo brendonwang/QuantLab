@@ -254,6 +254,18 @@ class MarketDataTests(unittest.TestCase):
                 ],
                 "next_page_token": None,
             },
+            {
+                "bars": [
+                    {"t": "2024-01-02T05:00:00Z", "o": 98, "h": 101, "l": 97, "c": 100, "v": 11}
+                ],
+                "next_page_token": "adjusted-page-2",
+            },
+            {
+                "bars": [
+                    {"t": "2024-01-03T05:00:00Z", "o": 100, "h": 102, "l": 99, "c": 101, "v": 12}
+                ],
+                "next_page_token": None,
+            },
             {"corporate_actions": {}, "next_page_token": None},
         ]
         with patch(
@@ -266,8 +278,16 @@ class MarketDataTests(unittest.TestCase):
         self.assertEqual([bar.session for bar in result], [date(2024, 1, 2), date(2024, 1, 3)])
         self.assertEqual(
             (result[0].provider, result[0].license),
-            ("Alpaca", "Alpaca historical bars feed=iex; rights unverified"),
+            (
+                "Alpaca",
+                "Alpaca historical bars feed=iex; adjustment=all; rights unverified",
+            ),
         )
+        self.assertEqual(
+            (result[0].open, result[0].adjusted_open, result[0].adjusted_volume),
+            (99, 98, 11),
+        )
+        self.assertEqual((result[1].open, result[1].adjusted_open), (101, 100))
         first, second = (call.args[0] for call in fetch.call_args_list[:2])
         self.assertEqual(first.get_header("Apca-api-key-id"), "key")
         self.assertEqual(first.get_header("Apca-api-secret-key"), "secret")
@@ -277,6 +297,52 @@ class MarketDataTests(unittest.TestCase):
         self.assertEqual(first_query["feed"], ["iex"])
         self.assertEqual(first_query["adjustment"], ["raw"])
         self.assertEqual(second_query["page_token"], ["page-2"])
+        adjusted_first, adjusted_second = (
+            call.args[0] for call in fetch.call_args_list[2:4]
+        )
+        self.assertEqual(parse_qs(urlparse(adjusted_first.full_url).query)["adjustment"], ["all"])
+        adjusted_first_query = parse_qs(urlparse(adjusted_first.full_url).query)
+        adjusted_second_query = parse_qs(urlparse(adjusted_second.full_url).query)
+        self.assertEqual(adjusted_first_query["feed"], ["iex"])
+        self.assertEqual(adjusted_first_query["start"], ["2024-01-02T00:00:00Z"])
+        self.assertEqual(adjusted_first_query["end"], ["2024-01-03T23:59:59Z"])
+        self.assertEqual(adjusted_first_query["adjustment"], ["all"])
+        self.assertEqual(adjusted_second_query["adjustment"], ["all"])
+        self.assertEqual(adjusted_second_query["page_token"], ["adjusted-page-2"])
+
+    def test_alpaca_rejects_raw_adjusted_session_mismatch(self):
+        class Response:
+            def __init__(self, payload):
+                self.payload = payload
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                pass
+
+            def read(self):
+                return json.dumps(self.payload).encode()
+
+        with patch(
+            "quantlab_core.market_data.urlopen",
+            side_effect=[
+                Response({
+                    "bars": [{"t": "2024-01-02T05:00:00Z", "o": 100, "h": 102,
+                              "l": 99, "c": 101, "v": 10}],
+                    "next_page_token": None,
+                }),
+                Response({
+                    "bars": [{"t": "2024-01-03T05:00:00Z", "o": 100, "h": 102,
+                              "l": 99, "c": 101, "v": 10}],
+                    "next_page_token": None,
+                }),
+            ],
+        ) as fetch, self.assertRaisesRegex(ValueError, "different sessions"):
+            AlpacaMarketDataProvider("key", "secret").get_daily(
+                "SPY", date(2024, 1, 2), date(2024, 1, 3)
+            )
+        self.assertEqual(fetch.call_count, 2)
 
     def test_alpaca_rejects_invalid_schema_or_repeated_pagination(self):
         class Response:
@@ -400,6 +466,15 @@ class MarketDataTests(unittest.TestCase):
             ),
             Response(
                 {
+                    "bars": [
+                        {"t": "2024-01-03T05:00:00Z", "o": 99, "h": 101,
+                         "l": 98, "c": 100, "v": 11}
+                    ],
+                    "next_page_token": None,
+                }
+            ),
+            Response(
+                {
                     "corporate_actions": {"cash_dividends": actions[:1]},
                     "next_page_token": "actions-page-2",
                 }
@@ -418,11 +493,13 @@ class MarketDataTests(unittest.TestCase):
             bars = AlpacaMarketDataProvider("key", "secret").get_daily(
                 "SPY", date(2024, 1, 3), date(2024, 1, 3)
             )
-        self.assertEqual((bars[0].open, bars[0].adjusted_open), (100, None))
+        self.assertEqual((bars[0].open, bars[0].adjusted_open), (100, 99))
+        self.assertEqual(bars[0].license,
+                         "Alpaca historical bars feed=iex; adjustment=all; rights unverified")
         self.assertEqual(bars[0].corporate_actions_status, "snapshot")
         self.assertAlmostEqual(bars[0].dividend_cash, 0.3)
         self.assertAlmostEqual(bars[0].split_factor, 0.75)
-        action_requests = [call.args[0] for call in fetch.call_args_list[1:]]
+        action_requests = [call.args[0] for call in fetch.call_args_list[2:]]
         self.assertEqual(len(action_requests), 2)
         first_query = parse_qs(urlparse(action_requests[0].full_url).query)
         second_query = parse_qs(urlparse(action_requests[1].full_url).query)
@@ -455,6 +532,11 @@ class MarketDataTests(unittest.TestCase):
                 Response({
                     "bars": [{"t": "2024-01-03T05:00:00Z", "o": 100, "h": 102,
                              "l": 99, "c": 101, "v": 10}],
+                    "next_page_token": None,
+                }),
+                Response({
+                    "bars": [{"t": "2024-01-03T05:00:00Z", "o": 99, "h": 101,
+                             "l": 98, "c": 100, "v": 11}],
                     "next_page_token": None,
                 }),
                 Response({
@@ -497,6 +579,14 @@ class MarketDataTests(unittest.TestCase):
                 "next_page_token": None,
             }
         )
+        adjusted_bars = Response(
+            {
+                "bars": [
+                    {"t": "2024-01-03T05:00:00Z", "o": 99, "h": 101, "l": 98, "c": 100, "v": 11}
+                ],
+                "next_page_token": None,
+            }
+        )
         original = {
             "id": "00000000-0000-0000-0000-000000000004",
             "symbol": "SPY",
@@ -512,6 +602,7 @@ class MarketDataTests(unittest.TestCase):
             "quantlab_core.market_data.urlopen",
             side_effect=[
                 raw_bars,
+                adjusted_bars,
                 Response(
                     {"corporate_actions": {"cash_dividends": [original]}, "next_page_token": "p2"}
                 ),
@@ -558,6 +649,14 @@ class MarketDataTests(unittest.TestCase):
                 "next_page_token": None,
             }
         )
+        adjusted_bars = Response(
+            {
+                "bars": [
+                    {"t": "2024-01-03T05:00:00Z", "o": 99, "h": 101, "l": 98, "c": 100, "v": 11}
+                ],
+                "next_page_token": None,
+            }
+        )
         event = {
             "id": "00000000-0000-0000-0000-000000000008",
             "process_date": date.today().isoformat(),
@@ -569,6 +668,7 @@ class MarketDataTests(unittest.TestCase):
             "quantlab_core.market_data.urlopen",
             side_effect=[
                 bars,
+                adjusted_bars,
                 Response(
                     {"corporate_actions": {"reorganizations": [event]}, "next_page_token": None}
                 ),
@@ -599,6 +699,7 @@ class MarketDataTests(unittest.TestCase):
                         "next_page_token": None,
                     }
                 ),
+                adjusted_bars,
                 Response(
                     {"corporate_actions": {"reorganizations": [event]}, "next_page_token": None}
                 ),
@@ -629,6 +730,7 @@ class MarketDataTests(unittest.TestCase):
                             "next_page_token": None,
                         }
                     ),
+                    adjusted_bars,
                     Response(
                         {
                             "corporate_actions": {"cash_dividends": [dividend]},
@@ -674,6 +776,7 @@ class MarketDataTests(unittest.TestCase):
                         "next_page_token": None,
                     }
                 ),
+                adjusted_bars,
                 Response(
                     {"corporate_actions": {"unit_splits": [unit_split]}, "next_page_token": None}
                 ),
@@ -706,6 +809,7 @@ class MarketDataTests(unittest.TestCase):
                         "next_page_token": None,
                     }
                 ),
+                adjusted_bars,
                 Response(
                     {
                         "corporate_actions": {"stock_dividends": [unsupported]},

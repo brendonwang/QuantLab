@@ -11,6 +11,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
+from urllib.parse import parse_qs, urlparse
 from zoneinfo import ZoneInfo
 
 import app.main as main
@@ -3742,12 +3743,14 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(missing_keys.status_code, 503)
         self.assertIn("provider is not configured", missing_keys.text)
 
-    def test_alpaca_ingestion_pins_feed_and_persists_only_raw_bar_provenance(self):
+    def test_alpaca_ingestion_pins_feed_and_persists_raw_and_adjusted_bars(self):
         api_key, secret_key = "alpaca-data-test-key", "alpaca-data-test-secret"
         review = json.loads(ALPACA_REVIEW)
         bar = DailyOHLCV(
             "SPY", date(2024, 1, 2), 10, 12, 9, 11, 100,
-            "Alpaca", "Alpaca historical bars feed=iex; rights unverified",
+            "Alpaca", "Alpaca historical bars feed=iex; adjustment=all; rights unverified",
+            adjusted_open=9, adjusted_high=11, adjusted_low=8, adjusted_close=10,
+            adjusted_volume=110,
             data_origin="provider_api",
             corporate_actions_status="snapshot",
         )
@@ -3786,7 +3789,17 @@ class ApiTest(unittest.TestCase):
         stored = bars.json()[0]
         self.assertEqual(stored["provider"], "Alpaca")
         self.assertEqual(stored["data_origin"], "provider_api")
-        self.assertIsNone(stored["adjusted_close"])
+        self.assertEqual(
+            (stored["open"], stored["close"], stored["volume"]), (10.0, 11.0, 100.0)
+        )
+        self.assertEqual(
+            (stored["adjusted_open"], stored["adjusted_close"], stored["adjusted_volume"]),
+            (9.0, 10.0, 110.0),
+        )
+        self.assertEqual(
+            stored["license"],
+            "Alpaca historical bars feed=iex; adjustment=all; rights unverified",
+        )
         self.assertEqual(stored["dividend_cash"], 0)
         self.assertEqual(stored["split_factor"], 1)
         self.assertEqual(stored["corporate_actions_status"], "snapshot")
@@ -3816,6 +3829,13 @@ class ApiTest(unittest.TestCase):
                 "bars": [{
                     "t": "2024-01-03T05:00:00Z", "o": 100, "h": 102, "l": 99,
                     "c": 101, "v": 10,
+                }],
+                "next_page_token": None,
+            }),
+            Response({
+                "bars": [{
+                    "t": "2024-01-03T05:00:00Z", "o": 99, "h": 101, "l": 98,
+                    "c": 100, "v": 11,
                 }],
                 "next_page_token": None,
             }),
@@ -3865,7 +3885,15 @@ class ApiTest(unittest.TestCase):
 
         self.assertEqual(completed.json()["status"], "completed", completed.text)
         self.assertEqual(completed.json()["row_count"], 1)
-        self.assertEqual(fetch.call_count, 2)
+        self.assertEqual(fetch.call_count, 3)
+        raw_query = parse_qs(urlparse(fetch.call_args_list[0].args[0].full_url).query)
+        adjusted_query = parse_qs(urlparse(fetch.call_args_list[1].args[0].full_url).query)
+        for query in (raw_query, adjusted_query):
+            self.assertEqual(query["feed"], ["iex"])
+            self.assertEqual(query["start"], [f"{session.isoformat()}T00:00:00Z"])
+            self.assertEqual(query["end"], [f"{session.isoformat()}T23:59:59Z"])
+        self.assertEqual(raw_query["adjustment"], ["raw"])
+        self.assertEqual(adjusted_query["adjustment"], ["all"])
         bars = self.client.get(f"/api/market-data/SPY?start={session}&end={session}")
         self.assertEqual(bars.status_code, 200, bars.text)
         stored = bars.json()[0]
@@ -3875,8 +3903,14 @@ class ApiTest(unittest.TestCase):
         )
         self.assertEqual(stored["provider"], "Alpaca")
         self.assertEqual(stored["data_origin"], "provider_api")
-        self.assertIn("feed=iex", stored["license"])
-        self.assertIn("rights unverified", stored["license"])
+        self.assertEqual(
+            (stored["adjusted_open"], stored["adjusted_close"], stored["adjusted_volume"]),
+            (99.0, 100.0, 11.0),
+        )
+        self.assertEqual(
+            stored["license"],
+            "Alpaca historical bars feed=iex; adjustment=all; rights unverified",
+        )
         self.assertEqual(stored["dividend_cash"], 0.3)
         self.assertEqual(stored["split_factor"], 0.25)
         self.assertEqual(stored["corporate_actions_status"], "snapshot")
@@ -3941,6 +3975,20 @@ class ApiTest(unittest.TestCase):
                 "next_page_token": None,
             }),
             Response({
+                "bars": [
+                    {
+                        "t": f"{session.isoformat()}T05:00:00Z",
+                        "o": 99 + index,
+                        "h": 101 + index,
+                        "l": 98 + index,
+                        "c": 100 + index,
+                        "v": 18,
+                    }
+                    for index, session in enumerate(sessions)
+                ],
+                "next_page_token": None,
+            }),
+            Response({
                 "corporate_actions": {
                     "cash_dividends": [{
                         "id": "00000000-0000-0000-0000-000000000031",
@@ -3980,7 +4028,7 @@ class ApiTest(unittest.TestCase):
 
         self.assertEqual(completed.json()["status"], "completed", completed.text)
         self.assertEqual(completed.json()["row_count"], 3)
-        self.assertEqual(fetch.call_count, 2)
+        self.assertEqual(fetch.call_count, 3)
         self.assertIn(
             f"start={start.isoformat()}T00%3A00%3A00Z",
             fetch.call_args_list[0].args[0].full_url,
@@ -3994,6 +4042,7 @@ class ApiTest(unittest.TestCase):
         stored = bars.json()
         self.assertEqual(len(stored), 3)
         self.assertEqual(stored[0]["close"], 101.0)
+        self.assertEqual(stored[0]["adjusted_close"], 100.0)
         self.assertEqual(stored[1]["dividend_cash"], 0.4)
         self.assertEqual(stored[1]["corporate_actions_status"], "snapshot")
         self.assertTrue(
@@ -4050,6 +4099,13 @@ class ApiTest(unittest.TestCase):
                 "bars": [{
                     "t": "2024-01-02T05:00:00Z", "o": 100, "h": 102,
                     "l": 99, "c": 101, "v": 10,
+                }],
+                "next_page_token": None,
+            }),
+            Response({
+                "bars": [{
+                    "t": "2024-01-02T05:00:00Z", "o": 99, "h": 101, "l": 98,
+                    "c": 100, "v": 11,
                 }],
                 "next_page_token": None,
             }),

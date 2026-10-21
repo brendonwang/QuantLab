@@ -344,8 +344,9 @@ class TiingoMarketDataProvider:
 
 
 class AlpacaMarketDataProvider:
-    """Fetch raw bars and full-range actions; this costs more API calls and REST snapshots
-    may be delayed and do not provide update or deletion tombstones.
+    """Fetch raw and all-adjusted bars plus full-range actions.
+
+    This costs more API calls; REST snapshots may be delayed and have no update/deletion tombstones.
     """
 
     _ENDPOINT = "https://data.alpaca.markets/v2/stocks/{symbol}/bars"
@@ -442,8 +443,38 @@ class AlpacaMarketDataProvider:
         ):
             raise ValueError("start and end must be dates with start <= end")
 
-        bars: list[DailyOHLCV] = []
-        sessions: set[date] = set()
+        raw_bars = self._get_daily_bars(ticker, start, end, "raw")
+        adjusted_bars = self._get_daily_bars(ticker, start, end, "all")
+        if raw_bars.keys() != adjusted_bars.keys():
+            raise ValueError("Alpaca raw and adjusted bars have different sessions")
+        license_text = (
+            f"Alpaca historical bars feed={self._feed}; adjustment=all; rights unverified"
+        )
+        bars = {}
+        for session, raw in raw_bars.items():
+            adjusted = adjusted_bars[session]
+            bars[session] = replace(
+                raw,
+                adjusted_open=adjusted.open,
+                adjusted_high=adjusted.high,
+                adjusted_low=adjusted.low,
+                adjusted_close=adjusted.close,
+                adjusted_volume=adjusted.volume,
+                license=license_text,
+            )
+        actions = self._get_corporate_actions(ticker, start, end)
+        for session, (dividend_cash, split_factor) in actions.items():
+            if session not in bars:
+                raise ValueError("Alpaca corporate action has no matching raw bar session")
+            bars[session] = replace(
+                bars[session], dividend_cash=dividend_cash, split_factor=split_factor
+            )
+        return tuple(sorted(bars.values(), key=lambda bar: bar.session))
+
+    def _get_daily_bars(
+        self, ticker: str, start: date, end: date, adjustment: str
+    ) -> dict[date, DailyOHLCV]:
+        bars: dict[date, DailyOHLCV] = {}
         page_token: str | None = None
         seen_tokens: set[str] = set()
         while True:
@@ -451,7 +482,7 @@ class AlpacaMarketDataProvider:
                 "timeframe": "1Day",
                 "start": f"{start.isoformat()}T00:00:00Z",
                 "end": f"{end.isoformat()}T23:59:59Z",
-                "adjustment": "raw",
+                "adjustment": adjustment,
                 "feed": self._feed,
                 "limit": "10000",
             }
@@ -492,7 +523,7 @@ class AlpacaMarketDataProvider:
                     if parsed_time.tzinfo is None:
                         raise ValueError
                     session = parsed_time.date()
-                    if not start <= session <= end or session in sessions:
+                    if not start <= session <= end or session in bars:
                         raise ValueError
                     values = (record["o"], record["h"], record["l"], record["c"], record["v"])
                     if any(
@@ -508,18 +539,18 @@ class AlpacaMarketDataProvider:
                         not isinstance(record["vw"], (int, float)) or isinstance(record["vw"], bool)
                     ):
                         raise ValueError
-                    bars.append(
-                        DailyOHLCV(
-                            ticker,
-                            session,
-                            *map(float, values),
-                            provider="Alpaca",
-                            license=f"Alpaca historical bars feed={self._feed}; rights unverified",
-                            data_origin="provider_api",
-                            corporate_actions_status="snapshot",
-                        )
+                    bars[session] = DailyOHLCV(
+                        ticker,
+                        session,
+                        *map(float, values),
+                        provider="Alpaca",
+                        license=(
+                            f"Alpaca historical bars feed={self._feed}; "
+                            f"adjustment={adjustment}; rights unverified"
+                        ),
+                        data_origin="provider_api",
+                        corporate_actions_status="snapshot",
                     )
-                    sessions.add(session)
             except (TypeError, ValueError, OverflowError):
                 raise ValueError("invalid Alpaca daily record") from None
             next_token = payload["next_page_token"]
@@ -529,15 +560,7 @@ class AlpacaMarketDataProvider:
                 raise ValueError("invalid Alpaca pagination token")
             seen_tokens.add(next_token)
             page_token = next_token
-        actions = self._get_corporate_actions(ticker, start, end)
-        by_session = {bar.session: bar for bar in bars}
-        for session, (dividend_cash, split_factor) in actions.items():
-            if session not in by_session:
-                raise ValueError("Alpaca corporate action has no matching raw bar session")
-            by_session[session] = replace(
-                by_session[session], dividend_cash=dividend_cash, split_factor=split_factor
-            )
-        return tuple(sorted(by_session.values(), key=lambda bar: bar.session))
+        return bars
 
     def _get_corporate_actions(
         self, ticker: str, start: date, end: date

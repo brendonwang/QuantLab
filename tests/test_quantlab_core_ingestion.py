@@ -145,6 +145,11 @@ def test_alpaca_action_without_matching_bar_preserves_existing_snapshot(tmp_path
                     "next_page_token": None,
                 }),
                 Response({
+                    "bars": [{"t": "2024-01-02T05:00:00Z", "o": 99, "h": 101,
+                             "l": 98, "c": 100, "v": 11}],
+                    "next_page_token": None,
+                }),
+                Response({
                     "corporate_actions": {"cash_dividends": [{
                         "id": "00000000-0000-0000-0000-000000000009",
                         "symbol": "SPY", "cusip": "123456789", "rate": 0.1,
@@ -161,6 +166,56 @@ def test_alpaca_action_without_matching_bar_preserves_existing_snapshot(tmp_path
                 store, "SPY", first, mismatched_session,
             )
         assert store.get_daily("SPY", first, mismatched_session) == (original,)
+        assert parquet.read_bytes() == previous_snapshot
+
+
+def test_alpaca_adjusted_session_mismatch_preserves_existing_snapshot(tmp_path):
+    class Response:
+        def __init__(self, payload):
+            self.payload = payload
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            pass
+
+        def read(self):
+            return json.dumps(self.payload).encode()
+
+    start, end = date(2024, 1, 2), date(2024, 1, 3)
+    original = bar("2024-01-02", 99)
+    database = tmp_path / "market.duckdb"
+    parquet = database.with_suffix(".parquet")
+    with ParquetMarketDataStore(database) as store:
+        store.put([original])
+        previous_snapshot = parquet.read_bytes()
+        with (
+            patch(
+                "quantlab_core.market_data.urlopen",
+                side_effect=[
+                    Response({
+                        "bars": [{"t": "2024-01-02T05:00:00Z", "o": 100, "h": 102,
+                                 "l": 99, "c": 101, "v": 10}],
+                        "next_page_token": None,
+                    }),
+                    Response({
+                        "bars": [{"t": "2024-01-03T05:00:00Z", "o": 99, "h": 101,
+                                 "l": 98, "c": 100, "v": 11}],
+                        "next_page_token": None,
+                    }),
+                ],
+            ),
+            pytest.raises(ValueError, match="different sessions"),
+        ):
+            ingest_daily(
+                AlpacaMarketDataProvider("fixture-key", "fixture-secret"),
+                store,
+                "SPY",
+                start,
+                end,
+            )
+        assert store.get_daily("SPY", start, end) == (original,)
         assert parquet.read_bytes() == previous_snapshot
 
 
@@ -252,6 +307,17 @@ def test_invalid_alpaca_actions_preserve_existing_snapshot(tmp_path, scenario):
                             "l": 99,
                             "c": 101,
                             "v": 10,
+                        }],
+                        "next_page_token": None,
+                    }),
+                    Response({
+                        "bars": [{
+                            "t": f"{session.isoformat()}T05:00:00Z",
+                            "o": 99,
+                            "h": 101,
+                            "l": 98,
+                            "c": 100,
+                            "v": 11,
                         }],
                         "next_page_token": None,
                     }),
