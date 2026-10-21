@@ -294,6 +294,7 @@ class ColabNotebookSetupTests(unittest.TestCase):
         self.assertLess(cells.index(full_suite), cells.index(duration_review))
         self.assertLess(cells.index(duration_review), cells.index(release_ruff))
         self.assertIn("run_verification_check", recorder)
+        self.assertIn("command = [str(argument) for argument in command]", recorder)
         self.assertIn('"status": "pending"', recorder)
         self.assertIn("_RELEASE_GATE_CHECKS", recorder)
         self.assertIn("_VERIFICATION_RELEASE_GATES[source_sha]", recorder)
