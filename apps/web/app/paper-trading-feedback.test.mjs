@@ -50,3 +50,16 @@ test("an unavailable Alpaca snapshot does not report emergency stops as inactive
   assert.match(smoke, /Alpaca paper snapshot is unavailable\.[\s\S]*?Emergency stop · state unavailable/);
   assert.doesNotMatch(smoke, /Emergency stop · not active for any Alpaca paper account/);
 });
+
+test("Paper Trading tables have accessible captions and column headers", () => {
+  const source = readFileSync(new URL("./paper-trading-panel.tsx", import.meta.url), "utf8");
+  const tables = [...source.matchAll(/<table>([\s\S]*?)<\/table>/g)].map(([, table]) => table);
+
+  assert.equal(tables.length, 6);
+  for (const table of tables) {
+    assert.match(table, /<caption>[^<]+<\/caption>/);
+    const headers = [...table.matchAll(/<th\b([^>]*)>/g)];
+    assert.ok(headers.length > 0);
+    assert.ok(headers.every(([, attributes]) => /\bscope="col"/.test(attributes)));
+  }
+});
