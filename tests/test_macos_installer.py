@@ -263,7 +263,7 @@ class MacOSInstallerTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("Set QUANTLAB_STATIC_EXPORT to the current Colab build", result.stderr)
 
-    def test_production_acceptance_requires_a_same_sha_synthetic_model(self):
+    def test_production_acceptance_requires_a_synthetic_ridge_model(self):
         environment = os.environ.copy()
         environment["QUANTLAB_REQUIRE_STATIC_EXPORT"] = "1"
         environment["QUANTLAB_STATIC_EXPORT"] = "/tmp/quantlab-static-export"
@@ -273,7 +273,8 @@ class MacOSInstallerTests(unittest.TestCase):
         )
         self.assertNotEqual(result.returncode, 0)
         self.assertIn(
-            "Set QUANTLAB_MODEL_BUNDLE to the same-SHA synthetic Ridge bundle", result.stderr
+            "Set QUANTLAB_MODEL_BUNDLE to a synthetic Ridge bundle before production acceptance.",
+            result.stderr,
         )
 
     def test_checkout_installer_rejects_stale_colab_export_before_copy(self):
