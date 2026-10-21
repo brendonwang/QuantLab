@@ -243,9 +243,8 @@ def run_historical_backtest(
         raise ValueError("bars must not be empty")
     session_positions = {session: index for index, session in enumerate(sessions)}
     for symbol_bars in by_symbol.values():
-        symbol_bars.sort(key=lambda bar: session_positions[bar.session])
-        first = session_positions[symbol_bars[0].session]
-        last = session_positions[symbol_bars[-1].session]
+        first = min(session_positions[bar.session] for bar in symbol_bars)
+        last = max(session_positions[bar.session] for bar in symbol_bars)
         verify_complete_daily_interval(symbol_bars, sessions[first : last + 1])
     del by_symbol, session_positions
 
