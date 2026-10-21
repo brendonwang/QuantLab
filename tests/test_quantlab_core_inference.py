@@ -25,7 +25,16 @@ class LocalInferenceTests(unittest.TestCase):
             for index, session in enumerate(cls.sessions):
                 close = 100 * (1 + growth) ** index
                 cls.bars.append(
-                    DailyOHLCV(symbol, session, close, close + 1, close - 1, close, 1000)
+                    DailyOHLCV(
+                        symbol,
+                        session,
+                        close,
+                        close + 1,
+                        close - 1,
+                        close,
+                        1000,
+                        corporate_actions_status="verified",
+                    )
                 )
         training = pl.DataFrame(
             [[float(row + column) for column in range(len(FEATURE_COLUMNS))] for row in range(3)],
