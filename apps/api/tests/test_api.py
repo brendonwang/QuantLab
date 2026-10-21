@@ -3552,10 +3552,11 @@ class ApiTest(unittest.TestCase):
             with patch("app.main.TiingoMarketDataProvider") as blocked_provider:
                 invalid_symbol = self.client.post(
                     f"/api/market-data/{'x' * 17}/ingest?start=2024-01-01&end=2024-01-03"
+                    "&provider=tiingo"
                 )
                 self.assertEqual(invalid_symbol.status_code, 422)
                 blocked = self.client.post(
-                    "/api/market-data/SPY/ingest?start=2024-01-01&end=2024-01-03"
+                    "/api/market-data/SPY/ingest?start=2024-01-01&end=2024-01-03&provider=tiingo"
                 )
                 blocked_provider.assert_not_called()
             self.assertEqual(blocked.status_code, 503)
@@ -3565,7 +3566,7 @@ class ApiTest(unittest.TestCase):
             starter_review["plan_tier"] = "Starter trial"
             os.environ["TIINGO_RIGHTS_REVIEW_JSON"] = json.dumps(starter_review)
             starter_blocked = self.client.post(
-                "/api/market-data/SPY/ingest?start=2024-01-01&end=2024-01-03"
+                "/api/market-data/SPY/ingest?start=2024-01-01&end=2024-01-03&provider=tiingo"
             )
             self.assertEqual(starter_blocked.status_code, 503)
 
@@ -3573,7 +3574,7 @@ class ApiTest(unittest.TestCase):
             local_retention_denied["local_retention_allowed"] = False
             os.environ["TIINGO_RIGHTS_REVIEW_JSON"] = json.dumps(local_retention_denied)
             retention_blocked = self.client.post(
-                "/api/market-data/SPY/ingest?start=2024-01-01&end=2024-01-03"
+                "/api/market-data/SPY/ingest?start=2024-01-01&end=2024-01-03&provider=tiingo"
             )
             self.assertEqual(retention_blocked.status_code, 503)
 
@@ -3585,7 +3586,7 @@ class ApiTest(unittest.TestCase):
                 provider_type.return_value.requires_full_range_refresh = False
                 provider_type.return_value.get_daily.return_value = (bar,)
                 response = self.client.post(
-                    "/api/market-data/SPY/ingest?start=2024-01-01&end=2024-01-03"
+                    "/api/market-data/SPY/ingest?start=2024-01-01&end=2024-01-03&provider=tiingo"
                 )
                 self.assertEqual(response.status_code, 202, response.text)
                 payload = response.json()
@@ -3618,7 +3619,7 @@ class ApiTest(unittest.TestCase):
             os.environ.pop("TIINGO_API_TOKEN", None)
             os.environ["TIINGO_RIGHTS_REVIEW_JSON"] = TIINGO_REVIEW
             missing = self.client.post(
-                "/api/market-data/SPY/ingest?start=2024-01-01&end=2024-01-03"
+                "/api/market-data/SPY/ingest?start=2024-01-01&end=2024-01-03&provider=tiingo"
             )
         self.assertEqual(missing.status_code, 503)
         self.assertNotIn(token, missing.text)
@@ -3654,7 +3655,7 @@ class ApiTest(unittest.TestCase):
             patch("app.main.ingest_daily", return_value=(bar,)) as ingest,
         ):
             response = self.client.post(
-                "/api/market-data/SPY/ingest?start=2024-01-01&end=2024-01-03&refresh_existing=true"
+                "/api/market-data/SPY/ingest?start=2024-01-01&end=2024-01-03&refresh_existing=true&provider=tiingo"
             )
             self.assertEqual(response.status_code, 202, response.text)
             queued = response.json()
@@ -3693,7 +3694,7 @@ class ApiTest(unittest.TestCase):
             patch("app.main.TiingoMarketDataProvider", side_effect=RuntimeError(token)),
         ):
             response = self.client.post(
-                "/api/market-data/SPY/ingest?start=2024-01-01&end=2024-01-03"
+                "/api/market-data/SPY/ingest?start=2024-01-01&end=2024-01-03&provider=tiingo"
             )
             job_id = response.json()["id"]
             deadline = time.monotonic() + 5
@@ -3716,7 +3717,7 @@ class ApiTest(unittest.TestCase):
             "app.main.TiingoMarketDataProvider"
         ) as tiingo_provider:
             missing_review = self.client.post(
-                "/api/market-data/SPY/ingest?start=2024-01-01&end=2024-01-03&provider=alpaca"
+                "/api/market-data/SPY/ingest?start=2024-01-01&end=2024-01-03"
             )
             self.assertEqual(missing_review.status_code, 503)
             self.assertIn("review must permit persistent", missing_review.text)
@@ -3729,7 +3730,7 @@ class ApiTest(unittest.TestCase):
             clear=True,
         ), patch("app.main.get_credential", return_value=None):
             missing_keys = self.client.post(
-                "/api/market-data/SPY/ingest?start=2024-01-01&end=2024-01-03&provider=alpaca"
+                "/api/market-data/SPY/ingest?start=2024-01-01&end=2024-01-03"
             )
         self.assertEqual(missing_keys.status_code, 503)
         self.assertIn("provider is not configured", missing_keys.text)

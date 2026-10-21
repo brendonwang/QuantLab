@@ -151,7 +151,7 @@ export const api = {
   listModelComparisons: () => request<{ reports: ImportedModelComparison[] }>("/api/model-comparisons"),
   importModelComparison: (bytes: ArrayBuffer) => request<ImportedModelComparison>("/api/model-comparisons/import", { method: "POST", headers: { "Content-Type": "application/json" }, body: bytes }),
   listActiveModels: () => request<ActiveModel[]>("/api/models/active"),
-  ingestMarketData: (symbol: string, start: string, end: string, refreshExisting = false, provider: HistoricalDataProvider = "tiingo") =>
+  ingestMarketData: (symbol: string, start: string, end: string, refreshExisting = false, provider: HistoricalDataProvider = "alpaca") =>
     request<MarketDataIngestionRequest>(`/api/market-data/${encodeURIComponent(symbol)}/ingest?start=${start}&end=${end}&refresh_existing=${refreshExisting}&provider=${provider}`, { method: "POST" }),
   getMarketDataIngestion: (id: number, signal?: AbortSignal) =>
     request<MarketDataIngestion>(`/api/market-data/ingestions/${id}`, { signal }),

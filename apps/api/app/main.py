@@ -2602,7 +2602,7 @@ def ingest_market_data(
     start: date,
     end: date,
     refresh_existing: bool = False,
-    provider: Literal["tiingo", "alpaca"] = "tiingo",
+    provider: Literal["tiingo", "alpaca"] = "alpaca",
 ):
     if start > end:
         raise HTTPException(status_code=422, detail="start must be on or before end")
