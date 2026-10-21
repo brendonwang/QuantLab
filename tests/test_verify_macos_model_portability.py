@@ -27,8 +27,24 @@ def test_model_portability_requires_full_lowercase_sha() -> None:
     assert not SOURCE_SHA.fullmatch("abc")
 
 
+def test_model_portability_separates_app_and_bundle_source_revisions() -> None:
+    app_source_sha = "a" * 40
+    bundle_source_sha = "b" * 40
+    metadata = {
+        "source_revision": bundle_source_sha,
+        "model_type": "ridge",
+        "training_job": {"dataset": {"provider": "synthetic"}, "model": {"type": "ridge"}},
+    }
+
+    MODULE._require_checkout_source_sha(app_source_sha, app_source_sha)
+    assert MODULE._synthetic_ridge_bundle_source_sha(metadata) == bundle_source_sha
+
+    with pytest.raises(ValueError, match="checked-out HEAD"):
+        MODULE._require_checkout_source_sha(bundle_source_sha, app_source_sha)
+
+
 @pytest.mark.parametrize("module", [MODULE, ARM64_MODULE])
-def test_model_verifiers_require_bundle_sha_to_match_checkout(module) -> None:
+def test_model_verifiers_require_requested_source_sha_to_match_checkout(module) -> None:
     module._require_checkout_source_sha("a" * 40, "a" * 40)
     with pytest.raises(ValueError, match="checked-out HEAD"):
         module._require_checkout_source_sha("a" * 40, "b" * 40)

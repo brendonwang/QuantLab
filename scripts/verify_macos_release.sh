@@ -17,7 +17,7 @@ if [ "$REQUIRE_STATIC_EXPORT" = 1 ] && [ -z "${QUANTLAB_STATIC_EXPORT:-}" ]; the
   exit 1
 fi
 if [ "$REQUIRE_STATIC_EXPORT" = 1 ] && [ -z "${QUANTLAB_MODEL_BUNDLE:-}" ]; then
-  echo "Set QUANTLAB_MODEL_BUNDLE to the same-SHA synthetic Ridge bundle before production acceptance." >&2
+  echo "Set QUANTLAB_MODEL_BUNDLE to a synthetic Ridge bundle before production acceptance." >&2
   exit 1
 fi
 
@@ -45,13 +45,13 @@ PACKAGE="$TEST_ROOT/QuantLab-macos-arm64.tar.gz"
 REPEAT_PACKAGE="$TEST_ROOT/QuantLab-macos-arm64-repeat.tar.gz"
 SOURCE="$TEST_ROOT/package/QuantLab"
 APP="$TEST_HOME/Library/Application Support/QuantLab/app"
-MODEL_SOURCE_SHA=$(git -C "$ROOT" rev-parse HEAD)
+APP_SOURCE_SHA=$(git -C "$ROOT" rev-parse HEAD)
 MODEL_VERIFIER="$APP/scripts/verify_macos_model_portability.py"
 MODEL_PYTHONPATH="$APP/apps/api:$APP/packages/quantlab_core/src"
 run_packaged_model_check() {
   PYTHONPATH="$MODEL_PYTHONPATH" "$APP/.venv/bin/python" "$MODEL_VERIFIER" \
     --model-bundle "$QUANTLAB_MODEL_BUNDLE" \
-    --source-sha "$MODEL_SOURCE_SHA" \
+    --source-sha "$APP_SOURCE_SHA" \
     --packaged-app "$@"
 }
 cleanup() {

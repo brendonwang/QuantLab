@@ -122,6 +122,20 @@ def _require_checkout_source_sha(source_sha: str, checkout_sha: str) -> None:
         raise ValueError("--source-sha does not match checked-out HEAD")
 
 
+def _synthetic_ridge_bundle_source_sha(metadata: dict) -> str:
+    source_revision = metadata.get("source_revision")
+    job = metadata["training_job"]
+    if (
+        not isinstance(source_revision, str)
+        or not SOURCE_SHA.fullmatch(source_revision)
+        or metadata["model_type"] != "ridge"
+        or job["dataset"]["provider"] != "synthetic"
+        or job["model"]["type"] != "ridge"
+    ):
+        raise ValueError("bundle must be a synthetic Ridge model with a full source revision")
+    return source_revision
+
+
 def _packaged_source_sha(root: Path) -> str:
     if (root / ".git").exists():
         raise ValueError("--packaged-app must target an installed package without Git metadata")
@@ -253,7 +267,7 @@ def _import_activate(base_url: str, bundle: bytes, bundle_sha: str) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--model-bundle", type=Path, required=True)
-    parser.add_argument("--source-sha", required=True)
+    parser.add_argument("--source-sha", required=True, help="full SHA of the app being checked")
     parser.add_argument(
         "--mode", choices=("full", "prepare-data", "import", "restart"), default="full"
     )
@@ -322,14 +336,8 @@ def main() -> None:
         raise ValueError("model bundle exceeds the size limit")
     bundle = args.model_bundle.read_bytes()
     model, metadata = load_model_bundle(bundle)
+    bundle_source_sha = _synthetic_ridge_bundle_source_sha(metadata)
     job = metadata["training_job"]
-    if (
-        metadata.get("source_revision") != args.source_sha
-        or metadata["model_type"] != "ridge"
-        or job["dataset"]["provider"] != "synthetic"
-        or job["model"]["type"] != "ridge"
-    ):
-        raise ValueError("bundle must be the synthetic Ridge model for --source-sha")
     signal_session = date(2024, 1, 2)
     market_symbol = job["strategy"]["market_symbol"]
     bundle_sha = hashlib.sha256(bundle).hexdigest()
@@ -419,7 +427,7 @@ def main() -> None:
     # The API has no forecast persistence endpoint/table; repeat inference after restart instead.
     print(
         "PASS: synthetic Ridge import/register/activate and forecast-only inference "
-        f"APP_SOURCE_SHA={checkout_sha} BUNDLE_SOURCE_SHA={args.source_sha} "
+        f"APP_SOURCE_SHA={checkout_sha} BUNDLE_SOURCE_SHA={bundle_source_sha} "
         f"MODEL_SHA256={bundle_sha} "
         f"QLSMOKE_RETURN_5D={first_value:.12f} "
         f"REFERENCE_PARITY_ERROR={abs(first_value - reference_value):.12g} "

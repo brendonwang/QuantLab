@@ -384,6 +384,8 @@ Strategy backtests may pin a registered bundle by its exact SHA. Validate the re
 
 **Reason:** The prior sidecar-only revision could become separated from the model and result. Embedding the optional revision in the bundle makes it travel with the artifact without implying independent verification or breaking old bundle imports.
 
+**Verification follow-up (2026-10-21):** Keep the app/release source SHA distinct from the bundle's training source SHA. Require the app SHA to match its checkout or release manifest, validate and report the bundle's own full revision, and permit a portable bundle from an earlier pinned training revision when its schema and reference predictions pass. The two hashes are separate consistency metadata, not provenance proof.
+
 ## D-055 — Daily performance observation cadence
 
 **Status:** Accepted
