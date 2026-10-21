@@ -409,6 +409,7 @@ class ColabNotebookSetupTests(unittest.TestCase):
             "ingest_daily(",
             "rights_review_json=None",
             'gate_response.status != 503',
+            'gated_job_response.status != 404',
             'name in os.environ for name in FORBIDDEN_ENV',
             'bar.rights_review_json is not None',
             'for part in ("order", "portfolio", "target")',

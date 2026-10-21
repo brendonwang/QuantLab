@@ -354,6 +354,15 @@ def main() -> None:
                                 f"HTTP {gate_response.status}"
                             )
                         observations["gated_ingestion"] = gate_response.status
+                        gated_job_response = page.request.get(
+                            f"{base_url}/api/market-data/ingestions/1"
+                        )
+                        if gated_job_response.status != 404:
+                            raise AssertionError(
+                                "Rights-gated Alpaca ingestion created a durable job: "
+                                f"HTTP {gated_job_response.status}"
+                            )
+                        observations["gated_ingestion_job"] = gated_job_response.status
                     finally:
                         browser.close()
             finally:
@@ -368,6 +377,8 @@ def main() -> None:
 
             if observations.get("gated_ingestion") != 503:
                 raise AssertionError("The rights-gated Alpaca endpoint was not rejected.")
+            if observations.get("gated_ingestion_job") != 404:
+                raise AssertionError("Rights-gated Alpaca ingestion created a durable job.")
             if target_writes:
                 raise AssertionError(
                     "Fixture vertical issued an order or portfolio write: "

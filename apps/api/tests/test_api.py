@@ -3711,7 +3711,11 @@ class ApiTest(unittest.TestCase):
         tiingo_token = "tiingo-token-must-not-be-used"
         with patch.dict(
             os.environ,
-            {"TIINGO_API_TOKEN": tiingo_token, "TIINGO_RIGHTS_REVIEW_JSON": TIINGO_REVIEW},
+            {
+                "QUANTLAB_DATA_DIR": self.temp_dir.name,
+                "TIINGO_API_TOKEN": tiingo_token,
+                "TIINGO_RIGHTS_REVIEW_JSON": TIINGO_REVIEW,
+            },
             clear=True,
         ), patch("app.main.AlpacaMarketDataProvider") as alpaca_provider, patch(
             "app.main.TiingoMarketDataProvider"
@@ -3721,6 +3725,9 @@ class ApiTest(unittest.TestCase):
             )
             self.assertEqual(missing_review.status_code, 503)
             self.assertIn("review must permit persistent", missing_review.text)
+            self.assertEqual(
+                self.client.get("/api/market-data/ingestions/1").status_code, 404
+            )
             alpaca_provider.assert_not_called()
             tiingo_provider.assert_not_called()
 
