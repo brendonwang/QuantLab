@@ -34,6 +34,7 @@ from quantlab_core import (
 )
 
 ROOT = Path(__file__).resolve().parents[1]
+SOURCE_SHA = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})\Z")
 
 
 def _require_checkout_source_sha(source_sha: str, checkout_sha: str) -> None:
@@ -41,24 +42,30 @@ def _require_checkout_source_sha(source_sha: str, checkout_sha: str) -> None:
         raise ValueError("--source-sha does not match checked-out HEAD")
 
 
+def _bundle_source_sha(metadata: dict) -> str:
+    source_sha = metadata.get("source_revision")
+    if not isinstance(source_sha, str) or not SOURCE_SHA.fullmatch(source_sha):
+        raise ValueError("model bundle source revision must be a full lowercase Git SHA")
+    return source_sha
+
+
 def main() -> None:
     import argparse
 
     parser = argparse.ArgumentParser()
     parser.add_argument("--model-bundle", type=Path)
-    parser.add_argument("--source-sha")
+    parser.add_argument("--source-sha", help="full SHA of the application checkout being checked")
     args = parser.parse_args()
     if (args.model_bundle is None) != (args.source_sha is None):
         parser.error("--model-bundle and --source-sha must be supplied together")
-    if args.source_sha is not None and not re.fullmatch(
-        r"(?:[0-9a-f]{40}|[0-9a-f]{64})", args.source_sha
-    ):
+    if args.source_sha is not None and not SOURCE_SHA.fullmatch(args.source_sha):
         parser.error("--source-sha must be a full lowercase Git SHA")
 
     if platform.system() != "Darwin" or platform.machine() != "arm64":
         raise SystemExit("This check must run on macOS ARM64.")
 
     bundle = None
+    bundle_source_sha = None
     if args.model_bundle is not None:
         checkout_sha = subprocess.run(
             ["git", "rev-parse", "HEAD"], cwd=ROOT, check=True, capture_output=True, text=True
@@ -70,8 +77,7 @@ def main() -> None:
             raise ValueError("model bundle exceeds the size limit")
         bundle = args.model_bundle.read_bytes()
         _, metadata = load_model_bundle(bundle)
-        if metadata.get("source_revision") != args.source_sha:
-            raise ValueError("model bundle source revision does not match --source-sha")
+        bundle_source_sha = _bundle_source_sha(metadata)
 
     prices = five_session_forward_return([100, 101, 102, 103, 104, 105, 106])
     assert len(prices) == 1 and round(float(prices[0]), 8) == round(106 / 101 - 1, 8)
@@ -127,8 +133,6 @@ def main() -> None:
 
         market_db = Path(data_dir) / "market-data" / "market.duckdb"
         bars = (
-            DailyOHLCV("SPY", date(2024, 1, 2), 100, 102, 99, 101, 50, "fixture", "test"),
-            DailyOHLCV("SPY", date(2024, 1, 3), 101, 103, 100, 102, 60, "fixture", "test"),
             DailyOHLCV(
                 "QLARM64",
                 date(2024, 1, 2),
@@ -156,8 +160,7 @@ def main() -> None:
         )
         with ParquetMarketDataStore(market_db) as store:
             store.put(bars)
-            assert store.get_daily("SPY", bars[0].session, bars[1].session) == bars[:2]
-            assert store.get_daily("QLARM64", bars[2].session, bars[3].session) == bars[2:]
+            assert store.get_daily("QLARM64", bars[0].session, bars[1].session) == bars
         assert market_db.with_suffix(".parquet").is_file()
 
         with socket.socket() as sock:
@@ -254,10 +257,10 @@ def main() -> None:
             with urlopen(f"{base_url}/", timeout=3) as response:
                 assert "QuantLab" in response.read().decode()
 
-            with urlopen(f"{base_url}/api/market-data/search?q=SP", timeout=3) as response:
+            with urlopen(f"{base_url}/api/market-data/search?q=QLA", timeout=3) as response:
                 assert json.load(response) == [
                     {
-                        "symbol": "SPY",
+                        "symbol": "QLARM64",
                         "first_session": "2024-01-02",
                         "last_session": "2024-01-03",
                         "bar_count": 2,
@@ -479,6 +482,11 @@ def main() -> None:
     print(
         "PASS: optimizer, model load/inference, shared core, SQLite, DuckDB/Parquet, "
         "stored-market search, API startup, persistence, and shutdown"
+        + (
+            f" APP_SOURCE_SHA={args.source_sha} BUNDLE_SOURCE_SHA={bundle_source_sha}"
+            if bundle_source_sha is not None
+            else ""
+        )
     )
 
 

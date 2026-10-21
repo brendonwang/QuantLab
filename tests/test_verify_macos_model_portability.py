@@ -38,9 +38,16 @@ def test_model_portability_separates_app_and_bundle_source_revisions() -> None:
 
     MODULE._require_checkout_source_sha(app_source_sha, app_source_sha)
     assert MODULE._synthetic_ridge_bundle_source_sha(metadata) == bundle_source_sha
+    assert ARM64_MODULE._bundle_source_sha(metadata) == bundle_source_sha
 
     with pytest.raises(ValueError, match="checked-out HEAD"):
         MODULE._require_checkout_source_sha(bundle_source_sha, app_source_sha)
+
+
+@pytest.mark.parametrize("source_revision", [None, "abc", "A" * 40])
+def test_arm64_model_verifier_requires_a_full_bundle_source_revision(source_revision) -> None:
+    with pytest.raises(ValueError, match="full lowercase Git SHA"):
+        ARM64_MODULE._bundle_source_sha({"source_revision": source_revision})
 
 
 @pytest.mark.parametrize("module", [MODULE, ARM64_MODULE])
