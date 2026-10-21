@@ -523,6 +523,20 @@ class ColabNotebookSetupTests(unittest.TestCase):
         self.assertIn('"https://github.com/{REPO}.git"', sync)
         self.assertNotIn("token", git_runner)
 
+    def test_source_sync_prompts_for_ref_only_when_environment_override_is_empty(self):
+        notebook = json.loads(NOTEBOOK.read_text(encoding="utf-8"))
+        sync = "".join(notebook["cells"][1].get("source", []))
+        markdown = "".join(notebook["cells"][0].get("source", []))
+
+        self.assertIn(
+            'os.environ.get("QUANTLAB_REF") or input('
+            '"Enter the full 40- or 64-character commit SHA to verify: ").strip()',
+            sync,
+        )
+        self.assertLess(sync.index('REF = os.environ.get('), sync.index('REF = validate_ref(REF)'))
+        self.assertIn('full 40- or 64-character Git commit SHA', sync)
+        self.assertIn('enter it at the prompt when the variable is empty', markdown)
+
     def test_source_sync_clears_stale_revision_before_any_failure(self):
         notebook = json.loads(NOTEBOOK.read_text(encoding="utf-8"))
         sync = "".join(notebook["cells"][1].get("source", []))
