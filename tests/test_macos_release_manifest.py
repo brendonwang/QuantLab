@@ -115,6 +115,16 @@ class MacOSReleaseManifestTests(unittest.TestCase):
         with self.assertRaisesRegex(ManifestValidationError, "missing or unreadable"):
             validate_release_manifest(self.root)
 
+    def test_rejects_duplicate_manifest_fields(self):
+        manifest = self.root / "release-manifest.json"
+        raw = manifest.read_text(encoding="utf-8")
+        raw = raw.replace(
+            '"source_commit":', f'"source_commit":"{self.revision}", "source_commit":', 1
+        )
+        manifest.write_text(raw, encoding="utf-8")
+        with self.assertRaisesRegex(ManifestValidationError, "duplicate manifest field"):
+            validate_release_manifest(self.root)
+
     def test_rejects_missing_non_executable_and_symlinked_bundled_uv(self):
         self.uv.unlink()
         with self.assertRaisesRegex(ManifestValidationError, "bundled uv is missing"):

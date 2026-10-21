@@ -33,6 +33,15 @@ def _regular_file(path: Path, description: str) -> bytes:
         raise ManifestValidationError(f"{description} is unreadable: {path}") from error
 
 
+def _reject_duplicate_json_keys(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    result: dict[str, object] = {}
+    for key, value in pairs:
+        if key in result:
+            raise ManifestValidationError(f"duplicate manifest field: {key}")
+        result[key] = value
+    return result
+
+
 def _validate_bundled_uv(path: Path, expected_version: str) -> None:
     try:
         mode = path.lstat().st_mode
@@ -99,7 +108,7 @@ def validate_release_manifest(package_root: Path, *, installed_app: bool = False
 
     raw_manifest = _regular_file(package_root / "release-manifest.json", "release manifest")
     try:
-        manifest = json.loads(raw_manifest)
+        manifest = json.loads(raw_manifest, object_pairs_hook=_reject_duplicate_json_keys)
     except (UnicodeDecodeError, json.JSONDecodeError) as error:
         raise ManifestValidationError("release manifest is not valid UTF-8 JSON") from error
     if not isinstance(manifest, dict) or set(manifest) != MANIFEST_FIELDS:
