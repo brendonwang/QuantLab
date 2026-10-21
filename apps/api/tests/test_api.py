@@ -395,6 +395,33 @@ class ApiTest(unittest.TestCase):
         ):
             self.assertEqual(main._code_revision(), "a" * 40)
 
+    def test_code_revision_prefers_package_manifest_to_environment_override(self):
+        package_root = Path(self.temp_dir.name)
+        (package_root / "apps/api/app").mkdir(parents=True)
+        fake_module = package_root / "apps/api/app/main.py"
+        fake_module.touch()
+        (package_root / "release-manifest.json").write_text(
+            json.dumps({"format": "quantlab-macos-arm64-v1", "source_commit": "a" * 40})
+        )
+        with patch.dict(os.environ, {"QUANTLAB_CODE_REVISION": "b" * 40}), patch.object(
+            main, "__file__", str(fake_module)
+        ):
+            self.assertEqual(main._code_revision(), "a" * 40)
+
+    def test_invalid_package_manifest_cannot_be_overridden_by_environment_revision(self):
+        package_root = Path(self.temp_dir.name)
+        (package_root / "apps/api/app").mkdir(parents=True)
+        fake_module = package_root / "apps/api/app/main.py"
+        fake_module.touch()
+        (package_root / "release-manifest.json").write_text(
+            json.dumps({"format": "other", "source_commit": "a" * 40})
+        )
+        with patch.dict(os.environ, {"QUANTLAB_CODE_REVISION": "b" * 40}), patch.object(
+            main, "__file__", str(fake_module)
+        ):
+            with self.assertRaisesRegex(ValueError, "code revision unavailable"):
+                main._code_revision()
+
     def test_code_revision_rejects_missing_or_invalid_package_manifest(self):
         package_root = Path(self.temp_dir.name)
         (package_root / "apps/api/app").mkdir(parents=True)

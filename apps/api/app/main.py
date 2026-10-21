@@ -1610,6 +1610,22 @@ async def validation_error_response(_: Request, error: RequestValidationError):
 
 
 def _code_revision() -> str:
+    package_root = Path(__file__).resolve().parents[3]
+    manifest_path = package_root / "release-manifest.json"
+    if manifest_path.is_file():
+        try:
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            revision = manifest.get("source_commit")
+            if (
+                manifest.get("format") == "quantlab-macos-arm64-v1"
+                and isinstance(revision, str)
+                and re.fullmatch(r"(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})", revision)
+            ):
+                return revision.lower()
+        except Exception:
+            pass
+        raise ValueError("code revision unavailable")
+
     revision = os.environ.get("QUANTLAB_CODE_REVISION")
     if revision is None:
         try:
@@ -1623,15 +1639,6 @@ def _code_revision() -> str:
             ).stdout.strip()
         except Exception:
             revision = ""
-            try:
-                manifest = json.loads(
-                    (Path(__file__).resolve().parents[3] / "release-manifest.json").read_text()
-                )
-                if manifest.get("format") == "quantlab-macos-arm64-v1":
-                    candidate = manifest.get("source_commit")
-                    revision = candidate if isinstance(candidate, str) else ""
-            except Exception:
-                pass
     if not re.fullmatch(r"(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})", revision):
         raise ValueError("code revision unavailable")
     return revision.lower()
