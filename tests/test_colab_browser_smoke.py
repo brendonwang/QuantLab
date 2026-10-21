@@ -1044,6 +1044,50 @@ class ColabBrowserSmokeTests(unittest.TestCase):
             source,
         )
 
+    def test_targeted_portfolio_check_loads_and_asserts_persisted_diagnostics(self):
+        routes = {}
+        page = SimpleNamespace(
+            route=lambda pattern, handler: routes.setdefault(pattern, handler)
+        )
+        artifact = TARGETED.mock_portfolio_result(page)
+        handler = routes["**/api/backtests**"]
+
+        completed = {}
+        handler(
+            SimpleNamespace(
+                request=SimpleNamespace(
+                    url="http://127.0.0.1/api/backtests?status=completed", method="GET"
+                ),
+                fulfill=lambda **kwargs: completed.update(kwargs),
+                continue_=lambda: self.fail("completed portfolio lookup was not served"),
+            )
+        )
+        result = {}
+        handler(
+            SimpleNamespace(
+                request=SimpleNamespace(
+                    url="http://127.0.0.1/api/backtests/906/result", method="GET"
+                ),
+                fulfill=lambda **kwargs: result.update(kwargs),
+                continue_=lambda: self.fail("portfolio result was not served"),
+            )
+        )
+
+        self.assertEqual(completed["json"][0]["id"], 906)
+        latest = artifact["manifest"]["events"][1]
+        self.assertEqual(latest["actual_weights"], {"SPY": 0.25})
+        self.assertEqual(latest["weights"], {"QQQ": 0.4})
+        self.assertEqual(latest["optimizer_diagnostics"]["expected_return_5d"], 0.025)
+        self.assertEqual(
+            result["json"]["manifest"]["parameters"]["max_sector_exposure"], 0.35
+        )
+        source = TARGETED_SCRIPT.read_text(encoding="utf-8")
+        self.assertIn("def check_portfolio_diagnostics(page)", source)
+        self.assertIn("if args.section == \"portfolio\":", source)
+        self.assertIn('"Technology: 25.00%"', source)
+        self.assertIn('"Healthcare: 40.00%"', source)
+        self.assertIn('"Legacy portfolio fields were not shown as unavailable"', source)
+
     def test_paper_trading_navigation_uses_the_primary_navigation_landmark(self):
         source = SCRIPT.read_text(encoding="utf-8")
 

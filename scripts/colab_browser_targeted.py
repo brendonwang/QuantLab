@@ -1540,6 +1540,150 @@ def mock_backtest_progress(page) -> dict[str, object]:
     return state
 
 
+def mock_portfolio_result(page) -> dict[str, object]:
+    artifact = {
+        "run_id": "targeted-portfolio-diagnostics",
+        "manifest": {
+            "code_revision": "a" * 40,
+            "shared_core_version": "0.1.0",
+            "input_bars_sha256": "b" * 64,
+            "provider_labels": ["synthetic"],
+            "license_labels": ["generated"],
+            "parameters": {
+                "allocation_method": "mean_variance",
+                "max_weight": 0.2,
+                "min_cash_weight": 0.1,
+                "max_sector_exposure": 0.35,
+            },
+            "events": [
+                {
+                    "signal_session": "2025-01-08",
+                    "execution_session": "2025-01-09",
+                    "signals": [],
+                    "weights": {"SPY": 0.2},
+                    "cash_weight": 0.8,
+                },
+                {
+                    "signal_session": "2025-01-15",
+                    "execution_session": "2025-01-16",
+                    "signals": [],
+                    "actual_weights": {"SPY": 0.25},
+                    "actual_cash_weight": 0.75,
+                    "weights": {"QQQ": 0.4},
+                    "cash_weight": 0.6,
+                    "optimizer_diagnostics": {
+                        "expected_return_5d": 0.025,
+                        "expected_risk_5d": 0.04,
+                        "turnover_fraction": 0.55,
+                        "estimated_cost_fraction": 0.001,
+                        "actual_sector_exposure": {"Technology": 0.25},
+                        "target_sector_exposure": {"Healthcare": 0.4},
+                    },
+                },
+            ],
+        },
+        "result": {
+            "daily": [
+                {
+                    "session": "2025-01-16",
+                    "equity": 10250,
+                    "cash": 6150,
+                    "positions": {"QQQ": 10},
+                }
+            ],
+            "final_ledger": {
+                "cash": 6150,
+                "positions": {"QQQ": 10},
+                "fills": [],
+                "corporate_actions": [],
+            },
+        },
+        "performance": {
+            "strategy": {},
+            "benchmark": {},
+            "benchmark_equity": [],
+            "benchmark_relative_return": None,
+            "tracking_error": None,
+            "information_ratio": None,
+        },
+    }
+    job = {
+        "id": 906,
+        "status": "completed",
+        "phase": "completed",
+        "completed_sessions": 0,
+        "total_sessions": None,
+        "created_at": "2025-01-16T22:00:00Z",
+        "started_at": "2025-01-16T22:00:01Z",
+        "finished_at": "2025-01-16T22:00:02Z",
+        "error": None,
+        "artifact_id": "c" * 64,
+        "strategy_id": 7,
+        "strategy_version": 1,
+    }
+
+    def backtests(route) -> None:
+        request = route.request
+        parsed = urlsplit(request.url)
+        if request.method != "GET":
+            route.continue_()
+        elif parsed.path == "/api/backtests/906/result":
+            route.fulfill(json=artifact)
+        elif parsed.path == "/api/backtests":
+            status = parse_qs(parsed.query).get("status", [None])[0]
+            if status == "failed":
+                route.fulfill(json=[])
+            elif status == "completed":
+                route.fulfill(json=[job])
+            else:
+                route.continue_()
+        else:
+            route.continue_()
+
+    page.route("**/api/backtests**", backtests)
+    return artifact
+
+
+def check_portfolio_diagnostics(page) -> None:
+    section = page.locator("#portfolio")
+    rows = section.locator('[aria-label="Historical allocation history"] tbody tr')
+    rows.first.wait_for(state="visible", timeout=10000)
+    if rows.count() != 2:
+        raise AssertionError("Portfolio did not show both current and legacy artifact events")
+    latest = rows.nth(0).locator("td").all_inner_texts()
+    expected = [
+        "2025-01-15",
+        "2025-01-16",
+        "SPY: 25.00%",
+        "75.00%",
+        "QQQ: 40.00%",
+        "60.00%",
+        "2.50%",
+        "4.00%",
+        "55.00%",
+        "0.10%",
+        "Technology: 25.00%",
+        "Healthcare: 40.00%",
+    ]
+    if latest != expected:
+        raise AssertionError(f"Portfolio diagnostics differ from the saved artifact: {latest}")
+    legacy = rows.nth(1).locator("td").all_inner_texts()
+    if legacy[2:4] != ["Unavailable", "Unavailable"] or legacy[6:] != [
+        "Unavailable",
+        "Unavailable",
+        "Unavailable",
+        "Unavailable",
+        "Unavailable",
+        "Unavailable",
+    ]:
+        raise AssertionError("Legacy portfolio fields were not shown as unavailable")
+    for constraint in ("max_weight: 0.2", "min_cash_weight: 0.1", "max_sector_exposure: 0.35"):
+        section.get_by_text(constraint, exact=False).wait_for(timeout=10000)
+    section.get_by_text(
+        "These are not live holdings or current portfolio weights", exact=False
+    ).wait_for(timeout=10000)
+
+
 def check_backtest_progress(page, state: dict[str, object]) -> None:
     section = page.get_by_role("region", name="Backtest jobs and results")
     status = page.get_by_role("status")
@@ -2047,6 +2191,8 @@ def main() -> None:
                         if args.section == "overview":
                             mock_dashboard_alerts(page)
                             dashboard_paper_state = mock_dashboard_paper_account_details(page)
+                        if args.section == "portfolio":
+                            mock_portfolio_result(page)
                         market_data_state = (
                             mock_market_data_ingestion(page)
                             if args.section == "market-data"
@@ -2063,6 +2209,8 @@ def main() -> None:
                         if args.section == "backtesting":
                             assert backtest_state is not None
                             check_backtest_progress(page, backtest_state)
+                        if args.section == "portfolio":
+                            check_portfolio_diagnostics(page)
                         if args.section == "strategies":
                             check_strategy_list_race(page)
                             check_strategy_membership_csv_import(page)
