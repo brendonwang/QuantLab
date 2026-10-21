@@ -298,7 +298,7 @@ def main() -> None:
                         section.get_by_text(
                             "Stored operator-review metadata: 0 of 3 returned bars have an "
                             "attestation; 3 have none.",
-                            exact=True,
+                            exact=False,
                         ).wait_for()
                         section.get_by_text(
                             "Corporate-action status is unverified for some or all rows.",

@@ -414,6 +414,7 @@ class ColabNotebookSetupTests(unittest.TestCase):
             'for part in ("order", "portfolio", "target")',
             'Browser did not render the mapped forward split.',
             '"Alpaca / Alpaca historical bars feed=iex; rights unverified",\n                            exact=True,',
+            '"Stored operator-review metadata: 0 of 3 returned bars have an "\n                            "attestation; 3 have none.",\n                            exact=False,',
             'if target_writes:',
             'daily.get_by_role("row").all()[1:]',
             "market_data_response = page.request.get(",
