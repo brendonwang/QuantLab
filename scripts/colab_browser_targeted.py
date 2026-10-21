@@ -1684,13 +1684,80 @@ def check_portfolio_diagnostics(page) -> None:
     ).wait_for(timeout=10000)
 
 
-def create_synthetic_portfolio_backtest(page, base_url: str) -> tuple[int, dict[str, object]]:
+def assert_portfolio_artifact_provenance(
+    artifact: dict[str, object], bars, strategy_config: dict[str, object]
+) -> None:
+    import hashlib
+    import json
+
+    from quantlab_core import input_bars_sha256
+
+    manifest = artifact.get("manifest", {})
+    parameters = manifest.get("parameters", {})
+    expected_config_sha256 = hashlib.sha256(
+        json.dumps(
+            strategy_config, sort_keys=True, separators=(",", ":"), allow_nan=False
+        ).encode()
+    ).hexdigest()
+    if (
+        manifest.get("input_bars_sha256") != input_bars_sha256(bars)
+        or parameters.get("strategy_config_sha256") != expected_config_sha256
+    ):
+        raise AssertionError(
+            "Persisted artifact does not match stored fixture bars and submitted strategy config."
+        )
+
+
+def portfolio_artifact_input_bars(
+    stored_bars, optimizer_symbols: set[str], events: list[dict[str, object]],
+    feature_start, end, execution_end,
+):
     from datetime import date
+
+    from quantlab_core import ExpectedReturns, estimate_5d_covariance_with_inputs
+
+    feature_bars = tuple(bar for bar in stored_bars if feature_start <= bar.session <= end)
+    selected_bars = tuple(
+        bar for bar in stored_bars if feature_start <= bar.session <= execution_end
+    )
+    optimizer_bars = tuple(
+        bar for bar in stored_bars if bar.symbol in optimizer_symbols and bar.session <= end
+    )
+    covariance_input_bars = {}
+    for event in events:
+        if not event.get("optimizer_diagnostics"):
+            continue
+        expected = ExpectedReturns(
+            date.fromisoformat(event["signal_session"]),
+            {
+                signal["symbol"]: signal["expected_absolute_return_5d"]
+                for signal in event["signals"]
+            },
+        )
+        _, used_bars = estimate_5d_covariance_with_inputs(optimizer_bars, expected)
+        covariance_input_bars.update({(bar.symbol, bar.session): bar for bar in used_bars})
+    return tuple(
+        {
+            (bar.symbol, bar.session): bar
+            for bar in (*feature_bars, *selected_bars, *covariance_input_bars.values())
+        }.values()
+    )
+
+
+def create_synthetic_portfolio_backtest(
+    page, base_url: str, data_dir: Path
+) -> tuple[int, dict[str, object]]:
+    from datetime import date, timedelta
     from math import fsum, isclose, isfinite
     from urllib.parse import urlencode
 
     from colab_browser_smoke import checked_out_source_revision
-    from quantlab_core import next_xnys_session
+    from quantlab_core import (
+        ParquetMarketDataStore,
+        next_xnys_session,
+        previous_xnys_session,
+        xnys_sessions,
+    )
 
     data_start, data_end = date(2018, 1, 2), date(2025, 2, 28)
     start, end = date(2025, 1, 2), data_end
@@ -1726,6 +1793,18 @@ def create_synthetic_portfolio_backtest(page, base_url: str) -> tuple[int, dict[
         raise AssertionError(
             f"Synthetic mean-variance strategy failed: HTTP {strategy_response.status}."
         )
+    effective_config = strategy_response.json()["config"]
+    effective_config.update(
+        threshold=float(effective_config["threshold"]),
+        max_weight=float(effective_config["max_weight"]),
+        eligible_symbols_by_session={
+            session: sorted(symbols)
+            for session, symbols in effective_config["eligible_symbols_by_session"].items()
+        },
+        risk_aversion=float(effective_config["risk_aversion"]),
+        turnover_penalty=float(effective_config["turnover_penalty"]),
+        min_cash_weight=float(effective_config["min_cash_weight"]),
+    )
     job_response = page.request.post(
         f"{base_url}/api/backtests",
         data={
@@ -1761,6 +1840,32 @@ def create_synthetic_portfolio_backtest(page, base_url: str) -> tuple[int, dict[
     exported = page.request.get(f"{base_url}/api/backtests/{job_id}/export")
     manifest = artifact.get("manifest", {})
     events = artifact.get("manifest", {}).get("events", [])
+    if not events:
+        raise AssertionError("Synthetic Portfolio artifact contains no allocation events.")
+
+    previous_session = previous_xnys_session(start)
+    warmup_sessions = xnys_sessions(
+        previous_session - timedelta(days=365),
+        start - timedelta(days=1),
+    )[-200:]
+    feature_start = warmup_sessions[0]
+    execution_end = max(date.fromisoformat(event["execution_session"]) for event in events)
+    symbols = {
+        symbol
+        for members in effective_config["eligible_symbols_by_session"].values()
+        for symbol in members
+    } | {"SPY"}
+    history_start = date(start.year - 7, 1, 1)
+    with ParquetMarketDataStore(data_dir / "market-data" / "market.duckdb") as store:
+        stored_bars = tuple(
+            bar
+            for symbol in sorted(symbols)
+            for bar in store.get_daily(symbol, history_start, next_xnys_session(end))
+        )
+    artifact_bars = portfolio_artifact_input_bars(
+        stored_bars, symbols - {"SPY"}, events, feature_start, end, execution_end
+    )
+    assert_portfolio_artifact_provenance(artifact, artifact_bars, effective_config)
     if (
         exported.status != 200
         or exported.json() != artifact
@@ -2445,7 +2550,9 @@ def main() -> None:
                             mock_dashboard_alerts(page)
                             dashboard_paper_state = mock_dashboard_paper_account_details(page)
                         portfolio_fixture = (
-                            create_synthetic_portfolio_backtest(page, base_url)
+                            create_synthetic_portfolio_backtest(
+                                page, base_url, temporary_path / "data"
+                            )
                             if args.section == "portfolio"
                             else None
                         )

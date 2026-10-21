@@ -9,7 +9,16 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from quantlab_core import next_xnys_session, weekly_rebalance_sessions
+from quantlab_core import (
+    DailyOHLCV,
+    ExpectedReturns,
+    estimate_5d_covariance_with_inputs,
+    input_bars_sha256,
+    next_xnys_session,
+    synthetic_daily_bars,
+    weekly_rebalance_sessions,
+    xnys_sessions,
+)
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "colab_browser_smoke.py"
 SPEC = importlib.util.spec_from_file_location("colab_browser_smoke", SCRIPT)
@@ -1172,7 +1181,7 @@ class ColabBrowserSmokeTests(unittest.TestCase):
             self.assertIn(expected, flow)
         main = source.split("def main()", 1)[1]
         self.assertNotIn("mock_portfolio_result(page)", main)
-        self.assertIn("create_synthetic_portfolio_backtest(page, base_url)", main)
+        self.assertIn("create_synthetic_portfolio_backtest(", main)
         self.assertIn("check_persisted_portfolio_artifact(page, portfolio_artifact)", main)
         self.assertIn("process = restart_portfolio_api(", main)
         self.assertIn("response.url.endswith(f\"/api/backtests/{job_id}/result\")", main)
@@ -1181,6 +1190,73 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         self.assertIn("result.json() != artifact", source)
         self.assertIn("exported.json() != artifact", source)
         self.assertIn("fsum(actual_weights.values()) + actual_cash", source)
+
+    def test_portfolio_provenance_asserts_runtime_bar_and_config_parity(self):
+        import hashlib
+        import json
+        from datetime import date
+
+        bar = DailyOHLCV(
+            "QLPORT", date(2025, 1, 2), 10, 11, 9, 10.5, 100,
+            provider="synthetic", license="generated",
+            data_origin="synthetic_generated", corporate_actions_status="verified",
+        )
+        config = {"allocation_method": "mean_variance", "threshold": -1.0}
+        config_sha256 = hashlib.sha256(
+            json.dumps(config, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
+        ).hexdigest()
+        artifact = {
+            "manifest": {
+                "input_bars_sha256": input_bars_sha256([bar]),
+                "parameters": {"strategy_config_sha256": config_sha256},
+            }
+        }
+
+        TARGETED.assert_portfolio_artifact_provenance(artifact, [bar], config)
+        altered_bar = DailyOHLCV(
+            "QLPORT", date(2025, 1, 2), 10, 11, 9, 10.4, 100,
+            provider="synthetic", license="generated",
+            data_origin="synthetic_generated", corporate_actions_status="verified",
+        )
+        with self.assertRaises(AssertionError):
+            TARGETED.assert_portfolio_artifact_provenance(artifact, [altered_bar], config)
+        with self.assertRaises(AssertionError):
+            TARGETED.assert_portfolio_artifact_provenance(
+                artifact, [bar], {**config, "threshold": 0}
+            )
+
+    def test_portfolio_artifact_input_bars_reconstructs_exact_union(self):
+        from datetime import date
+
+        sessions = xnys_sessions(date(2017, 1, 1), date(2025, 1, 20))
+        signal_session, execution_session = sessions[-2:]
+        bars = synthetic_daily_bars(("QLPORT", "SPY"), sessions, seed=20261021)
+        feature_start = sessions[-180]
+        event = {
+            "signal_session": signal_session.isoformat(),
+            "execution_session": execution_session.isoformat(),
+            "signals": [{"symbol": "QLPORT", "expected_absolute_return_5d": 0.01}],
+            "optimizer_diagnostics": {"expected_return_5d": 0.01},
+        }
+
+        actual = TARGETED.portfolio_artifact_input_bars(
+            bars, {"QLPORT"}, [event], feature_start, signal_session, execution_session
+        )
+        _, covariance_bars = estimate_5d_covariance_with_inputs(
+            bars,
+            ExpectedReturns(signal_session, {"QLPORT": 0.01}),
+        )
+        expected_keys = {
+            (bar.symbol, bar.session)
+            for bar in bars
+            if feature_start <= bar.session <= execution_session
+        } | {(bar.symbol, bar.session) for bar in covariance_bars}
+
+        self.assertEqual(
+            {(bar.symbol, bar.session) for bar in actual}, expected_keys
+        )
+        self.assertTrue(any(bar.session < feature_start for bar in actual))
+        self.assertTrue(any(bar.symbol == "SPY" for bar in actual))
 
     def test_paper_trading_navigation_uses_the_primary_navigation_landmark(self):
         source = SCRIPT.read_text(encoding="utf-8")
