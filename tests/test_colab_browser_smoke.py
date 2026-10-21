@@ -962,17 +962,26 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         check = source.split("def check_supervised_paper_lifecycle(", 1)[1].split(
             "\ndef hold_initial_strategy_list(", 1
         )[0]
+        fixture = source.split("def seed_targeted_paper_data(", 1)[1].split(
+            "\ndef open_server_socket(", 1
+        )[0]
 
         self.assertIn('"Synthetic supervised lifecycle"', check)
         self.assertIn('"eligible_symbols_by_session": membership', check)
-        self.assertIn('"Generated synthetic data; test only"', check)
         self.assertIn(
-            "from quantlab_core import next_xnys_session, previous_xnys_session, xnys_sessions",
+            "from quantlab_core import previous_xnys_session, xnys_sessions",
             check,
         )
-        self.assertIn("execution_session = next_xnys_session(signal_session)", check)
-        self.assertIn('rows_by_symbol["QLFLOW"].append(', check)
-        self.assertIn('"end": execution_day', check)
+        self.assertIn("execution_session = next_xnys_session(signal_session)", fixture)
+        self.assertIn('provider="Synthetic browser fixture"', fixture)
+        self.assertIn('license="Generated synthetic data; test only"', fixture)
+        self.assertIn('data_origin="synthetic_generated"', fixture)
+        self.assertIn('corporate_actions_status="verified"', fixture)
+        self.assertIn("dividend_cash=0", fixture)
+        self.assertIn("split_factor=1", fixture)
+        self.assertIn("store.put(bars)", fixture)
+        self.assertNotIn("/import-csv", check)
+        self.assertIn('seed_targeted_paper_data(temporary_path / "data")', source)
         self.assertIn('name="Start session", exact=True', check)
         self.assertIn('filter(\n        has_text="Synthetic supervised lifecycle"', check)
         self.assertIn('name="Generate signal", exact=True', check)

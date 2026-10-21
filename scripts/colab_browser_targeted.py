@@ -103,6 +103,51 @@ def seed_targeted_model_data(data_dir: Path) -> str:
     return sessions[-1].isoformat()
 
 
+def seed_targeted_paper_data(data_dir: Path) -> None:
+    from datetime import date, timedelta
+
+    from quantlab_core import (
+        DailyOHLCV,
+        ParquetMarketDataStore,
+        next_xnys_session,
+        previous_xnys_session,
+        xnys_sessions,
+    )
+
+    signal_session = date(2025, 1, 3)
+    warmup_start = previous_xnys_session(signal_session) - timedelta(days=365)
+    execution_session = next_xnys_session(signal_session)
+    sessions = xnys_sessions(warmup_start, execution_session)
+    bars = []
+    for index, session in enumerate(sessions):
+        for symbol, starting_price in (("SPY", 100.0), ("QLFLOW", 10.0)):
+            price = starting_price + index * 0.05
+            bars.append(
+                DailyOHLCV(
+                    symbol=symbol,
+                    session=session,
+                    open=price,
+                    high=price,
+                    low=price,
+                    close=price,
+                    volume=100_000,
+                    provider="Synthetic browser fixture",
+                    license="Generated synthetic data; test only",
+                    adjusted_open=price,
+                    adjusted_high=price,
+                    adjusted_low=price,
+                    adjusted_close=price,
+                    adjusted_volume=100_000,
+                    dividend_cash=0,
+                    split_factor=1,
+                    data_origin="synthetic_generated",
+                    corporate_actions_status="verified",
+                )
+            )
+    with ParquetMarketDataStore(data_dir / "market-data" / "market.duckdb") as store:
+        store.put(bars)
+
+
 def open_server_socket(port: int = 0) -> socket.socket:
     server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -545,7 +590,7 @@ def check_supervised_paper_lifecycle(
     """Exercise a local supervised paper session with deterministic synthetic bars."""
     from datetime import date, timedelta
 
-    from quantlab_core import next_xnys_session, previous_xnys_session, xnys_sessions
+    from quantlab_core import previous_xnys_session, xnys_sessions
 
     section = page.locator("#paper-trading")
     account_id = section.locator(".paper-toolbar label").filter(
@@ -585,7 +630,6 @@ def check_supervised_paper_lifecycle(
     signal_session = date(2025, 1, 3)
     warmup_start = previous_xnys_session(signal_session) - timedelta(days=365)
     sessions = xnys_sessions(warmup_start, signal_session)
-    execution_session = next_xnys_session(signal_session)
     membership = {session.isoformat(): ["QLFLOW"] for session in sessions}
     strategy_response = page.request.post(
         f"{base_url}/api/strategies",
@@ -605,39 +649,6 @@ def check_supervised_paper_lifecycle(
             f"Synthetic strategy creation returned HTTP {strategy_response.status}"
         )
     strategy = strategy_response.json()
-
-    rows_by_symbol = {"QLFLOW": [], "SPY": []}
-    for index, session in enumerate(sessions):
-        day = session.isoformat()
-        spy = 100 + index * 0.05
-        flow = 10 + index * 0.05
-        rows_by_symbol["SPY"].append(f"{day},SPY,{spy},{spy},{spy},{spy},100000")
-        rows_by_symbol["QLFLOW"].append(
-            f"{day},QLFLOW,{flow},{flow},{flow},{flow},100000"
-        )
-    execution_day = execution_session.isoformat()
-    execution_price = 10 + len(sessions) * 0.05
-    rows_by_symbol["QLFLOW"].append(
-        f"{execution_day},QLFLOW,{execution_price},{execution_price},"
-        f"{execution_price},{execution_price},100000"
-    )
-    for symbol, rows in rows_by_symbol.items():
-        csv_text = "session,symbol,open,high,low,close,volume\n" + "\n".join(rows) + "\n"
-        response = page.request.post(
-            f"{base_url}/api/market-data/{symbol}/import-csv",
-            params={
-                "start": sessions[0].isoformat(),
-                "end": execution_day,
-                "provider": "Synthetic browser fixture",
-                "license": "Generated synthetic data; test only",
-            },
-            headers={"content-type": "text/csv"},
-            data=csv_text,
-        )
-        if response.status != 200:
-            raise AssertionError(
-                f"Synthetic {symbol} market data import returned HTTP {response.status}"
-            )
 
     # This strategy is a server-side fixture, so reload to refresh the shared page state.
     page.reload(wait_until="domcontentloaded")
@@ -2460,6 +2471,8 @@ def main() -> None:
             model_signal_date = seed_targeted_model_data(temporary_path / "data")
         if args.section == "market-data":
             seed_targeted_market_data(temporary_path / "data")
+        if args.section == "paper-trading":
+            seed_targeted_paper_data(temporary_path / "data")
         uvicorn_log_path = temporary_path / "uvicorn.log"
         with uvicorn_log_path.open("wb") as log:
             server = open_server_socket()
