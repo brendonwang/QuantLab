@@ -1044,7 +1044,7 @@ class ColabBrowserSmokeTests(unittest.TestCase):
             source,
         )
 
-    def test_targeted_portfolio_check_loads_and_asserts_persisted_diagnostics(self):
+    def test_targeted_portfolio_check_renders_artifact_values_and_legacy_unavailable_fields(self):
         routes = {}
         page = SimpleNamespace(
             route=lambda pattern, handler: routes.setdefault(pattern, handler)

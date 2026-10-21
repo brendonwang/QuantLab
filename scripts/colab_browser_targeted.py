@@ -1666,7 +1666,7 @@ def check_portfolio_diagnostics(page) -> None:
         "Healthcare: 40.00%",
     ]
     if latest != expected:
-        raise AssertionError(f"Portfolio diagnostics differ from the saved artifact: {latest}")
+        raise AssertionError(f"Portfolio diagnostics differ from the artifact response: {latest}")
     legacy = rows.nth(1).locator("td").all_inner_texts()
     if legacy[2:4] != ["Unavailable", "Unavailable"] or legacy[6:] != [
         "Unavailable",
