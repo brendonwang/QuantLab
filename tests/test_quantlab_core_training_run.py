@@ -700,6 +700,27 @@ class TrainingRunTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "schema does not match"):
             run_training_job(_job(manifest), manifest, self.directory)
 
+    def test_rejects_interior_symbol_history_gap_before_training(self):
+        sessions = xnys_sessions(date(2022, 1, 3), date(2024, 12, 31))[:337]
+        bars_path = self.directory / "bars.parquet"
+        bars = pl.read_parquet(bars_path).filter(
+            ~((pl.col("symbol") == "AAA") & (pl.col("session") == sessions[250]))
+        )
+        bars.write_parquet(bars_path)
+        manifest = make_training_dataset_manifest(
+            self.directory,
+            provider="tiingo",
+            provider_plan="eligible test plan",
+            eligibility_source="point-in-time fixture membership",
+            terms_url="https://app.tiingo.com/tos/",
+            reviewed_on=date.today(),
+            source_retention_allowed=True,
+            derived_artifacts_allowed=True,
+            cloud_processing_allowed=True,
+        )
+        with self.assertRaisesRegex(ValueError, "gapped AAA history"):
+            run_training_job(_job(manifest), manifest, self.directory)
+
     def test_rejects_incomplete_validation_labels(self):
         sessions = xnys_sessions(date(2022, 1, 3), date(2024, 12, 31))[:337]
         bars_path = self.directory / "bars.parquet"
