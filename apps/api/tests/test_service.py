@@ -357,6 +357,39 @@ class ServiceTests(unittest.TestCase):
                     service.stop(settings)
             kill.assert_not_called()
 
+    def test_stop_clears_pid_if_process_exits_before_signal(self):
+        with tempfile.TemporaryDirectory() as data_dir:
+            settings = Settings(Path(data_dir))
+            settings.ensure_directories()
+            pid_path = service._pid_path(settings)
+            pid_path.write_text("123\n")
+            with patch.object(service.os, "kill", side_effect=ProcessLookupError) as kill:
+                with (
+                    patch.object(service, "_alive", return_value=True),
+                    patch.object(service, "_owns_service", return_value=True),
+                    patch.object(service, "_healthy", return_value=False),
+                ):
+                    self.assertFalse(service.stop(settings))
+            kill.assert_called_once_with(123, service.signal.SIGTERM)
+            self.assertFalse(pid_path.exists())
+
+    def test_stop_refuses_healthy_listener_if_process_exits_before_signal(self):
+        with tempfile.TemporaryDirectory() as data_dir:
+            settings = Settings(Path(data_dir))
+            settings.ensure_directories()
+            pid_path = service._pid_path(settings)
+            pid_path.write_text("123\n")
+            with patch.object(service.os, "kill", side_effect=ProcessLookupError) as kill:
+                with (
+                    patch.object(service, "_alive", return_value=True),
+                    patch.object(service, "_owns_service", return_value=True),
+                    patch.object(service, "_healthy", return_value=True),
+                ):
+                    with self.assertRaisesRegex(RuntimeError, "service PID is not alive"):
+                        service.stop(settings)
+            kill.assert_called_once_with(123, service.signal.SIGTERM)
+            self.assertFalse(pid_path.exists())
+
     def test_stop_does_not_remove_live_unrelated_pid_file(self):
         with tempfile.TemporaryDirectory() as data_dir:
             settings = Settings(Path(data_dir))

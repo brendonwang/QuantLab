@@ -248,7 +248,16 @@ def _stop(settings: Settings) -> bool:
         raise RuntimeError(
             f"service PID {pid} is unrelated or cannot be verified; refusing to signal it"
         )
-    os.kill(pid, signal.SIGTERM)
+    try:
+        os.kill(pid, signal.SIGTERM)
+    except ProcessLookupError:
+        pid_path.unlink(missing_ok=True)
+        if _healthy():
+            raise RuntimeError(
+                f"{HOST}:{PORT} is healthy but its service PID is not alive; "
+                "refusing to stop an unowned process"
+            )
+        return False
     deadline = time.monotonic() + 10
     while time.monotonic() < deadline:
         if not _alive(pid):
