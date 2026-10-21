@@ -18,10 +18,15 @@ function exposureRows(exposure: Record<string, number> | null | undefined) {
   return exposure == null ? null : Object.entries(exposure).sort(([a], [b]) => a.localeCompare(b));
 }
 
-function allocationRows(weights: Record<string, number> | null | undefined) {
+function allocationRows(
+  weights: Record<string, number> | null | undefined,
+  otherWeights?: Record<string, number>,
+) {
   if (weights == null) return "Unavailable";
-  const rows = Object.entries(weights).sort(([a], [b]) => a.localeCompare(b));
-  return rows.length ? rows.map(([symbol, weight]) => `${symbol}: ${percent(weight)}`).join(" · ") : "Cash only";
+  const symbols = [...new Set([...Object.keys(weights), ...Object.keys(otherWeights ?? {})])].sort();
+  return symbols.length
+    ? symbols.map((symbol) => `${symbol}: ${percent(weights[symbol] ?? 0)}`).join(" · ")
+    : "Cash only";
 }
 
 function grossTurnover(actual: Record<string, number> | undefined, target: Record<string, number>) {
@@ -92,7 +97,7 @@ export default function PortfolioPanel({ refreshKey }: { refreshKey: number }) {
             const targetSectors = exposureRows(diagnostics?.target_sector_exposure);
             const turnover = diagnostics?.turnover_fraction ?? grossTurnover(event.actual_weights, event.weights);
             const sectorText = (rows: [string, number][] | null) => rows == null ? "Unavailable" : rows.length ? rows.map(([sector, weight]) => `${sector}: ${percent(weight)}`).join(" · ") : "None";
-            return <tr key={`${event.signal_session}-${event.execution_session}`}><td>{event.signal_session ?? "Unavailable"}</td><td>{event.execution_session ?? "Unavailable"}</td><td>{allocationRows(event.actual_weights)}</td><td>{percent(event.actual_cash_weight)}</td><td>{allocationRows(event.weights)}</td><td>{percent(event.cash_weight)}</td><td>{diagnostics ? percent(diagnostics.expected_return_5d) : "Unavailable"}</td><td>{diagnostics ? percent(diagnostics.expected_risk_5d) : "Unavailable"}</td><td>{percent(turnover)}</td><td>{percent(diagnostics?.estimated_cost_fraction)}</td><td>{sectorText(actualSectors)}</td><td>{sectorText(targetSectors)}</td></tr>;
+            return <tr key={`${event.signal_session}-${event.execution_session}`}><td>{event.signal_session ?? "Unavailable"}</td><td>{event.execution_session ?? "Unavailable"}</td><td>{allocationRows(event.actual_weights, event.weights)}</td><td>{percent(event.actual_cash_weight)}</td><td>{allocationRows(event.weights, event.actual_weights)}</td><td>{percent(event.cash_weight)}</td><td>{diagnostics ? percent(diagnostics.expected_return_5d) : "Unavailable"}</td><td>{diagnostics ? percent(diagnostics.expected_risk_5d) : "Unavailable"}</td><td>{percent(turnover)}</td><td>{percent(diagnostics?.estimated_cost_fraction)}</td><td>{sectorText(actualSectors)}</td><td>{sectorText(targetSectors)}</td></tr>;
           })}</tbody></table></div> : <p className="portfolio-muted">No rebalance events were recorded in this artifact.</p>}
           <p className="portfolio-muted">Sector exposure reflects operator-supplied mappings used at each signal date; missing classifications are unavailable.</p>
           <p className="portfolio-muted">Configured constraints: {manifest?.parameters ? Object.entries(manifest.parameters).filter(([key]) => /constraint|sector|weight|turnover|risk|exposure/i.test(key)).map(([key, value]) => `${key}: ${typeof value === "string" ? value : JSON.stringify(value)}`).join(" · ") || "None recorded" : "Unavailable in artifact"}</p>

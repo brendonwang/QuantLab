@@ -28,10 +28,11 @@ test("portfolio presents historical actual and target weights with diagnostics a
   for (const label of ["Signal-close actual allocation", "Next-session target allocation", "Expected return (5 sessions)", "Expected risk (5 sessions)", "Gross turnover", "Estimated cost", "Actual sector exposure", "Target sector exposure", "Configured constraints:"]) {
     assert.ok(source.includes(label), `missing ${label}`);
   }
-  assert.match(source, /allocationRows\(event\.actual_weights\)/);
-  assert.match(source, /allocationRows\(event\.weights\)/);
-  assert.match(source, /rows\.length \? rows\.map/);
-  assert.match(source, /return rows\.length \? .* : "Cash only"/);
+  assert.match(source, /allocationRows\(event\.actual_weights, event\.weights\)/);
+  assert.match(source, /allocationRows\(event\.weights, event\.actual_weights\)/);
+  assert.match(source, /symbols = \[\.\.\.new Set/);
+  assert.match(source, /weights\[symbol\] \?\? 0/);
+  assert.match(source, /: "Cash only"/);
   assert.match(source, /Sector exposure reflects operator-supplied mappings used at each signal date/);
   assert.match(source, /These are not live holdings or current portfolio weights/);
   assert.match(source, /Latest failed backtest #/);

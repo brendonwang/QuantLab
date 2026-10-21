@@ -1084,8 +1084,8 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         source = TARGETED_SCRIPT.read_text(encoding="utf-8")
         self.assertIn("def check_portfolio_diagnostics(page)", source)
         self.assertIn("if args.section == \"portfolio\":", source)
-        self.assertIn('"Technology: 25.00%"', source)
-        self.assertIn('"Healthcare: 40.00%"', source)
+        self.assertIn('"QQQ: 0.00% · SPY: 25.00%"', source)
+        self.assertIn('"QQQ: 40.00% · SPY: 0.00%"', source)
         self.assertIn('"Legacy portfolio fields were not shown as unavailable"', source)
 
     def test_paper_trading_navigation_uses_the_primary_navigation_landmark(self):
