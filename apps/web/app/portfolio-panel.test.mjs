@@ -22,6 +22,26 @@ test("portfolio displays the loaded artifact run identifier", () => {
   assert.match(source, /\{artifact\.run_id\}/);
 });
 
+test("portfolio presents historical actual and target weights with diagnostics and constraints", () => {
+  const source = readFileSync(new URL("./portfolio-panel.tsx", import.meta.url), "utf8");
+
+  for (const label of ["Signal-close actual allocation", "Next-session target allocation", "Expected return (5 sessions)", "Expected risk (5 sessions)", "Gross turnover", "Estimated cost", "Actual sector exposure", "Target sector exposure", "Configured constraints:"]) {
+    assert.ok(source.includes(label), `missing ${label}`);
+  }
+  assert.match(source, /allocationRows\(event\.actual_weights\)/);
+  assert.match(source, /allocationRows\(event\.weights\)/);
+  assert.match(source, /rows\.length \? rows\.map/);
+  assert.match(source, /return rows\.length \? .* : "Cash only"/);
+  assert.match(source, /Sector exposure reflects operator-supplied mappings used at each signal date/);
+  assert.match(source, /These are not live holdings or current portfolio weights/);
+  assert.match(source, /Latest failed backtest #/);
+  assert.match(source, /api\.listBacktests\("failed"\)/);
+  assert.match(source, /function grossTurnover\(/);
+  assert.match(source, /grossTurnover\(event\.actual_weights, event\.weights\)/);
+  assert.match(source, /if \(weights == null\) return "Unavailable"/);
+  assert.match(source, /diagnostics\?\.actual_sector_exposure/);
+});
+
 test("portfolio retries a failed result request for the same completed backtest", async () => {
   const jobs = [{ id: 42, status: "completed" }];
   const loadedIds = [];

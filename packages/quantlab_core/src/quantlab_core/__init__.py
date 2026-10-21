@@ -16,6 +16,7 @@ from .calendar import (
 from .covariance import estimate_5d_covariance, estimate_5d_covariance_with_inputs
 from .data_quality import DailyDataQualityReport, check_daily_data_quality
 from .events import (
+    OptimizerDiagnostics,
     RebalanceEvent,
     SymbolSignal,
     build_rebalance_events,
@@ -97,6 +98,7 @@ __all__ = [
     "BacktestPerformance",
     "EquityPoint",
     "PerformanceMetrics",
+    "OptimizerDiagnostics",
     "analyze_backtest",
     "CorporateActionEntry",
     "TransactionCostEstimate",

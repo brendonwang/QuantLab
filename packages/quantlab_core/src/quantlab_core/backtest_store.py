@@ -16,7 +16,7 @@ from typing import Iterable, Mapping
 
 from .backtest import HistoricalBacktestResult
 from .calendar import is_xnys_session, next_xnys_session
-from .events import RebalanceEvent
+from .events import OptimizerDiagnostics, RebalanceEvent
 from .features import FEATURE_COLUMNS
 from .market_data import DailyOHLCV, _symbol
 from .performance import BacktestPerformance, analyze_backtest
@@ -228,7 +228,7 @@ def input_bars_sha256(bars: Iterable[DailyOHLCV]) -> str:
 
 
 def _event_data(event: RebalanceEvent) -> dict[str, object]:
-    return {
+    output: dict[str, object] = {
         "signal_session": event.signal_session.isoformat(),
         "execution_session": event.execution_session.isoformat(),
         "signals": [
@@ -243,6 +243,30 @@ def _event_data(event: RebalanceEvent) -> dict[str, object]:
         "weights": dict(sorted(event.weights.items())),
         "cash_weight": event.cash_weight,
     }
+    if event.actual_weights is not None:
+        output["actual_weights"] = dict(sorted(event.actual_weights.items()))
+        output["actual_cash_weight"] = event.actual_cash_weight
+    if event.optimizer_diagnostics is not None:
+        diagnostics = event.optimizer_diagnostics
+        if not isinstance(diagnostics, OptimizerDiagnostics):
+            raise ValueError("event optimizer diagnostics must be an OptimizerDiagnostics record")
+        output["optimizer_diagnostics"] = {
+            "expected_return_5d": diagnostics.expected_return_5d,
+            "expected_risk_5d": diagnostics.expected_risk_5d,
+            "turnover_fraction": diagnostics.turnover_fraction,
+            "estimated_cost_fraction": diagnostics.estimated_cost_fraction,
+            "actual_sector_exposure": (
+                None
+                if diagnostics.actual_sector_exposure is None
+                else dict(diagnostics.actual_sector_exposure)
+            ),
+            "target_sector_exposure": (
+                None
+                if diagnostics.target_sector_exposure is None
+                else dict(diagnostics.target_sector_exposure)
+            ),
+        }
+    return output
 
 
 def _canonical_event_rows(events: Iterable[RebalanceEvent]) -> list[dict[str, object]]:

@@ -4599,6 +4599,22 @@ class ApiTest(unittest.TestCase):
             )
             self.assertAlmostEqual(artifact["manifest"]["events"][0]["weights"]["AAA"], 0.2)
             self.assertAlmostEqual(artifact["manifest"]["events"][0]["cash_weight"], 0.8)
+            rebalance = artifact["manifest"]["events"][0]
+            self.assertEqual(rebalance["actual_weights"], {})
+            self.assertEqual(rebalance["actual_cash_weight"], 1.0)
+            self.assertEqual(
+                rebalance["optimizer_diagnostics"]["actual_sector_exposure"],
+                {"Technology": 0.0},
+            )
+            self.assertAlmostEqual(
+                rebalance["optimizer_diagnostics"]["target_sector_exposure"]["Technology"],
+                0.2,
+                places=5,
+            )
+            self.assertAlmostEqual(
+                rebalance["optimizer_diagnostics"]["turnover_fraction"], 0.2, places=5
+            )
+            self.assertGreaterEqual(rebalance["optimizer_diagnostics"]["expected_risk_5d"], 0)
             self.assertEqual(len(artifact["manifest"]["input_bars_sha256"]), 64)
             result_end = max(
                 date.fromisoformat(event["execution_session"])

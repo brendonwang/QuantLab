@@ -296,6 +296,10 @@ class HistoricalBacktestTests(unittest.TestCase):
             [{"SPY": 0.6}, {"SPY": 0.25, "QQQ": 0.5}],
         )
         self.assertEqual([event.cash_weight for event in result.events], [0.4, 0.25])
+        self.assertEqual(result.events[0].actual_weights, {})
+        self.assertEqual(result.events[0].actual_cash_weight, 1)
+        self.assertEqual(result.events[1].actual_weights, {"SPY": 900 / 1180})
+        self.assertAlmostEqual(result.events[1].actual_cash_weight, 280 / 1180)
         self.assertAlmostEqual(result.final_ledger.positions["SPY"], 1180 * 0.25 / 15)
         self.assertAlmostEqual(result.final_ledger.positions["QQQ"], 1180 * 0.5 / 25)
 

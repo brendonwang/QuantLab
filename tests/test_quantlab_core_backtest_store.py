@@ -14,6 +14,7 @@ from quantlab_core import (
     DailyOHLCV,
     EquityPoint,
     HistoricalBacktestResult,
+    OptimizerDiagnostics,
     PerformanceMetrics,
     PortfolioLedger,
     RebalanceEvent,
@@ -540,6 +541,51 @@ class BacktestArtifactStoreTests(unittest.TestCase):
                     events=[claimed],
                     bars=[bar()],
                 )
+
+    def test_manifest_persists_signal_close_weights_and_optimizer_diagnostics(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            store = BacktestArtifactStore(temporary)
+            snapshot = RebalanceEvent(
+                date(2024, 4, 1),
+                date(2024, 4, 2),
+                (),
+                {"SPY": 0.4},
+                0.6,
+                {"QQQ": 0.25},
+                0.75,
+                OptimizerDiagnostics(
+                    expected_return_5d=0.02,
+                    expected_risk_5d=0.03,
+                    turnover_fraction=0.4,
+                    estimated_cost_fraction=0.001,
+                    actual_sector_exposure={"technology": 0.25},
+                    target_sector_exposure={"technology": 0.4},
+                ),
+            )
+
+            run_id = store.write(
+                result(events=[snapshot]),
+                performance(),
+                code_revision=REVISION,
+                parameters=PARAMETERS,
+                events=[snapshot],
+                bars=[bar()],
+            )
+
+            saved = store.read(run_id)["manifest"]["events"][0]
+            self.assertEqual(saved["actual_weights"], {"QQQ": 0.25})
+            self.assertEqual(saved["actual_cash_weight"], 0.75)
+            self.assertEqual(
+                saved["optimizer_diagnostics"],
+                {
+                    "expected_return_5d": 0.02,
+                    "expected_risk_5d": 0.03,
+                    "turnover_fraction": 0.4,
+                    "estimated_cost_fraction": 0.001,
+                    "actual_sector_exposure": {"technology": 0.25},
+                    "target_sector_exposure": {"technology": 0.4},
+                },
+            )
 
 
 if __name__ == "__main__":

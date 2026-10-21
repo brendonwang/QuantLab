@@ -15,7 +15,7 @@ from dataclasses import replace
 from datetime import date, datetime, timedelta, timezone
 from functools import wraps
 from importlib.metadata import version
-from math import floor, fsum, isclose, isfinite, nextafter
+from math import floor, fsum, isclose, isfinite, nextafter, sqrt
 from pathlib import Path
 from threading import Event, Lock, RLock, Thread
 from typing import Any, Callable, Literal
@@ -40,6 +40,7 @@ from quantlab_core import (
     CsvDailyMarketDataProvider,
     ExpectedReturns,
     ModelBundleStore,
+    OptimizerDiagnostics,
     ParquetMarketDataStore,
     PendingOrder,
     PortfolioConstraints,
@@ -2015,6 +2016,14 @@ def _execute_backtest(
                 tuple(selected[symbol] for symbol in sorted(selected)),
                 dict(targets.weights),
                 targets.cash_weight,
+                optimizer_diagnostics=OptimizerDiagnostics(
+                    expected_return_5d=targets.expected_return,
+                    expected_risk_5d=sqrt(max(0.0, targets.variance)),
+                    turnover_fraction=targets.turnover_fraction,
+                    estimated_cost_fraction=targets.estimated_cost_fraction,
+                    actual_sector_exposure=targets.actual_sector_exposure,
+                    target_sector_exposure=targets.target_sector_exposure,
+                ),
             )
 
     if events:

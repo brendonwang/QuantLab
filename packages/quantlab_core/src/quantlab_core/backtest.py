@@ -1,13 +1,13 @@
 """Causal event-driven historical backtest execution."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime
-from math import isfinite, nextafter
+from math import fsum, isfinite, nextafter
 from types import MappingProxyType
 from typing import Callable, Iterable, Mapping
 
 from .calendar import is_xnys_session, next_xnys_session, xnys_sessions
-from .events import RebalanceEvent
+from .events import OptimizerDiagnostics, RebalanceEvent
 from .ledger import PortfolioLedger
 from .market_data import DailyOHLCV, _symbol
 from .orders import SimulatedMarketOrder, SimulatedOrderFill, simulate_market_order_fill
@@ -141,8 +141,51 @@ def _validated_event(event: RebalanceEvent) -> RebalanceEvent:
         or abs(sum(weights.values()) + cash_weight - 1) > 1e-12
     ):
         raise ValueError("event cash and target weights must sum to one")
+    actual_weights = None
+    actual_cash_weight = None
+    if event.actual_weights is not None or event.actual_cash_weight is not None:
+        if not isinstance(event.actual_weights, Mapping) or event.actual_cash_weight is None:
+            raise ValueError("event actual weights and cash must be supplied together")
+        actual_weights = {}
+        for raw_symbol, raw_weight in event.actual_weights.items():
+            if not isinstance(raw_symbol, str):
+                raise ValueError("event actual weights must have unique symbols and finite numbers")
+            symbol = _symbol(raw_symbol)
+            try:
+                weight = float(raw_weight)
+            except (OverflowError, TypeError, ValueError):
+                weight = float("nan")
+            if (
+                symbol in actual_weights
+                or isinstance(raw_weight, bool)
+                or not isfinite(weight)
+                or not 0 <= weight <= 1
+            ):
+                raise ValueError("event actual weights must have unique symbols and finite numbers")
+            actual_weights[symbol] = weight
+        try:
+            actual_cash_weight = float(event.actual_cash_weight)
+        except (OverflowError, TypeError, ValueError):
+            actual_cash_weight = float("nan")
+        if (
+            isinstance(event.actual_cash_weight, bool)
+            or not isfinite(actual_cash_weight)
+            or not 0 <= actual_cash_weight <= 1
+            or abs(fsum(actual_weights.values()) + actual_cash_weight - 1) > 1e-12
+        ):
+            raise ValueError("event actual weights and cash must sum to one")
+    diagnostics = event.optimizer_diagnostics
+    if diagnostics is not None and not isinstance(diagnostics, OptimizerDiagnostics):
+        raise ValueError("event optimizer diagnostics must be an OptimizerDiagnostics record")
     return RebalanceEvent(
-        event.signal_session, event.execution_session, event.signals, weights, cash_weight
+        event.signal_session,
+        event.execution_session,
+        event.signals,
+        weights,
+        cash_weight,
+        None if actual_weights is None else MappingProxyType(dict(sorted(actual_weights.items()))),
+        actual_cash_weight,
+        diagnostics,
     )
 
 
@@ -288,11 +331,19 @@ def run_historical_backtest(
                 )
             signal_marks = {symbol: signal_bars[symbol].close for symbol in required_symbols}
             signal_equity = ledger.equity(signal_marks)
+            if not isfinite(signal_equity) or signal_equity <= 0:
+                raise ValueError("signal-session portfolio equity must be finite and positive")
+            actual_weights = {
+                symbol: ledger.positions[symbol] * signal_marks[symbol] / signal_equity
+                for symbol in sorted(ledger.positions)
+            }
+            actual_cash_weight = ledger.cash / signal_equity
+            if not all(isfinite(weight) for weight in actual_weights.values()) or not isfinite(
+                actual_cash_weight
+            ):
+                raise ValueError("signal-session actual portfolio weights must be finite")
             if target_allocator is not None:
-                current_weights = {
-                    symbol: ledger.positions[symbol] * signal_marks[symbol] / signal_equity
-                    for symbol in sorted(ledger.positions)
-                }
+                current_weights = actual_weights
                 allocated = target_allocator(event, current_weights, signal_bars, signal_equity)
                 allocated = _validated_event(allocated)
                 if (
@@ -310,6 +361,13 @@ def run_historical_backtest(
                     {symbol: signal_bars[symbol].close for symbol in allocated.weights}
                 )
                 event = allocated
+            event = _validated_event(
+                replace(
+                    event,
+                    actual_weights=actual_weights,
+                    actual_cash_weight=actual_cash_weight,
+                )
+            )
             effective_events[session] = event
             targets = {
                 symbol: signal_equity * weight / signal_marks[symbol]

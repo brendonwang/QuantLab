@@ -1,8 +1,11 @@
 """Scheduled rebalance events built from baseline forecasts."""
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
-from math import isclose, isfinite
+from math import fsum, isclose, isfinite
+from numbers import Real
+from types import MappingProxyType
 
 import polars as pl
 
@@ -20,12 +23,73 @@ class SymbolSignal:
 
 
 @dataclass(frozen=True)
+class OptimizerDiagnostics:
+    expected_return_5d: float
+    expected_risk_5d: float
+    turnover_fraction: float | None
+    estimated_cost_fraction: float | None
+    actual_sector_exposure: Mapping[str, float] | None = None
+    target_sector_exposure: Mapping[str, float] | None = None
+
+    def __post_init__(self) -> None:
+        for name in ("expected_return_5d", "expected_risk_5d"):
+            raw = getattr(self, name)
+            if isinstance(raw, bool) or not isinstance(raw, Real):
+                raise ValueError(f"{name} must be finite")
+            try:
+                value = float(raw)
+            except OverflowError as exc:
+                raise ValueError(f"{name} must be finite") from exc
+            if not isfinite(value) or (name == "expected_risk_5d" and value < 0):
+                raise ValueError(f"{name} must be finite and nonnegative when applicable")
+            object.__setattr__(self, name, value)
+        for name in ("turnover_fraction", "estimated_cost_fraction"):
+            raw = getattr(self, name)
+            if raw is None:
+                continue
+            if isinstance(raw, bool) or not isinstance(raw, Real):
+                raise ValueError(f"{name} must be finite and nonnegative")
+            try:
+                value = float(raw)
+            except OverflowError as exc:
+                raise ValueError(f"{name} must be finite and nonnegative") from exc
+            if not isfinite(value) or value < 0:
+                raise ValueError(f"{name} must be finite and nonnegative")
+            object.__setattr__(self, name, value)
+        for name in ("actual_sector_exposure", "target_sector_exposure"):
+            raw = getattr(self, name)
+            if raw is None:
+                continue
+            if not isinstance(raw, Mapping):
+                raise ValueError(f"{name} must be a mapping")
+            exposure = {}
+            for sector, fraction in raw.items():
+                if not isinstance(sector, str) or not sector or sector != sector.strip():
+                    raise ValueError(f"{name} must use non-empty sector names")
+                if isinstance(fraction, bool) or not isinstance(fraction, Real):
+                    raise ValueError(f"{name} values must be finite weights in [0, 1]")
+                try:
+                    value = float(fraction)
+                except OverflowError as exc:
+                    raise ValueError(f"{name} values must be finite weights in [0, 1]") from exc
+                if not isfinite(value) or not 0 <= value <= 1:
+                    raise ValueError(f"{name} values must be finite weights in [0, 1]")
+                exposure[sector] = value
+            if fsum(exposure.values()) > 1 + 1e-9:
+                raise ValueError(f"{name} must sum to at most one")
+            object.__setattr__(self, name, MappingProxyType(dict(sorted(exposure.items()))))
+
+
+@dataclass(frozen=True)
 class RebalanceEvent:
     signal_session: date
     execution_session: date
     signals: tuple[SymbolSignal, ...]
     weights: dict[str, float]
     cash_weight: float
+    actual_weights: Mapping[str, float] | None = None
+    actual_cash_weight: float | None = None
+    optimizer_diagnostics: OptimizerDiagnostics | None = None
 
 
 def weekly_rebalance_sessions(start: date, end: date) -> tuple[date, ...]:

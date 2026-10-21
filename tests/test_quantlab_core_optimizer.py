@@ -192,6 +192,11 @@ def test_constraints_limit_trade_by_adv_and_sector_lookthrough():
     )
     assert liquidity.weights["SPY"] == pytest.approx(0.001, abs=1e-6)
     assert sectors.weights["SPY"] == pytest.approx(1 / 6, abs=1e-6)
+    assert sectors.actual_sector_exposure == pytest.approx({"other": 0, "technology": 0})
+    assert sectors.target_sector_exposure == pytest.approx(
+        {"other": 0.1, "technology": 1 / 15}
+    )
+    assert sectors.turnover_fraction == pytest.approx(1 / 6, abs=1e-6)
 
 
 def test_transaction_costs_count_buy_and_sell_turnover():

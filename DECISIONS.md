@@ -496,3 +496,10 @@ Strategy backtests may pin a registered bundle by its exact SHA. Validate the re
 **Decision:** Sequence the next verticals as synthetic Ridge training through shared `quantlab_core.run_training_job`, export in free Colab, then hash-verified model import, registration, activation, and forecast-only inference on macOS ARM64; Alpaca snapshot ingestion using fixtures only; then static-export packaging. The training fixture must use a distinct strict manifest and generated-only bars without provider-rights attestations; this does not relax Tiingo/provider dataset validation. Archive the synthetic result JSON for reproducibility, but do not import it through the provider-rights-gated training-result API. Ridge acceptance creates no orders and makes no performance claim. Keep provider-backed training-result import blocked until local-retention, derived-artifact, and Colab-processing rights are independently verified. Preserve all 92 task IDs and leave every release gate pending unless exact-SHA evidence already verifies it.
 
 **Reason:** This advances portable synthetic evidence and provider-boundary implementation without treating fixture authorization as data rights or partial milestone checks as release acceptance.
+
+## D-070 — Preserve signal-close portfolio diagnostics in backtest artifacts
+
+**Status:** Accepted
+**Decision:** Record each rebalance's actual portfolio weights and cash marked from the signal-session close before the next-session target is applied. Persist optimizer expected return, risk, gross turnover, estimated cost, and sector look-through with that event, using five-session units and signal-date operator-supplied classifications. Historical artifacts created before these fields existed must display them as unavailable. Keep these simulation snapshots separate from current paper-account holdings; sector exposure remains unavailable when its point-in-time classifications are missing.
+
+**Reason:** Operators need to compare the state the optimizer observed with its next-session target and recorded constraints without presenting historical backtest values as current holdings or implying independent sector-data provenance.

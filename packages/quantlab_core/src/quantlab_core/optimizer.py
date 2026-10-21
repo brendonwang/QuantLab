@@ -3,7 +3,7 @@
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date, datetime
-from math import isfinite
+from math import fsum, isfinite
 from numbers import Real
 from types import MappingProxyType
 
@@ -42,6 +42,19 @@ def _symbol_values(
             raise ValueError(f"{name} contains duplicate normalized symbols")
         normalized[symbol] = _number(value, name, minimum=minimum)
     return dict(sorted(normalized.items()))
+
+
+def _aggregate_sector_exposure(
+    weights: Mapping[str, float],
+    sector_exposures: Mapping[str, Mapping[str, float]] | None,
+) -> dict[str, float] | None:
+    if sector_exposures is None:
+        return None
+    totals: dict[str, list[float]] = {}
+    for symbol, sectors in sector_exposures.items():
+        for sector, fraction in sectors.items():
+            totals.setdefault(sector, []).append(weights.get(symbol, 0.0) * fraction)
+    return {sector: fsum(values) for sector, values in sorted(totals.items())}
 
 
 @dataclass(frozen=True)
@@ -168,9 +181,40 @@ class PortfolioTargets:
     objective_value: float
     turnover_fraction: float | None = None
     estimated_cost_fraction: float | None = None
+    actual_sector_exposure: Mapping[str, float] | None = None
+    target_sector_exposure: Mapping[str, float] | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "weights", MappingProxyType(dict(sorted(self.weights.items()))))
+        for name in ("actual_sector_exposure", "target_sector_exposure"):
+            exposure = getattr(self, name)
+            if exposure is None:
+                continue
+            if not isinstance(exposure, Mapping):
+                raise ValueError(f"{name} must be a mapping")
+            values = {}
+            for sector, raw in exposure.items():
+                error = f"{name} must contain finite sector weights summing to at most one"
+                if (
+                    not isinstance(sector, str)
+                    or not sector
+                    or isinstance(raw, bool)
+                    or not isinstance(raw, Real)
+                ):
+                    raise ValueError(error)
+                try:
+                    value = float(raw)
+                except OverflowError as exc:
+                    raise ValueError(error) from exc
+                if not isfinite(value) or not 0 <= value <= 1:
+                    raise ValueError(error)
+                values[sector] = value
+            values = dict(sorted(values.items()))
+            if fsum(values.values()) > 1 + 1e-9:
+                raise ValueError(
+                    f"{name} must contain finite sector weights summing to at most one"
+                )
+            object.__setattr__(self, name, MappingProxyType(values))
 
 
 def optimize_portfolio(
@@ -226,6 +270,7 @@ def optimize_portfolio(
     objective = mu @ weights - risk_aversion * cp.quad_form(weights, cp.psd_wrap(sigma))
     bounds = np.full(len(symbols), max_weight)
     terms = [weights >= 0, weights <= bounds]
+    current = np.zeros(len(symbols))
     max_invested = 1.0
     cost_rate = None
     max_delta = None
@@ -385,6 +430,13 @@ def optimize_portfolio(
         statistics.extend((turnover_value, estimated_cost_value))
     if not np.isfinite(statistics).all():
         raise RuntimeError("portfolio optimization returned non-finite statistics")
+    actual_sector_exposure = _aggregate_sector_exposure(
+        {symbol: float(weight) for symbol, weight in zip(symbols, current)},
+        None if constraints is None else constraints.sector_exposures,
+    )
+    target_sector_exposure = _aggregate_sector_exposure(
+        target_weights, None if constraints is None else constraints.sector_exposures
+    )
     return PortfolioTargets(
         target_weights,
         float(1 - total_weight),
@@ -393,4 +445,6 @@ def optimize_portfolio(
         objective_value,
         turnover_value,
         estimated_cost_value,
+        actual_sector_exposure,
+        target_sector_exposure,
     )
