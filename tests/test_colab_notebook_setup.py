@@ -238,6 +238,9 @@ class ColabNotebookSetupTests(unittest.TestCase):
         targeted_browser_instructions = next(
             cell for cell in cells if "## Targeted browser check" in cell
         )
+        change_tier_instructions = next(
+            cell for cell in cells if "## Change-based verification tiers" in cell
+        )
         release_browser = next(
             cell
             for cell in cells
@@ -251,7 +254,10 @@ class ColabNotebookSetupTests(unittest.TestCase):
             and '"scripts/colab_workflows.py"' in cell
         )
 
-        self.assertIn('os.environ.get("QUANTLAB_REF", "")', sync)
+        self.assertIn('REF = os.environ.get("QUANTLAB_REF") or input(', sync)
+        self.assertIn("Enter the full 40- or 64-character commit SHA to verify:", sync)
+        self.assertIn("focused `.mjs` unit tests", change_tier_instructions)
+        self.assertIn("--experimental-strip-types", change_tier_instructions)
         self.assertIn("full 40- or 64-character Git commit SHA", sync)
         self.assertIn("for invalid_ref in (", sync)
         for invalid_ref in (
