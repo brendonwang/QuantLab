@@ -225,6 +225,7 @@ def test_alpaca_adjusted_session_mismatch_preserves_existing_snapshot(tmp_path):
         "unsupported-undated",
         "non-usd",
         "unit-split",
+        "negative-split-rate",
         "revised",
         "duplicate",
     ]
@@ -288,6 +289,21 @@ def test_invalid_alpaca_actions_preserve_existing_snapshot(tmp_path, scenario):
                     "alternate_symbol": "SPY.WS",
                     "alternate_cusip": "987654321",
                     "alternate_rate": 1,
+                }]
+            },
+            "next_page_token": None,
+        }]
+    elif scenario == "negative-split-rate":
+        action_pages = [{
+            "corporate_actions": {
+                "forward_splits": [{
+                    "id": action["id"],
+                    "process_date": action["process_date"],
+                    "symbol": "SPY",
+                    "cusip": "123456789",
+                    "new_rate": -2,
+                    "old_rate": -1,
+                    "ex_date": session.isoformat(),
                 }]
             },
             "next_page_token": None,

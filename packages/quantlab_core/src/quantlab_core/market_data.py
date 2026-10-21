@@ -703,9 +703,11 @@ class AlpacaMarketDataProvider:
                             factor = Decimal(1)
                         elif action_type in {"forward_splits", "reverse_splits"}:
                             cash = Decimal(0)
-                            factor = Decimal(str(record["new_rate"])) / Decimal(
-                                str(record["old_rate"])
-                            )
+                            old_rate = Decimal(str(record["old_rate"]))
+                            new_rate = Decimal(str(record["new_rate"]))
+                            if old_rate <= 0 or new_rate <= 0:
+                                raise ValueError
+                            factor = new_rate / old_rate
                         else:
                             raise ValueError("unsupported corporate action")
                         if (
