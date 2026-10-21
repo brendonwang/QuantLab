@@ -655,6 +655,7 @@ Implement the following 92 tasks, splitting individual tasks further when approp
 
 ## Milestone G — Portfolio Optimization
 
+  - Current-source local model-comparison and split regressions (2026-10-21, exact source SHA `91f73d9ca38f103b191c64714c5e85f50925e0ac`, macOS ARM64): `./.venv/bin/pytest -q tests/test_quantlab_core_model_evaluation.py tests/test_quantlab_core_temporal_split.py` passed **14 tests in 3.66s** (78 existing exchange-calendar deprecation warnings). This verifies row matching, finite metric inputs, fold-boundary leakage checks, and temporal splits at this source revision; it is not Colab/Linux training or a performance result. Colab parity, actual provider rights review, and release gates remain pending.
 - [x] **T062:** Define expected-return and covariance contracts.
   - Allocation: Implement optimizer and constraints locally. Run large optimization/backtest scenarios in Colab; verify bounded portfolio behavior and ARM64 dependencies on Mac.
   - Progress: Added immutable shared-core contracts for five-session absolute-return forecasts and unannualized five-session covariance. They enforce XNYS signal dates, sorted normalized symbols, finite values, symmetric positive semidefinite risk, and matching session/universe; Colab integration remains pending.
