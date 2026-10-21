@@ -23,7 +23,7 @@ from quantlab_core import (
     synthetic_daily_bars,
     xnys_sessions,
 )
-from quantlab_core.training_job import SYNTHETIC_RETRIEVAL
+from quantlab_core.training_job import ALPACA_RETRIEVAL, SYNTHETIC_RETRIEVAL
 from quantlab_core.training_run import _load_dataset_manifest, _load_training_inputs
 
 WORKFLOWS_SPEC = importlib.util.spec_from_file_location(
@@ -33,57 +33,60 @@ WORKFLOWS = importlib.util.module_from_spec(WORKFLOWS_SPEC)
 WORKFLOWS_SPEC.loader.exec_module(WORKFLOWS)
 
 
-def _job(manifest: bytes) -> bytes:
+def _job(manifest: bytes, *, provider: str = "tiingo", feed: str = "iex") -> bytes:
     sessions = xnys_sessions(date(2022, 1, 3), date(2024, 12, 31))
-    return make_training_job_bundle(
-        {
-            "format": "quantlab-training-job-v1",
-            "job_id": "training-run-test",
-            "strategy": {"name": "momentum_baseline", "market_symbol": "SPY"},
-            "features": list(FEATURE_COLUMNS),
-            "target": {
-                "name": "absolute_five_session_open_to_open_return",
-                "horizon_sessions": 5,
-                "entry": "next_open",
-                "exit": "open_after_five_sessions",
-            },
-            "dataset": {
-                "provider": "tiingo",
-                "manifest_sha256": hashlib.sha256(manifest).hexdigest(),
-                "retrieval": (
-                    "Tiingo adjusted daily OHLCV from immutable Parquet inputs; "
-                    "no live retrieval or provider credential."
-                ),
-                "development_start": sessions[0].isoformat(),
-                "development_end": sessions[337].isoformat(),
-                "holdout_start": sessions[338].isoformat(),
-                "holdout_end": sessions[370].isoformat(),
-            },
-            "split": {
-                "train_start": sessions[205].isoformat(),
-                "train_end": sessions[270].isoformat(),
-                "validation_start": sessions[282].isoformat(),
-                "validation_end": sessions[330].isoformat(),
-                "purge_sessions": 6,
-            },
-            "seed": 42,
-            "model": {"type": "ridge", "alpha": 1.0},
-            "output_schema": {
-                "format": "quantlab-training-result-v1",
-                "required": [
-                    "job_id",
-                    "model_type",
-                    "settings",
-                    "train_rows",
-                    "validation_rows",
-                    "validation_mse",
-                    "model_bundle_sha256",
-                    "dataset_manifest_sha256",
-                    "input_files_sha256",
-                ],
-            },
-        }
-    )
+    job = {
+        "format": "quantlab-training-job-v1",
+        "job_id": "training-run-test",
+        "strategy": {"name": "momentum_baseline", "market_symbol": "SPY"},
+        "features": list(FEATURE_COLUMNS),
+        "target": {
+            "name": "absolute_five_session_open_to_open_return",
+            "horizon_sessions": 5,
+            "entry": "next_open",
+            "exit": "open_after_five_sessions",
+        },
+        "dataset": {
+            "provider": provider,
+            "manifest_sha256": hashlib.sha256(manifest).hexdigest(),
+            "retrieval": ALPACA_RETRIEVAL
+            if provider == "alpaca"
+            else (
+                "Tiingo adjusted daily OHLCV from immutable Parquet inputs; "
+                "no live retrieval or provider credential."
+            ),
+            "development_start": sessions[0].isoformat(),
+            "development_end": sessions[337].isoformat(),
+            "holdout_start": sessions[338].isoformat(),
+            "holdout_end": sessions[370].isoformat(),
+        },
+        "split": {
+            "train_start": sessions[205].isoformat(),
+            "train_end": sessions[270].isoformat(),
+            "validation_start": sessions[282].isoformat(),
+            "validation_end": sessions[330].isoformat(),
+            "purge_sessions": 6,
+        },
+        "seed": 42,
+        "model": {"type": "ridge", "alpha": 1.0},
+        "output_schema": {
+            "format": "quantlab-training-result-v1",
+            "required": [
+                "job_id",
+                "model_type",
+                "settings",
+                "train_rows",
+                "validation_rows",
+                "validation_mse",
+                "model_bundle_sha256",
+                "dataset_manifest_sha256",
+                "input_files_sha256",
+            ],
+        },
+    }
+    if provider == "alpaca":
+        job["dataset"]["market_data"] = {"feed": feed, "adjustment": "all"}
+    return make_training_job_bundle(job)
 
 
 class TrainingRunTests(unittest.TestCase):
@@ -119,7 +122,7 @@ class TrainingRunTests(unittest.TestCase):
         self.temporary.cleanup()
 
     def test_dataset_manifest_creation_rejects_synthetic_provider(self):
-        with self.assertRaisesRegex(ValueError, "Tiingo-only"):
+        with self.assertRaisesRegex(ValueError, "require Tiingo or Alpaca"):
             make_training_dataset_manifest(
                 self.directory,
                 provider="synthetic",
@@ -174,6 +177,91 @@ class TrainingRunTests(unittest.TestCase):
         self.assertEqual(metadata["validation_mse"], result["validation_mse"])
         self.assertEqual(metadata["source_revision"], source_revision)
         self.assertGreater(len(model._coefficients), 0)
+
+    def test_alpaca_training_uses_all_adjusted_bars_and_never_falls_back_to_raw(self):
+        sessions = xnys_sessions(date(2022, 1, 3), date(2024, 12, 31))[:337]
+        raw_bars = synthetic_daily_bars(("SPY", "AAA", "BBB"), sessions, seed=12)
+        split_session = sessions[170]
+        bars = []
+        for bar in raw_bars:
+            post_split = bar.session >= split_session
+            raw_price_factor = 0.5 if post_split else 1.0
+            raw_volume_factor = 2.0 if post_split else 1.0
+            bars.append(
+                replace(
+                    bar,
+                    open=bar.open * raw_price_factor,
+                    high=bar.high * raw_price_factor,
+                    low=bar.low * raw_price_factor,
+                    close=bar.close * raw_price_factor,
+                    volume=bar.volume * raw_volume_factor,
+                    provider="Alpaca",
+                    license="Alpaca historical bars feed=iex; adjustment=all; rights unverified",
+                    adjusted_open=bar.open * 0.5,
+                    adjusted_high=bar.high * 0.5,
+                    adjusted_low=bar.low * 0.5,
+                    adjusted_close=bar.close * 0.5,
+                    adjusted_volume=bar.volume * 2.0,
+                    split_factor=2.0 if bar.session == split_session else 1.0,
+                    data_origin="provider_api",
+                    corporate_actions_status="snapshot",
+                )
+            )
+        pl.DataFrame([asdict(bar) for bar in bars]).write_parquet(self.directory / "bars.parquet")
+        manifest = make_training_dataset_manifest(
+            self.directory,
+            provider="Alpaca",
+            provider_plan="fixture-only reviewed plan",
+            eligibility_source="point-in-time fixture membership",
+            terms_url="https://files.alpaca.markets/disclosures/library/TermsAndConditions.pdf",
+            reviewed_on=date.today(),
+            source_retention_allowed=True,
+            derived_artifacts_allowed=True,
+            cloud_processing_allowed=True,
+            feed="iex",
+        )
+        bundle, result_bytes = run_training_job(
+            _job(manifest, provider="alpaca"),
+            manifest,
+            self.directory,
+            source_revision="c" * 40,
+        )
+        result = json.loads(result_bytes)
+        self.assertGreater(result["train_rows"], 0)
+        self.assertGreater(result["validation_rows"], 0)
+        self.assertEqual(
+            load_model_bundle(bundle)[1]["training_job"]["dataset"]["market_data"],
+            {"feed": "iex", "adjustment": "all"},
+        )
+
+        wrong_feed_job = _job(manifest, provider="alpaca", feed="sip")
+        with self.assertRaisesRegex(ValueError, "matching feed"):
+            run_training_job(wrong_feed_job, manifest, self.directory)
+
+        pl.read_parquet(self.directory / "bars.parquet").with_columns(
+            *[
+                pl.lit(None, dtype=pl.Float64).alias(name)
+                for name in ("adjusted_open", "adjusted_high", "adjusted_low", "adjusted_close")
+            ]
+        ).write_parquet(self.directory / "bars.parquet")
+        missing_adjustment_manifest = make_training_dataset_manifest(
+            self.directory,
+            provider="Alpaca",
+            provider_plan="fixture-only reviewed plan",
+            eligibility_source="point-in-time fixture membership",
+            terms_url="https://files.alpaca.markets/disclosures/library/TermsAndConditions.pdf",
+            reviewed_on=date.today(),
+            source_retention_allowed=True,
+            derived_artifacts_allowed=True,
+            cloud_processing_allowed=True,
+            feed="iex",
+        )
+        with self.assertRaisesRegex(ValueError, "adjustment=all OHLCV"):
+            run_training_job(
+                _job(missing_adjustment_manifest, provider="alpaca"),
+                missing_adjustment_manifest,
+                self.directory,
+            )
 
     def test_training_rejects_a_non_full_source_revision_before_reading_data(self):
         with self.assertRaisesRegex(ValueError, "full lowercase Git SHA"):
@@ -313,11 +401,11 @@ class TrainingRunTests(unittest.TestCase):
                 load_model_bundle(again_bundle)[0]._coefficients.tolist(),
                 model._coefficients.tolist(),
             )
-            with self.assertRaisesRegex(ValueError, "Tiingo source review"):
+            with self.assertRaisesRegex(ValueError, "provider-backed dataset review"):
                 _load_dataset_manifest(manifest, job)
-            with self.assertRaisesRegex(ValueError, "requires reviewed Tiingo source data"):
+            with self.assertRaisesRegex(ValueError, "requires reviewed provider source data"):
                 run_hyperparameter_search(job_bundle, manifest, first_dir, [{"alpha": 1.0}])
-            with self.assertRaisesRegex(ValueError, "requires reviewed Tiingo source data"):
+            with self.assertRaisesRegex(ValueError, "requires reviewed provider source data"):
                 run_walk_forward_comparison(job_bundle, manifest, first_dir)
 
     def test_synthetic_training_rejects_provider_bars_and_fake_generator_metadata(self):
@@ -784,9 +872,7 @@ class ColabSyntheticBacktestNotebookTests(unittest.TestCase):
         self.assertEqual(parsed.output, output_path)
         self.assertIs(captured["check"], True)
         self.assertEqual(captured["cwd"], namespace["DEST"])
-        self.assertEqual(
-            captured["check_name"], "release-synthetic-historical-backtest"
-        )
+        self.assertEqual(captured["check_name"], "release-synthetic-historical-backtest")
 
 
 if __name__ == "__main__":

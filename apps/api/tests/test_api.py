@@ -71,6 +71,7 @@ from quantlab_core import (
     previous_xnys_session,
     xnys_sessions,
 )
+from quantlab_core.training_job import ALPACA_RETRIEVAL
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
@@ -88,7 +89,10 @@ ALPACA_REVIEW = json.dumps({
 
 
 def _valid_model_bundle(
-    dataset_manifest_sha256: str = "a" * 64, *, source_revision: str | None = None
+    dataset_manifest_sha256: str = "a" * 64,
+    *,
+    source_revision: str | None = None,
+    provider: str = "tiingo",
 ) -> bytes:
     features = pl.DataFrame(
         [[float(row + column) for column in range(len(FEATURE_COLUMNS))] for row in range(12)],
@@ -97,6 +101,22 @@ def _valid_model_bundle(
     )
     model = RidgeRegressor(alpha=0.5).fit(features, np.full(features.height, 0.05))
     purge = xnys_sessions(date(2024, 6, 28), date(2024, 7, 17))
+    dataset = {
+        "provider": provider,
+        "manifest_sha256": dataset_manifest_sha256,
+        "retrieval": (
+            ALPACA_RETRIEVAL
+            if provider == "alpaca"
+            else "Tiingo adjusted daily OHLCV from immutable Parquet inputs; "
+            "no live retrieval or provider credential."
+        ),
+        "development_start": "2024-01-02",
+        "development_end": "2024-12-31",
+        "holdout_start": "2025-01-10",
+        "holdout_end": "2025-06-30",
+    }
+    if provider == "alpaca":
+        dataset["market_data"] = {"feed": "iex", "adjustment": "all"}
     job = make_training_job_bundle(
         {
             "format": "quantlab-training-job-v1",
@@ -109,18 +129,7 @@ def _valid_model_bundle(
                 "entry": "next_open",
                 "exit": "open_after_five_sessions",
             },
-            "dataset": {
-                "provider": "tiingo",
-                "manifest_sha256": dataset_manifest_sha256,
-                "retrieval": (
-                    "Tiingo adjusted daily OHLCV from immutable Parquet inputs; "
-                    "no live retrieval or provider credential."
-                ),
-                "development_start": "2024-01-02",
-                "development_end": "2024-12-31",
-                "holdout_start": "2025-01-10",
-                "holdout_end": "2025-06-30",
-            },
+            "dataset": dataset,
             "split": {
                 "train_start": "2024-01-02",
                 "train_end": purge[0].isoformat(),
@@ -234,8 +243,8 @@ def _model_comparison_payload():
         "dataset_manifest_sha256": "a" * 64,
         "input_files_sha256": {"bars.parquet": "b" * 64, "eligibility.parquet": "c" * 64},
         "license_review": {
-            "provider_plan": "test plan",
-            "terms_url": "https://example.com/terms",
+            "provider_plan": "retention-permitted plan",
+            "terms_url": "https://www.tiingo.com/terms",
             "reviewed_on": "2024-01-02",
             "source_retention_allowed": True,
             "derived_artifacts_allowed": True,
@@ -867,6 +876,18 @@ class ApiTest(unittest.TestCase):
             },
         }
 
+    @classmethod
+    def _alpaca_dataset_manifest(cls):
+        manifest = cls._dataset_manifest()
+        manifest["format"] = "quantlab-training-dataset-v3"
+        manifest["provider"] = "Alpaca"
+        manifest["market_data"] = {"feed": "iex", "adjustment": "all"}
+        manifest["license_review"]["provider_plan"] = "Basic IEX reviewed plan"
+        manifest["license_review"]["terms_url"] = (
+            "https://files.alpaca.markets/disclosures/library/TermsAndConditions.pdf"
+        )
+        return manifest
+
     def test_training_dataset_manifest_registry_is_content_addressed_and_immutable(self):
         manifest = self._dataset_manifest()
         manifest["eligibility_source"] = "éligibilité 🇫🇷"
@@ -900,6 +921,39 @@ class ApiTest(unittest.TestCase):
             self.client.post("/api/training-dataset-manifests", json=invalid_hash).status_code,
             422,
         )
+
+    def test_alpaca_training_manifest_requires_versioned_all_adjusted_feed(self):
+        manifest = self._alpaca_dataset_manifest()
+        accepted = self.client.post("/api/training-dataset-manifests", json=manifest)
+        self.assertEqual(accepted.status_code, 201, accepted.text)
+        self.assertEqual(accepted.json()["verification_status"], "unverified")
+
+        invalid = self._alpaca_dataset_manifest()
+        invalid["market_data"]["adjustment"] = "raw"
+        rejected = self.client.post("/api/training-dataset-manifests", json=invalid)
+        self.assertEqual(rejected.status_code, 422)
+
+    def test_alpaca_model_comparison_import_matches_registered_manifest(self):
+        manifest = self._alpaca_dataset_manifest()
+        registered = self.client.post("/api/training-dataset-manifests", json=manifest)
+        self.assertEqual(registered.status_code, 201, registered.text)
+        payload = _model_comparison_payload()
+        payload["dataset_manifest_sha256"] = registered.json()["sha256"]
+        payload["input_files_sha256"] = manifest["files"]
+        payload["license_review"] = manifest["license_review"]
+
+        imported = self.client.post("/api/model-comparisons/import", json=payload)
+        self.assertEqual(imported.status_code, 201, imported.text)
+
+        mismatched_review = _model_comparison_payload()
+        mismatched_review["dataset_manifest_sha256"] = registered.json()["sha256"]
+        mismatched_review["input_files_sha256"] = manifest["files"]
+        mismatched_review["license_review"] = {
+            **manifest["license_review"],
+            "provider_plan": "other",
+        }
+        rejected = self.client.post("/api/model-comparisons/import", json=mismatched_review)
+        self.assertEqual(rejected.status_code, 422)
 
     def test_training_job_validation_uses_shared_xnys_calendar(self):
         _, metadata = load_model_bundle(_valid_model_bundle())
@@ -968,10 +1022,16 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(duplicate.status_code, 201)
         self.assertEqual(duplicate.json()["sha256"], first.json()["sha256"])
 
-    def _training_result_fixture(self, source_revision: str | None = None):
-        manifest = self._dataset_manifest()
+    def _training_result_fixture(
+        self, source_revision: str | None = None, *, provider: str = "tiingo"
+    ):
+        manifest = (
+            self._alpaca_dataset_manifest() if provider == "alpaca" else self._dataset_manifest()
+        )
         registered = self.client.post("/api/training-dataset-manifests", json=manifest).json()
-        bundle = _valid_model_bundle(registered["sha256"], source_revision=source_revision)
+        bundle = _valid_model_bundle(
+            registered["sha256"], source_revision=source_revision, provider=provider
+        )
         _, metadata = load_model_bundle(bundle)
         job = metadata["training_job"]
         result = {
@@ -1025,6 +1085,21 @@ class ApiTest(unittest.TestCase):
         )
         self.assertEqual(conflicting.status_code, 409)
         self.assertEqual(self.client.get("/api/training-results").json(), [first.json()])
+
+    def test_alpaca_training_result_import_uses_registered_v3_manifest(self):
+        manifest, bundle, result = self._training_result_fixture(provider="alpaca")
+        imported_bundle = self.client.post(
+            "/api/models/import",
+            content=bundle,
+            headers={"Content-Type": "application/octet-stream"},
+        )
+        self.assertEqual(imported_bundle.status_code, 201, imported_bundle.text)
+        imported = self.client.post("/api/training-results/import", json=result)
+        self.assertEqual(imported.status_code, 201, imported.text)
+        self.assertEqual(imported.json()["artifact_id"], imported_bundle.json()["artifact_id"])
+        self.assertEqual(
+            imported.json()["dataset_manifest_sha256"], result["dataset_manifest_sha256"]
+        )
 
     def test_training_result_import_records_revision_from_hashed_model_bundle(self):
         source_revision = "c" * 40

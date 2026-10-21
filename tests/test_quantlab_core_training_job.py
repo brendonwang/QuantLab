@@ -3,7 +3,7 @@ from datetime import date
 
 from quantlab_core import FEATURE_COLUMNS, load_training_job_bundle, make_training_job_bundle
 from quantlab_core.calendar import xnys_sessions
-from quantlab_core.training_job import SYNTHETIC_RETRIEVAL
+from quantlab_core.training_job import ALPACA_RETRIEVAL, SYNTHETIC_RETRIEVAL
 
 
 def sample_job():
@@ -73,6 +73,26 @@ class TrainingJobBundleTests(unittest.TestCase):
         job["dataset"]["retrieval"] = "Generated market data licensed for Colab use."
         with self.assertRaisesRegex(ValueError, "retrieval method"):
             make_training_job_bundle(job)
+
+    def test_alpaca_job_binds_supported_feed_and_all_adjustment(self):
+        job = sample_job()
+        job["dataset"].update(
+            {
+                "provider": "alpaca",
+                "retrieval": ALPACA_RETRIEVAL,
+                "market_data": {"feed": "iex", "adjustment": "all"},
+            }
+        )
+        self.assertEqual(load_training_job_bundle(make_training_job_bundle(job)), job)
+
+        for market_data in (
+            {"feed": "not-a-feed", "adjustment": "all"},
+            {"feed": "iex", "adjustment": "raw"},
+        ):
+            with self.subTest(market_data=market_data):
+                invalid = {**job, "dataset": {**job["dataset"], "market_data": market_data}}
+                with self.assertRaises(ValueError):
+                    make_training_job_bundle(invalid)
 
     def test_rejects_unknown_sensitive_and_bar_fields(self):
         for key in ("api_key", "path", "bars"):

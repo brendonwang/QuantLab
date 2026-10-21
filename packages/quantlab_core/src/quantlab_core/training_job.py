@@ -10,6 +10,7 @@ from typing import Any
 
 from .calendar import is_xnys_session, xnys_sessions
 from .features import FEATURE_COLUMNS
+from .market_data import AlpacaMarketDataProvider
 from .temporal_split import (
     LABEL_PURGE_SESSIONS,
     MIN_TRAIN_TO_VALIDATION_SIGNAL_INDEX_DISTANCE,
@@ -20,6 +21,10 @@ _FORMAT = "quantlab-training-job-v1"
 _TARGET = "absolute_five_session_open_to_open_return"
 _RETRIEVAL = (
     "Tiingo adjusted daily OHLCV from immutable Parquet inputs; "
+    "no live retrieval or provider credential."
+)
+ALPACA_RETRIEVAL = (
+    "Alpaca adjusted daily OHLCV from immutable Parquet inputs; "
     "no live retrieval or provider credential."
 )
 SYNTHETIC_RETRIEVAL = (
@@ -100,7 +105,7 @@ def validate_training_job(job: Any) -> None:
     }:
         raise ValueError("target configuration is fixed")
     dataset = job["dataset"]
-    if not isinstance(dataset, dict) or set(dataset) != {
+    dataset_fields = {
         "provider",
         "manifest_sha256",
         "retrieval",
@@ -108,17 +113,33 @@ def validate_training_job(job: Any) -> None:
         "development_end",
         "holdout_start",
         "holdout_end",
-    }:
+    }
+    if not isinstance(dataset, dict):
         raise ValueError("dataset manifest fields are invalid")
-    if (
-        dataset["provider"] not in ("tiingo", "synthetic")
-        or not isinstance(dataset["manifest_sha256"], str)
-        or not _HEX.fullmatch(dataset["manifest_sha256"])
+    provider = dataset.get("provider")
+    if provider not in ("tiingo", "alpaca", "synthetic"):
+        raise ValueError("dataset provider is invalid")
+    if provider == "alpaca":
+        dataset_fields.add("market_data")
+        market_data = dataset.get("market_data")
+        if (
+            not isinstance(market_data, dict)
+            or set(market_data) != {"feed", "adjustment"}
+            or market_data["feed"] not in AlpacaMarketDataProvider._FEEDS
+            or market_data["adjustment"] != "all"
+        ):
+            raise ValueError("Alpaca training requires an allowed feed and adjustment=all")
+    if set(dataset) != dataset_fields:
+        raise ValueError("dataset manifest fields are invalid")
+    if not isinstance(dataset["manifest_sha256"], str) or not _HEX.fullmatch(
+        dataset["manifest_sha256"]
     ):
         raise ValueError("dataset manifest is invalid")
-    expected_retrieval = (
-        _RETRIEVAL if dataset["provider"] == "tiingo" else SYNTHETIC_RETRIEVAL
-    )
+    expected_retrieval = {
+        "tiingo": _RETRIEVAL,
+        "alpaca": ALPACA_RETRIEVAL,
+        "synthetic": SYNTHETIC_RETRIEVAL,
+    }[provider]
     if dataset["retrieval"] != expected_retrieval:
         raise ValueError("dataset retrieval method is unsupported")
     manifest_dates = {}

@@ -23,7 +23,7 @@ from .calendar import is_xnys_session, xnys_sessions
 from .features import FEATURE_COLUMNS, build_point_in_time_features
 from .labels import five_session_forward_return
 from .lightgbm_regression import LightGBMRegressor
-from .market_data import DailyOHLCV, _symbol
+from .market_data import AlpacaMarketDataProvider, DailyOHLCV, _symbol
 from .model_bundle import export_model_bundle, validate_source_revision
 from .model_evaluation import compare_walk_forward_predictions
 from .model_search import bounded_hyperparameter_search
@@ -35,6 +35,7 @@ from .training_job import load_training_job_bundle
 
 _HEX = re.compile(r"^[0-9a-f]{64}$")
 _MANIFEST_FORMAT = "quantlab-training-dataset-v2"
+_ALPACA_MANIFEST_FORMAT = "quantlab-training-dataset-v3"
 _SYNTHETIC_MANIFEST_FORMAT = "quantlab-synthetic-training-dataset-v1"
 _SYNTHETIC_GENERATOR = "quantlab_core.synthetic_daily_bars"
 _BAR_FIELDS = {field.name for field in fields(DailyOHLCV)}
@@ -92,6 +93,7 @@ def make_training_dataset_manifest(
     source_retention_allowed: bool,
     derived_artifacts_allowed: bool,
     cloud_processing_allowed: bool,
+    feed: str | None = None,
 ) -> bytes:
     """Create a manifest for bars.parquet and eligibility.parquet.
 
@@ -100,13 +102,20 @@ def make_training_dataset_manifest(
     root = _data_directory(dataset_directory)
     if not isinstance(provider, str) or not provider.strip() or len(provider) > 64:
         raise ValueError("provider must be a short nonempty string")
-    if provider.strip().casefold() != "tiingo":
-        raise ValueError("training dataset manifests are Tiingo-only")
+    provider_name = provider.strip().casefold()
+    if provider_name not in ("tiingo", "alpaca"):
+        raise ValueError("training dataset manifests require Tiingo or Alpaca")
+    if provider_name == "alpaca":
+        if not isinstance(feed, str) or feed not in AlpacaMarketDataProvider._FEEDS:
+            raise ValueError("Alpaca training requires a supported market-data feed")
+    elif feed is not None:
+        raise ValueError("feed is only supported for Alpaca training manifests")
     _short_description(provider_plan, "provider_plan")
     _short_description(eligibility_source, "eligibility_source")
     if not isinstance(reviewed_on, date):
         raise ValueError("reviewed_on must be a date")
     _validate_terms_review(
+        provider_name,
         terms_url,
         reviewed_on.isoformat(),
         source_retention_allowed,
@@ -114,7 +123,7 @@ def make_training_dataset_manifest(
         cloud_processing_allowed,
     )
     manifest = {
-        "format": _MANIFEST_FORMAT,
+        "format": _ALPACA_MANIFEST_FORMAT if provider_name == "alpaca" else _MANIFEST_FORMAT,
         "provider": provider.strip(),
         "eligibility_source": eligibility_source.strip(),
         "files": {
@@ -129,6 +138,8 @@ def make_training_dataset_manifest(
             "cloud_processing_allowed": cloud_processing_allowed,
         },
     }
+    if provider_name == "alpaca":
+        manifest["market_data"] = {"feed": feed, "adjustment": "all"}
     return _canonical_json(manifest)
 
 
@@ -257,8 +268,8 @@ def run_hyperparameter_search(
     candidates: Any,
 ) -> bytes:
     """Search declared development partitions; validation scores remain unverified."""
-    if load_training_job_bundle(job_bundle)["dataset"]["provider"] != "tiingo":
-        raise ValueError("hyperparameter search requires reviewed Tiingo source data")
+    if load_training_job_bundle(job_bundle)["dataset"]["provider"] not in ("tiingo", "alpaca"):
+        raise ValueError("hyperparameter search requires reviewed provider source data")
     job, manifest, bars, eligible_by_session = _load_training_inputs(
         job_bundle, dataset_manifest, dataset_directory
     )
@@ -345,8 +356,8 @@ def run_walk_forward_comparison(
     dataset_directory: str | Path,
 ) -> bytes:
     """Compare configured-model forecasts with momentum on purged development folds."""
-    if load_training_job_bundle(job_bundle)["dataset"]["provider"] != "tiingo":
-        raise ValueError("model comparison requires reviewed Tiingo source data")
+    if load_training_job_bundle(job_bundle)["dataset"]["provider"] not in ("tiingo", "alpaca"):
+        raise ValueError("model comparison requires reviewed provider source data")
     job, manifest, bars, eligible_by_session = _load_training_inputs(
         job_bundle, dataset_manifest, dataset_directory
     )
@@ -443,9 +454,7 @@ def _load_training_inputs(
         raise ValueError("bars.parquet schema does not match DailyOHLCV")
     for name, default in _BAR_METADATA_DEFAULTS.items():
         if name not in bar_columns:
-            bars_frame = bars_frame.with_columns(
-                pl.lit(default, dtype=pl.String).alias(name)
-            )
+            bars_frame = bars_frame.with_columns(pl.lit(default, dtype=pl.String).alias(name))
     if (
         bars_frame.schema.get("session") != pl.Date
         or bars_frame.schema.get("symbol") != pl.String
@@ -478,6 +487,27 @@ def _load_training_inputs(
         for bar in bars
     ):
         raise ValueError("every bar must identify the reviewed provider and license")
+    if manifest["provider"].casefold() == "alpaca":
+        feed = manifest["market_data"]["feed"]
+        expected_license = f"Alpaca historical bars feed={feed}; adjustment=all; rights unverified"
+        if any(
+            bar.data_origin != "provider_api"
+            or bar.license != expected_license
+            or any(
+                value is None
+                for value in (
+                    bar.adjusted_open,
+                    bar.adjusted_high,
+                    bar.adjusted_low,
+                    bar.adjusted_close,
+                    bar.adjusted_volume,
+                )
+            )
+            for bar in bars
+        ):
+            raise ValueError(
+                "Alpaca training requires adjustment=all OHLCV and matching feed provenance"
+            )
     sessions = {bar.session for bar in bars}
     eligible_by_session: dict[date, tuple[str, ...]] = {}
     for session, symbols in eligibility_frame.iter_rows():
@@ -522,10 +552,18 @@ def _labeled_development_features(
         history.sort(key=lambda bar: bar.session)
         if len(history) < 7:
             continue
-        opens = np.asarray(
-            [bar.adjusted_open if bar.adjusted_open is not None else bar.open for bar in history],
-            dtype=np.float64,
-        )
+        if job["dataset"]["provider"] == "alpaca":
+            if any(bar.adjusted_open is None for bar in history):
+                raise ValueError("Alpaca training labels require adjustment=all opens")
+            opens = np.asarray([bar.adjusted_open for bar in history], dtype=np.float64)
+        else:
+            opens = np.asarray(
+                [
+                    bar.adjusted_open if bar.adjusted_open is not None else bar.open
+                    for bar in history
+                ],
+                dtype=np.float64,
+            )
         targets = five_session_forward_return(opens)
         for signal_session, target in zip((bar.session for bar in history[:-6]), targets):
             if start <= signal_session <= end:
@@ -567,8 +605,8 @@ def _load_dataset_manifest(
         raise ValueError("dataset manifest must be nonempty bytes under 64 KiB")
     provider = job["dataset"]["provider"]
     if provider == "synthetic" and not allow_synthetic:
-        raise ValueError("dataset manifests and training results require Tiingo source review")
-    if provider not in ("tiingo", "synthetic"):
+        raise ValueError("provider-backed dataset review is required for training")
+    if provider not in ("tiingo", "alpaca", "synthetic"):
         raise ValueError("unsupported training dataset provider")
     if hashlib.sha256(data).hexdigest() != job["dataset"]["manifest_sha256"]:
         raise ValueError("dataset manifest does not match the training job")
@@ -588,16 +626,13 @@ def _load_dataset_manifest(
             or set(manifest) != expected_fields
             or manifest["format"] != _SYNTHETIC_MANIFEST_FORMAT
             or manifest["provider"] != "synthetic"
-            or manifest["eligibility_source"]
-            != "all non-benchmark generated symbols per session"
+            or manifest["eligibility_source"] != "all non-benchmark generated symbols per session"
             or not isinstance(generator, dict)
-            or set(generator)
-            != {"name", "seed", "symbols", "sessions", "eligibility_policy"}
+            or set(generator) != {"name", "seed", "symbols", "sessions", "eligibility_policy"}
             or generator["name"] != _SYNTHETIC_GENERATOR
             or not isinstance(generator["seed"], int)
             or isinstance(generator["seed"], bool)
-            or generator["eligibility_policy"]
-            != "all_non_benchmark_symbols_each_session"
+            or generator["eligibility_policy"] != "all_non_benchmark_symbols_each_session"
             or not isinstance(generator["symbols"], list)
             or not isinstance(generator["sessions"], list)
         ):
@@ -622,16 +657,20 @@ def _load_dataset_manifest(
             raise ValueError("synthetic generator metadata is invalid")
         _validate_manifest_file_hashes(manifest["files"])
         return manifest
-    if not isinstance(manifest, dict) or set(manifest) != {
+    expected_fields = {
         "format",
         "provider",
         "eligibility_source",
         "files",
         "license_review",
-    }:
+    }
+    if provider == "alpaca":
+        expected_fields.add("market_data")
+    if not isinstance(manifest, dict) or set(manifest) != expected_fields:
         raise ValueError("dataset manifest fields are invalid")
     if (
-        manifest["format"] != _MANIFEST_FORMAT
+        manifest["format"]
+        != (_ALPACA_MANIFEST_FORMAT if provider == "alpaca" else _MANIFEST_FORMAT)
         or not isinstance(manifest["provider"], str)
         or manifest["provider"].casefold() != job["dataset"]["provider"].casefold()
         or not isinstance(manifest["eligibility_source"], str)
@@ -641,6 +680,16 @@ def _load_dataset_manifest(
         or "\r" in manifest["eligibility_source"]
     ):
         raise ValueError("dataset manifest source or file digests are invalid")
+    if provider == "alpaca":
+        market_data = manifest["market_data"]
+        if (
+            not isinstance(market_data, dict)
+            or set(market_data) != {"feed", "adjustment"}
+            or market_data["feed"] not in AlpacaMarketDataProvider._FEEDS
+            or market_data["adjustment"] != "all"
+            or job["dataset"].get("market_data") != market_data
+        ):
+            raise ValueError("Alpaca training requires a matching feed and adjustment=all manifest")
     _validate_manifest_file_hashes(manifest["files"])
     review = manifest["license_review"]
     if not isinstance(review, dict) or set(review) != {
@@ -653,6 +702,7 @@ def _load_dataset_manifest(
     }:
         raise ValueError("dataset license review fields are invalid")
     _validate_terms_review(
+        provider,
         review["terms_url"],
         review["reviewed_on"],
         review["source_retention_allowed"],
@@ -680,6 +730,7 @@ def _validate_manifest_file_hashes(files: Any) -> None:
 
 
 def _validate_terms_review(
+    provider: str,
     terms_url: Any,
     reviewed_on: Any,
     source_retention_allowed: Any,
@@ -689,18 +740,22 @@ def _validate_terms_review(
     if not isinstance(terms_url, str):
         raise ValueError("terms_url must be an HTTPS URL")
     parsed_url = urlsplit(terms_url)
+    domain = {"tiingo": "tiingo.com", "alpaca": "alpaca.markets"}.get(provider)
     if (
         parsed_url.scheme != "https"
         or not parsed_url.netloc
         or not parsed_url.hostname
+        or domain is None
         or not (
-            parsed_url.hostname.casefold() == "tiingo.com"
-            or parsed_url.hostname.casefold().endswith(".tiingo.com")
+            parsed_url.hostname.casefold() == domain
+            or parsed_url.hostname.casefold().endswith(f".{domain}")
         )
         or parsed_url.username
         or parsed_url.password
     ):
-        raise ValueError("terms_url must be an HTTPS Tiingo URL without embedded credentials")
+        raise ValueError(
+            f"terms_url must be an HTTPS {provider.title()} URL without embedded credentials"
+        )
     if not isinstance(reviewed_on, str):
         raise ValueError("reviewed_on must be a date")
     try:

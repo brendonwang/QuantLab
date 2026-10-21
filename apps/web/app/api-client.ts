@@ -77,7 +77,9 @@ export type ModelComparisonLicenseReview = { provider_plan: string; reviewed_on:
 export type ModelComparisonMetrics = { target: string; verification_status: "unverified"; baseline_model: string; models: ModelComparisonSummary[] };
 export type ModelComparisonEnvelope = { format: "quantlab-model-comparison-v2"; job_id: string; dataset_manifest_sha256: string; input_files_sha256: Record<string, string>; license_review: ModelComparisonLicenseReview; report: ModelComparisonMetrics };
 export type ImportedModelComparison = { artifact_id: string; imported_at: string; report: ModelComparisonEnvelope };
-export type TrainingDatasetManifest = { format: "quantlab-training-dataset-v2"; provider: "tiingo"; eligibility_source: string; files: Record<"bars.parquet" | "eligibility.parquet", string>; license_review: ModelComparisonLicenseReview };
+export type TrainingDatasetManifest =
+  | { format: "quantlab-training-dataset-v2"; provider: "tiingo"; eligibility_source: string; files: Record<"bars.parquet" | "eligibility.parquet", string>; license_review: ModelComparisonLicenseReview }
+  | { format: "quantlab-training-dataset-v3"; provider: "Alpaca"; eligibility_source: string; files: Record<"bars.parquet" | "eligibility.parquet", string>; market_data: { feed: "iex" | "sip" | "boats" | "overnight"; adjustment: "all" }; license_review: ModelComparisonLicenseReview };
 
 const API_BASE = (process.env.NEXT_PUBLIC_API_URL ?? "").replace(/\/$/, "");
 

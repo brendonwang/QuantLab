@@ -10,7 +10,8 @@ function show(value: unknown) { return JSON.stringify(value, null, 2); }
 function diagnostic(value: number) { return value.toPrecision(6); }
 
 const trainingFeatures = ["momentum_5", "momentum_20", "momentum_60", "short_term_reversal", "volatility_20", "atr_14", "moving_average_distance_20", "relative_volume_20", "dollar_volume", "market_relative_strength_20", "spy_momentum_20", "spy_momentum_60", "spy_ma_200_distance", "momentum_5_percentile_rank", "momentum_20_percentile_rank", "momentum_60_percentile_rank"];
-const trainingRetrieval = "Tiingo adjusted daily OHLCV from immutable Parquet inputs; no live retrieval or provider credential.";
+const tiingoTrainingRetrieval = "Tiingo adjusted daily OHLCV from immutable Parquet inputs; no live retrieval or provider credential.";
+const alpacaTrainingRetrieval = "Alpaca adjusted daily OHLCV from immutable Parquet inputs; no live retrieval or provider credential.";
 const outputSchema = { format: "quantlab-training-result-v1", required: ["job_id", "model_type", "settings", "train_rows", "validation_rows", "validation_mse", "model_bundle_sha256", "dataset_manifest_sha256", "input_files_sha256"] };
 function canonicalJson(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
@@ -39,8 +40,18 @@ async function makeTrainingJob(manifestFile: File, fields: { jobId: string; deve
   const manifest = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)) as TrainingDatasetManifest;
   const review = manifest?.license_review;
   let validTerms = false;
-  try { const url = new URL(review?.terms_url ?? ""); validTerms = url.protocol === "https:" && Boolean(url.hostname) && !url.username && !url.password; } catch {}
-  if (!manifest || Object.keys(manifest).sort().join(",") !== "eligibility_source,files,format,license_review,provider" || manifest.format !== "quantlab-training-dataset-v2" || typeof manifest.provider !== "string" || manifest.provider.toLowerCase() !== "tiingo" || typeof manifest.eligibility_source !== "string" || !manifest.eligibility_source.trim() || manifest.eligibility_source.length > 256 || !manifest.files || Array.isArray(manifest.files) || Object.keys(manifest.files).sort().join(",") !== "bars.parquet,eligibility.parquet" || Object.values(manifest.files).some(value => typeof value !== "string" || !/^[0-9a-f]{64}$/.test(value)) || !review || Object.keys(review).sort().join(",") !== "cloud_processing_allowed,derived_artifacts_allowed,provider_plan,reviewed_on,source_retention_allowed,terms_url" || typeof review.provider_plan !== "string" || !review.provider_plan.trim() || review.provider_plan.length > 256 || !validTerms || !calendarDate(review.reviewed_on ?? "") || review.source_retention_allowed !== true || review.derived_artifacts_allowed !== true || review.cloud_processing_allowed !== true) throw new Error("Choose a valid Tiingo dataset manifest with file digests and affirmative retention and cloud-processing attestations.");
+  try {
+    const url = new URL(review?.terms_url ?? "");
+    const alpacaTermsHost = url.hostname === "alpaca.markets" || url.hostname.endsWith(".alpaca.markets");
+    validTerms = url.protocol === "https:" && Boolean(url.hostname) && !url.username && !url.password && (manifest?.format !== "quantlab-training-dataset-v3" || alpacaTermsHost);
+  } catch {}
+  const isTiingo = manifest?.format === "quantlab-training-dataset-v2" && typeof manifest.provider === "string" && manifest.provider.toLowerCase() === "tiingo";
+  const isAlpaca = manifest?.format === "quantlab-training-dataset-v3" && manifest.provider === "Alpaca"
+    && Object.keys(manifest).sort().join(",") === "eligibility_source,files,format,license_review,market_data,provider"
+    && manifest.market_data !== null && typeof manifest.market_data === "object" && !Array.isArray(manifest.market_data)
+    && Object.keys(manifest.market_data).sort().join(",") === "adjustment,feed"
+    && ["iex", "sip", "boats", "overnight"].includes(manifest.market_data.feed) && manifest.market_data.adjustment === "all";
+  if (!manifest || !(isTiingo || isAlpaca) || (isTiingo && Object.keys(manifest).sort().join(",") !== "eligibility_source,files,format,license_review,provider") || typeof manifest.eligibility_source !== "string" || !manifest.eligibility_source.trim() || manifest.eligibility_source.length > 256 || !manifest.files || Array.isArray(manifest.files) || Object.keys(manifest.files).sort().join(",") !== "bars.parquet,eligibility.parquet" || Object.values(manifest.files).some(value => typeof value !== "string" || !/^[0-9a-f]{64}$/.test(value)) || !review || Object.keys(review).sort().join(",") !== "cloud_processing_allowed,derived_artifacts_allowed,provider_plan,reviewed_on,source_retention_allowed,terms_url" || typeof review.provider_plan !== "string" || !review.provider_plan.trim() || review.provider_plan.length > 256 || !validTerms || !calendarDate(review.reviewed_on ?? "") || review.source_retention_allowed !== true || review.derived_artifacts_allowed !== true || review.cloud_processing_allowed !== true) throw new Error("Choose a valid Tiingo v2 or Alpaca v3 dataset manifest with file digests, provider terms, and affirmative retention and cloud-processing attestations.");
   const dateKeys = ["developmentStart", "developmentEnd", "holdoutStart", "holdoutEnd", "trainStart", "trainEnd", "validationStart", "validationEnd"] as const;
   const dates = dateKeys.map(key => fields[key]);
   if (dates.some(value => !sessionDate(value)) || !(fields.developmentStart < fields.developmentEnd && fields.developmentEnd < fields.holdoutStart && fields.holdoutStart < fields.holdoutEnd && fields.developmentStart <= fields.trainStart && fields.trainStart < fields.trainEnd && fields.trainEnd < fields.validationStart && fields.validationStart < fields.validationEnd && fields.validationEnd <= fields.developmentEnd)) throw new Error("Use chronological weekday dates, with train and validation inside development and final holdout after development.");
@@ -54,7 +65,7 @@ async function makeTrainingJob(manifestFile: File, fields: { jobId: string; deve
     format: "quantlab-training-job-v1", job_id: fields.jobId,
     strategy: { name: "momentum_baseline", market_symbol: "SPY" }, features: trainingFeatures,
     target: { name: "absolute_five_session_open_to_open_return", horizon_sessions: 5, entry: "next_open", exit: "open_after_five_sessions" },
-    dataset: { provider: "tiingo", manifest_sha256: await sha256(await new Blob([canonicalManifestJson(manifest)]).arrayBuffer()), retrieval: trainingRetrieval, development_start: fields.developmentStart, development_end: fields.developmentEnd, holdout_start: fields.holdoutStart, holdout_end: fields.holdoutEnd },
+    dataset: { provider: isAlpaca ? "alpaca" : "tiingo", manifest_sha256: await sha256(await new Blob([canonicalManifestJson(manifest)]).arrayBuffer()), retrieval: isAlpaca ? alpacaTrainingRetrieval : tiingoTrainingRetrieval, ...(isAlpaca ? { market_data: manifest.market_data } : {}), development_start: fields.developmentStart, development_end: fields.developmentEnd, holdout_start: fields.holdoutStart, holdout_end: fields.holdoutEnd },
     split: { train_start: fields.trainStart, train_end: fields.trainEnd, validation_start: fields.validationStart, validation_end: fields.validationEnd, purge_sessions: 6 },
     seed, model, output_schema: outputSchema,
   };

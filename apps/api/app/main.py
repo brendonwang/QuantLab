@@ -236,7 +236,13 @@ def _register_training_job(session: Session, job: dict[str, Any]) -> TrainingJob
     try:
         _load_dataset_manifest(
             manifest_bytes,
-            {"dataset": {"manifest_sha256": manifest_sha, "provider": job["dataset"]["provider"]}},
+            {
+                "dataset": {
+                    "manifest_sha256": manifest_sha,
+                    "provider": job["dataset"]["provider"],
+                    "market_data": job["dataset"].get("market_data"),
+                }
+            },
         )
     except (TypeError, ValueError):
         raise HTTPException(
@@ -4876,10 +4882,11 @@ async def register_training_dataset_manifest(
 
     try:
         manifest = json.loads(body, object_pairs_hook=reject_duplicate_keys)
+        provider = manifest.get("provider") if isinstance(manifest, dict) else None
         if (
             not isinstance(manifest, dict)
-            or not isinstance(manifest.get("provider"), str)
-            or manifest["provider"].casefold() != "tiingo"
+            or not isinstance(provider, str)
+            or provider.casefold() not in {"tiingo", "alpaca"}
         ):
             raise ValueError("manifest fields are invalid")
         canonical = json.dumps(
@@ -4889,7 +4896,13 @@ async def register_training_dataset_manifest(
         digest = hashlib.sha256(canonical_bytes).hexdigest()
         _load_dataset_manifest(
             canonical_bytes,
-            {"dataset": {"manifest_sha256": digest, "provider": "tiingo"}},
+            {
+                "dataset": {
+                    "manifest_sha256": digest,
+                    "provider": provider.casefold(),
+                    "market_data": manifest.get("market_data"),
+                }
+            },
         )
     except (UnicodeDecodeError, json.JSONDecodeError, RecursionError, TypeError, ValueError):
         raise HTTPException(status_code=422, detail="invalid training dataset manifest") from None
@@ -4998,6 +5011,7 @@ async def import_training_result(
                 "dataset": {
                     "manifest_sha256": result.dataset_manifest_sha256,
                     "provider": job["dataset"]["provider"],
+                    "market_data": job["dataset"].get("market_data"),
                 }
             },
         )
@@ -5462,20 +5476,31 @@ async def import_model_comparison(request: Request, session: Session = Depends(g
     if manifest_row is None:
         raise HTTPException(status_code=409, detail="register the matching dataset manifest first")
     try:
+        registered_manifest = json.loads(manifest_row.manifest_json)
+        if not isinstance(registered_manifest, dict) or not isinstance(
+            registered_manifest.get("provider"), str
+        ):
+            raise ValueError("stored manifest provider is invalid")
+        provider = registered_manifest["provider"]
         manifest = _load_dataset_manifest(
             manifest_row.manifest_json.encode("utf-8"),
             {
                 "dataset": {
                     "manifest_sha256": report.dataset_manifest_sha256,
-                    "provider": "tiingo",
+                    "provider": provider.casefold(),
+                    "market_data": registered_manifest.get("market_data"),
                 }
             },
         )
-    except (TypeError, ValueError):
+    except (KeyError, TypeError, ValueError):
         raise HTTPException(status_code=500, detail="stored dataset manifest is invalid") from None
     if report.input_files_sha256 != manifest.get("files"):
         raise HTTPException(
             status_code=422, detail="model comparison file hashes do not match manifest"
+        )
+    if report.license_review.model_dump() != manifest["license_review"]:
+        raise HTTPException(
+            status_code=422, detail="model comparison review does not match registered manifest"
         )
 
     artifact_id = _model_comparison_artifact_id(report)
