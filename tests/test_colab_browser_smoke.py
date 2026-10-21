@@ -149,6 +149,58 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         )
         self.assertEqual(json.loads(json.dumps(receipt)), receipt)
 
+    def test_external_service_mode_requires_loopback_and_temporary_data_directory(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            data_dir = Path(temporary) / "quantlab-disposable"
+            args = SMOKE.parse_args(
+                ["--base-url", "http://127.0.0.1:9010/", "--data-dir", str(data_dir)]
+            )
+            self.assertEqual(args.base_url, "http://127.0.0.1:9010")
+            self.assertEqual(args.data_dir, str(data_dir.resolve()))
+            for invalid in (
+                ["--base-url", "http://example.com:9010", "--data-dir", str(data_dir)],
+                ["--base-url", "http://127.0.0.1:9010/api", "--data-dir", str(data_dir)],
+                ["--base-url", "http://127.0.0.1:99999", "--data-dir", str(data_dir)],
+                ["--base-url", "http://127.0.0.1:9010"],
+                ["--data-dir", str(data_dir)],
+                [
+                    "--base-url",
+                    "http://127.0.0.1:9010",
+                    "--data-dir",
+                    str(Path.cwd() / "application-support"),
+                ],
+            ):
+                with self.subTest(args=invalid), self.assertRaises(SystemExit):
+                    SMOKE.parse_args(invalid)
+
+    def test_external_service_restart_hook_is_a_noop(self):
+        self.assertIsNone(
+            SMOKE.restart_smoke_api(None, env={}, log_path=Path("unused.log"))
+        )
+        source = SCRIPT.read_text(encoding="utf-8")
+        self.assertIn("if not external:\n                process = subprocess.Popen(", source)
+        self.assertIn("if process is not None and process.poll() is None:", source)
+
+    def test_external_service_refuses_a_different_reported_data_directory(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            expected = Path(temporary) / "quantlab-disposable"
+            other = Path(temporary) / "other"
+            with self.assertRaisesRegex(SystemExit, "refusing to write smoke fixtures"):
+                SMOKE.validate_external_data_dir({"data_dir": str(other)}, expected)
+            with self.assertRaises(SystemExit):
+                SMOKE.validate_external_data_dir({"data_dir": None}, expected)
+
+    def test_external_service_settings_accept_saved_token_and_label_mode(self):
+        source = SCRIPT.read_text(encoding="utf-8")
+        self.assertIn('page.get_by_text("API TOKEN", exact=True).wait_for()', source)
+        self.assertIn(
+            "if not external:\n                            page.locator("
+            '"dt:has-text(\'API TOKEN\') + dd").get_by_text(',
+            source,
+        )
+        self.assertIn('"External-service browser smoke"', source)
+        self.assertIn('"Colab browser smoke"', source)
+
     def test_evidence_archive_bundle_validation_reads_exact_bytes_without_extraction(self):
         with tempfile.TemporaryDirectory() as temporary:
             archive_path = Path(temporary) / "evidence.zip"

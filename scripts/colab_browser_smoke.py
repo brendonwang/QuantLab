@@ -83,6 +83,8 @@ def wait_for_completed_run(page, job_id: int) -> None:
 
 def restart_smoke_api(process, *, env: dict[str, str], log_path: Path):
     """Restart the isolated API against the same temporary data directory."""
+    if process is None:
+        return None
     if process.poll() is None:
         process.terminate()
         try:
@@ -542,12 +544,53 @@ def validate_model_backtest_artifact(
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser()
     parser.add_argument("--model-backtest-bundle-archive")
-    return parser.parse_args(argv)
+    parser.add_argument("--base-url", help="Use an already running loopback QuantLab service.")
+    parser.add_argument("--data-dir", help="Required disposable data directory for --base-url.")
+    args = parser.parse_args(argv)
+    if bool(args.base_url) != bool(args.data_dir):
+        parser.error("--base-url and --data-dir must be supplied together")
+    if args.base_url:
+        parsed = urlsplit(args.base_url)
+        try:
+            valid_port = parsed.port is not None
+        except ValueError:
+            valid_port = False
+        if (
+            parsed.scheme != "http"
+            or parsed.hostname not in {"127.0.0.1", "localhost", "::1"}
+            or not valid_port
+            or parsed.path not in {"", "/"}
+            or parsed.query
+            or parsed.fragment
+            or parsed.username
+            or parsed.password
+        ):
+            parser.error("--base-url must be an http loopback URL with an explicit port")
+        args.base_url = f"http://{parsed.netloc}"
+        data_dir = Path(args.data_dir).expanduser().resolve()
+        temporary_root = Path(tempfile.gettempdir()).resolve()
+        if data_dir == temporary_root or temporary_root not in data_dir.parents:
+            parser.error("--data-dir must be a child of the OS temporary directory")
+        args.data_dir = str(data_dir)
+    return args
+
+
+def validate_external_data_dir(diagnostics: dict, expected: Path) -> None:
+    reported = diagnostics.get("data_dir")
+    if not isinstance(reported, str) or Path(reported).resolve() != expected:
+        raise SystemExit(
+            "External service data_dir does not match the explicit disposable "
+            "--data-dir; refusing to write smoke fixtures."
+        )
 
 
 def main() -> None:
     args = parse_args()
-    if platform.system() != "Linux":
+    external = args.base_url is not None
+    global BASE_URL
+    if external:
+        BASE_URL = args.base_url
+    if not external and platform.system() != "Linux":
         raise SystemExit(
             "This browser smoke is restricted to Linux/Colab; "
             "refusing to inspect local credentials."
@@ -560,19 +603,20 @@ def main() -> None:
     from playwright.sync_api import sync_playwright
 
     static_dir = ROOT / "apps" / "web" / "out"
-    if not (static_dir / "index.html").is_file():
+    if not external and not (static_dir / "index.html").is_file():
         raise SystemExit("Build the static frontend first; apps/web/out/index.html is missing.")
 
-    with socket.socket() as check:
-        try:
-            check.bind((HOST, PORT))
-        except OSError as error:
-            raise SystemExit(
-                f"{HOST}:{PORT} is already in use; refusing to start another service."
-            ) from error
+    if not external:
+        with socket.socket() as check:
+            try:
+                check.bind((HOST, PORT))
+            except OSError as error:
+                raise SystemExit(
+                    f"{HOST}:{PORT} is already in use; refusing to start another service."
+                ) from error
 
     with tempfile.TemporaryDirectory(prefix="quantlab-browser-smoke-") as temporary:
-        data_dir = Path(temporary) / "data"
+        data_dir = Path(args.data_dir) if external else Path(temporary) / "data"
         log_path = Path(temporary) / "uvicorn.log"
         env = os.environ.copy()
         env["QUANTLAB_CODE_REVISION"] = source_revision
@@ -584,27 +628,33 @@ def main() -> None:
             (str(ROOT / "apps" / "api"), str(ROOT / "packages" / "quantlab_core" / "src"))
         )
         with log_path.open("wb") as log:
-            process = subprocess.Popen(
-                [
-                    sys.executable,
-                    "-m",
-                    "uvicorn",
-                    "app.main:app",
-                    "--host",
-                    HOST,
-                    "--port",
-                    str(PORT),
-                ],
-                cwd=ROOT,
-                env=env,
-                stdin=subprocess.DEVNULL,
-                stdout=log,
-                stderr=subprocess.STDOUT,
-            )
+            process = None
+            if not external:
+                process = subprocess.Popen(
+                    [
+                        sys.executable,
+                        "-m",
+                        "uvicorn",
+                        "app.main:app",
+                        "--host",
+                        HOST,
+                        "--port",
+                        str(PORT),
+                    ],
+                    cwd=ROOT,
+                    env=env,
+                    stdin=subprocess.DEVNULL,
+                    stdout=log,
+                    stderr=subprocess.STDOUT,
+                )
             try:
+                if external:
+                    with urlopen(f"{BASE_URL}/api/settings/diagnostics", timeout=5) as response:
+                        diagnostics = json.load(response)
+                    validate_external_data_dir(diagnostics, data_dir)
                 deadline = time.monotonic() + 60
                 while time.monotonic() < deadline:
-                    if process.poll() is not None:
+                    if process is not None and process.poll() is not None:
                         raise RuntimeError(f"QuantLab API exited during startup; see {log_path}.")
                     try:
                         with urlopen(f"{BASE_URL}/api/health", timeout=1) as response:
@@ -2312,9 +2362,10 @@ def main() -> None:
                         page.get_by_role("button", name="Retry diagnostics").click()
                         page.get_by_text(str(data_dir), exact=True).wait_for(timeout=15000)
                         page.get_by_text("API TOKEN", exact=True).wait_for()
-                        page.locator("dt:has-text('API TOKEN') + dd").get_by_text(
-                            "Not configured", exact=True
-                        ).wait_for()
+                        if not external:
+                            page.locator("dt:has-text('API TOKEN') + dd").get_by_text(
+                                "Not configured", exact=True
+                            ).wait_for()
                         page.evaluate(
                             """() => {
                                 const fetch = window.fetch.bind(window);
@@ -2481,20 +2532,30 @@ def main() -> None:
                             raise RuntimeError(
                                 "Mobile navigation did not track the selected section."
                             )
+                        # shortcut: external mode checks page reload only; use the default run for
+                        # persistence across an API restart.
+                        persistence_check = "page reload" if external else "API restart"
+                        smoke_label = (
+                            "External-service browser smoke"
+                            if external
+                            else "Colab browser smoke"
+                        )
                         print(
-                            "Colab browser smoke passed: health, synthetic demo, model bundle "
+                            f"{smoke_label} passed: health, synthetic demo, model bundle "
                             "import/register/activation/inference, model-selected mean-variance "
-                            "backtest with result/export/run ID persisted across API restart, "
+                            f"backtest with result/export/run ID persisted across "
+                            f"{persistence_check}, "
                             "backtest, three completed backtests, descriptive comparison table, "
                             "historical allocation rows, local simulated paper fill and account "
-                            "history persisted across API restart, persisted export, isolated "
+                            f"history persisted across {persistence_check}, persisted export, "
+                            "isolated "
                             "Settings data directory, backup/restore/reset "
                             "command copying, and mobile navigation state."
                         )
                     finally:
                         browser.close()
             finally:
-                if process.poll() is None:
+                if process is not None and process.poll() is None:
                     process.terminate()
                     try:
                         process.wait(timeout=10)
