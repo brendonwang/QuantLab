@@ -1615,7 +1615,7 @@ class ApiTest(unittest.TestCase):
         )
 
     def test_provider_credentials_reject_non_macos_storage_and_environment_wins(self):
-        with patch("app.credentials.sys.platform", "linux"):
+        with patch("app.credentials.sys", SimpleNamespace(platform="linux")):
             response = self.client.put(
                 "/api/settings/provider-credentials",
                 json={"provider": "alpaca", "api_key": "paper-key", "secret_key": "paper-secret"},
@@ -1625,13 +1625,13 @@ class ApiTest(unittest.TestCase):
             (503, "macos_keychain_unavailable"),
         )
         with patch.dict(os.environ, {"TIINGO_API_TOKEN": "environment-token"}), patch(
-            "app.credentials.sys.platform", "darwin"
+            "app.credentials.sys", SimpleNamespace(platform="darwin")
         ), patch("app.credentials._keychain_read", return_value="keychain-token"):
             from app.credentials import get_credential
 
             self.assertEqual(get_credential("TIINGO_API_TOKEN"), "environment-token")
-        with patch.dict(os.environ, {"TIINGO_API_TOKEN": "   "}, clear=True), patch(
-            "app.credentials.sys.platform", "darwin"
+        with patch.dict(os.environ, {"TIINGO_API_TOKEN": "   "}), patch(
+            "app.credentials.sys", SimpleNamespace(platform="darwin")
         ), patch("app.credentials._keychain_read", return_value="keychain-token"):
             self.assertEqual(get_credential("TIINGO_API_TOKEN"), "keychain-token")
 
