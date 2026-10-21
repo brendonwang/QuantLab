@@ -508,6 +508,7 @@ class ColabNotebookSetupTests(unittest.TestCase):
         self.assertIn('f"https://github.com/{REPO}.git"', sync)
         self.assertIn('"GITHUB_TOKEN": token', sync)
         self.assertIn('"GIT_ASKPASS": str(askpass)', sync)
+        self.assertIn('tempfile.mkstemp(prefix="quantlab-askpass-", dir="/content")', sync)
         self.assertIn("capture_output=True", sync)
         self.assertIn("diagnostics were suppressed", sync)
         self.assertIn("askpass.unlink(missing_ok=True)", sync)
