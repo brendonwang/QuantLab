@@ -443,7 +443,7 @@ def main() -> None:
                     assert response.status == 201
 
                 request = Request(
-                    f"{base_url}/api/market-data/demo?symbol=QLSMOKE&start=2024-01-02&end=2024-01-02",
+                    f"{base_url}/api/market-data/demo?symbol=QLSMOKE&start=2025-01-02&end=2025-01-02",
                     data=b"",
                     method="POST",
                 )
@@ -454,7 +454,7 @@ def main() -> None:
                     f"{base_url}/api/models/{artifact_id}/predict",
                     data=json.dumps(
                         {
-                            "as_of": "2024-01-02",
+                            "as_of": "2025-01-02",
                             "eligible_symbols": ["QLSMOKE"],
                             "eligibility_source": "synthetic ARM64 verifier",
                         }
