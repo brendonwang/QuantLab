@@ -1088,6 +1088,33 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         self.assertIn('"QQQ: 40.00% · SPY: 0.00%"', source)
         self.assertIn('"Legacy portfolio fields were not shown as unavailable"', source)
 
+    def test_targeted_portfolio_flow_uses_real_synthetic_backtest_artifact(self):
+        source = TARGETED_SCRIPT.read_text(encoding="utf-8")
+        flow = source.split("def create_synthetic_portfolio_backtest(", 1)[1].split(
+            "\ndef check_persisted_portfolio_artifact(", 1
+        )[0]
+        for expected in (
+            "/api/market-data/demo?",
+            'demo_response.json().get("provider") != "synthetic"',
+            '"allocation_method": "mean_variance"',
+            'f"{base_url}/api/backtests"',
+            'f"{base_url}/api/backtests/{job_id}/result"',
+            'event.get("actual_weights")',
+            'event.get("optimizer_diagnostics")',
+        ):
+            self.assertIn(expected, flow)
+        main = source.split("def main()", 1)[1]
+        self.assertNotIn("mock_portfolio_result(page)", main)
+        self.assertIn("create_synthetic_portfolio_backtest(page, base_url)", main)
+        self.assertIn("check_persisted_portfolio_artifact(page, portfolio_artifact)", main)
+        self.assertIn("process = restart_portfolio_api(", main)
+        self.assertIn("response.url.endswith(f\"/api/backtests/{job_id}/result\")", main)
+        self.assertIn("def restart_portfolio_api(", source)
+        self.assertIn('job.json().get("artifact_id") != artifact.get("run_id")', source)
+        self.assertIn("result.json() != artifact", source)
+        self.assertIn("exported.json() != artifact", source)
+        self.assertIn("fsum(actual_weights.values()) + actual_cash", source)
+
     def test_paper_trading_navigation_uses_the_primary_navigation_landmark(self):
         source = SCRIPT.read_text(encoding="utf-8")
 

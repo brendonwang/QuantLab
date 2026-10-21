@@ -50,6 +50,15 @@ This was the next bounded end-to-end deliverable across existing model, portfoli
 - **Clipboard-comparison correction (2026-10-18; exact source SHA `710a7aac69dbf5de7d868d0dfc6ff247af2d7d10`, base `bafe176d5815f0d4eec73f640b323fb130521815`, macOS ARM64):** the full-smoke failure at SHA `3911d45c787fb5583ea07b2f8191cf66f59b52e0` came from comparing the clipboard's raw command string with browser-rendered `inner_text()`. The harness now reads the `<pre>` element's raw `text_content()` before comparing it with the copied command; the required stop/backup/restart sequence checks remain. The focused smoke harness passed 49 tests in 4.70s; targeted Ruff, Python syntax compilation, and diff check passed. This does not verify the browser flow or product clipboard behavior; Colab full-smoke rerun at a new pinned SHA remains pending.
 - Proceed to the existing local simulated paper-order lifecycle and its risk, fill, and persistence criteria; do not bypass T074–T080 acceptance.
 
+## Vertical milestone — Persisted mean-variance allocation shown in Portfolio
+
+This closes the user-visible portfolio slice after the registered-Ridge backtest. It crosses T067/T068 without changing any of the approved 92 task IDs or broader acceptance criteria.
+
+- Use generated synthetic daily bars and the real local API/job path to create and complete a mean-variance backtest with enough trailing XNYS history for covariance estimation. Do not use provider data, credentials, paper orders, or live orders.
+- Require the persisted artifact and completed job/export to share one run ID, the exact full source SHA, a synthetic input fingerprint, and the effective optimizer configuration. Require at least one rebalance with next-XNYS execution, finite forecasts and diagnostics, nonnegative bounded symbol weights, the configured cash floor, and weights-plus-cash reconciliation.
+- Load that exact persisted result through the Portfolio page's real API calls (no mocked portfolio result). Compare rendered signal-close actual weights/cash, next-session target weights/cash, and optimizer diagnostics with the saved artifact. Reload the page and restart the API against the same isolated data root; require the same run ID and values to remain visible.
+- Record Colab/Linux browser/API evidence and macOS ARM64 acceptance separately against the full tested SHAs. State synthetic-only provenance and make no performance claim. A skipped or unrecovered check remains pending; this milestone does not complete the wider T067/T068 requirements or release gates.
+
 ## Vertical milestone — Local simulated paper order to persisted position
 
 **Sequencing note:** Keep this milestone and all T074–T080 requirements intact, but schedule it after the D-069 Alpaca fixture-ingestion and static-export packaging verticals. D-067/D-069 supersede D-063's earlier immediate-next ordering.

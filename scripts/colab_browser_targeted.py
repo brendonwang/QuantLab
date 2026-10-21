@@ -1684,6 +1684,259 @@ def check_portfolio_diagnostics(page) -> None:
     ).wait_for(timeout=10000)
 
 
+def create_synthetic_portfolio_backtest(page, base_url: str) -> tuple[int, dict[str, object]]:
+    from datetime import date
+    from math import fsum, isclose, isfinite
+    from urllib.parse import urlencode
+
+    from colab_browser_smoke import checked_out_source_revision
+    from quantlab_core import next_xnys_session
+
+    data_start, data_end = date(2018, 1, 2), date(2025, 2, 28)
+    start, end = date(2025, 1, 2), data_end
+    demo_query = urlencode(
+        {
+            "symbol": "QLPORT",
+            "start": data_start.isoformat(),
+            "end": data_end.isoformat(),
+        }
+    )
+    demo_response = page.request.post(
+        f"{base_url}/api/market-data/demo?{demo_query}"
+    )
+    if demo_response.status != 200:
+        raise AssertionError(f"Synthetic market-data API failed: HTTP {demo_response.status}.")
+    strategy = demo_response.json()["strategy"]
+    if demo_response.json().get("provider") != "synthetic":
+        raise AssertionError("Portfolio fixture was not generated synthetic market data.")
+    config = strategy["config"]
+    config.update(
+        {
+            "threshold": -1,
+            "allocation_method": "mean_variance",
+            "risk_aversion": 1,
+            "turnover_penalty": 0,
+            "min_cash_weight": 0.1,
+        }
+    )
+    strategy_response = page.request.patch(
+        f"{base_url}/api/strategies/{strategy['id']}", data={"config": config}
+    )
+    if strategy_response.status != 200:
+        raise AssertionError(
+            f"Synthetic mean-variance strategy failed: HTTP {strategy_response.status}."
+        )
+    job_response = page.request.post(
+        f"{base_url}/api/backtests",
+        data={
+            "strategy_id": strategy["id"],
+            "start": start.isoformat(),
+            "end": end.isoformat(),
+            "initial_cash": 100_000,
+            "participation_rate": 0.01,
+            "commission_bps": 0,
+            "slippage_bps": 0,
+        },
+    )
+    if job_response.status != 202:
+        raise AssertionError(
+            f"Synthetic Portfolio backtest failed to queue: HTTP {job_response.status}."
+        )
+    job_id = job_response.json()["id"]
+    deadline = time.monotonic() + 120
+    while time.monotonic() < deadline:
+        job = page.request.get(f"{base_url}/api/backtests/{job_id}").json()
+        if job.get("status") == "completed":
+            break
+        if job.get("status") == "failed":
+            raise AssertionError(f"Synthetic Portfolio backtest failed: {job.get('error')}")
+        time.sleep(0.25)
+    else:
+        raise AssertionError("Synthetic Portfolio backtest did not complete within 120 seconds.")
+
+    result = page.request.get(f"{base_url}/api/backtests/{job_id}/result")
+    if result.status != 200:
+        raise AssertionError(f"Persisted Portfolio result failed to load: HTTP {result.status}.")
+    artifact = result.json()
+    exported = page.request.get(f"{base_url}/api/backtests/{job_id}/export")
+    manifest = artifact.get("manifest", {})
+    events = artifact.get("manifest", {}).get("events", [])
+    if (
+        exported.status != 200
+        or exported.json() != artifact
+        or job.get("artifact_id") != artifact.get("run_id")
+        or manifest.get("code_revision") != checked_out_source_revision()
+        or not manifest.get("input_bars_sha256")
+        or "synthetic" not in manifest.get("provider_labels", [])
+        or manifest.get("corporate_actions_statuses") != ["verified"]
+        or manifest.get("parameters", {}).get("allocation_method") != "mean_variance"
+        or not any(event.get("actual_weights") for event in events)
+        or not any(event.get("weights") for event in events)
+        or not any(
+            event.get("actual_weights")
+            and event.get("weights")
+            and event.get("optimizer_diagnostics")
+            for event in events
+        )
+    ):
+        raise AssertionError(
+            "Persisted synthetic artifact failed run, provenance, allocation, or optimizer checks."
+        )
+    for event in events:
+        if not event.get("optimizer_diagnostics"):
+            continue
+        weights = event["weights"]
+        cash = event["cash_weight"]
+        actual_weights = event["actual_weights"]
+        actual_cash = event["actual_cash_weight"]
+        diagnostics = event["optimizer_diagnostics"]
+        if (
+            event["execution_session"]
+            != next_xnys_session(date.fromisoformat(event["signal_session"])).isoformat()
+            or not all(isfinite(weight) and 0 <= weight <= 0.2 for weight in weights.values())
+            or not isfinite(cash)
+            or cash < 0.1
+            or not isclose(fsum(weights.values()) + cash, 1, abs_tol=1e-6)
+            or not all(isfinite(weight) and weight >= 0 for weight in actual_weights.values())
+            or not isfinite(actual_cash)
+            or actual_cash < 0
+            or not isclose(fsum(actual_weights.values()) + actual_cash, 1, abs_tol=1e-6)
+            or not all(
+                isfinite(diagnostics[name])
+                for name in (
+                    "expected_return_5d",
+                    "expected_risk_5d",
+                    "turnover_fraction",
+                    "estimated_cost_fraction",
+                )
+            )
+        ):
+            raise AssertionError(
+                "Persisted optimizer targets or diagnostics violate fixture constraints."
+            )
+    return job_id, artifact
+
+
+def check_persisted_portfolio_artifact(page, artifact: dict[str, object]) -> None:
+    events = artifact["manifest"]["events"]
+    event = next(
+        row for row in reversed(events)
+        if row.get("actual_weights") and row.get("weights") and row.get("optimizer_diagnostics")
+    )
+    diagnostics = event["optimizer_diagnostics"]
+
+    def percent(value):
+        return "Unavailable" if value is None else f"{value * 100:.2f}%"
+
+    def allocation(weights, other):
+        symbols = sorted(set(weights) | set(other))
+        return " · ".join(f"{symbol}: {percent(weights.get(symbol, 0))}" for symbol in symbols)
+
+    def exposure(value):
+        if value is None:
+            return "Unavailable"
+        return " · ".join(
+            f"{sector}: {percent(weight)}" for sector, weight in sorted(value.items())
+        ) or "None"
+
+    rows = page.locator("#portfolio [aria-label='Historical allocation history'] tbody tr")
+    rows.first.wait_for(state="visible", timeout=30000)
+    row = next(
+        row for row in rows.all()
+        if row.locator("td").nth(0).inner_text() == event["signal_session"]
+    )
+    displayed = row.locator("td").all_inner_texts()
+    turnover = diagnostics.get("turnover_fraction")
+    if turnover is None:
+        turnover = sum(
+            abs(event["weights"].get(symbol, 0) - event["actual_weights"].get(symbol, 0))
+            for symbol in set(event["weights"]) | set(event["actual_weights"])
+        )
+    expected = [
+        event["signal_session"],
+        event["execution_session"],
+        allocation(event["actual_weights"], event["weights"]),
+        percent(event["actual_cash_weight"]),
+        allocation(event["weights"], event["actual_weights"]),
+        percent(event["cash_weight"]),
+        percent(diagnostics.get("expected_return_5d")),
+        percent(diagnostics.get("expected_risk_5d")),
+        percent(turnover),
+        percent(diagnostics.get("estimated_cost_fraction")),
+        exposure(diagnostics.get("actual_sector_exposure")),
+        exposure(diagnostics.get("target_sector_exposure")),
+    ]
+    if artifact.get("run_id") not in page.locator("#portfolio").inner_text():
+        raise AssertionError("Portfolio did not display the persisted artifact run ID.")
+    if displayed != expected:
+        raise AssertionError(
+            f"Portfolio values differ from the persisted API artifact: {displayed}"
+        )
+
+
+def restart_portfolio_api(page, base_url: str, process, env: dict[str, str], log_path: Path,
+                          job_id: int, artifact: dict[str, object]):
+    process.terminate()
+    process.wait(timeout=10)
+    port = urlsplit(base_url).port
+    with log_path.open("ab") as log:
+        server = open_server_socket(port)
+        try:
+            process = subprocess.Popen(
+                [sys.executable, "-m", "uvicorn", "app.main:app", "--fd", str(server.fileno())],
+                cwd=ROOT,
+                env=env,
+                stdin=subprocess.DEVNULL,
+                stdout=log,
+                stderr=subprocess.STDOUT,
+                pass_fds=(server.fileno(),),
+            )
+        finally:
+            server.close()
+    try:
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline:
+            if process.poll() is not None:
+                raise RuntimeError("QuantLab API exited during Portfolio restart.")
+            try:
+                with urlopen(f"{base_url}/api/health", timeout=1) as response:
+                    if response.status == 200:
+                        break
+            except (OSError, URLError):
+                time.sleep(0.25)
+        else:
+            raise RuntimeError("QuantLab API did not recover after Portfolio restart.")
+
+        job = page.request.get(f"{base_url}/api/backtests/{job_id}")
+        result = page.request.get(f"{base_url}/api/backtests/{job_id}/result")
+        exported = page.request.get(f"{base_url}/api/backtests/{job_id}/export")
+        if (
+            job.status != 200
+            or job.json().get("status") != "completed"
+            or job.json().get("artifact_id") != artifact.get("run_id")
+            or result.status != 200
+            or result.json() != artifact
+            or exported.status != 200
+            or exported.json() != artifact
+        ):
+            raise AssertionError("Portfolio job/result/export changed after API restart.")
+        with page.expect_response(
+            lambda response: response.request.method == "GET"
+            and response.url.endswith(f"/api/backtests/{job_id}/result"),
+            timeout=30000,
+        ):
+            page.reload(wait_until="domcontentloaded")
+        check_persisted_portfolio_artifact(page, result.json())
+        if result.json().get("run_id") != artifact.get("run_id"):
+            raise AssertionError("Portfolio run ID did not persist after API restart.")
+    except Exception:
+        if process.poll() is None:
+            process.terminate()
+            process.wait(timeout=10)
+        raise
+    return process
+
+
 def check_backtest_progress(page, state: dict[str, object]) -> None:
     section = page.get_by_role("region", name="Backtest jobs and results")
     status = page.get_by_role("status")
@@ -2191,14 +2444,30 @@ def main() -> None:
                         if args.section == "overview":
                             mock_dashboard_alerts(page)
                             dashboard_paper_state = mock_dashboard_paper_account_details(page)
-                        if args.section == "portfolio":
-                            mock_portfolio_result(page)
+                        portfolio_fixture = (
+                            create_synthetic_portfolio_backtest(page, base_url)
+                            if args.section == "portfolio"
+                            else None
+                        )
                         market_data_state = (
                             mock_market_data_ingestion(page)
                             if args.section == "market-data"
                             else None
                         )
-                        page.goto(f"{base_url}/#{args.section}", wait_until="domcontentloaded")
+                        if args.section == "portfolio":
+                            assert portfolio_fixture is not None
+                            job_id, portfolio_artifact = portfolio_fixture
+                            with page.expect_response(
+                                lambda response: response.request.method == "GET"
+                                and response.url.endswith(f"/api/backtests/{job_id}/result"),
+                                timeout=30000,
+                            ):
+                                page.goto(
+                                    f"{base_url}/#{args.section}",
+                                    wait_until="domcontentloaded",
+                                )
+                        else:
+                            page.goto(f"{base_url}/#{args.section}", wait_until="domcontentloaded")
                         check_navigation(page, args.section, SECTIONS[args.section], mobile=False)
                         if args.section == "market-data":
                             assert market_data_state is not None
@@ -2210,7 +2479,17 @@ def main() -> None:
                             assert backtest_state is not None
                             check_backtest_progress(page, backtest_state)
                         if args.section == "portfolio":
-                            check_portfolio_diagnostics(page)
+                            assert portfolio_fixture is not None
+                            check_persisted_portfolio_artifact(page, portfolio_artifact)
+                            process = restart_portfolio_api(
+                                page,
+                                base_url,
+                                process,
+                                env,
+                                uvicorn_log_path,
+                                job_id,
+                                portfolio_artifact,
+                            )
                         if args.section == "strategies":
                             check_strategy_list_race(page)
                             check_strategy_membership_csv_import(page)
