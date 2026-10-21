@@ -2822,6 +2822,7 @@ def settings_diagnostics(session: Session = Depends(get_session)):
     return {
         "status": "ok",
         "app_version": version("quantlab-api"),
+        "code_revision": _code_revision(),
         "market_data_provider": {
             "provider": "Tiingo",
             "token_configured": bool(provider_token and provider_token.strip()),

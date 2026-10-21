@@ -181,14 +181,29 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         self.assertIn("if not external:\n                process = subprocess.Popen(", source)
         self.assertIn("if process is not None and process.poll() is None:", source)
 
-    def test_external_service_refuses_a_different_reported_data_directory(self):
+    def test_external_service_requires_matching_revision_and_data_directory(self):
         with tempfile.TemporaryDirectory() as temporary:
             expected = Path(temporary) / "quantlab-disposable"
+            revision = "a" * 40
+            diagnostics = {"code_revision": revision, "data_dir": str(expected)}
+            SMOKE.validate_external_diagnostics(diagnostics, expected, revision)
+            with self.assertRaisesRegex(SystemExit, "does not match the smoke checkout"):
+                SMOKE.validate_external_diagnostics(
+                    {**diagnostics, "code_revision": "b" * 40}, expected, revision
+                )
+            with self.assertRaises(SystemExit):
+                SMOKE.validate_external_diagnostics(
+                    {"data_dir": str(expected)}, expected, revision
+                )
             other = Path(temporary) / "other"
             with self.assertRaisesRegex(SystemExit, "refusing to write smoke fixtures"):
-                SMOKE.validate_external_data_dir({"data_dir": str(other)}, expected)
+                SMOKE.validate_external_diagnostics(
+                    {"code_revision": revision, "data_dir": str(other)}, expected, revision
+                )
             with self.assertRaises(SystemExit):
-                SMOKE.validate_external_data_dir({"data_dir": None}, expected)
+                SMOKE.validate_external_diagnostics(
+                    {"code_revision": revision, "data_dir": None}, expected, revision
+                )
 
     def test_external_service_settings_accept_saved_token_and_label_mode(self):
         source = SCRIPT.read_text(encoding="utf-8")

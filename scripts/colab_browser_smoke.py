@@ -575,7 +575,15 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     return args
 
 
-def validate_external_data_dir(diagnostics: dict, expected: Path) -> None:
+def validate_external_diagnostics(
+    diagnostics: dict, expected: Path, source_revision: str
+) -> None:
+    expected = expected.resolve()
+    if diagnostics.get("code_revision") != source_revision:
+        raise SystemExit(
+            "External service code_revision does not match the smoke checkout; "
+            "refusing exact-SHA acceptance."
+        )
     reported = diagnostics.get("data_dir")
     if not isinstance(reported, str) or Path(reported).resolve() != expected:
         raise SystemExit(
@@ -651,7 +659,7 @@ def main() -> None:
                 if external:
                     with urlopen(f"{BASE_URL}/api/settings/diagnostics", timeout=5) as response:
                         diagnostics = json.load(response)
-                    validate_external_data_dir(diagnostics, data_dir)
+                    validate_external_diagnostics(diagnostics, data_dir, source_revision)
                 deadline = time.monotonic() + 60
                 while time.monotonic() < deadline:
                     if process is not None and process.poll() is not None:
