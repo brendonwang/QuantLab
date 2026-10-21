@@ -413,6 +413,7 @@ class ColabNotebookSetupTests(unittest.TestCase):
             'bar.rights_review_json is not None',
             'for part in ("order", "portfolio", "target")',
             'Browser did not render the mapped forward split.',
+            '"Alpaca / Alpaca historical bars feed=iex; rights unverified",\n                            exact=True,',
             'if target_writes:',
             'daily.get_by_role("row").all()[1:]',
             "market_data_response = page.request.get(",

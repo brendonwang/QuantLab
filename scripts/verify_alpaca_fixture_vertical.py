@@ -291,7 +291,10 @@ def main() -> None:
                         section.get_by_text(
                             "0 verified · 3 snapshot · 0 unknown rows", exact=True
                         ).wait_for()
-                        section.get_by_text("Alpaca", exact=False).wait_for()
+                        section.get_by_text(
+                            "Alpaca / Alpaca historical bars feed=iex; rights unverified",
+                            exact=True,
+                        ).wait_for()
                         section.get_by_text(
                             "Stored operator-review metadata: 0 of 3 returned bars have an "
                             "attestation; 3 have none.",
