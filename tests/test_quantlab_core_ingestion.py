@@ -220,7 +220,14 @@ def test_alpaca_adjusted_session_mismatch_preserves_existing_snapshot(tmp_path):
 
 
 @pytest.mark.parametrize(
-    "scenario", ["undated", "non-usd", "unit-split", "revised", "duplicate"]
+    "scenario", [
+        "undated",
+        "unsupported-undated",
+        "non-usd",
+        "unit-split",
+        "revised",
+        "duplicate",
+    ]
 )
 def test_invalid_alpaca_actions_preserve_existing_snapshot(tmp_path, scenario):
     class Response:
@@ -252,6 +259,17 @@ def test_invalid_alpaca_actions_preserve_existing_snapshot(tmp_path, scenario):
     action_pages = [{"corporate_actions": {"cash_dividends": [action]}, "next_page_token": None}]
     if scenario == "undated":
         del action["ex_date"]
+    elif scenario == "unsupported-undated":
+        action_pages = [{
+            "corporate_actions": {
+                "mergers": [{
+                    "id": action["id"],
+                    "process_date": action["process_date"],
+                    "symbol": "SPY",
+                }]
+            },
+            "next_page_token": None,
+        }]
     elif scenario == "non-usd":
         action["currency"] = "EUR"
     elif scenario == "unit-split":
