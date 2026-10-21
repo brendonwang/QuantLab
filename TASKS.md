@@ -145,6 +145,7 @@ This vertical exercises the existing Alpaca candidate without changing the 92-ta
 
 Focus local implementation and acceptance work on the existing T081, T082, T084, and T090 requirements; preserve all task IDs and broader criteria. Keep substantial builds and Linux integration in free Colab, with the actual packaged application checked on macOS ARM64.
 
+- **Current-HEAD package contracts (2026-10-21; exact source SHA `2b19eff0af528ae3474a7d1be9777377172baec5`, macOS ARM64):** `UV_CACHE_DIR=/tmp/trading-uv-cache uv run --no-sync pytest -q tests/test_macos_package.py tests/test_macos_release_manifest.py --durations=20` passed **17 tests in 1.10s**. `uv` noted an inherited `VIRTUAL_ENV` mismatch and used the project environment. These contract tests do not build or install the app; current-SHA Colab static export, exact-export packaging, installed-app lifecycle, and browser acceptance remain pending.
 - In Colab, pin the full source SHA, build `apps/web/out`, run the static-export validator, and persist an export receipt with source SHA, file/content digest, and archive hash.
 - On macOS ARM64, package that exact validated export with its matching source marker and locked runtime manifest. Verify deterministic package output and install it under isolated temporary HOME and data roots.
 - Start the installed app, verify API readiness and static asset serving, create a small synthetic persisted record, restart against the same data root and verify persistence, then stop cleanly. Confirm the artifact and evidence identify the exact source and export SHAs.
