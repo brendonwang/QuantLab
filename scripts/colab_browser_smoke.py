@@ -608,7 +608,7 @@ def main() -> None:
 
     source_revision = checked_out_source_revision()
 
-    from playwright.sync_api import sync_playwright
+    from playwright.sync_api import expect, sync_playwright
 
     static_dir = ROOT / "apps" / "web" / "out"
     if not external and not (static_dir / "index.html").is_file():
@@ -1029,16 +1029,12 @@ def main() -> None:
                         market_panel.locator("svg.ohlcv-chart").wait_for(
                             state="detached", timeout=10000
                         )
-                        if (
-                            market_panel.locator(".market-facts strong").all_text_contents()
-                            != ["Not loaded"] * 3
-                            or market_panel.locator(".market-reports strong").all_text_contents()
-                            != ["Not loaded"] * 4
-                        ):
-                            raise RuntimeError(
-                                "Selecting SPY left the previous symbol's coverage or "
-                                "quality visible."
-                            )
+                        expect(market_panel.locator(".market-facts strong")).to_have_text(
+                            ["Not loaded"] * 3, timeout=10000
+                        )
+                        expect(market_panel.locator(".market-reports strong")).to_have_text(
+                            ["Not loaded"] * 4, timeout=10000
+                        )
 
                         page.get_by_label("Search stored symbols").fill("QL")
                         with page.expect_response(

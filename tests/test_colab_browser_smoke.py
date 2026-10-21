@@ -1239,13 +1239,13 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         self.assertIn('name="Daily OHLC and volume for QLSMOKE"', source)
         self.assertIn('state="detached", timeout=10000', source)
         self.assertIn(
-            'market_panel.locator(".market-facts strong").all_text_contents()'
-            '\n                            != ["Not loaded"] * 3',
+            'expect(market_panel.locator(".market-facts strong")).to_have_text('
+            '\n                            ["Not loaded"] * 3, timeout=10000',
             source,
         )
         self.assertIn(
-            'market_panel.locator(".market-reports strong").all_text_contents()'
-            '\n                            != ["Not loaded"] * 4',
+            'expect(market_panel.locator(".market-reports strong")).to_have_text('
+            '\n                            ["Not loaded"] * 4, timeout=10000',
             source,
         )
         self.assertIn('Selecting QLSMOKE displayed data before history was retrieved.', source)
