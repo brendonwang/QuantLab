@@ -45,6 +45,15 @@ class HistoricalBacktestTests(unittest.TestCase):
                 TransactionCostModel(0, 0),
             )
 
+    def test_backtest_rejects_internal_per_symbol_session_gap(self):
+        with self.assertRaisesRegex(ValueError, "exactly cover expected sessions"):
+            run_historical_backtest(
+                [bar("SPY", date(2024, 4, 1)), bar("SPY", date(2024, 4, 3))],
+                [],
+                1000,
+                TransactionCostModel(0, 0),
+            )
+
     def test_progress_callback_reports_xnys_sessions_without_changing_result(self):
         bars = [bar("SPY", date(2024, 4, 1)), bar("SPY", date(2024, 4, 2))]
         expected = run_historical_backtest(bars, [], 1000, TransactionCostModel(0, 0))
@@ -72,7 +81,7 @@ class HistoricalBacktestTests(unittest.TestCase):
             )
 
         self.assertEqual(len(result.daily), 2)
-        self.assertEqual(mocked_calendar.call_count, 2)
+        self.assertEqual(mocked_calendar.call_count, 3)
 
     def test_invalid_bar_session_precedes_duplicate_bar_error(self):
         saturday = date(2024, 4, 6)

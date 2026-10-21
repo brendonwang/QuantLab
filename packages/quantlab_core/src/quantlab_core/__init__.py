@@ -14,7 +14,12 @@ from .calendar import (
     xnys_sessions,
 )
 from .covariance import estimate_5d_covariance, estimate_5d_covariance_with_inputs
-from .data_quality import DailyDataQualityReport, check_daily_data_quality
+from .data_quality import (
+    DailyDataQualityReport,
+    IntervalCompletenessEvidence,
+    check_daily_data_quality,
+    verify_complete_daily_interval,
+)
 from .events import (
     OptimizerDiagnostics,
     RebalanceEvent,
@@ -122,6 +127,7 @@ __all__ = [
     "estimate_5d_covariance",
     "estimate_5d_covariance_with_inputs",
     "DailyDataQualityReport",
+    "IntervalCompletenessEvidence",
     "FixtureMarketDataProvider",
     "Instrument",
     "ingest_daily",
@@ -131,6 +137,7 @@ __all__ = [
     "Universe",
     "five_session_forward_return",
     "check_daily_data_quality",
+    "verify_complete_daily_interval",
     "build_point_in_time_features",
     "infer_five_session_returns",
     "infer_five_session_return_series",

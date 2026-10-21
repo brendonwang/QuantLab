@@ -6,6 +6,7 @@ from datetime import date
 import numpy as np
 
 from .calendar import xnys_sessions
+from .data_quality import verify_complete_daily_interval
 from .market_data import DailyOHLCV
 from .portfolio_inputs import CovarianceEstimate, ExpectedReturns
 
@@ -66,6 +67,11 @@ def estimate_5d_covariance_with_inputs(
         bar.corporate_actions_status != "verified" for bar in window_bars
     ):
         raise ValueError("raw opens require verified corporate actions")
+    if not adjusted:
+        for symbol in symbols:
+            verify_complete_daily_interval(
+                (bar for bar in window_bars if bar.symbol == symbol), window_sessions
+            )
     if not adjusted and any(bar.dividend_cash != 0 or bar.split_factor != 1 for bar in window_bars):
         raise ValueError("raw opens require neutral corporate actions")
 

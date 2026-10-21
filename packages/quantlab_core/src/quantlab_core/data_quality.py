@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Iterable
 
+from .calendar import xnys_sessions
 from .market_data import DailyOHLCV
 
 
@@ -16,6 +17,49 @@ class DailyDataQualityReport:
     @property
     def is_valid(self) -> bool:
         return not (self.missing_sessions or self.duplicate_sessions or self.unexpected_sessions)
+
+
+@dataclass(frozen=True)
+class IntervalCompletenessEvidence:
+    """Interval row coverage plus the recorded operator status, not provider proof."""
+
+    symbol: str
+    start_session: date
+    end_session: date
+    session_count: int
+
+
+def verify_complete_daily_interval(
+    bars: Iterable[DailyOHLCV], expected_sessions: Iterable[date]
+) -> IntervalCompletenessEvidence:
+    """Require one verified symbol's bars to cover a contiguous XNYS interval.
+
+    This checks stored rows and their operator status; it does not establish provider
+    completeness, data rights, or independent verification.
+    """
+    expected = tuple(expected_sessions)
+    if (
+        not expected
+        or any(
+            not isinstance(session, date) or isinstance(session, datetime) for session in expected
+        )
+        or expected != tuple(sorted(set(expected)))
+        or expected != xnys_sessions(expected[0], expected[-1])
+    ):
+        raise ValueError("expected sessions must be a non-empty contiguous XNYS interval")
+    rows = tuple(bars)
+    if not rows or any(not isinstance(bar, DailyOHLCV) for bar in rows):
+        raise ValueError("bars must contain DailyOHLCV rows")
+    symbols = {bar.symbol for bar in rows}
+    if len(symbols) != 1:
+        raise ValueError("bars must contain one symbol")
+    if any(bar.corporate_actions_status != "verified" for bar in rows):
+        raise ValueError("corporate actions must be verified for interval")
+    if len(rows) != len(expected) or {bar.session for bar in rows} != set(expected):
+        raise ValueError("bars must exactly cover expected sessions")
+    return IntervalCompletenessEvidence(
+        next(iter(symbols)), expected[0], expected[-1], len(expected)
+    )
 
 
 def check_daily_data_quality(

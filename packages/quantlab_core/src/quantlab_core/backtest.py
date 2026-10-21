@@ -7,6 +7,7 @@ from types import MappingProxyType
 from typing import Callable, Iterable, Mapping
 
 from .calendar import is_xnys_session, next_xnys_session, xnys_sessions
+from .data_quality import verify_complete_daily_interval
 from .events import OptimizerDiagnostics, RebalanceEvent
 from .ledger import PortfolioLedger
 from .market_data import DailyOHLCV, _symbol
@@ -226,6 +227,7 @@ def run_historical_backtest(
         valid_sessions = set()
 
     by_session: dict[date, dict[str, DailyOHLCV]] = {}
+    by_symbol: dict[str, list[DailyOHLCV]] = {}
     for bar in raw_bars:
         if not isinstance(bar, DailyOHLCV):
             raise TypeError("bars must contain DailyOHLCV records")
@@ -235,9 +237,17 @@ def run_historical_backtest(
         if bar.symbol in session_bars:
             raise ValueError("bars must have unique symbol/session pairs")
         session_bars[bar.symbol] = bar
+        by_symbol.setdefault(bar.symbol, []).append(bar)
     del raw_bars
     if not by_session:
         raise ValueError("bars must not be empty")
+    session_positions = {session: index for index, session in enumerate(sessions)}
+    for symbol_bars in by_symbol.values():
+        symbol_bars.sort(key=lambda bar: session_positions[bar.session])
+        first = session_positions[symbol_bars[0].session]
+        last = session_positions[symbol_bars[-1].session]
+        verify_complete_daily_interval(symbol_bars, sessions[first : last + 1])
+    del by_symbol, session_positions
 
     if target_allocator is not None and not callable(target_allocator):
         raise TypeError("target_allocator must be callable")

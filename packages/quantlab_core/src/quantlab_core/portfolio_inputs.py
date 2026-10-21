@@ -10,6 +10,7 @@ from types import MappingProxyType
 import numpy as np
 
 from .calendar import is_xnys_session, xnys_sessions
+from .data_quality import verify_complete_daily_interval
 from .market_data import DailyOHLCV, _symbol
 
 OPTIMIZATION_HORIZON_SESSIONS = 5
@@ -49,6 +50,10 @@ def average_daily_dollar_volume(
         for session in sessions
     ):
         raise ValueError("liquidity estimates require verified corporate actions")
+    for symbol in symbols:
+        verify_complete_daily_interval(
+            (by_key[(symbol, session)] for session in sessions), sessions
+        )
     result = {
         symbol: fsum(
             by_key[(symbol, session)].close * by_key[(symbol, session)].volume

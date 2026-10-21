@@ -8,6 +8,7 @@ from typing import Iterable, Mapping
 import polars as pl
 
 from .calendar import xnys_sessions
+from .data_quality import verify_complete_daily_interval
 from .market_data import DailyOHLCV, _symbol
 
 _RANKS = (
@@ -85,6 +86,9 @@ def build_point_in_time_features(
             history[s].corporate_actions_status != "verified" for s in sessions
         ):
             raise ValueError(f"raw volume requires verified corporate actions for {symbol}")
+        if not all(adjusted_flags) or not all(adjusted_volume):
+            expected = calendar_sessions[first : last + 1]
+            verify_complete_daily_interval((history[s] for s in expected), expected)
         if not all(adjusted_flags) and any(history[s].dividend_cash for s in sessions):
             raise ValueError(f"raw-only dividend history for {symbol}")
         if not all(adjusted_flags) and any(history[s].split_factor != 1 for s in sessions):
