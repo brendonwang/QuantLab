@@ -51,7 +51,7 @@ class VerificationPlanTests(unittest.TestCase):
         self.assertEqual(
             plan["checks"],
             [
-                "Colab: affected .mjs unit tests (Node 22.14 --experimental-strip-types), when applicable",
+                "Colab: applicable .mjs unit tests via Node 22.14 --experimental-strip-types",
                 "Colab: pnpm web:typecheck",
                 "Colab: pnpm web:build and scripts/validate_static_export.py",
                 "Colab: targeted browser check for each changed section",
