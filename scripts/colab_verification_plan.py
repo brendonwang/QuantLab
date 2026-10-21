@@ -94,6 +94,7 @@ def make_plan(base_sha: str, source_sha: str, paths: list[str]) -> dict[str, Any
     if "frontend" in tiers:
         checks.extend(
             [
+                "Colab: affected .mjs unit tests with Node 22.14 and --experimental-strip-types, when applicable",
                 "Colab: pnpm web:typecheck",
                 "Colab: pnpm web:build and scripts/validate_static_export.py",
                 "Colab: targeted browser check for each changed section",
