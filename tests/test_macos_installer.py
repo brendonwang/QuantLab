@@ -218,8 +218,12 @@ class MacOSInstallerTests(unittest.TestCase):
         create_record = source.index("/api/strategies > \"$TEST_ROOT/created.json\"")
         backup = source.index('"$APP/scripts/quantlab" backup "$BACKUP_ARCHIVE"')
         restore = source.index('"$APP/scripts/quantlab" restore "$BACKUP_ARCHIVE" "$RESTORED_DATA"')
-        restored_start = source.index('QUANTLAB_DATA_DIR="$RESTORED_DATA" "$APP/scripts/quantlab" start')
-        restored_api_check = source.index("/api/strategies > \"$TEST_ROOT/restored-strategies.json\"")
+        restored_start = source.index(
+            'QUANTLAB_DATA_DIR="$RESTORED_DATA" "$APP/scripts/quantlab" start'
+        )
+        restored_api_check = source.index(
+            "/api/strategies > \"$TEST_ROOT/restored-strategies.json\""
+        )
 
         self.assertLess(create_record, backup)
         self.assertLess(backup, restore)
