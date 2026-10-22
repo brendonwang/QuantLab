@@ -356,8 +356,9 @@ def run_walk_forward_comparison(
     dataset_directory: str | Path,
 ) -> bytes:
     """Compare configured-model forecasts with momentum on purged development folds."""
-    if load_training_job_bundle(job_bundle)["dataset"]["provider"] not in ("tiingo", "alpaca"):
-        raise ValueError("model comparison requires reviewed provider source data")
+    provider = load_training_job_bundle(job_bundle)["dataset"]["provider"]
+    if provider not in ("tiingo", "alpaca", "synthetic"):
+        raise ValueError("model comparison requires a supported dataset")
     job, manifest, bars, eligible_by_session = _load_training_inputs(
         job_bundle, dataset_manifest, dataset_directory
     )
@@ -421,13 +422,20 @@ def run_walk_forward_comparison(
             raise ValueError("walk-forward prediction rows do not match validation targets")
     report = asdict(compare_walk_forward_predictions(validation, predictions))
     payload = {
-        "format": "quantlab-model-comparison-v2",
+        "format": (
+            "quantlab-model-comparison-synthetic-v1"
+            if provider == "synthetic"
+            else "quantlab-model-comparison-v2"
+        ),
         "job_id": job["job_id"],
         "dataset_manifest_sha256": hashlib.sha256(dataset_manifest).hexdigest(),
         "input_files_sha256": manifest["files"],
-        "license_review": manifest["license_review"],
         "report": report,
     }
+    if provider == "synthetic":
+        payload["data_status"] = "synthetic_only_not_market_evidence"
+    else:
+        payload["license_review"] = manifest["license_review"]
     return _canonical_json(_dates_to_iso(payload))
 
 

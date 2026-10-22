@@ -401,12 +401,25 @@ class TrainingRunTests(unittest.TestCase):
                 load_model_bundle(again_bundle)[0]._coefficients.tolist(),
                 model._coefficients.tolist(),
             )
+            comparison = json.loads(
+                run_walk_forward_comparison(job_bundle, manifest, first_dir)
+            )
+            comparison_again = json.loads(
+                run_walk_forward_comparison(job_bundle, manifest, first_dir)
+            )
+            self.assertEqual(comparison, comparison_again)
+            self.assertEqual(comparison["format"], "quantlab-model-comparison-synthetic-v1")
+            self.assertEqual(comparison["data_status"], "synthetic_only_not_market_evidence")
+            self.assertNotIn("license_review", comparison)
+            self.assertEqual(
+                comparison["dataset_manifest_sha256"], hashlib.sha256(manifest).hexdigest()
+            )
+            self.assertEqual(comparison["input_files_sha256"], json.loads(manifest)["files"])
+            self.assertEqual(comparison["report"]["verification_status"], "unverified")
             with self.assertRaisesRegex(ValueError, "provider-backed dataset review"):
                 _load_dataset_manifest(manifest, job)
             with self.assertRaisesRegex(ValueError, "requires reviewed provider source data"):
                 run_hyperparameter_search(job_bundle, manifest, first_dir, [{"alpha": 1.0}])
-            with self.assertRaisesRegex(ValueError, "requires reviewed provider source data"):
-                run_walk_forward_comparison(job_bundle, manifest, first_dir)
 
     def test_synthetic_training_rejects_provider_bars_and_fake_generator_metadata(self):
         sessions = xnys_sessions(date(2022, 1, 3), date(2024, 12, 31))[:337]
@@ -451,6 +464,8 @@ class TrainingRunTests(unittest.TestCase):
             job["dataset"]["retrieval"] = SYNTHETIC_RETRIEVAL
             with self.assertRaisesRegex(ValueError, "do not match the declared generator"):
                 run_training_job(make_training_job_bundle(job), fake_bytes, directory)
+            with self.assertRaisesRegex(ValueError, "do not match the declared generator"):
+                run_walk_forward_comparison(make_training_job_bundle(job), fake_bytes, directory)
 
     def test_synthetic_manifest_requires_exact_schema(self):
         sessions = xnys_sessions(date(2022, 1, 3), date(2024, 12, 31))[:337]
@@ -461,6 +476,17 @@ class TrainingRunTests(unittest.TestCase):
             )
             malformed = json.loads(manifest)
             malformed["license_review"] = {"source_retention_allowed": True}
+            malformed_bytes = (
+                json.dumps(malformed, sort_keys=True, separators=(",", ":")) + "\n"
+            ).encode()
+            job = json.loads(_job(malformed_bytes))
+            job["dataset"]["provider"] = "synthetic"
+            job["dataset"]["retrieval"] = SYNTHETIC_RETRIEVAL
+            with self.assertRaisesRegex(ValueError, "synthetic dataset manifest fields"):
+                run_training_job(make_training_job_bundle(job), malformed_bytes, directory)
+
+            malformed = json.loads(manifest)
+            malformed["generator"]["seed"] = True
             malformed_bytes = (
                 json.dumps(malformed, sort_keys=True, separators=(",", ":")) + "\n"
             ).encode()

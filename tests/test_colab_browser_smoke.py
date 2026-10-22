@@ -137,6 +137,25 @@ class ColabBrowserSmokeTests(unittest.TestCase):
             self.assertIn(expected, flow)
         self.assertNotIn("page.route(", flow)
 
+    def test_targeted_research_models_imports_the_synthetic_comparison_after_restart(self):
+        source = TARGETED_SCRIPT.read_text(encoding="utf-8")
+        flow = source.split("def check_research_models(", 1)[1].split("\ndef main(", 1)[0]
+        for expected in (
+            "load_synthetic_model_comparison(comparison_directory, source_revision)",
+            '"/api/training-dataset-manifests"',
+            '"/api/model-comparisons/import"',
+            '"synthetic_only_not_market_evidence"',
+            '"Generated synthetic report · diagnostics only · not market evidence"',
+            'name="Model comparison reports"',
+            "comparison_artifact_id",
+            "def load_synthetic_model_comparison(",
+            '"training-job.json"',
+            '"bars.parquet", "eligibility.parquet"',
+            "manifest.get(\"files\") != expected_hashes",
+            "_validate_training_outputs(",
+        ):
+            self.assertIn(expected, flow)
+
     def test_model_bundle_output_option_and_receipt_fields(self):
         args = SMOKE.parse_args(["--model-backtest-bundle-archive", "/tmp/quantlab-evidence.zip"])
         self.assertEqual(args.model_backtest_bundle_archive, "/tmp/quantlab-evidence.zip")

@@ -9,6 +9,40 @@ NOTEBOOK = Path(__file__).resolve().parents[1] / "colab" / "00_setup.ipynb"
 
 
 class ColabNotebookSetupTests(unittest.TestCase):
+    def test_t061_synthetic_model_comparison_vertical_is_pinned_and_allowlisted(self):
+        notebook = json.loads(NOTEBOOK.read_text(encoding="utf-8"))
+        cells = ["".join(cell.get("source", [])) for cell in notebook["cells"]]
+        instructions = next(
+            cell for cell in cells if "## T061 synthetic model comparison vertical" in cell
+        )
+        check = next(
+            cell for cell in cells
+            if cell.startswith("import hashlib\n") and "t061_output" in cell
+        )
+        for check_name in (
+            "t061-focused-pytest", "t061-synthetic-model-comparison",
+            "t061-frontend-typecheck", "t061-static-build",
+            "t061-static-export-validation", "t061-research-models-browser",
+        ):
+            self.assertIn(f'"{check_name}"', check)
+        self.assertIn('"--source-revision", SOURCE_REVISION', check)
+        self.assertIn('"--synthetic-model-comparison-directory"', check)
+        self.assertIn('str(t061_output)', check)
+        recorder = next(cell for cell in cells if "def run_verification_check" in cell)
+        self.assertIn('"status": "pending"', recorder)
+        for member in (
+            "model.qmodel", "training-result.json", "model-comparison.json",
+            "dataset-manifest.json", "training-job.json", "source-revision.txt",
+        ):
+            self.assertIn(f'"{member}"', check)
+        self.assertIn(
+            'expected_members = allowed | {"dataset/bars.parquet", "dataset/eligibility.parquet"}',
+            check,
+        )
+        self.assertIn("path.is_symlink()", check)
+        self.assertIn("SHA256SUMS.json", check)
+        self.assertIn("synthetic pipeline evidence only", instructions)
+
     def test_next_ridge_model_milestone_exports_a_pinned_synthetic_bundle(self):
         notebook = json.loads(NOTEBOOK.read_text(encoding="utf-8"))
         cells = ["".join(cell.get("source", [])) for cell in notebook["cells"]]

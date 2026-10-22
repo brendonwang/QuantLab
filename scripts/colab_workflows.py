@@ -8,6 +8,7 @@ import hashlib
 import json
 import math
 import re
+import subprocess
 import tempfile
 from dataclasses import asdict, replace
 from datetime import date
@@ -16,6 +17,7 @@ from typing import Any
 
 import polars as pl
 from quantlab_core import (
+    FEATURE_COLUMNS,
     TransactionCostModel,
     analyze_backtest,
     build_point_in_time_features,
@@ -23,6 +25,8 @@ from quantlab_core import (
     input_bars_sha256,
     load_model_bundle,
     load_training_job_bundle,
+    make_synthetic_training_dataset_manifest,
+    make_training_job_bundle,
     momentum_baseline_predictions,
     run_historical_backtest,
     run_hyperparameter_search,
@@ -31,8 +35,10 @@ from quantlab_core import (
     synthetic_daily_bars,
     xnys_sessions,
 )
+from quantlab_core.training_job import SYNTHETIC_RETRIEVAL
 
 _SHA = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})\Z")
+ROOT = Path(__file__).resolve().parents[1]
 
 
 def _read(path: Path) -> bytes:
@@ -84,23 +90,33 @@ def _validate_training_outputs(
         or result["validation_mse"] < 0
     ):
         raise ValueError("training result failed provenance or metric validation")
+    synthetic = manifest.get("provider") == "synthetic"
+    expected_comparison_fields = {
+        "format", "job_id", "dataset_manifest_sha256", "input_files_sha256", "report"
+    }
+    if synthetic:
+        expected_comparison_fields.add("data_status")
+    else:
+        expected_comparison_fields.add("license_review")
     if (
         not isinstance(comparison, dict)
-        or set(comparison)
-        != {
-            "format",
-            "job_id",
-            "dataset_manifest_sha256",
-            "input_files_sha256",
-            "license_review",
-            "report",
-        }
-        or comparison["format"] != "quantlab-model-comparison-v2"
+        or set(comparison) != expected_comparison_fields
+        or comparison["format"] != (
+            "quantlab-model-comparison-synthetic-v1"
+            if synthetic
+            else "quantlab-model-comparison-v2"
+        )
         or comparison["job_id"] != job["job_id"]
         or comparison["dataset_manifest_sha256"] != manifest_sha256
         or comparison["input_files_sha256"] != input_files_sha256
-        or comparison["license_review"] != manifest["license_review"]
-        or comparison["license_review"].get("cloud_processing_allowed") is not True
+        or (synthetic and comparison["data_status"] != "synthetic_only_not_market_evidence")
+        or (
+            not synthetic
+            and (
+                comparison["license_review"] != manifest.get("license_review")
+                or comparison["license_review"].get("cloud_processing_allowed") is not True
+            )
+        )
         or not isinstance(comparison["report"], dict)
         or comparison["report"].get("verification_status") != "unverified"
     ):
@@ -154,6 +170,108 @@ def train(args: argparse.Namespace) -> dict[str, Any]:
         (staged / "source-revision.txt").write_text(source_revision + "\n")
         _publish_directory(staged, output_directory)
     return {"result": result, "comparison": comparison, "output_directory": str(output_directory)}
+
+
+def synthetic_model_comparison(args: argparse.Namespace) -> dict[str, Any]:
+    """Train and compare a fixed-seed Ridge model on generated-only data."""
+    source_revision = _validate_revision(args.source_revision)
+    actual_revision = subprocess.run(
+        ["git", "rev-parse", "HEAD"], cwd=ROOT, check=True, capture_output=True, text=True
+    ).stdout.strip()
+    if actual_revision != source_revision:
+        raise ValueError("source revision does not match the checked-out HEAD")
+    destination = args.output_directory
+    if (
+        not destination.is_absolute()
+        or not re.fullmatch(r"[A-Za-z0-9._-]{1,128}", destination.name)
+        or destination.name in {".", ".."}
+    ):
+        raise ValueError("output directory must be an absolute path with a simple name")
+    if destination.exists() or destination.is_symlink():
+        raise FileExistsError(destination)
+    parent = destination.parent
+    if not parent.is_dir() or parent.is_symlink():
+        raise ValueError("output parent must be an existing, non-symlink directory")
+    resolved_parent = parent.resolve()
+    try:
+        resolved_parent.relative_to(ROOT.resolve())
+    except ValueError:
+        pass
+    else:
+        raise ValueError(
+            "synthetic comparison artifacts must be written outside the source checkout"
+        )
+    destination = resolved_parent / destination.name
+    sessions = xnys_sessions(date(2022, 1, 3), date(2024, 12, 31))
+    data_directory_name = "dataset"
+    with tempfile.TemporaryDirectory(
+        dir=destination.parent, prefix=f".{destination.name}-"
+    ) as temporary:
+        stage = Path(temporary)
+        dataset_directory = stage / data_directory_name
+        dataset_directory.mkdir()
+        dataset_manifest = make_synthetic_training_dataset_manifest(
+            dataset_directory,
+            symbols=("AAA", "BBB", "SPY"),
+            sessions=sessions[:337],
+            seed=20261021,
+        )
+        job = {
+            "format": "quantlab-training-job-v1",
+            "job_id": "synthetic-ridge-comparison-20261021",
+            "strategy": {"name": "momentum_baseline", "market_symbol": "SPY"},
+            "features": list(FEATURE_COLUMNS),
+            "target": {
+                "name": "absolute_five_session_open_to_open_return",
+                "horizon_sessions": 5,
+                "entry": "next_open",
+                "exit": "open_after_five_sessions",
+            },
+            "dataset": {
+                "provider": "synthetic",
+                "manifest_sha256": hashlib.sha256(dataset_manifest).hexdigest(),
+                "retrieval": SYNTHETIC_RETRIEVAL,
+                "development_start": sessions[0].isoformat(),
+                "development_end": sessions[337].isoformat(),
+                "holdout_start": sessions[338].isoformat(),
+                "holdout_end": sessions[370].isoformat(),
+            },
+            "split": {
+                "train_start": sessions[205].isoformat(),
+                "train_end": sessions[270].isoformat(),
+                "validation_start": sessions[282].isoformat(),
+                "validation_end": sessions[330].isoformat(),
+                "purge_sessions": 6,
+            },
+            "seed": 20261021,
+            "model": {"type": "ridge", "alpha": 1.0},
+            "output_schema": {
+                "format": "quantlab-training-result-v1",
+                "required": [
+                    "job_id", "model_type", "settings", "train_rows", "validation_rows",
+                    "validation_mse", "model_bundle_sha256", "dataset_manifest_sha256",
+                    "input_files_sha256",
+                ],
+            },
+        }
+        job_bundle = make_training_job_bundle(job)
+        model_bundle, result_json = run_training_job(
+            job_bundle, dataset_manifest, dataset_directory, source_revision=source_revision
+        )
+        comparison_json = run_walk_forward_comparison(
+            job_bundle, dataset_manifest, dataset_directory
+        )
+        result, comparison = _validate_training_outputs(
+            dataset_manifest, job, model_bundle, result_json, comparison_json, source_revision
+        )
+        (stage / "model.qmodel").write_bytes(model_bundle)
+        (stage / "training-result.json").write_bytes(result_json)
+        (stage / "model-comparison.json").write_bytes(comparison_json)
+        (stage / "dataset-manifest.json").write_bytes(dataset_manifest)
+        (stage / "training-job.json").write_bytes(job_bundle)
+        (stage / "source-revision.txt").write_text(source_revision + "\n")
+        _publish_directory(stage, destination)
+    return {"result": result, "comparison": comparison, "output_directory": str(destination)}
 
 
 def _validate_search(
@@ -331,6 +449,10 @@ def _parser() -> argparse.ArgumentParser:
     backtest = commands.add_parser("synthetic-backtest")
     backtest.add_argument("--output", type=Path, required=True)
     backtest.add_argument("--source-revision", required=True)
+
+    synthetic = commands.add_parser("synthetic-model-comparison")
+    synthetic.add_argument("--output-directory", type=Path, required=True)
+    synthetic.add_argument("--source-revision", required=True)
     return parser
 
 
@@ -346,6 +468,7 @@ def main(argv: list[str] | None = None) -> int:
         "train": train,
         "search": search,
         "synthetic-backtest": synthetic_backtest,
+        "synthetic-model-comparison": synthetic_model_comparison,
     }
     result = handlers[args.command](args)
     if args.command != "synthetic-backtest":

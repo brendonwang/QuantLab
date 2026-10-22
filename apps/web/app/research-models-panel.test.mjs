@@ -18,6 +18,16 @@ test("Research / Models data tables expose explicit column headers", () => {
   assert.ok(headers.every(([, attributes]) => /\bscope="col"/.test(attributes)));
 });
 
+test("synthetic comparison reports are labeled as diagnostics without provider rights claims", () => {
+  const panel = readFileSync(new URL("./research-models-panel.tsx", import.meta.url), "utf8");
+
+  assert.match(panel, /Generated synthetic report · diagnostics only · not market evidence/);
+  assert.match(panel, /Generated synthetic data[\s\S]*?no market evidence or provider-rights attestation/);
+  assert.match(panel, /quantlab-synthetic-training-dataset-v1/);
+  assert.match(panel, /quantlab_core\.synthetic_daily_bars/);
+  assert.match(panel, /Choose a valid strict synthetic manifest or a Tiingo v2\/Alpaca v3 manifest with file digests and affirmative provider rights attestations/);
+});
+
 test("local inference rejects case-insensitive duplicate symbols before requesting a forecast", () => {
   assert.equal(hasInvalidInferenceSymbols(["SPY", "spy"]), true);
 });

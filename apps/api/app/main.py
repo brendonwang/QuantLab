@@ -243,6 +243,7 @@ def _register_training_job(session: Session, job: dict[str, Any]) -> TrainingJob
                     "market_data": job["dataset"].get("market_data"),
                 }
             },
+            allow_synthetic=job["dataset"]["provider"] == "synthetic",
         )
     except (TypeError, ValueError):
         raise HTTPException(
@@ -752,12 +753,35 @@ class ModelComparisonEnvelope(BaseModel):
         return self
 
 
+class SyntheticModelComparisonEnvelope(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    format: Literal["quantlab-model-comparison-synthetic-v1"]
+    data_status: Literal["synthetic_only_not_market_evidence"]
+    job_id: str = Field(min_length=1, max_length=128, pattern=r"^[A-Za-z0-9._-]+$")
+    dataset_manifest_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    input_files_sha256: dict[str, str]
+    report: ModelComparisonReport
+
+    @model_validator(mode="after")
+    def validate_input_hashes(self):
+        if set(self.input_files_sha256) != {"bars.parquet", "eligibility.parquet"} or any(
+            not re.fullmatch(r"[0-9a-f]{64}", digest)
+            for digest in self.input_files_sha256.values()
+        ):
+            raise ValueError("input_files_sha256 must contain the two expected file digests")
+        return self
+
+
+ModelComparisonImportEnvelope = ModelComparisonEnvelope | SyntheticModelComparisonEnvelope
+
+
 class ImportedModelComparison(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     artifact_id: str = Field(pattern=r"^[0-9a-f]{64}$")
     imported_at: datetime
-    report: ModelComparisonEnvelope
+    report: ModelComparisonImportEnvelope
 
     @model_validator(mode="after")
     def validate_timestamp(self):
@@ -4886,7 +4910,7 @@ async def register_training_dataset_manifest(
         if (
             not isinstance(manifest, dict)
             or not isinstance(provider, str)
-            or provider.casefold() not in {"tiingo", "alpaca"}
+            or provider.casefold() not in {"tiingo", "alpaca", "synthetic"}
         ):
             raise ValueError("manifest fields are invalid")
         canonical = json.dumps(
@@ -4903,6 +4927,7 @@ async def register_training_dataset_manifest(
                     "market_data": manifest.get("market_data"),
                 }
             },
+            allow_synthetic=provider.casefold() == "synthetic",
         )
     except (UnicodeDecodeError, json.JSONDecodeError, RecursionError, TypeError, ValueError):
         raise HTTPException(status_code=422, detail="invalid training dataset manifest") from None
@@ -5429,7 +5454,7 @@ def _model_comparison_path(artifact_id: str) -> Path:
     return Settings.from_env().reports_dir / f"model-comparison-{artifact_id}.json"
 
 
-def _model_comparison_artifact_id(report: ModelComparisonEnvelope) -> str:
+def _model_comparison_artifact_id(report: ModelComparisonImportEnvelope) -> str:
     canonical = json.dumps(
         report.model_dump(mode="json"), sort_keys=True, separators=(",", ":"), allow_nan=False
     ).encode("utf-8")
@@ -5468,7 +5493,13 @@ async def import_model_comparison(request: Request, session: Session = Depends(g
 
     try:
         payload = json.loads(body, object_pairs_hook=reject_duplicate_keys)
-        report = ModelComparisonEnvelope.model_validate(payload)
+        envelope_type = (
+            SyntheticModelComparisonEnvelope
+            if isinstance(payload, dict)
+            and payload.get("format") == "quantlab-model-comparison-synthetic-v1"
+            else ModelComparisonEnvelope
+        )
+        report = envelope_type.model_validate(payload)
     except (UnicodeDecodeError, json.JSONDecodeError, RecursionError, TypeError, ValueError):
         raise HTTPException(status_code=422, detail="invalid model comparison report") from None
 
@@ -5482,6 +5513,11 @@ async def import_model_comparison(request: Request, session: Session = Depends(g
         ):
             raise ValueError("stored manifest provider is invalid")
         provider = registered_manifest["provider"]
+        is_synthetic_report = isinstance(report, SyntheticModelComparisonEnvelope)
+        if is_synthetic_report != (provider.casefold() == "synthetic"):
+            raise HTTPException(
+                status_code=422, detail="comparison type does not match registered manifest"
+            )
         manifest = _load_dataset_manifest(
             manifest_row.manifest_json.encode("utf-8"),
             {
@@ -5491,6 +5527,7 @@ async def import_model_comparison(request: Request, session: Session = Depends(g
                     "market_data": registered_manifest.get("market_data"),
                 }
             },
+            allow_synthetic=is_synthetic_report,
         )
     except (KeyError, TypeError, ValueError):
         raise HTTPException(status_code=500, detail="stored dataset manifest is invalid") from None
@@ -5498,7 +5535,7 @@ async def import_model_comparison(request: Request, session: Session = Depends(g
         raise HTTPException(
             status_code=422, detail="model comparison file hashes do not match manifest"
         )
-    if report.license_review.model_dump() != manifest["license_review"]:
+    if not is_synthetic_report and report.license_review.model_dump() != manifest["license_review"]:
         raise HTTPException(
             status_code=422, detail="model comparison review does not match registered manifest"
         )

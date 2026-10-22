@@ -76,10 +76,12 @@ export type ModelComparisonSummary = { model: string; sample_count: number; pool
 export type ModelComparisonLicenseReview = { provider_plan: string; reviewed_on: string; terms_url: string; source_retention_allowed: boolean; derived_artifacts_allowed: boolean; cloud_processing_allowed: boolean };
 export type ModelComparisonMetrics = { target: string; verification_status: "unverified"; baseline_model: string; models: ModelComparisonSummary[] };
 export type ModelComparisonEnvelope = { format: "quantlab-model-comparison-v2"; job_id: string; dataset_manifest_sha256: string; input_files_sha256: Record<string, string>; license_review: ModelComparisonLicenseReview; report: ModelComparisonMetrics };
-export type ImportedModelComparison = { artifact_id: string; imported_at: string; report: ModelComparisonEnvelope };
+export type SyntheticModelComparisonEnvelope = { format: "quantlab-model-comparison-synthetic-v1"; data_status: "synthetic_only_not_market_evidence"; job_id: string; dataset_manifest_sha256: string; input_files_sha256: Record<string, string>; report: ModelComparisonMetrics };
+export type ImportedModelComparison = { artifact_id: string; imported_at: string; report: ModelComparisonEnvelope | SyntheticModelComparisonEnvelope };
 export type TrainingDatasetManifest =
   | { format: "quantlab-training-dataset-v2"; provider: "tiingo"; eligibility_source: string; files: Record<"bars.parquet" | "eligibility.parquet", string>; license_review: ModelComparisonLicenseReview }
-  | { format: "quantlab-training-dataset-v3"; provider: "Alpaca"; eligibility_source: string; files: Record<"bars.parquet" | "eligibility.parquet", string>; market_data: { feed: "iex" | "sip" | "boats" | "overnight"; adjustment: "all" }; license_review: ModelComparisonLicenseReview };
+  | { format: "quantlab-training-dataset-v3"; provider: "Alpaca"; eligibility_source: string; files: Record<"bars.parquet" | "eligibility.parquet", string>; market_data: { feed: "iex" | "sip" | "boats" | "overnight"; adjustment: "all" }; license_review: ModelComparisonLicenseReview }
+  | { format: "quantlab-synthetic-training-dataset-v1"; provider: "synthetic"; eligibility_source: "all non-benchmark generated symbols per session"; generator: { name: "quantlab_core.synthetic_daily_bars"; seed: number; symbols: string[]; sessions: string[]; eligibility_policy: "all_non_benchmark_symbols_each_session" }; files: Record<"bars.parquet" | "eligibility.parquet", string> };
 
 const API_BASE = (process.env.NEXT_PUBLIC_API_URL ?? "").replace(/\/$/, "");
 

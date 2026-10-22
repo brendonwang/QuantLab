@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import platform
@@ -2270,7 +2271,8 @@ def check_backtest_progress(page, state: dict[str, object]) -> None:
 
 
 def check_research_models(
-    page, base_url: str, process, env: dict[str, str], log_path: Path, signal_date: str
+    page, base_url: str, process, env: dict[str, str], log_path: Path, signal_date: str,
+    comparison_directory: Path | None = None,
 ):
     from datetime import date, timedelta
     from math import isclose, isfinite
@@ -2286,7 +2288,15 @@ def check_research_models(
     section = page.locator("#research-models")
     with tempfile.TemporaryDirectory(prefix="quantlab-targeted-model-") as temporary:
         bundle_path = Path(temporary) / "synthetic.qmodel"
-        bundle = synthetic_model_bundle(checked_out_source_revision())
+        comparison_manifest = None
+        comparison_report = None
+        source_revision = checked_out_source_revision()
+        if comparison_directory is None:
+            bundle = synthetic_model_bundle(source_revision)
+        else:
+            bundle, comparison_manifest, comparison_report = (
+                load_synthetic_model_comparison(comparison_directory, source_revision)
+            )
         bundle_path.write_bytes(bundle)
         section.get_by_label("MODEL BUNDLE (.zip or .qmodel)").set_input_files(str(bundle_path))
         imported = section.get_by_role("region", name="Model bundle import")
@@ -2369,6 +2379,60 @@ def check_research_models(
             raise AssertionError("Editing inference input left a stale forecast visible")
         inference.get_by_label("ELIGIBILITY SOURCE").fill("synthetic browser fixture")
 
+        comparison_artifact_id = None
+        if comparison_manifest is not None and comparison_report is not None:
+            manifest_sha256 = hashlib.sha256(comparison_manifest).hexdigest()
+            registered_manifest = page.request.post(
+                f"{base_url}/api/training-dataset-manifests",
+                data=comparison_manifest,
+                headers={"Content-Type": "application/json"},
+            )
+            if (
+                registered_manifest.status != 201
+                or registered_manifest.json().get("sha256") != manifest_sha256
+            ):
+                raise AssertionError("Synthetic training manifest registration failed.")
+            manifest_path = Path(temporary) / "dataset-manifest.json"
+            report_path = Path(temporary) / "model-comparison.json"
+            manifest_path.write_bytes(comparison_manifest)
+            report_path.write_bytes(comparison_report)
+            comparison_section = section.get_by_role(
+                "region", name="Model comparison reports"
+            )
+            with page.expect_response(
+                lambda response: response.url.endswith("/api/model-comparisons/import")
+                and response.request.method == "POST"
+            ) as imported_comparison:
+                comparison_section.locator("#model-comparison-report").set_input_files(
+                    str(report_path)
+                )
+            if imported_comparison.value.status != 201:
+                raise AssertionError(
+                    "Synthetic comparison import failed: "
+                    f"HTTP {imported_comparison.value.status}"
+                )
+            imported_payload = imported_comparison.value.json()
+            imported_report = imported_payload.get("report", {})
+            if (
+                imported_report.get("format") != "quantlab-model-comparison-synthetic-v1"
+                or imported_report.get("data_status")
+                != "synthetic_only_not_market_evidence"
+                or "license_review" in imported_report
+                or imported_report.get("dataset_manifest_sha256") != manifest_sha256
+                or imported_report.get("input_files_sha256")
+                != json.loads(comparison_manifest).get("files")
+            ):
+                raise AssertionError("Imported synthetic comparison provenance is invalid.")
+            comparison_artifact_id = imported_payload.get("artifact_id")
+            if not isinstance(comparison_artifact_id, str) or not re.fullmatch(
+                r"[0-9a-f]{64}", comparison_artifact_id
+            ):
+                raise AssertionError("Imported synthetic comparison ID is invalid.")
+            comparison_section.get_by_text(
+                "Generated synthetic report · diagnostics only · not market evidence",
+                exact=True,
+            ).wait_for(timeout=30000)
+
         page.reload(wait_until="domcontentloaded")
         section = page.locator("#research-models")
         section.get_by_role("region", name="Registered models").filter(
@@ -2377,6 +2441,13 @@ def check_research_models(
         section.get_by_role("region", name="Active models").filter(
             has_text=artifact_id
         ).wait_for(timeout=30000)
+        if comparison_artifact_id is not None:
+            section.get_by_role("region", name="Model comparison reports").filter(
+                has_text=comparison_artifact_id
+            ).get_by_text(
+                "Generated synthetic report · diagnostics only · not market evidence",
+                exact=True,
+            ).wait_for(timeout=30000)
 
     process.terminate()
     process.wait(timeout=10)
@@ -2412,6 +2483,13 @@ def check_research_models(
         section.get_by_role("region", name="Active models").filter(
             has_text=artifact_id
         ).wait_for(timeout=30000)
+        if comparison_artifact_id is not None:
+            section.get_by_role("region", name="Model comparison reports").filter(
+                has_text=comparison_artifact_id
+            ).get_by_text(
+                "Generated synthetic report · diagnostics only · not market evidence",
+                exact=True,
+            ).wait_for(timeout=30000)
         inference = section.get_by_role("region", name="Local model inference")
         inference.get_by_label("REGISTERED MODEL").select_option(artifact_id)
         inference.get_by_label("SIGNAL SESSION (XNYS)").fill(signal_date)
@@ -2428,13 +2506,70 @@ def check_research_models(
     return process
 
 
+def load_synthetic_model_comparison(directory: Path, source_revision: str):
+    from colab_workflows import _validate_training_outputs
+
+    if directory.is_symlink() or not directory.is_dir():
+        raise ValueError("synthetic model comparison must be a regular directory")
+    expected_entries = {
+        "dataset", "dataset-manifest.json", "model-comparison.json", "model.qmodel",
+        "source-revision.txt", "training-job.json", "training-result.json",
+    }
+    if {entry.name for entry in directory.iterdir()} != expected_entries:
+        raise ValueError("synthetic model comparison output has unexpected files")
+    if any(path.is_symlink() for path in directory.rglob("*")):
+        raise ValueError("synthetic model comparison output cannot contain symlinks")
+    dataset_directory = directory / "dataset"
+    if not dataset_directory.is_dir() or {
+        path.name for path in dataset_directory.iterdir()
+    } != {"bars.parquet", "eligibility.parquet"}:
+        raise ValueError("synthetic model comparison dataset files are invalid")
+    for path in dataset_directory.iterdir():
+        if not path.is_file():
+            raise ValueError("synthetic model comparison dataset files must be regular files")
+
+    def read_file(name: str) -> bytes:
+        path = directory / name
+        if path.is_symlink() or not path.is_file():
+            raise ValueError(f"synthetic model comparison output is missing {name}")
+        return path.read_bytes()
+
+    revision = read_file("source-revision.txt").decode("ascii").strip()
+    if revision != source_revision:
+        raise ValueError("synthetic model comparison source SHA does not match checkout HEAD")
+    manifest_bytes = read_file("dataset-manifest.json")
+    manifest = json.loads(manifest_bytes)
+    expected_hashes = {
+        name: hashlib.sha256((dataset_directory / name).read_bytes()).hexdigest()
+        for name in ("bars.parquet", "eligibility.parquet")
+    }
+    if manifest.get("files") != expected_hashes:
+        raise ValueError("synthetic model comparison parquet hashes do not match the manifest")
+    job_bytes = read_file("training-job.json")
+    job = json.loads(job_bytes)
+    model_bundle = read_file("model.qmodel")
+    result_bytes = read_file("training-result.json")
+    comparison_bytes = read_file("model-comparison.json")
+    _validate_training_outputs(
+        manifest_bytes, job, model_bundle, result_bytes, comparison_bytes, source_revision
+    )
+    return model_bundle, manifest_bytes, comparison_bytes
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(
         description="Check one QuantLab section in the Linux static app with Playwright."
     )
     parser.add_argument("--section", required=True, choices=SECTIONS)
     parser.add_argument("--expect-text", help="Optional text that must appear in the page.")
+    parser.add_argument(
+        "--synthetic-model-comparison-directory",
+        type=Path,
+        help="Import the generated synthetic training bundle and comparison report.",
+    )
     args = parser.parse_args()
+    if args.synthetic_model_comparison_directory and args.section != "research-models":
+        parser.error("--synthetic-model-comparison-directory requires --section research-models")
 
     if platform.system() != "Linux":
         raise SystemExit("This targeted browser check is restricted to Linux/Colab.")
@@ -2621,6 +2756,7 @@ def main() -> None:
                             process = check_research_models(
                                 page, base_url, process, env, uvicorn_log_path,
                                 model_signal_date or "",
+                                args.synthetic_model_comparison_directory,
                             )
                         if args.section == "overview":
                             check_dashboard_alerts(page)

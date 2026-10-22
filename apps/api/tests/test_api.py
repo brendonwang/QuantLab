@@ -108,8 +108,13 @@ def _valid_model_bundle(
         "retrieval": (
             ALPACA_RETRIEVAL
             if provider == "alpaca"
-            else "Tiingo adjusted daily OHLCV from immutable Parquet inputs; "
-            "no live retrieval or provider credential."
+            else (
+                "Generated synthetic feature rows and targets for an ephemeral smoke artifact; "
+                "no external data provider, market-data license, or provider credential."
+                if provider == "synthetic"
+                else "Tiingo adjusted daily OHLCV from immutable Parquet inputs; "
+                "no live retrieval or provider credential."
+            )
         ),
         "development_start": "2024-01-02",
         "development_end": "2024-12-31",
@@ -888,6 +893,88 @@ class ApiTest(unittest.TestCase):
             "https://files.alpaca.markets/disclosures/library/TermsAndConditions.pdf"
         )
         return manifest
+
+    @staticmethod
+    def _synthetic_dataset_manifest():
+        return {
+            "format": "quantlab-synthetic-training-dataset-v1",
+            "provider": "synthetic",
+            "eligibility_source": "all non-benchmark generated symbols per session",
+            "generator": {
+                "name": "quantlab_core.synthetic_daily_bars",
+                "seed": 7,
+                "symbols": ["SPY", "TEST"],
+                "sessions": ["2024-01-02", "2024-01-03"],
+                "eligibility_policy": "all_non_benchmark_symbols_each_session",
+            },
+            "files": {"bars.parquet": "a" * 64, "eligibility.parquet": "b" * 64},
+        }
+
+    def test_synthetic_manifest_comparison_import_requires_registered_exact_fixture(self):
+        manifest = self._synthetic_dataset_manifest()
+        registered = self.client.post("/api/training-dataset-manifests", json=manifest)
+        self.assertEqual(registered.status_code, 201, registered.text)
+        payload = _model_comparison_payload()
+        payload.update(
+            format="quantlab-model-comparison-synthetic-v1",
+            data_status="synthetic_only_not_market_evidence",
+            dataset_manifest_sha256=registered.json()["sha256"],
+            input_files_sha256=manifest["files"],
+        )
+        del payload["license_review"]
+        imported = self.client.post("/api/model-comparisons/import", json=payload)
+        self.assertEqual(imported.status_code, 201, imported.text)
+        self.assertEqual(
+            imported.json()["report"]["data_status"], "synthetic_only_not_market_evidence"
+        )
+
+        unregistered = dict(payload, dataset_manifest_sha256="0" * 64)
+        self.assertEqual(
+            self.client.post("/api/model-comparisons/import", json=unregistered).status_code, 409
+        )
+        mismatched = dict(
+            payload, input_files_sha256={**manifest["files"], "bars.parquet": "c" * 64}
+        )
+        self.assertEqual(
+            self.client.post("/api/model-comparisons/import", json=mismatched).status_code, 422
+        )
+        forged_rights = dict(payload, license_review=self._dataset_manifest()["license_review"])
+        self.assertEqual(
+            self.client.post("/api/model-comparisons/import", json=forged_rights).status_code, 422
+        )
+        provider_envelope = dict(
+            payload,
+            format="quantlab-model-comparison-v2",
+            license_review=self._dataset_manifest()["license_review"],
+        )
+        provider_envelope.pop("data_status")
+        self.assertEqual(
+            self.client.post("/api/model-comparisons/import", json=provider_envelope).status_code,
+            422,
+        )
+        provider_manifest = self.client.post(
+            "/api/training-dataset-manifests", json=self._dataset_manifest()
+        ).json()
+        mismatched_provider = dict(payload, dataset_manifest_sha256=provider_manifest["sha256"])
+        self.assertEqual(
+            self.client.post("/api/model-comparisons/import", json=mismatched_provider).status_code,
+            422,
+        )
+
+    def test_synthetic_job_registration_requires_exact_registered_manifest(self):
+        manifest = self._synthetic_dataset_manifest()
+        manifest_sha = self.client.post(
+            "/api/training-dataset-manifests", json=manifest
+        ).json()["sha256"]
+        job = load_model_bundle(_valid_model_bundle(manifest_sha, provider="synthetic"))[1][
+            "training_job"
+        ]
+        registered = self.client.post("/api/training-jobs/register", json=job)
+        self.assertEqual(registered.status_code, 201, registered.text)
+        changed = dict(job, dataset=dict(job["dataset"], manifest_sha256="0" * 64))
+        self.assertEqual(
+            self.client.post("/api/training-jobs/register", json=changed).status_code, 409
+        )
 
     def test_training_dataset_manifest_registry_is_content_addressed_and_immutable(self):
         manifest = self._dataset_manifest()

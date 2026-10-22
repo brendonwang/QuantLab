@@ -38,7 +38,23 @@ async function makeTrainingJob(manifestFile: File, fields: { jobId: string; deve
   if (manifestFile.size === 0 || manifestFile.size > 64 * 1024) throw new Error("Dataset manifests must be nonempty and no larger than 64 KiB.");
   const bytes = await manifestFile.arrayBuffer();
   const manifest = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)) as TrainingDatasetManifest;
-  const review = manifest?.license_review;
+  const isSynthetic = manifest?.format === "quantlab-synthetic-training-dataset-v1" && manifest.provider === "synthetic"
+    && Object.keys(manifest).sort().join(",") === "eligibility_source,files,format,generator,provider"
+    && manifest.eligibility_source === "all non-benchmark generated symbols per session"
+    && manifest.generator !== null && typeof manifest.generator === "object" && !Array.isArray(manifest.generator)
+    && Object.keys(manifest.generator).sort().join(",") === "eligibility_policy,name,seed,sessions,symbols"
+    && manifest.generator.name === "quantlab_core.synthetic_daily_bars"
+    && Number.isSafeInteger(manifest.generator.seed)
+    && manifest.generator.eligibility_policy === "all_non_benchmark_symbols_each_session"
+    && Array.isArray(manifest.generator.symbols) && manifest.generator.symbols.length >= 2
+    && manifest.generator.symbols.includes("SPY") && manifest.generator.symbols.every(symbol => typeof symbol === "string" && /^[A-Z][A-Z0-9.-]{0,9}$/.test(symbol))
+    && [...manifest.generator.symbols].sort().join(",") === manifest.generator.symbols.join(",")
+    && new Set(manifest.generator.symbols).size === manifest.generator.symbols.length
+    && Array.isArray(manifest.generator.sessions) && manifest.generator.sessions.length > 0
+    && manifest.generator.sessions.every(session => typeof session === "string" && sessionDate(session))
+    && [...manifest.generator.sessions].sort().join(",") === manifest.generator.sessions.join(",")
+    && new Set(manifest.generator.sessions).size === manifest.generator.sessions.length;
+  const review = "license_review" in manifest ? manifest.license_review : undefined;
   let validTerms = false;
   try {
     const url = new URL(review?.terms_url ?? "");
@@ -51,7 +67,7 @@ async function makeTrainingJob(manifestFile: File, fields: { jobId: string; deve
     && manifest.market_data !== null && typeof manifest.market_data === "object" && !Array.isArray(manifest.market_data)
     && Object.keys(manifest.market_data).sort().join(",") === "adjustment,feed"
     && ["iex", "sip", "boats", "overnight"].includes(manifest.market_data.feed) && manifest.market_data.adjustment === "all";
-  if (!manifest || !(isTiingo || isAlpaca) || (isTiingo && Object.keys(manifest).sort().join(",") !== "eligibility_source,files,format,license_review,provider") || typeof manifest.eligibility_source !== "string" || !manifest.eligibility_source.trim() || manifest.eligibility_source.length > 256 || !manifest.files || Array.isArray(manifest.files) || Object.keys(manifest.files).sort().join(",") !== "bars.parquet,eligibility.parquet" || Object.values(manifest.files).some(value => typeof value !== "string" || !/^[0-9a-f]{64}$/.test(value)) || !review || Object.keys(review).sort().join(",") !== "cloud_processing_allowed,derived_artifacts_allowed,provider_plan,reviewed_on,source_retention_allowed,terms_url" || typeof review.provider_plan !== "string" || !review.provider_plan.trim() || review.provider_plan.length > 256 || !validTerms || !calendarDate(review.reviewed_on ?? "") || review.source_retention_allowed !== true || review.derived_artifacts_allowed !== true || review.cloud_processing_allowed !== true) throw new Error("Choose a valid Tiingo v2 or Alpaca v3 dataset manifest with file digests, provider terms, and affirmative retention and cloud-processing attestations.");
+  if (!manifest || !(isTiingo || isAlpaca || isSynthetic) || (isTiingo && Object.keys(manifest).sort().join(",") !== "eligibility_source,files,format,license_review,provider") || (!isSynthetic && (typeof manifest.eligibility_source !== "string" || !manifest.eligibility_source.trim() || manifest.eligibility_source.length > 256)) || !manifest.files || Array.isArray(manifest.files) || Object.keys(manifest.files).sort().join(",") !== "bars.parquet,eligibility.parquet" || Object.values(manifest.files).some(value => typeof value !== "string" || !/^[0-9a-f]{64}$/.test(value)) || (!isSynthetic && (!review || Object.keys(review).sort().join(",") !== "cloud_processing_allowed,derived_artifacts_allowed,provider_plan,reviewed_on,source_retention_allowed,terms_url" || typeof review.provider_plan !== "string" || !review.provider_plan.trim() || review.provider_plan.length > 256 || !validTerms || !calendarDate(review.reviewed_on ?? "") || review.source_retention_allowed !== true || review.derived_artifacts_allowed !== true || review.cloud_processing_allowed !== true))) throw new Error("Choose a valid strict synthetic manifest or a Tiingo v2/Alpaca v3 manifest with file digests and affirmative provider rights attestations.");
   const dateKeys = ["developmentStart", "developmentEnd", "holdoutStart", "holdoutEnd", "trainStart", "trainEnd", "validationStart", "validationEnd"] as const;
   const dates = dateKeys.map(key => fields[key]);
   if (dates.some(value => !sessionDate(value)) || !(fields.developmentStart < fields.developmentEnd && fields.developmentEnd < fields.holdoutStart && fields.holdoutStart < fields.holdoutEnd && fields.developmentStart <= fields.trainStart && fields.trainStart < fields.trainEnd && fields.trainEnd < fields.validationStart && fields.validationStart < fields.validationEnd && fields.validationEnd <= fields.developmentEnd)) throw new Error("Use chronological weekday dates, with train and validation inside development and final holdout after development.");
@@ -65,7 +81,7 @@ async function makeTrainingJob(manifestFile: File, fields: { jobId: string; deve
     format: "quantlab-training-job-v1", job_id: fields.jobId,
     strategy: { name: "momentum_baseline", market_symbol: "SPY" }, features: trainingFeatures,
     target: { name: "absolute_five_session_open_to_open_return", horizon_sessions: 5, entry: "next_open", exit: "open_after_five_sessions" },
-    dataset: { provider: isAlpaca ? "alpaca" : "tiingo", manifest_sha256: await sha256(await new Blob([canonicalManifestJson(manifest)]).arrayBuffer()), retrieval: isAlpaca ? alpacaTrainingRetrieval : tiingoTrainingRetrieval, ...(isAlpaca ? { market_data: manifest.market_data } : {}), development_start: fields.developmentStart, development_end: fields.developmentEnd, holdout_start: fields.holdoutStart, holdout_end: fields.holdoutEnd },
+    dataset: { provider: isSynthetic ? "synthetic" : isAlpaca ? "alpaca" : "tiingo", manifest_sha256: await sha256(await new Blob([canonicalManifestJson(manifest)]).arrayBuffer()), retrieval: isSynthetic ? "Generated synthetic Parquet fixture; diagnostics only, not market evidence." : isAlpaca ? alpacaTrainingRetrieval : tiingoTrainingRetrieval, ...(isAlpaca ? { market_data: manifest.market_data } : {}), development_start: fields.developmentStart, development_end: fields.developmentEnd, holdout_start: fields.holdoutStart, holdout_end: fields.holdoutEnd },
     split: { train_start: fields.trainStart, train_end: fields.trainEnd, validation_start: fields.validationStart, validation_end: fields.validationEnd, purge_sessions: 6 },
     seed, model, output_schema: outputSchema,
   };
@@ -221,10 +237,10 @@ export default function ResearchModelsPanel() {
       <input id="model-comparison-report" type="file" accept=".json,application/json" onChange={importComparison} disabled={busy} />
       <h4>Persisted imported reports</h4>
       {loading ? <p className="state">Loading comparison reports…</p> : comparisonReports.length ? comparisonReports.map(record => <article className="bt-status" key={record.artifact_id}>
-        <strong>Unverified imported report · diagnostics only</strong>
+        <strong>{record.report.format === "quantlab-model-comparison-synthetic-v1" ? "Generated synthetic report · diagnostics only · not market evidence" : "Unverified imported report · diagnostics only"}</strong>
         <span>Artifact ID: <code>{record.artifact_id}</code></span>
         <span>Imported {new Date(record.imported_at).toLocaleString()} · target {record.report.report.target}</span>
-        <div className="market-help"><strong>Unverified human attestation</strong><span>Provider plan: {record.report.license_review.provider_plan} · reviewed {record.report.license_review.reviewed_on} · terms: <code>{record.report.license_review.terms_url}</code></span><span>Source retention allowed: {record.report.license_review.source_retention_allowed ? "Yes" : "No"} · derived artifacts allowed: {record.report.license_review.derived_artifacts_allowed ? "Yes" : "No"} · cloud processing allowed: {record.report.license_review.cloud_processing_allowed ? "Yes" : "No"}</span><span>This attestation is supplied with the imported report and is not independently verified. Diagnostics only; it does not imply profitability, significance, or model promotion.</span></div>
+        {record.report.format === "quantlab-model-comparison-synthetic-v1" ? <div className="market-help"><strong>Generated synthetic data</strong><span>This report is for diagnostics only and provides no market evidence or provider-rights attestation.</span></div> : <div className="market-help"><strong>Unverified human attestation</strong><span>Provider plan: {record.report.license_review.provider_plan} · reviewed {record.report.license_review.reviewed_on} · terms: <code>{record.report.license_review.terms_url}</code></span><span>Source retention allowed: {record.report.license_review.source_retention_allowed ? "Yes" : "No"} · derived artifacts allowed: {record.report.license_review.derived_artifacts_allowed ? "Yes" : "No"} · cloud processing allowed: {record.report.license_review.cloud_processing_allowed ? "Yes" : "No"}</span><span>This attestation is supplied with the imported report and is not independently verified. Diagnostics only; it does not imply profitability, significance, or model promotion.</span></div>}
         {record.report.report.models.map(summary => <div key={summary.model}>
           <h4>{summary.model === record.report.report.baseline_model ? "Baseline" : "Candidate"}: {summary.model}</h4>
           <span>Samples: {summary.sample_count} · pooled MSE: {diagnostic(summary.pooled_mse)} · pooled MAE: {diagnostic(summary.pooled_mae)}</span>
