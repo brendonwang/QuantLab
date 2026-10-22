@@ -109,7 +109,8 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         source = TARGETED_SCRIPT.read_text(encoding="utf-8")
         flow = source.split("def check_research_models(", 1)[1].split("\ndef main(", 1)[0]
         for expected in (
-            "synthetic_model_bundle(checked_out_source_revision())",
+            "source_revision = checked_out_source_revision()",
+            "synthetic_model_bundle(source_revision)",
             'name="Register this artifact"',
             'name="Activate explicitly"',
             'name="Run local forecast"',
