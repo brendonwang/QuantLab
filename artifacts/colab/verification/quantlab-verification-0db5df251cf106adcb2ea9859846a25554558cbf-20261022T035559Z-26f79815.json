@@ -1,0 +1,136 @@
+{
+  "run_id": "20261022T035559Z-26f79815",
+  "source_sha": "0db5df251cf106adcb2ea9859846a25554558cbf",
+  "runtime_policy": "free Colab only; no paid infrastructure",
+  "runtime_kind": "active-runtime",
+  "results": [
+    {
+      "check": "change-based-plan",
+      "source_sha": "0db5df251cf106adcb2ea9859846a25554558cbf",
+      "command": [
+        "/content/quantlab-tools/uv-0.11.14/local/bin/uv",
+        "run",
+        "--python",
+        "3.12.10",
+        "python",
+        "scripts/colab_verification_plan.py",
+        "--base-sha",
+        "4614cae867322547b84584103eb68de7a52a9c52"
+      ],
+      "status": "passed",
+      "started_at_utc": "2026-10-22T03:56:30.960778+00:00",
+      "exit_code": 0,
+      "elapsed_seconds": 0.12,
+      "log_path": "/content/quantlab-verification-0db5df251cf106adcb2ea9859846a25554558cbf-20261022T035559Z-26f79815.log",
+      "completed_at_utc": "2026-10-22T03:56:31.088724+00:00"
+    },
+    {
+      "check": "focused-python-tests",
+      "source_sha": "0db5df251cf106adcb2ea9859846a25554558cbf",
+      "command": [
+        "/content/quantlab-tools/uv-0.11.14/local/bin/uv",
+        "run",
+        "--python",
+        "3.12.10",
+        "pytest",
+        "-q",
+        "tests/test_colab_static_export_import.py",
+        "tests/test_macos_package.py",
+        "tests/test_macos_release_manifest.py"
+      ],
+      "status": "passed",
+      "started_at_utc": "2026-10-22T03:59:51.649475+00:00",
+      "exit_code": 0,
+      "elapsed_seconds": 1.5,
+      "log_path": "/content/quantlab-verification-0db5df251cf106adcb2ea9859846a25554558cbf-20261022T035559Z-26f79815.log",
+      "completed_at_utc": "2026-10-22T03:59:53.158280+00:00"
+    },
+    {
+      "check": "release-ruff",
+      "source_sha": "0db5df251cf106adcb2ea9859846a25554558cbf",
+      "command": [
+        "/content/quantlab-tools/uv-0.11.14/local/bin/uv",
+        "run",
+        "--python",
+        "3.12.10",
+        "ruff",
+        "check",
+        "."
+      ],
+      "status": "passed",
+      "started_at_utc": "2026-10-22T04:01:03.665181+00:00",
+      "exit_code": 0,
+      "elapsed_seconds": 0.41,
+      "log_path": "/content/quantlab-verification-0db5df251cf106adcb2ea9859846a25554558cbf-20261022T035559Z-26f79815.log",
+      "completed_at_utc": "2026-10-22T04:01:04.084118+00:00"
+    },
+    {
+      "check": "frontend-static-build",
+      "source_sha": "0db5df251cf106adcb2ea9859846a25554558cbf",
+      "command": [
+        "pnpm",
+        "web:build"
+      ],
+      "status": "passed",
+      "started_at_utc": "2026-10-22T04:01:26.136847+00:00",
+      "exit_code": 0,
+      "elapsed_seconds": 63.46,
+      "log_path": "/content/quantlab-verification-0db5df251cf106adcb2ea9859846a25554558cbf-20261022T035559Z-26f79815.log",
+      "completed_at_utc": "2026-10-22T04:02:29.606771+00:00"
+    },
+    {
+      "check": "frontend-static-export-validation",
+      "source_sha": "0db5df251cf106adcb2ea9859846a25554558cbf",
+      "command": [
+        "/content/quantlab-tools/uv-0.11.14/local/bin/uv",
+        "run",
+        "--python",
+        "3.12.10",
+        "python",
+        "scripts/validate_static_export.py",
+        "apps/web/out"
+      ],
+      "status": "passed",
+      "started_at_utc": "2026-10-22T04:02:29.620035+00:00",
+      "exit_code": 0,
+      "elapsed_seconds": 0.11,
+      "log_path": "/content/quantlab-verification-0db5df251cf106adcb2ea9859846a25554558cbf-20261022T035559Z-26f79815.log",
+      "completed_at_utc": "2026-10-22T04:02:29.740711+00:00"
+    }
+  ],
+  "release_gates": [
+    {
+      "gate": "serial full Python suite with pytest --durations=20",
+      "status": "pending",
+      "source_sha": "0db5df251cf106adcb2ea9859846a25554558cbf"
+    },
+    {
+      "gate": "Ruff",
+      "status": "passed",
+      "source_sha": "0db5df251cf106adcb2ea9859846a25554558cbf"
+    },
+    {
+      "gate": "full browser smoke",
+      "status": "pending",
+      "source_sha": "0db5df251cf106adcb2ea9859846a25554558cbf"
+    },
+    {
+      "gate": "deterministic synthetic historical backtest",
+      "status": "pending",
+      "source_sha": "0db5df251cf106adcb2ea9859846a25554558cbf"
+    },
+    {
+      "gate": "setup in a separate clean Colab runtime",
+      "status": "pending",
+      "source_sha": "0db5df251cf106adcb2ea9859846a25554558cbf"
+    },
+    {
+      "gate": "macOS ARM64 acceptance",
+      "status": "pending",
+      "source_sha": "0db5df251cf106adcb2ea9859846a25554558cbf"
+    }
+  ],
+  "skipped_checks_status": "pending",
+  "log_path": "/content/quantlab-verification-0db5df251cf106adcb2ea9859846a25554558cbf-20261022T035559Z-26f79815.log",
+  "manifest_path": "/content/quantlab-verification-0db5df251cf106adcb2ea9859846a25554558cbf-20261022T035559Z-26f79815.json"
+}

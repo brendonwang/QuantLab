@@ -1,0 +1,67 @@
+VERIFICATION_BASE_SHA=4614cae867322547b84584103eb68de7a52a9c52
+VERIFICATION_SOURCE_SHA=0db5df251cf106adcb2ea9859846a25554558cbf
+VERIFICATION_TIERS=docs, backend
+CHANGED_PATHS:
+  TASKS.md
+  artifacts/colab/verification/quantlab-verification-evidence-20261022T034055Z-8a7f7d28.zip
+  tests/test_colab_static_export_import.py
+CHANGE_BASED_CHECKS:
+  Local: git diff --check 4614cae867322547b84584103eb68de7a52a9c52...0db5df251cf106adcb2ea9859846a25554558cbf
+  Colab: focused backend pytest files or node IDs
+  Colab: relevant integration test or browser flow for the changed boundary
+RELEASE_GATES (not replaced by focused checks):
+  serial full Python suite with pytest --durations=20
+  Ruff
+  full browser smoke
+  deterministic synthetic historical backtest
+  setup in a separate clean Colab runtime
+  macOS ARM64 acceptance
+SKIPPED_CHECKS_STATUS=pending
+
+=== change-based-plan SOURCE_SHA=0db5df251cf106adcb2ea9859846a25554558cbf COMMAND=['/content/quantlab-tools/uv-0.11.14/local/bin/uv', 'run', '--python', '3.12.10', 'python', 'scripts/colab_verification_plan.py', '--base-sha', '4614cae867322547b84584103eb68de7a52a9c52'] ===
+...........................                                              [100%]
+27 passed in 0.73s
+
+=== focused-python-tests SOURCE_SHA=0db5df251cf106adcb2ea9859846a25554558cbf COMMAND=['/content/quantlab-tools/uv-0.11.14/local/bin/uv', 'run', '--python', '3.12.10', 'pytest', '-q', 'tests/test_colab_static_export_import.py', 'tests/test_macos_package.py', 'tests/test_macos_release_manifest.py'] ===
+All checks passed!
+
+=== release-ruff SOURCE_SHA=0db5df251cf106adcb2ea9859846a25554558cbf COMMAND=['/content/quantlab-tools/uv-0.11.14/local/bin/uv', 'run', '--python', '3.12.10', 'ruff', 'check', '.'] ===
+$ pnpm --filter @quantlab/web build
+$ next build
+Attention: Next.js now collects completely anonymous telemetry regarding usage.
+This information is used to shape Next.js' roadmap and prioritize features.
+You can learn more, including how to opt-out if you'd not like to participate in this anonymous program, by visiting the following URL:
+https://nextjs.org/telemetry
+
+   ▲ Next.js 15.5.27
+
+   Creating an optimized production build ...
+ ✓ Compiled successfully in 19.9s
+   Linting and checking validity of types ...
+   Collecting page data ...
+   Generating static pages (0/4) ...
+   Generating static pages (1/4) 
+   Generating static pages (2/4) 
+   Generating static pages (3/4) 
+ ✓ Generating static pages (4/4)
+   Finalizing page optimization ...
+   Collecting build traces ...
+   Exporting (0/2) ...
+ ✓ Exporting (2/2)
+
+Route (app)                                 Size  First Load JS
+┌ ○ /                                    39.8 kB         142 kB
+└ ○ /_not-found                            997 B         103 kB
++ First Load JS shared by all             102 kB
+  ├ chunks/181ffb36-32633609c302cfe6.js  54.2 kB
+  ├ chunks/468-08cb758b079f6488.js       45.9 kB
+  └ other shared chunks (total)           1.9 kB
+
+
+○  (Static)  prerendered as static content
+
+
+=== frontend-static-build SOURCE_SHA=0db5df251cf106adcb2ea9859846a25554558cbf COMMAND=['pnpm', 'web:build'] ===
+Static export valid: apps/web/out
+
+=== frontend-static-export-validation SOURCE_SHA=0db5df251cf106adcb2ea9859846a25554558cbf COMMAND=['/content/quantlab-tools/uv-0.11.14/local/bin/uv', 'run', '--python', '3.12.10', 'python', 'scripts/validate_static_export.py', 'apps/web/out'] ===

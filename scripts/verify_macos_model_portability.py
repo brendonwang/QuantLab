@@ -372,7 +372,7 @@ def main() -> None:
         _check_no_orders(base_url, args.data_dir)
         print(
             "PASS: packaged synthetic Ridge model "
-            f"MODE={args.mode} APP_SOURCE_SHA={checkout_sha} BUNDLE_SOURCE_SHA={args.source_sha} "
+            f"MODE={args.mode} APP_SOURCE_SHA={checkout_sha} BUNDLE_SOURCE_SHA={bundle_source_sha} "
             f"MODEL_SHA256={bundle_sha} QLSMOKE_RETURN_5D={current_value:.12f} "
             "orders=0 targets=absent"
         )
