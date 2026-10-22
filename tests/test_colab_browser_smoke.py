@@ -142,7 +142,7 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         flow = source.split("def check_research_models(", 1)[1].split("\ndef main(", 1)[0]
         for expected in (
             "load_synthetic_model_comparison(comparison_directory, source_revision)",
-            '"/api/training-dataset-manifests"',
+            'f"{base_url}/api/training-dataset-manifests"',
             '"/api/model-comparisons/import"',
             '"synthetic_only_not_market_evidence"',
             '"Generated synthetic report · diagnostics only · not market evidence"',
