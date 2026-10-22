@@ -211,6 +211,31 @@ if [ "$REQUIRE_STATIC_EXPORT" = 1 ]; then
     --data-dir "$QUANTLAB_DATA_DIR" \
     --receipt-file "$TEST_ROOT/model-acceptance.json"
 fi
+BACKUP_ARCHIVE="$TEST_ROOT/QuantLab-backup.zip"
+RESTORED_DATA="$TEST_ROOT/restored-data"
+"$APP/scripts/quantlab" stop
+"$APP/scripts/quantlab" backup "$BACKUP_ARCHIVE"
+test -f "$BACKUP_ARCHIVE"
+test ! -e "$RESTORED_DATA"
+"$APP/scripts/quantlab" restore "$BACKUP_ARCHIVE" "$RESTORED_DATA"
+test -d "$RESTORED_DATA"
+test -f "$RESTORED_DATA/quantlab.db"
+test -d "$QUANTLAB_DATA_DIR"
+test -f "$QUANTLAB_DATA_DIR/quantlab.db"
+QUANTLAB_DATA_DIR="$RESTORED_DATA" "$APP/scripts/quantlab" start
+curl --fail --silent --show-error http://127.0.0.1:8765/api/strategies > "$TEST_ROOT/restored-strategies.json"
+test -d "$RESTORED_DATA"
+test -f "$RESTORED_DATA/quantlab.db"
+"$APP/.venv/bin/python" - "$TEST_ROOT/created.json" "$TEST_ROOT/restored-strategies.json" <<'PY'
+import json
+import sys
+
+created = json.load(open(sys.argv[1], encoding="utf-8"))
+strategies = json.load(open(sys.argv[2], encoding="utf-8"))
+assert any(item["id"] == created["id"] for item in strategies), "SQLite data did not survive backup and restore"
+PY
+QUANTLAB_DATA_DIR="$RESTORED_DATA" "$APP/scripts/quantlab" stop
+"$APP/scripts/quantlab" start
 "$APP/scripts/quantlab" status | grep -Fx running
 "$APP/scripts/quantlab" stop
 if "$APP/scripts/quantlab" status >/dev/null 2>&1; then

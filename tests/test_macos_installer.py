@@ -213,6 +213,24 @@ class MacOSInstallerTests(unittest.TestCase):
             source,
         )
 
+    def test_release_acceptance_restores_api_state_into_a_fresh_data_root(self):
+        source = RELEASE_SCRIPT.read_text(encoding="utf-8")
+        create_record = source.index("/api/strategies > \"$TEST_ROOT/created.json\"")
+        backup = source.index('"$APP/scripts/quantlab" backup "$BACKUP_ARCHIVE"')
+        restore = source.index('"$APP/scripts/quantlab" restore "$BACKUP_ARCHIVE" "$RESTORED_DATA"')
+        restored_start = source.index('QUANTLAB_DATA_DIR="$RESTORED_DATA" "$APP/scripts/quantlab" start')
+        restored_api_check = source.index("/api/strategies > \"$TEST_ROOT/restored-strategies.json\"")
+
+        self.assertLess(create_record, backup)
+        self.assertLess(backup, restore)
+        self.assertLess(restore, restored_start)
+        self.assertLess(restored_start, restored_api_check)
+        self.assertIn('BACKUP_ARCHIVE="$TEST_ROOT/QuantLab-backup.zip"', source)
+        self.assertIn('RESTORED_DATA="$TEST_ROOT/restored-data"', source)
+        self.assertIn('test -f "$RESTORED_DATA/quantlab.db"', source)
+        self.assertIn('test -f "$QUANTLAB_DATA_DIR/quantlab.db"', source)
+        self.assertIn('"SQLite data did not survive backup and restore"', source)
+
     def test_release_model_acceptance_prepares_imports_and_rechecks_after_restart(self):
         source = RELEASE_SCRIPT.read_text(encoding="utf-8")
         prepare = source.index("--mode prepare-data --data-dir")
