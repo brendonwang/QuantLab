@@ -542,6 +542,16 @@ class BacktestArtifactStoreTests(unittest.TestCase):
                     bars=[bar()],
                 )
 
+    def test_optimizer_diagnostics_reject_unsafe_sector_classifications(self):
+        for classifications in (
+            {"AAA": {"Technology": 0.6, "Finance": 0.6}},
+            {"AAA": {"Technology": 1.0}, "aaa": {"Finance": 1.0}},
+        ):
+            with self.subTest(classifications=classifications), self.assertRaises(ValueError):
+                OptimizerDiagnostics(
+                    0.02, 0.03, None, None, sector_classifications=classifications
+                )
+
     def test_manifest_persists_signal_close_weights_and_optimizer_diagnostics(self):
         with tempfile.TemporaryDirectory() as temporary:
             store = BacktestArtifactStore(temporary)
@@ -584,6 +594,7 @@ class BacktestArtifactStoreTests(unittest.TestCase):
                     "estimated_cost_fraction": 0.001,
                     "actual_sector_exposure": {"technology": 0.25},
                     "target_sector_exposure": {"technology": 0.4},
+                    "sector_classifications": None,
                 },
             )
 

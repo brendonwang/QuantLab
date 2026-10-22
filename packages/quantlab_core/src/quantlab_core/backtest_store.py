@@ -265,6 +265,14 @@ def _event_data(event: RebalanceEvent) -> dict[str, object]:
                 if diagnostics.target_sector_exposure is None
                 else dict(diagnostics.target_sector_exposure)
             ),
+            "sector_classifications": (
+                None
+                if diagnostics.sector_classifications is None
+                else {
+                    symbol: dict(sectors)
+                    for symbol, sectors in diagnostics.sector_classifications.items()
+                }
+            ),
         }
     return output
 

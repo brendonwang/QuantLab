@@ -30,6 +30,7 @@ class OptimizerDiagnostics:
     estimated_cost_fraction: float | None
     actual_sector_exposure: Mapping[str, float] | None = None
     target_sector_exposure: Mapping[str, float] | None = None
+    sector_classifications: Mapping[str, Mapping[str, float]] | None = None
 
     def __post_init__(self) -> None:
         for name in ("expected_return_5d", "expected_risk_5d"):
@@ -78,6 +79,43 @@ class OptimizerDiagnostics:
             if fsum(exposure.values()) > 1 + 1e-9:
                 raise ValueError(f"{name} must sum to at most one")
             object.__setattr__(self, name, MappingProxyType(dict(sorted(exposure.items()))))
+        if self.sector_classifications is not None:
+            if not isinstance(self.sector_classifications, Mapping):
+                raise ValueError("sector_classifications must be a mapping")
+            classifications = {}
+            for raw_symbol, raw_sectors in self.sector_classifications.items():
+                if not isinstance(raw_symbol, str):
+                    raise ValueError("sector_classifications must use ticker keys")
+                symbol = _symbol(raw_symbol)
+                if symbol in classifications or not isinstance(raw_sectors, Mapping):
+                    raise ValueError("sector_classifications must map tickers to sector weights")
+                sectors = {}
+                for sector, raw_fraction in raw_sectors.items():
+                    if (
+                        not isinstance(sector, str)
+                        or not sector
+                        or sector != sector.strip()
+                        or isinstance(raw_fraction, bool)
+                        or not isinstance(raw_fraction, Real)
+                    ):
+                        raise ValueError("sector weights must be finite fractions in [0, 1]")
+                    try:
+                        fraction = float(raw_fraction)
+                    except OverflowError as exc:
+                        raise ValueError(
+                            "sector weights must be finite fractions in [0, 1]"
+                        ) from exc
+                    if not isfinite(fraction) or not 0 <= fraction <= 1:
+                        raise ValueError("sector weights must be finite fractions in [0, 1]")
+                    sectors[sector] = fraction
+                if fsum(sectors.values()) > 1 + 1e-9:
+                    raise ValueError("sector_classifications must sum to at most one per ticker")
+                classifications[symbol] = MappingProxyType(dict(sorted(sectors.items())))
+            object.__setattr__(
+                self,
+                "sector_classifications",
+                MappingProxyType(dict(sorted(classifications.items()))),
+            )
 
 
 @dataclass(frozen=True)

@@ -4860,6 +4860,10 @@ class ApiTest(unittest.TestCase):
                 rebalance["optimizer_diagnostics"]["actual_sector_exposure"],
                 {"Technology": 0.0},
             )
+            self.assertEqual(
+                rebalance["optimizer_diagnostics"]["sector_classifications"],
+                {"AAA": {"Technology": 1.0}},
+            )
             self.assertAlmostEqual(
                 rebalance["optimizer_diagnostics"]["target_sector_exposure"]["Technology"],
                 0.2,

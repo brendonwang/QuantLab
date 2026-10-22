@@ -2060,6 +2060,7 @@ def _execute_backtest(
                     estimated_cost_fraction=targets.estimated_cost_fraction,
                     actual_sector_exposure=targets.actual_sector_exposure,
                     target_sector_exposure=targets.target_sector_exposure,
+                    sector_classifications=sector_exposures,
                 ),
             )
 
