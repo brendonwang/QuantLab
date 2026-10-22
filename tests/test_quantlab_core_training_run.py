@@ -875,13 +875,14 @@ class ColabSyntheticBacktestNotebookTests(unittest.TestCase):
             and '"synthetic-backtest"' in "".join(candidate["source"])
         )
         ast.parse(cell)
-        output_path = self.directory / "synthetic-report.json"
         cell = cell.replace(
-            "/content/QuantLab-synthetic-backtest-output/synthetic-backtest-20261011.json",
-            str(output_path),
+            "/content/QuantLab-synthetic-backtest-output",
+            str(self.directory),
         )
         cell = cell.replace("import subprocess\n", "")
         revision = "c" * 40
+        run_id = "20261023T010203Z-1234abcd"
+        output_path = self.directory / f"synthetic-backtest-{revision}-{run_id}.json"
         captured = {}
 
         def run_verification_check(check_name, command, *, cwd=None):
@@ -895,6 +896,7 @@ class ColabSyntheticBacktestNotebookTests(unittest.TestCase):
             "DEST": Path("/content/QuantLab"),
             "uv": "uv",
             "SOURCE_REVISION": revision,
+            "_VERIFICATION_RUN_ID": run_id,
             "run_verification_check": run_verification_check,
         }
         exec(compile(cell, "colab/00_setup.ipynb#synthetic-backtest", "exec"), namespace)
@@ -920,6 +922,11 @@ class ColabSyntheticBacktestNotebookTests(unittest.TestCase):
         self.assertIs(captured["check"], True)
         self.assertEqual(captured["cwd"], namespace["DEST"])
         self.assertEqual(captured["check_name"], "release-synthetic-historical-backtest")
+        output_path.write_text("preserve existing report")
+        captured.clear()
+        with self.assertRaises(FileExistsError):
+            exec(compile(cell, "colab/00_setup.ipynb#synthetic-backtest", "exec"), namespace)
+        self.assertEqual(captured, {})
 
 
 if __name__ == "__main__":

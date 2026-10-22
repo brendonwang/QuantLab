@@ -1,0 +1,68 @@
+{
+  "checked_at_utc": "2026-10-22T20:50:48.563441+00:00",
+  "checks": [
+    {
+      "command": [
+        ".venv/bin/python",
+        "-m",
+        "pytest",
+        "-q",
+        "apps/api/tests/test_api.py",
+        "tests/test_colab_workflows.py",
+        "tests/test_colab_browser_smoke.py",
+        "tests/test_quantlab_core_training_run.py",
+        "-k",
+        "settings_diagnostics or synthetic_optimizer_acceptance or targeted_settings_check_covers_degraded_worker_and_recovery or large_synthetic_cell",
+        "--durations=5"
+      ],
+      "elapsed_seconds": 5.044,
+      "exit_code": 0,
+      "source_sha": "dc12670396dd42945eb060410754a8671a19afb8",
+      "status": "passed"
+    },
+    {
+      "command": [
+        "node",
+        "--test",
+        "apps/web/app/settings-panel.test.mjs"
+      ],
+      "elapsed_seconds": 0.208,
+      "exit_code": 0,
+      "source_sha": "dc12670396dd42945eb060410754a8671a19afb8",
+      "status": "passed"
+    },
+    {
+      "command": [
+        ".venv/bin/ruff",
+        "check",
+        "apps/api/app/main.py",
+        "apps/api/tests/test_api.py",
+        "scripts/colab_browser_targeted.py",
+        "scripts/colab_workflows.py",
+        "tests/test_colab_browser_smoke.py",
+        "tests/test_colab_workflows.py"
+      ],
+      "elapsed_seconds": 0.06,
+      "exit_code": 0,
+      "source_sha": "dc12670396dd42945eb060410754a8671a19afb8",
+      "status": "passed"
+    },
+    {
+      "command": [
+        "pnpm",
+        "--dir",
+        "apps/web",
+        "typecheck"
+      ],
+      "elapsed_seconds": 1.233,
+      "exit_code": 0,
+      "source_sha": "dc12670396dd42945eb060410754a8671a19afb8",
+      "status": "passed"
+    }
+  ],
+  "log": "artifacts/macos/verification/quantlab-focused-dc12670396dd42945eb060410754a8671a19afb8.log",
+  "machine": "arm64",
+  "platform": "macOS-26.5.1-arm64-arm-64bit",
+  "scope": "Focused lightweight checks; no static build, browser acceptance, large workload or complete release claim.",
+  "source_sha": "dc12670396dd42945eb060410754a8671a19afb8"
+}

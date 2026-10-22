@@ -1,0 +1,48 @@
+{
+  "account": {
+    "login": "brendonwang",
+    "plan": null,
+    "plan_status": "unavailable from GET /user response"
+  },
+  "billing_usage": {
+    "additional_scope_requested": false,
+    "error": "Not Found; response also stated the operation needs the user scope",
+    "query": "GET /users/brendonwang/settings/billing/usage?year=2026&month=10&product=actions",
+    "status": 404
+  },
+  "checked_at_utc": "2026-10-22T20:52:46Z",
+  "latest_visible_workflow_run": {
+    "conclusion": "success",
+    "created_at": "2026-10-14T11:54:16Z",
+    "event": "workflow_dispatch",
+    "head_sha": "06113265ebc5d7b7d923950de4b727ab666109ba",
+    "id": 38559876431,
+    "name": "macOS ARM64 compatibility",
+    "run_started_at": "2026-10-14T11:54:16Z",
+    "source": "GET /repos/brendonwang/QuantLab/actions/runs?per_page=10; newest of returned 10 runs",
+    "status": "completed"
+  },
+  "limitations": [
+    "No queued, in-progress, or current-SHA run appeared in the queried first-page results.",
+    "Newest visible run is from 2026-10-14 and is pinned to an older SHA than the local source.",
+    "Account plan and October Actions allowance/usage were unavailable, so included-minute headroom cannot be established."
+  ],
+  "local_source_sha_at_query": "52a8d1a6781846b79d174df02dc5e767ef9a57cb",
+  "quota_headroom_verified": false,
+  "repository": "brendonwang/QuantLab",
+  "run_queries": {
+    "current_source_sha": {
+      "query": "GET /repos/brendonwang/QuantLab/actions/runs?head_sha=52a8d1a6781846b79d174df02dc5e767ef9a57cb&per_page=100",
+      "results": []
+    },
+    "in_progress": {
+      "query": "GET /repos/brendonwang/QuantLab/actions/runs?status=in_progress&per_page=100",
+      "results": []
+    },
+    "queued": {
+      "query": "GET /repos/brendonwang/QuantLab/actions/runs?status=queued&per_page=100",
+      "results": []
+    }
+  },
+  "workflow_dispatched": false
+}
