@@ -1,0 +1,66 @@
+VERIFICATION_BASE_SHA=0db5df251cf106adcb2ea9859846a25554558cbf
+VERIFICATION_SOURCE_SHA=e4f33ce71cb60216d651e84cc0f378ab2cd7bea4
+VERIFICATION_TIERS=docs, backend
+CHANGED_PATHS:
+  TASKS.md
+  artifacts/colab/verification/quantlab-static-export-20261022T040531Z-7375ccb5.json
+  artifacts/colab/verification/quantlab-static-export-20261022T040531Z-7375ccb5.zip
+  artifacts/colab/verification/quantlab-verification-0db5df251cf106adcb2ea9859846a25554558cbf-20261022T035559Z-26f79815.json
+  artifacts/colab/verification/quantlab-verification-0db5df251cf106adcb2ea9859846a25554558cbf-20261022T035559Z-26f79815.log
+  artifacts/macos/verification/quantlab-release-model-0db5df251cf106adcb2ea9859846a25554558cbf.txt
+  scripts/verify_macos_model_portability.py
+CHANGE_BASED_CHECKS:
+  Local: git diff --check 0db5df251cf106adcb2ea9859846a25554558cbf...e4f33ce71cb60216d651e84cc0f378ab2cd7bea4
+  Colab: focused backend pytest files or node IDs
+  Colab: relevant integration test or browser flow for the changed boundary
+RELEASE_GATES (not replaced by focused checks):
+  serial full Python suite with pytest --durations=20
+  Ruff
+  full browser smoke
+  deterministic synthetic historical backtest
+  setup in a separate clean Colab runtime
+  macOS ARM64 acceptance
+SKIPPED_CHECKS_STATUS=pending
+
+=== change-based-plan SOURCE_SHA=e4f33ce71cb60216d651e84cc0f378ab2cd7bea4 COMMAND=['/content/quantlab-tools/uv-0.11.14/local/bin/uv', 'run', '--python', '3.12.10', 'python', 'scripts/colab_verification_plan.py', '--base-sha', '0db5df251cf106adcb2ea9859846a25554558cbf'] ===
+.........................................                                [100%]
+41 passed in 3.73s
+
+=== focused-python-tests SOURCE_SHA=e4f33ce71cb60216d651e84cc0f378ab2cd7bea4 COMMAND=['/content/quantlab-tools/uv-0.11.14/local/bin/uv', 'run', '--python', '3.12.10', 'pytest', '-q', 'tests/test_verify_macos_model_portability.py', 'tests/test_colab_static_export_import.py', 'tests/test_macos_package.py', 'tests/test_macos_release_manifest.py'] ===
+All checks passed!
+
+=== release-ruff SOURCE_SHA=e4f33ce71cb60216d651e84cc0f378ab2cd7bea4 COMMAND=['/content/quantlab-tools/uv-0.11.14/local/bin/uv', 'run', '--python', '3.12.10', 'ruff', 'check', '.'] ===
+$ pnpm --filter @quantlab/web build
+$ next build
+   ▲ Next.js 15.5.27
+
+   Creating an optimized production build ...
+ ✓ Compiled successfully in 20.1s
+   Linting and checking validity of types ...
+   Collecting page data ...
+   Generating static pages (0/4) ...
+   Generating static pages (1/4)
+   Generating static pages (2/4)
+   Generating static pages (3/4)
+ ✓ Generating static pages (4/4)
+   Finalizing page optimization ...
+   Collecting build traces ...
+   Exporting (0/2) ...
+ ✓ Exporting (2/2)
+
+Route (app)                                 Size  First Load JS
+┌ ○ /                                    39.8 kB         142 kB
+└ ○ /_not-found                            997 B         103 kB
++ First Load JS shared by all             102 kB
+  ├ chunks/181ffb36-32633609c302cfe6.js  54.2 kB
+  ├ chunks/468-08cb758b079f6488.js       45.9 kB
+  └ other shared chunks (total)           1.9 kB
+
+
+○  (Static)  prerendered as static content
+
+
+=== frontend-static-build SOURCE_SHA=e4f33ce71cb60216d651e84cc0f378ab2cd7bea4 COMMAND=['pnpm', 'web:build'] ===
+Static export valid: apps/web/out
+
+=== frontend-static-export-validation SOURCE_SHA=e4f33ce71cb60216d651e84cc0f378ab2cd7bea4 COMMAND=['/content/quantlab-tools/uv-0.11.14/local/bin/uv', 'run', '--python', '3.12.10', 'python', 'scripts/validate_static_export.py', 'apps/web/out'] ===
