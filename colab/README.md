@@ -22,7 +22,7 @@ Mac-local source editing and GitHub remain the source of truth. Use Colab for Li
 
 ## Change-based verification and release gates
 
-The notebook's **T061 synthetic model comparison vertical** runs focused tests, synthetic training/export, frontend typecheck/build/export validation, and the targeted Research / Models browser flow at the synced full SHA. It downloads a deterministic ZIP of only the synthetic output allowlist and dataset Parquet files, with SHA-256 manifest. The artifacts are pipeline evidence only; they contain no provider data and make no performance claim.
+The notebook's **T061 synthetic model comparison vertical** runs named focused Python tests, the Research / Models Node tests, synthetic training/export, frontend typecheck/build/export validation, and the targeted Research / Models browser flow at the synced full SHA. It downloads a deterministic ZIP of only the synthetic output allowlist and dataset Parquet files, with SHA-256 manifest. The artifacts are pipeline evidence only; they contain no provider data and make no performance claim.
 
 Before each implementation check, identify changed paths with `git diff --name-only <full-base-sha>...<full-source-sha>`. Run the union of the matching tiers for mixed changes; do not run every release check for each small change. Record the exact full source SHA used for local checks and the full source SHA printed by the notebook for Colab checks. A docs-only change needs no Colab sync or plan-cell run.
 

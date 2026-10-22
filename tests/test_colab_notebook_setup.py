@@ -21,10 +21,19 @@ class ColabNotebookSetupTests(unittest.TestCase):
         )
         for check_name in (
             "t061-focused-pytest", "t061-synthetic-model-comparison",
+            "t061-frontend-unit-tests",
             "t061-frontend-typecheck", "t061-static-build",
             "t061-static-export-validation", "t061-research-models-browser",
         ):
             self.assertIn(f'"{check_name}"', check)
+        self.assertIn(
+            "TrainingRunTests::test_synthetic_fixture_runs_shared_ridge_training_and_hashes_outputs",
+            check,
+        )
+        self.assertIn(
+            "ApiTest::test_synthetic_manifest_comparison_import_requires_registered_exact_fixture",
+            check,
+        )
         self.assertIn('"--source-revision", SOURCE_REVISION', check)
         self.assertIn('"--synthetic-model-comparison-directory"', check)
         self.assertIn('str(t061_output)', check)
