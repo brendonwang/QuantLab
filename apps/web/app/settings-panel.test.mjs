@@ -22,3 +22,11 @@ test("missing paper risk settings leave diagnostics visible and risk editing dis
   assert.match(source, /Paper trading remains blocked until this risk limit is restored\./);
   assert.match(source, /disabled=\{riskBusy \|\| maxSymbolWeight === null \|\| credentialBusy/);
 });
+
+test("settings shows background worker health and explains degraded service state", () => {
+  assert.match(source, /<dt>BACKTEST WORKER THREAD<\/dt><dd>\{diagnostics\.workers\.backtest\}<\/dd>/);
+  assert.match(source, /<dt>SUPERVISED PAPER WORKER THREAD<\/dt><dd>\{diagnostics\.workers\.supervised_paper_sessions\}<\/dd>/);
+  assert.match(source, /diagnostics\.status === "degraded"/);
+  assert.match(source, /A background worker thread is unavailable\./);
+  assert.match(source, /Worker status reports thread liveness only/);
+});

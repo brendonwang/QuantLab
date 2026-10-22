@@ -2804,6 +2804,14 @@ def health():
 @app.get("/api/settings/diagnostics")
 def settings_diagnostics(session: Session = Depends(get_session)):
     max_symbol_weight = _local_paper_max_symbol_weight(session)
+    workers = {
+        "backtest": "alive" if _worker is not None and _worker.is_alive() else "unavailable",
+        "supervised_paper_sessions": (
+            "alive"
+            if _supervised_session_worker is not None and _supervised_session_worker.is_alive()
+            else "unavailable"
+        ),
+    }
     settings = Settings.from_env()
     _require_safe_configured_data_dir(settings)
     usage = shutil.disk_usage(settings.data_dir)
@@ -2858,7 +2866,8 @@ def settings_diagnostics(session: Session = Depends(get_session)):
     alpaca_review = _alpaca_rights_review()
     alpaca_review_valid = _valid_alpaca_rights_review(alpaca_review)
     return {
-        "status": "ok",
+        "status": "ok" if all(state == "alive" for state in workers.values()) else "degraded",
+        "workers": workers,
         "app_version": version("quantlab-api"),
         "code_revision": _code_revision(),
         "market_data_provider": {

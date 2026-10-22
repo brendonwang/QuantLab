@@ -18,16 +18,24 @@ from typing import Any
 import polars as pl
 from quantlab_core import (
     FEATURE_COLUMNS,
+    ExpectedReturns,
+    OptimizerDiagnostics,
+    PortfolioConstraints,
+    SymbolSignal,
     TransactionCostModel,
     analyze_backtest,
+    average_daily_dollar_volume,
     build_point_in_time_features,
     build_rebalance_events,
+    estimate_5d_covariance,
     input_bars_sha256,
     load_model_bundle,
     load_training_job_bundle,
     make_synthetic_training_dataset_manifest,
     make_training_job_bundle,
     momentum_baseline_predictions,
+    next_xnys_session,
+    optimize_portfolio,
     run_historical_backtest,
     run_hyperparameter_search,
     run_training_job,
@@ -60,6 +68,95 @@ def _validate_revision(revision: str) -> str:
     if not _SHA.fullmatch(revision):
         raise ValueError("source revision must be a full Git SHA")
     return revision
+
+
+def _validate_optimizer_events(
+    events,
+    optimization_invocations: int,
+    ledger_entries,
+    evaluation_sessions: tuple[date, ...],
+) -> tuple[int, int, str]:
+    fill_count = sum(1 for entry in ledger_entries if entry.fill.filled_quantity > 0)
+    if optimization_invocations <= 0 or fill_count <= 0:
+        raise ValueError("synthetic optimizer scenario produced no optimizer calls or fills")
+    session_set = set(evaluation_sessions)
+    invariant_count = 0
+    canonical_events = []
+    for event in events:
+        diagnostics = event.optimizer_diagnostics
+        if diagnostics is None:
+            raise ValueError("synthetic optimizer event is missing diagnostics")
+        weights = event.weights
+        values = (
+            diagnostics.expected_return_5d,
+            diagnostics.expected_risk_5d,
+            diagnostics.turnover_fraction,
+            diagnostics.estimated_cost_fraction,
+        )
+        if event.actual_weights is None or event.actual_cash_weight is None:
+            raise ValueError("synthetic optimizer event is missing actual allocation")
+        if (
+            event.signal_session not in session_set
+            or event.execution_session not in session_set
+            or event.execution_session != next_xnys_session(event.signal_session)
+            or not weights
+            or not all(
+                math.isfinite(weight) and 0 <= weight <= 0.20 + 1e-12
+                for weight in weights.values()
+            )
+            or not math.isfinite(event.cash_weight)
+            or not -1e-12 <= event.cash_weight <= 1 + 1e-12
+            or event.cash_weight < 0.10 - 1e-12
+            or not math.isclose(
+                math.fsum(weights.values()) + event.cash_weight,
+                1.0,
+                rel_tol=0.0,
+                abs_tol=1e-9,
+            )
+            or not all(
+                math.isfinite(weight) and -1e-12 <= weight <= 1 + 1e-12
+                for weight in event.actual_weights.values()
+            )
+            or not math.isfinite(event.actual_cash_weight)
+            or not -1e-12 <= event.actual_cash_weight <= 1 + 1e-12
+            or not math.isclose(
+                math.fsum(event.actual_weights.values()) + event.actual_cash_weight,
+                1.0,
+                rel_tol=0.0,
+                abs_tol=1e-9,
+            )
+            or not math.isfinite(values[0])
+            or not all(
+                value is not None and math.isfinite(value) and value >= 0
+                for value in values[1:]
+            )
+        ):
+            raise ValueError(
+                "synthetic optimizer event violated allocation or diagnostics invariants"
+            )
+        invariant_count += 1
+        canonical_events.append(
+            {
+                "signal_session": event.signal_session.isoformat(),
+                "execution_session": event.execution_session.isoformat(),
+                "weights": dict(sorted(event.weights.items())),
+                "cash_weight": event.cash_weight,
+                "actual_weights": dict(sorted(event.actual_weights.items())),
+                "actual_cash_weight": event.actual_cash_weight,
+                "optimizer_diagnostics": {
+                    "expected_return_5d": diagnostics.expected_return_5d,
+                    "expected_risk_5d": diagnostics.expected_risk_5d,
+                    "turnover_fraction": diagnostics.turnover_fraction,
+                    "estimated_cost_fraction": diagnostics.estimated_cost_fraction,
+                },
+            }
+        )
+    if invariant_count != optimization_invocations:
+        raise ValueError("synthetic optimizer event count does not match optimizer invocations")
+    payload = json.dumps(
+        canonical_events, sort_keys=True, separators=(",", ":"), allow_nan=False
+    )
+    return invariant_count, fill_count, hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
 def _validate_training_outputs(
@@ -381,16 +478,118 @@ def synthetic_backtest(args: argparse.Namespace) -> dict[str, Any]:
     predictions = momentum_baseline_predictions(features.filter(pl.col("symbol") != "SPY"))
     first_session = features["session"].min()
     events = build_rebalance_events(predictions, first_session, sessions[-2], max_weight=max_weight)
+    cost_model = TransactionCostModel(commission_bps, slippage_bps)
     backtest = run_historical_backtest(
         bars,
         events,
         initial_cash,
-        TransactionCostModel(commission_bps, slippage_bps),
+        cost_model,
         participation_rate=participation_rate,
     )
     performance = analyze_backtest(backtest, (bar for bar in bars if bar.symbol == "SPY"))
+    # Keep the established baseline above intact; exercise the production optimizer
+    # independently over the same generated bars and signal universe.
+    optimizer_start = sessions[1260]
+    optimizer_events = build_rebalance_events(
+        predictions, optimizer_start, sessions[-2], max_weight=max_weight
+    )
+    predictions_by_session: dict[date, dict[str, dict[str, Any]]] = {}
+    for row in predictions.select(
+        "session",
+        "symbol",
+        "expected_absolute_return_5d",
+        "expected_benchmark_return_5d",
+        "expected_excess_return_5d",
+    ).iter_rows(named=True):
+        predictions_by_session.setdefault(row["session"], {})[row["symbol"]] = row
+    optimized_count = 0
+
+    def allocate(event, current_weights, signal_bars, equity):
+        nonlocal optimized_count
+        forecast = predictions_by_session.get(event.signal_session, {})
+        selected = {
+            symbol: row
+            for symbol, row in forecast.items()
+            if row["expected_absolute_return_5d"] > 0 or symbol in current_weights
+        }
+        if not selected or set(current_weights) - set(forecast):
+            raise ValueError("synthetic optimizer lacks forecasts for selected or held symbols")
+        expected = ExpectedReturns(
+            event.signal_session,
+            {symbol: row["expected_absolute_return_5d"] for symbol, row in selected.items()},
+        )
+        covariance = estimate_5d_covariance(bars, expected)
+        symbols_for_optimizer = tuple(expected.values)
+        constraints = PortfolioConstraints(
+            signal_session=event.signal_session,
+            current_weights={
+                symbol: current_weights.get(symbol, 0.0) for symbol in symbols_for_optimizer
+            },
+            turnover_penalty=0.001,
+            transaction_cost_model=cost_model,
+            min_cash_weight=0.10,
+            symbol_max_weights={symbol: 0.20 for symbol in symbols_for_optimizer},
+            average_daily_dollar_volume=average_daily_dollar_volume(
+                bars, symbols_for_optimizer, event.signal_session
+            ),
+            portfolio_equity=equity,
+            participation_rate=participation_rate,
+        )
+        targets = optimize_portfolio(
+            expected,
+            covariance,
+            risk_aversion=10.0,
+            max_weight=0.20,
+            constraints=constraints,
+        )
+        optimized_count += 1
+        return replace(
+            event,
+            signals=tuple(
+                SymbolSignal(
+                    symbol,
+                    row["expected_absolute_return_5d"],
+                    row["expected_benchmark_return_5d"],
+                    row["expected_excess_return_5d"],
+                )
+                for symbol, row in sorted(selected.items())
+            ),
+            weights=dict(targets.weights),
+            cash_weight=targets.cash_weight,
+            optimizer_diagnostics=OptimizerDiagnostics(
+                expected_return_5d=targets.expected_return,
+                expected_risk_5d=math.sqrt(max(0.0, targets.variance)),
+                turnover_fraction=targets.turnover_fraction,
+                estimated_cost_fraction=targets.estimated_cost_fraction,
+            ),
+        )
+
+    optimized_backtest = run_historical_backtest(
+        tuple(bar for bar in bars if bar.session >= optimizer_start),
+        optimizer_events,
+        initial_cash,
+        cost_model,
+        participation_rate=participation_rate,
+        target_allocator=allocate,
+    )
+    optimized_rows = optimized_backtest.events
+    evaluation_sessions = sessions[sessions.index(optimizer_start) :]
+    invariant_count, fill_count, optimized_events_sha256 = _validate_optimizer_events(
+        optimized_rows,
+        optimized_count,
+        optimized_backtest.final_ledger.entries,
+        evaluation_sessions,
+    )
+    optimized_performance = analyze_backtest(
+        optimized_backtest,
+        (
+            bar
+            for bar in bars
+            if bar.symbol == "SPY" and bar.session >= optimizer_start
+        ),
+    )
     report = {
-        "format": "quantlab-synthetic-backtest-v1",
+        "format": "quantlab-synthetic-backtest-v2",
         "data_status": "synthetic_only_not_market_evidence",
         "source_revision": source_revision,
         "seed": seed,
@@ -415,6 +614,38 @@ def synthetic_backtest(args: argparse.Namespace) -> dict[str, Any]:
         "benchmark_relative_return": performance.benchmark_relative_return,
         "tracking_error": performance.tracking_error,
         "information_ratio": performance.information_ratio,
+        "optimizer_scenario": {
+            "data_status": "synthetic_only_not_market_evidence",
+            "evaluation_start_session": optimizer_start.isoformat(),
+            "evaluation_end_session": sessions[-1].isoformat(),
+            "covariance_history_start_session": sessions[0].isoformat(),
+            "covariance_observations": 252,
+            "covariance_horizon_sessions": 5,
+            "simulated_session_count": len(optimized_backtest.daily),
+            "parameters": {
+                "max_weight": 0.20,
+                "min_cash_weight": 0.10,
+                "risk_aversion": 10.0,
+                "turnover_penalty": 0.001,
+                "commission_bps": commission_bps,
+                "slippage_bps": slippage_bps,
+                "participation_rate": participation_rate,
+            },
+            "optimizer_invocations": optimized_count,
+            "optimized_signal_session_count": len(
+                {event.signal_session for event in optimized_rows}
+            ),
+            "optimized_event_count": len(optimized_rows),
+            "validated_invariant_count": invariant_count,
+            "simulated_fill_count": fill_count,
+            "input_bars_sha256": input_bars_sha256(bars),
+            "event_outputs_sha256": optimized_events_sha256,
+            "strategy_metrics": asdict(optimized_performance.strategy),
+            "benchmark_metrics": asdict(optimized_performance.benchmark),
+            "benchmark_relative_return": optimized_performance.benchmark_relative_return,
+            "tracking_error": optimized_performance.tracking_error,
+            "information_ratio": optimized_performance.information_ratio,
+        },
     }
     args.output.parent.mkdir(parents=True, exist_ok=True)
     with args.output.open("x", encoding="utf-8") as output:
@@ -423,6 +654,17 @@ def synthetic_backtest(args: argparse.Namespace) -> dict[str, Any]:
     print(f"Bars: {len(bars):,}; sessions: {len(sessions):,}; events: {len(events):,}")
     print(f"Synthetic-only report: {args.output}")
     print(f"Input SHA-256: {report['input_bars_sha256']}")
+    optimizer_report = report["optimizer_scenario"]
+    print(
+        "Optimizer evaluation: "
+        f"{optimizer_report['evaluation_start_session']}.."
+        f"{optimizer_report['evaluation_end_session']}; "
+        f"sessions={optimizer_report['simulated_session_count']:,}; "
+        f"events={optimizer_report['optimized_event_count']:,}; "
+        f"fills={optimizer_report['simulated_fill_count']:,}; "
+        f"invariants={optimizer_report['validated_invariant_count']:,}; "
+        f"event SHA-256={optimizer_report['event_outputs_sha256']}"
+    )
     return report
 
 

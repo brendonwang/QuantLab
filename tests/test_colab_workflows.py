@@ -4,8 +4,18 @@ import json
 import subprocess
 import tempfile
 import unittest
+from datetime import date
 from pathlib import Path
 from unittest.mock import patch
+
+from quantlab_core import (
+    LedgerEntry,
+    OptimizerDiagnostics,
+    RebalanceEvent,
+    SimulatedOrderFill,
+    next_xnys_session,
+    xnys_sessions,
+)
 
 SPEC = importlib.util.spec_from_file_location(
     "colab_workflows", Path(__file__).resolve().parents[1] / "scripts" / "colab_workflows.py"
@@ -14,7 +24,127 @@ WORKFLOWS = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(WORKFLOWS)
 
 
+def _optimizer_fill_entry(quantity):
+    fill = SimulatedOrderFill(
+        "test-fill",
+        "QL001",
+        date(2024, 1, 8),
+        "buy",
+        1.0,
+        quantity,
+        1.0 - quantity,
+        None if quantity == 0 else 10.0,
+    )
+    return LedgerEntry(fill, 0.0, 0.0)
+
+
 class ColabWorkflowValidationTests(unittest.TestCase):
+    def test_synthetic_optimizer_acceptance_allows_drifted_actual_weights(self):
+        signal = date(2024, 1, 5)
+        execution = next_xnys_session(signal)
+        event = RebalanceEvent(
+            signal,
+            execution,
+            (),
+            {"QL001": 0.2, "QL002": 0.2},
+            0.6,
+            {"QL001": 0.8, "QL002": 0.1},
+            0.1,
+            OptimizerDiagnostics(-0.01, 0.02, 0.3, 0.001),
+        )
+        sessions = xnys_sessions(signal, execution)
+        result = WORKFLOWS._validate_optimizer_events(
+            (event,), 1, (_optimizer_fill_entry(1.0),), sessions
+        )
+        self.assertEqual(result[:2], (1, 1))
+
+    def test_synthetic_optimizer_acceptance_uses_core_numeric_tolerances(self):
+        signal = date(2024, 1, 5)
+        execution = next_xnys_session(signal)
+        event = RebalanceEvent(
+            signal,
+            execution,
+            (),
+            {f"QL00{index}": 0.1800000001 for index in range(1, 6)},
+            0.0999999999995,
+            {"QL001": 0.9},
+            0.1,
+            OptimizerDiagnostics(-0.01, 0.02, 0.3, 0.001),
+        )
+        self.assertEqual(
+            WORKFLOWS._validate_optimizer_events(
+                (event,), 1, (_optimizer_fill_entry(1.0),), xnys_sessions(signal, execution)
+            )[0],
+            1,
+        )
+
+    def test_synthetic_optimizer_acceptance_rejects_target_cap_violation(self):
+        signal = date(2024, 1, 5)
+        execution = next_xnys_session(signal)
+        event = RebalanceEvent(
+            signal,
+            execution,
+            (),
+            {"QL001": 0.21},
+            0.79,
+            {},
+            1.0,
+            OptimizerDiagnostics(0.01, 0.02, 0.3, 0.001),
+        )
+        with self.assertRaisesRegex(ValueError, "allocation or diagnostics"):
+            WORKFLOWS._validate_optimizer_events(
+                (event,), 1, (_optimizer_fill_entry(1.0),), xnys_sessions(signal, execution)
+            )
+
+    def test_synthetic_optimizer_acceptance_rejects_missing_diagnostics(self):
+        signal = date(2024, 1, 5)
+        execution = next_xnys_session(signal)
+        event = RebalanceEvent(signal, execution, (), {"QL001": 0.2}, 0.8, {}, 1.0)
+        with self.assertRaisesRegex(ValueError, "missing diagnostics"):
+            WORKFLOWS._validate_optimizer_events(
+                (event,), 1, (_optimizer_fill_entry(1.0),), xnys_sessions(signal, execution)
+            )
+
+    def test_synthetic_optimizer_acceptance_rejects_invalid_actual_cash(self):
+        signal = date(2024, 1, 5)
+        execution = next_xnys_session(signal)
+        event = RebalanceEvent(
+            signal,
+            execution,
+            (),
+            {"QL001": 0.2},
+            0.8,
+            {"QL001": 0.9},
+            -0.1,
+            OptimizerDiagnostics(-0.01, 0.02, 0.3, 0.001),
+        )
+        with self.assertRaisesRegex(ValueError, "allocation or diagnostics"):
+            WORKFLOWS._validate_optimizer_events(
+                (event,), 1, (_optimizer_fill_entry(1.0),), xnys_sessions(signal, execution)
+            )
+
+    def test_synthetic_optimizer_acceptance_requires_calls_and_fills(self):
+        with self.assertRaisesRegex(ValueError, "no optimizer calls or fills"):
+            WORKFLOWS._validate_optimizer_events((), 0, (), ())
+
+    def test_synthetic_optimizer_acceptance_rejects_zero_quantity_fill(self):
+        signal = date(2024, 1, 5)
+        execution = next_xnys_session(signal)
+        event = RebalanceEvent(
+            signal,
+            execution,
+            (),
+            {"QL001": 0.2},
+            0.8,
+            {},
+            1.0,
+            OptimizerDiagnostics(-0.01, 0.02, 0.3, 0.001),
+        )
+        with self.assertRaisesRegex(ValueError, "no optimizer calls or fills"):
+            WORKFLOWS._validate_optimizer_events(
+                (event,), 1, (_optimizer_fill_entry(0.0),), xnys_sessions(signal, execution)
+            )
+
     def test_synthetic_comparison_schema_is_separate_from_provider_review(self):
         manifest = {
             "format": "quantlab-synthetic-training-dataset-v1",

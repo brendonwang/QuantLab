@@ -1,0 +1,56 @@
+{
+  "app_source_sha": "52a8d1a6781846b79d174df02dc5e767ef9a57cb",
+  "colab": {
+    "check": "t067-t068-portfolio-targeted-browser",
+    "elapsed_seconds": 25.69,
+    "evidence_archive": "artifacts/colab/verification/quantlab-t067-t068-portfolio-52a8d1a6781846b79d174df02dc5e767ef9a57cb-evidence.zip",
+    "evidence_archive_sha256": "d6149e43c086cfc104e9c6614e93250a6ebe65f87fe6d2d22d5507dbc4a6a0e0",
+    "log_sha256": "9ae55b523c1a307fc2c8ff50be9c52f50e08e0123c385d08e6e063d7685b479e",
+    "manifest_sha256": "4858b1ffb307c27662c742f19d1b2a3de03ac5dc943978c8d7a99a42e82e37c2",
+    "run_id": "20261022T201136Z-0f216f3d",
+    "runtime": "free Colab Linux CPU",
+    "status": "passed"
+  },
+  "macos_acceptance": {
+    "app_health_after_restart": "ok",
+    "app_release_manifest_source_sha": "52a8d1a6781846b79d174df02dc5e767ef9a57cb",
+    "backtest": {
+      "actual_cash_and_weight_reconciliation": "passed",
+      "allocation_method": "mean_variance",
+      "browser_reload_and_api_restart_persistence": "passed",
+      "code_revision": "52a8d1a6781846b79d174df02dc5e767ef9a57cb",
+      "finite_optimizer_diagnostics": "passed",
+      "input_bars_sha256": "3a1685f41945f70a2ea9b66acd5cc2aa23d66b96dc068bc3f5d3a83375b5a851",
+      "job_id": 1,
+      "job_status": "completed",
+      "minimum_cash_weight": 0.1,
+      "optimized_rebalance_events_checked": 9,
+      "provider_labels": [
+        "synthetic"
+      ],
+      "result_export_equal": true,
+      "run_id": "669e49726ec745eb00d162164d7c331655fcfadfb68c85a009ed9982740284e1",
+      "run_result_sha256": "37068bbdd18ff127b2c5755a087044d710b78380fd57fd44d19ec0643728322a",
+      "target_cash_and_weight_reconciliation": "passed",
+      "target_weight_cap": 0.2
+    },
+    "browser": "Chrome extension at http://127.0.0.1:8765/#portfolio",
+    "external_orders": 0,
+    "external_provider_credentials": "not configured",
+    "machine": "arm64",
+    "offline_runtime_install": "passed; 55 locked dependencies",
+    "package_sha256": "cf184a8274f4c98ef83d0cefeaa7710131c69ba6ebf9ec15c8a28860c06da315",
+    "performance_claim": false,
+    "platform": "macOS-26.5.1-arm64-arm-64bit",
+    "synthetic_demo_bars_generated": 4002
+  },
+  "release_gates_remaining": [
+    "full Python suite with pytest --durations=20",
+    "full Ruff",
+    "full browser smoke",
+    "deterministic large synthetic historical backtest",
+    "separate clean-runtime Colab setup",
+    "current-SHA ARM64 CI"
+  ],
+  "verified_on": "2026-10-22"
+}

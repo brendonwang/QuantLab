@@ -718,6 +718,19 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         self.assertIn('"Unlisted artifact" in registered_label', source)
         self.assertIn('check_strategy_model_list_race(page, strategy_model_artifact)', source)
 
+    def test_targeted_settings_check_covers_degraded_worker_and_recovery(self):
+        source = TARGETED_SCRIPT.read_text(encoding="utf-8")
+
+        self.assertIn("def check_settings_worker_liveness(page, base_url: str)", source)
+        self.assertIn('response = page.request.get(f"{base_url}/api/settings/diagnostics"', source)
+        self.assertIn('payload["workers"]["backtest"] = "unavailable"', source)
+        self.assertIn('payload["status"] = "degraded"', source)
+        self.assertIn('page.get_by_role("alert")', source)
+        self.assertIn('state["degraded"] = False', source)
+        self.assertIn('name="Refresh diagnostics and log"', source)
+        self.assertIn('if args.section == "settings":', source)
+        self.assertIn("check_settings_worker_liveness(page, base_url)", source)
+
     def test_targeted_strategy_list_race_scopes_market_date_fields(self):
         targeted = SCRIPT.parents[1] / "scripts" / "colab_browser_targeted.py"
         source = targeted.read_text(encoding="utf-8")

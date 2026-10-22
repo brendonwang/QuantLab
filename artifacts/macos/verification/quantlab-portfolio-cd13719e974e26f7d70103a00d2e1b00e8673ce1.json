@@ -1,0 +1,69 @@
+{
+  "acceptance": "packaged-macos-portfolio",
+  "source_sha": "cd13719e974e26f7d70103a00d2e1b00e8673ce1",
+  "export": {
+    "source_sha": "cd13719e974e26f7d70103a00d2e1b00e8673ce1",
+    "archive_sha256": "e9b91c279f600bcc5e508fb0ccc6335a6ebe3fd49a841a437f532ba914785df4",
+    "content_sha256": "b29e88ddb70b73124a2af9acd39fe0471679988ff3f5e09372d30bbfc3935584",
+    "file_count": 19,
+    "receipt_verified": true
+  },
+  "package": {
+    "platform": "macos-arm64",
+    "path": "/private/tmp/quantlab-mac-portfolio-cd13719/QuantLab-macos-arm64.tar.gz",
+    "sha256": "8c7cd999c5624e4d3fa346c3126057edc6e7b07bd705d38eed9f4b7d1b95381b",
+    "runtime_python": "3.12.9",
+    "uv": "0.11.14",
+    "locked_dependencies_installed_offline": 55
+  },
+  "isolation": {
+    "home": "/private/tmp/quantlab-mac-portfolio-cd13719/home",
+    "data_dir": "/private/tmp/quantlab-mac-portfolio-cd13719/data",
+    "provider_credentials_configured": false,
+    "broker_credentials_configured": false,
+    "data_origin": "synthetic_generated",
+    "corporate_actions_status": "verified"
+  },
+  "backtest": {
+    "job_id": 1,
+    "status": "completed",
+    "run_id": "92672aa22fc7d0bd92a14cc9fc3aea76c44767510d9bf3c334b592da58368b83",
+    "strategy": "mean_variance",
+    "symbol": "QLPORT",
+    "request_start": "2025-01-02",
+    "request_end": "2025-02-28",
+    "starting_equity": 100000,
+    "participation_limit": 0.01,
+    "fees": 0,
+    "optimizer_events_checked": 9,
+    "final_session": "2025-03-03",
+    "final_equity": 100056.47487073338,
+    "artifact_path": "/private/tmp/quantlab-mac-portfolio-cd13719/data/backtests/92672aa22fc7d0bd92a14cc9fc3aea76c44767510d9bf3c334b592da58368b83.json",
+    "artifact_sha256": "4f51bc6afa71c92911f5abfb9037794d6381c35d4b47c573659ddb8017048801",
+    "invariants": {
+      "optimizer_diagnostics_finite": true,
+      "target_weights_within_0_to_0_20": true,
+      "cash_weight_at_least_0_10": true,
+      "weights_and_cash_reconcile": true
+    }
+  },
+  "restart_persistence": {
+    "api_restarted": true,
+    "exported_result_matches_saved_artifact": true,
+    "canonical_json_sha256_after_restart": "4f51bc6afa71c92911f5abfb9037794d6381c35d4b47c573659ddb8017048801"
+  },
+  "browser": {
+    "browser": "Chrome extension",
+    "url": "http://127.0.0.1:8765/#portfolio",
+    "reloaded_after_api_restart": true,
+    "rendered_run_id": "92672aa22fc7d0bd92a14cc9fc3aea76c44767510d9bf3c334b592da58368b83",
+    "rendered_source_sha": "cd13719e974e26f7d70103a00d2e1b00e8673ce1",
+    "rendered_final_equity": 100056.47,
+    "sector_exposure": "unavailable: the synthetic fixture has no sector classifications"
+  },
+  "shutdown": {
+    "packaged_service_stop": "passed",
+    "port_8765_clear": true
+  },
+  "claim_limit": "Synthetic portability and UI persistence only; no performance claim or live order."
+}

@@ -1,0 +1,20 @@
+{
+  "actual_chrome_product_walkthrough": "pending; open command is stubbed by the release verifier",
+  "checks": [
+    "Two release packages were byte-identical; the embedded manifest and source/export digest validated.",
+    "55 locked runtime dependencies installed offline into an isolated app root.",
+    "Packaged service started and served the Colab index.html byte-for-byte.",
+    "A strategy persisted through API restart; backup restored it into a fresh data root while the source DB remained.",
+    "Service and installed start/stop launchers passed; the launcher URL was captured by the acceptance harness.",
+    "Shutdown completed cleanly."
+  ],
+  "full_t090_acceptance": "pending",
+  "mode": "QUANTLAB_REQUIRE_STATIC_EXPORT=0 with the receipt-validated Colab export",
+  "platform": "macOS ARM64",
+  "python": "3.12.9",
+  "source_sha": "cd13719e974e26f7d70103a00d2e1b00e8673ce1",
+  "static_export_archive_sha256": "e9b91c279f600bcc5e508fb0ccc6335a6ebe3fd49a841a437f532ba914785df4",
+  "static_export_content_sha256": "b29e88ddb70b73124a2af9acd39fe0471679988ff3f5e09372d30bbfc3935584",
+  "status": "passed",
+  "uv": "0.11.14"
+}

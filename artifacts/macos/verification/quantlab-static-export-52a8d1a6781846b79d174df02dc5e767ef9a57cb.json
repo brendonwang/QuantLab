@@ -1,0 +1,48 @@
+{
+  "app_source_sha": "52a8d1a6781846b79d174df02dc5e767ef9a57cb",
+  "colab_export": {
+    "archive": "quantlab-static-export-20261022T202226Z-e4a6b396.zip",
+    "archive_sha256": "5f6a9ff96f635f594fdc1c1bd2d10dc20bef458d791c9a38e2ca77ada89bdf65",
+    "content_sha256": "f78360a85624ad8e7ec7d3919709e983180737c9673e6b90418eb60f2625c32b",
+    "file_count": 19,
+    "receipt": "quantlab-static-export-20261022T202226Z-e4a6b396.json",
+    "source_revision": "52a8d1a6781846b79d174df02dc5e767ef9a57cb",
+    "transfer_zip_integrity": "passed",
+    "repository_receipt_import": "passed"
+  },
+  "macos_acceptance": {
+    "platform": "macOS 26.5.1 ARM64",
+    "python": "3.12.9",
+    "uv": "0.11.14",
+    "offline_locked_runtime_dependencies_installed": 55,
+    "repeat_package_builds": "identical",
+    "release_manifest_and_static_export": "passed",
+    "homepage_served_byte_for_byte": "passed",
+    "sqlite_persistence_after_restart": "passed",
+    "backup_restore": "passed",
+    "start_stop_and_launcher_checks": "passed",
+    "browser_open": "launcher URL captured; Chrome walkthrough not run",
+    "synthetic_model": {
+      "training_source_sha": "a3b6f88824608b226abbedace138cf26eef6aef4",
+      "bundle_sha256": "9d2a63815401ef0b1a3259a8ff3619d5b76cee52c1054d3532293cc293c93351",
+      "synthetic_only": true,
+      "performance_claim": false,
+      "import_inference_before_restart": "passed",
+      "inference_after_restart": "passed",
+      "five_session_forecast": 0.001473771885,
+      "orders": 0,
+      "portfolio_targets": "absent"
+    },
+    "provider_credentials_removed": true
+  },
+  "overall_result": "passed",
+  "remaining_acceptance": [
+    "installed-app Chrome walkthrough",
+    "full Python suite and pytest duration profile",
+    "full Ruff",
+    "full browser smoke",
+    "synthetic historical backtest",
+    "current-SHA macOS ARM64 CI"
+  ],
+  "verified_on": "2026-10-22"
+}

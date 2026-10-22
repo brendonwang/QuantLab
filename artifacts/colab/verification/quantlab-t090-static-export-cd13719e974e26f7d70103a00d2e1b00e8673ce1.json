@@ -1,0 +1,44 @@
+{
+  "checks": [
+    {
+      "elapsed_seconds": 0.01,
+      "name": "docs-only-diff-check",
+      "status": "passed"
+    },
+    {
+      "elapsed_seconds": 63.08,
+      "name": "t090-static-build",
+      "status": "passed"
+    },
+    {
+      "elapsed_seconds": 0.11,
+      "name": "t090-static-export-validation",
+      "status": "passed"
+    },
+    {
+      "elapsed_seconds": 0.17,
+      "name": "t090-static-export-validation-with-marker",
+      "status": "passed"
+    }
+  ],
+  "run_id": "20261022T043252Z-4e0d2182",
+  "runtime": "free Google Colab Linux CPU",
+  "source_sha": "cd13719e974e26f7d70103a00d2e1b00e8673ce1",
+  "static_export": {
+    "archive": "quantlab-static-export-20261022T053444Z-d78adb88.zip",
+    "archive_sha256": "e9b91c279f600bcc5e508fb0ccc6335a6ebe3fd49a841a437f532ba914785df4",
+    "content_sha256": "b29e88ddb70b73124a2af9acd39fe0471679988ff3f5e09372d30bbfc3935584",
+    "file_count": 19,
+    "receipt": "quantlab-static-export-20261022T053444Z-d78adb88.json",
+    "receipt_reconstructed_from_colab_output": true,
+    "receipt_validation": "passed scripts/import_colab_static_export.py; archive hash, content hash, file count, and source marker matched"
+  },
+  "verification_evidence": {
+    "archive_in_colab_runtime": "/content/quantlab-t090-static-export-evidence-cd13719e974e26f7d70103a00d2e1b00e8673ce1-20261022T054156Z-1ad82a3a.zip",
+    "archive_sha256": "29b0858acbe0ed2a94b0395cb57ebd23df2baa42beeddb94422518373cd38c5b",
+    "log_sha256": "e6e011b432cddf51da796a0b155fef5a334c0880c4eeb4e900cddebb987fbf3a",
+    "manifest_sha256": "7acc01a28b47fab1548b72f29a0ad570e2b96d0a01826b65ba61abbc70c2a29f",
+    "note": "Chrome downloaded the static export ZIP but did not save the separate evidence ZIP; the ZIP and receipt fields above are preserved locally.",
+    "persisted_locally": false
+  }
+}

@@ -1346,6 +1346,11 @@ class ApiTest(unittest.TestCase):
 
         self.assertEqual(response.status_code, 200)
         diagnostics = response.json()
+        self.assertEqual(diagnostics["status"], "ok")
+        self.assertEqual(
+            diagnostics["workers"],
+            {"backtest": "alive", "supervised_paper_sessions": "alive"},
+        )
         self.assertEqual(diagnostics["app_version"], "0.1.0")
         self.assertEqual(diagnostics["code_revision"], main._code_revision())
         self.assertEqual(diagnostics["risk_limits"]["local_paper_max_symbol_weight"], 0.20)
@@ -1358,6 +1363,32 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(len(diagnostics["log"]["lines"]), 100)
         self.assertEqual(diagnostics["log"]["lines"][0], "line 25")
         self.assertEqual(diagnostics["log"]["lines"][-1], "line 124")
+
+    def test_settings_diagnostics_degrades_when_backtest_worker_is_unavailable(self):
+        with patch.object(main, "_worker", SimpleNamespace(is_alive=lambda: False)):
+            response = self.client.get("/api/settings/diagnostics")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["status"], "degraded")
+        self.assertEqual(response.json()["workers"]["backtest"], "unavailable")
+        self.assertEqual(
+            response.json()["workers"]["supervised_paper_sessions"], "alive"
+        )
+
+    def test_settings_diagnostics_degrades_when_supervised_worker_is_unavailable(self):
+        with patch.object(
+            main,
+            "_supervised_session_worker",
+            SimpleNamespace(is_alive=lambda: False),
+        ):
+            response = self.client.get("/api/settings/diagnostics")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["status"], "degraded")
+        self.assertEqual(response.json()["workers"]["backtest"], "alive")
+        self.assertEqual(
+            response.json()["workers"]["supervised_paper_sessions"], "unavailable"
+        )
 
     def test_settings_diagnostics_does_not_follow_log_symlinks(self):
         settings = Settings(Path(self.temp_dir.name))

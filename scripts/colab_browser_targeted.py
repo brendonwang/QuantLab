@@ -41,6 +41,48 @@ def check_navigation(page, section: str, heading: str, *, mobile: bool) -> None:
     page.get_by_role("heading", name=heading, exact=True, level=1).wait_for(timeout=10000)
 
 
+def check_settings_worker_liveness(page, base_url: str) -> None:
+    response = page.request.get(f"{base_url}/api/settings/diagnostics", timeout=10000)
+    if response.status != 200:
+        raise AssertionError(f"Settings diagnostics returned HTTP {response.status}")
+    diagnostics = response.json()
+    if diagnostics["status"] != "ok" or any(
+        state != "alive" for state in diagnostics["workers"].values()
+    ):
+        raise AssertionError("Settings browser check requires both real worker threads alive")
+    state = {"degraded": True}
+
+    def diagnostics_response(route) -> None:
+        payload = dict(diagnostics)
+        payload["workers"] = dict(diagnostics["workers"])
+        if state["degraded"]:
+            payload["workers"]["backtest"] = "unavailable"
+            payload["status"] = "degraded"
+        route.fulfill(json=payload)
+
+    page.route("**/api/settings/diagnostics", diagnostics_response)
+    page.reload(wait_until="domcontentloaded")
+    check_navigation(page, "settings", SECTIONS["settings"], mobile=False)
+    section = page.locator("#settings")
+    facts = section.locator("dl.settings-facts").first.locator("dd")
+    facts.nth(0).get_by_text("degraded", exact=True).wait_for(timeout=10000)
+    facts.nth(1).get_by_text("unavailable", exact=True).wait_for(timeout=10000)
+    facts.nth(2).get_by_text("alive", exact=True).wait_for(timeout=10000)
+    alert = section.get_by_role("alert")
+    alert.wait_for(timeout=10000)
+    if "A background worker thread is unavailable" not in alert.inner_text():
+        raise AssertionError("Settings did not explain the unavailable worker thread")
+    if "thread liveness only" not in section.inner_text():
+        raise AssertionError("Settings did not limit its worker-health claim to liveness")
+
+    state["degraded"] = False
+    page.get_by_role("button", name="Refresh diagnostics and log").click()
+    alert.wait_for(state="hidden", timeout=10000)
+    facts.nth(0).get_by_text("ok", exact=True).wait_for(timeout=10000)
+    facts.nth(1).get_by_text("alive", exact=True).wait_for(timeout=10000)
+    facts.nth(2).get_by_text("alive", exact=True).wait_for(timeout=10000)
+
+
 def check_market_controls_single_column(page, width: int) -> None:
     page.set_viewport_size({"width": width, "height": 844})
     columns = page.locator(".market-controls").evaluate_all(
@@ -2767,6 +2809,8 @@ def main() -> None:
                             check_supervised_paper_lifecycle(
                                 page, base_url, uvicorn_log_path
                             )
+                        if args.section == "settings":
+                            check_settings_worker_liveness(page, base_url)
                         if args.expect_text:
                             page.get_by_text(args.expect_text, exact=False).first.wait_for(
                                 timeout=10000

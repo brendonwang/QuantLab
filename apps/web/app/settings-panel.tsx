@@ -202,10 +202,14 @@ export default function SettingsPanel() {
     {diagnostics && <>
       <dl className="settings-facts">
         <div><dt>APPLICATION</dt><dd>{diagnostics.status}</dd></div>
+        <div><dt>BACKTEST WORKER THREAD</dt><dd>{diagnostics.workers.backtest}</dd></div>
+        <div><dt>SUPERVISED PAPER WORKER THREAD</dt><dd>{diagnostics.workers.supervised_paper_sessions}</dd></div>
         <div><dt>VERSION</dt><dd>{diagnostics.app_version}</dd></div>
         <div><dt>DATA DIRECTORY</dt><dd>{diagnostics.data_dir}</dd></div>
         <div><dt>DISK AVAILABLE</dt><dd>{bytes(diagnostics.storage.free_bytes)} / {bytes(diagnostics.storage.total_bytes)}</dd></div>
       </dl>
+      <p className="settings-state">Worker status reports thread liveness only; it does not confirm queued work is progressing.</p>
+      {diagnostics.status === "degraded" && <p className="error-banner" role="alert">A background worker thread is unavailable. Backtest jobs or supervised paper sessions may not run; restart QuantLab to recreate the worker.</p>}
       <section className="settings-box" aria-label="Market data provider configuration">
         <h3>Market data provider</h3>
         <dl className="settings-facts">
