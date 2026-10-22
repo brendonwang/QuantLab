@@ -220,20 +220,173 @@ def mock_dashboard_alerts(page) -> None:
             route.continue_()
 
     page.route("**/api/backtests*", backtests)
-    page.route(
-        "**/api/experiments",
-        lambda route: route.fulfill(
-            json=[
+
+
+def mock_dashboard_training_history(page) -> None:
+    # Render-only schema fixtures; these rows do not represent real training results.
+    target = "absolute_five_session_open_to_open_return"
+    new_job_id = "a" * 64
+    older_job_id = "b" * 64
+    common_experiment = {
+        "verification_status": "unverified",
+        "target": target,
+        "train_start": "2024-01-02",
+        "train_end": "2024-01-31",
+        "validation_start": "2024-02-12",
+        "validation_end": "2024-02-29",
+        "seed": 7,
+        "shared_core_version": "0.1.0",
+    }
+    experiments = [
+        {
+            **common_experiment,
+            "id": 902,
+            "status": "failed",
+            "model": "ridge",
+            "model_settings": {"alpha": 0.5},
+            "trials": [],
+            "selected_validation_mse": None,
+            "code_revision": "a" * 40,
+            "artifact_id": None,
+            "training_job_sha256": None,
+            "failure_code": "training_error",
+            "created_at": "2025-01-03T10:00:00Z",
+        },
+        {
+            **common_experiment,
+            "id": 901,
+            "status": "completed",
+            "model": "lightgbm",
+            "model_settings": {
+                "learning_rate": 0.1,
+                "num_leaves": 15,
+                "num_boost_round": 20,
+            },
+            "trials": [
                 {
-                    "id": 902,
-                    "status": "failed",
-                    "model": "ridge",
-                    "target": "absolute_five_session_open_to_open_return",
-                    "created_at": "2025-01-03T10:00:00Z",
+                    "settings": {
+                        "learning_rate": 0.1,
+                        "num_leaves": 15,
+                        "num_boost_round": 20,
+                    },
+                    "validation_mse": 0.012,
                 }
-            ]
-        ),
+            ],
+            "selected_validation_mse": 0.012,
+            "code_revision": "b" * 40,
+            "artifact_id": "c" * 64,
+            "training_job_sha256": "d" * 64,
+            "failure_code": None,
+            "created_at": "2025-01-02T10:00:00Z",
+        },
+    ]
+    common_result = {
+        "verification_status": "unverified",
+        "target": target,
+        "train_start": "2024-01-02",
+        "train_end": "2024-01-31",
+        "validation_start": "2024-02-12",
+        "validation_end": "2024-02-29",
+        "seed": 7,
+        "train_rows": 100,
+        "validation_rows": 20,
+        "shared_core_version": "0.1.0",
+        "source_revision": "a" * 40,
+        "dataset_manifest_sha256": "e" * 64,
+        "input_files_sha256": {
+            "bars.parquet": "f" * 64,
+            "eligibility.parquet": "1" * 64,
+        },
+    }
+    imported_results = [
+        {
+            **common_result,
+            "artifact_id": "2" * 64,
+            "job_id": new_job_id,
+            "model_type": "ridge",
+            "model_settings": {"type": "ridge", "alpha": 0.5},
+            "validation_mse": 0.013,
+            "result_sha256": "3" * 64,
+            "imported_at": "2025-01-03T10:00:00Z",
+        },
+        {
+            **common_result,
+            "artifact_id": "4" * 64,
+            "job_id": older_job_id,
+            "model_type": "lightgbm",
+            "model_settings": {
+                "type": "lightgbm",
+                "learning_rate": 0.1,
+                "num_leaves": 15,
+                "num_boost_round": 20,
+            },
+            "validation_mse": 0.014,
+            "result_sha256": "5" * 64,
+            "imported_at": "2025-01-02T10:00:00Z",
+        },
+    ]
+    page.route("**/api/experiments", lambda route: route.fulfill(json=experiments))
+    page.route(
+        "**/api/training-results",
+        lambda route: route.fulfill(json=imported_results),
     )
+
+
+def check_dashboard_training_history(page) -> None:
+    activity = page.get_by_role(
+        "region", name="Recent research and paper-trading activity"
+    )
+    experiments = activity.get_by_role("list", name="Recent model experiments")
+    experiment_rows = experiments.get_by_role("listitem")
+    experiment_rows.nth(1).wait_for(timeout=10000)
+    if experiment_rows.count() != 2:
+        raise AssertionError("Dashboard experiment fixtures did not render as history")
+    newest_experiment = experiment_rows.nth(0).inner_text()
+    older_experiment = experiment_rows.nth(1).inner_text()
+    if "Experiment #902" not in newest_experiment or "failed" not in newest_experiment:
+        raise AssertionError("The newest experiment is not first in Dashboard history")
+    if "Experiment #901" not in older_experiment or "lightgbm" not in older_experiment:
+        raise AssertionError("The older experiment is missing from Dashboard history")
+    if "unverified" not in newest_experiment or "unverified" not in older_experiment:
+        raise AssertionError("Dashboard experiment provenance is not labeled unverified")
+
+    imports = activity.get_by_role("list", name="Recent imported training results")
+    import_rows = imports.get_by_role("listitem")
+    import_rows.nth(1).wait_for(timeout=10000)
+    if import_rows.count() != 2:
+        raise AssertionError("Dashboard imported fixtures did not render as history")
+    newest_import = import_rows.nth(0).inner_text()
+    older_import = import_rows.nth(1).inner_text()
+    if "a" * 64 not in newest_import or "ridge" not in newest_import:
+        raise AssertionError("The newest imported result is not first in Dashboard history")
+    if "b" * 64 not in older_import or "lightgbm" not in older_import:
+        raise AssertionError("The older imported result is missing from Dashboard history")
+    if "unverified" not in newest_import or "unverified" not in older_import:
+        raise AssertionError("Dashboard imported-result provenance is not labeled unverified")
+
+    page.set_viewport_size({"width": 320, "height": 844})
+    dimensions = page.evaluate(
+        """() => {
+          const grid = document.querySelector('.activity-grid');
+          const history = [...document.querySelectorAll('.overview-training-history-list')];
+          return {
+            page: [document.documentElement.scrollWidth, document.documentElement.clientWidth],
+            grid: [grid.scrollWidth, grid.clientWidth],
+            rows: history.flatMap(list =>
+              [...list.querySelectorAll('li')].map(row => [
+                row.scrollWidth,
+                row.clientWidth,
+              ])
+            ),
+          };
+        }"""
+    )
+    if dimensions["page"][0] > dimensions["page"][1]:
+        raise AssertionError("Dashboard page overflows horizontally at 320px")
+    if dimensions["grid"][0] > dimensions["grid"][1] or any(
+        scroll_width > client_width for scroll_width, client_width in dimensions["rows"]
+    ):
+        raise AssertionError("Dashboard training history overflows at 320px")
 
 
 def check_dashboard_alerts(page) -> None:
@@ -244,7 +397,7 @@ def check_dashboard_alerts(page) -> None:
     alerts.wait_for(timeout=10000)
     rows = alerts.get_by_role("listitem")
     if rows.count() != 2:
-        raise AssertionError("The Dashboard did not show both persisted operational failures")
+        raise AssertionError("The Dashboard did not show both mocked operational failures")
     timestamps = alerts.locator("time")
     if timestamps.nth(0).get_attribute("datetime") != "2025-01-03T10:00:00Z":
         raise AssertionError("The newest Dashboard alert is not first")
@@ -2738,6 +2891,7 @@ def main() -> None:
                         dashboard_paper_state = None
                         if args.section == "overview":
                             mock_dashboard_alerts(page)
+                            mock_dashboard_training_history(page)
                             dashboard_paper_state = mock_dashboard_paper_account_details(page)
                         portfolio_fixture = (
                             create_synthetic_portfolio_backtest(
@@ -2802,6 +2956,7 @@ def main() -> None:
                             )
                         if args.section == "overview":
                             check_dashboard_alerts(page)
+                            check_dashboard_training_history(page)
                             assert dashboard_paper_state is not None
                             check_dashboard_paper_account_loading(page, dashboard_paper_state)
                         if args.section == "paper-trading":

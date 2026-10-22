@@ -154,10 +154,24 @@ export default function BacktestOverview({ refreshKey }: { refreshKey: number })
     <section className="activity-grid" aria-label="Recent research and paper-trading activity">
       <div className="activity-item"><h3>Recent backtests</h3>{loading ? <span>Loading saved jobs…</span> : jobs.length ? <ul className="overview-job-list">{jobs.slice(0, 5).map(job => <li key={job.id}><a href="#backtesting">Run #{job.id}</a><span className={`job-status status-${job.status}`}>{job.status}</span></li>)}</ul> : <span>{error || "No saved backtests yet."}</span>}</div>
       <div className="activity-item">
-        <h3>Model training</h3>
+        <h3>Model-training history</h3>
         {loading ? <span>Loading training records…</span> : experiments === null && trainingResults === null ? <span>Training history unavailable.</span> : <>
-          {experiments === null ? <span>Experiment history unavailable.</span> : experiments[0] ? <span>Latest experiment · {experiments[0].model} / {experiments[0].target} · {experiments[0].status} · {experiments[0].created_at.slice(0, 10)} · unverified</span> : <span>No experiment runs recorded.</span>}
-          {trainingResults === null ? <span>Imported results unavailable.</span> : trainingResults[0] ? <span>Imported Colab result · {trainingResults[0].model_type} / {trainingResults[0].target} · reported validation MSE {trainingResults[0].validation_mse.toExponential(4)} · unverified</span> : <span>No Colab result imported.</span>}
+          {experiments === null ? <span>Experiment history unavailable.</span> : experiments.length ? (
+            <ul className="overview-job-list overview-training-history-list" aria-label="Recent model experiments">
+              {experiments.slice(0, 5).map(experiment => <li key={experiment.id}>
+                <span>Experiment #{experiment.id} · {experiment.model} / {experiment.target}</span>
+                <span>{experiment.status} · {experiment.created_at.slice(0, 10)} · unverified</span>
+              </li>)}
+            </ul>
+          ) : <span>No experiment runs recorded.</span>}
+          {trainingResults === null ? <span>Imported results unavailable.</span> : trainingResults.length ? (
+            <ul className="overview-job-list overview-training-history-list" aria-label="Recent imported training results">
+              {trainingResults.slice(0, 5).map(result => <li key={result.artifact_id}>
+                <span>Colab result · {result.job_id} · {result.model_type} / {result.target} · reported validation MSE {result.validation_mse.toExponential(4)}</span>
+                <span>{result.imported_at.slice(0, 10)} · unverified</span>
+              </li>)}
+            </ul>
+          ) : <span>No Colab result imported.</span>}
         </>}
       </div>
       <div className="activity-item">

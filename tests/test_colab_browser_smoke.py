@@ -647,7 +647,7 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         )
         self.assertIn(("active.wait_for", {"state": "visible", "timeout": 10000}), calls)
 
-    def test_targeted_dashboard_check_covers_persisted_failure_alerts(self):
+    def test_targeted_dashboard_check_covers_alerts_and_training_history(self):
         targeted = SCRIPT.parents[1] / "scripts" / "colab_browser_targeted.py"
         source = targeted.read_text(encoding="utf-8")
 
@@ -655,6 +655,12 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         self.assertIn("def check_dashboard_alerts(page)", source)
         self.assertIn("Experiment #902 failed", source)
         self.assertIn("Backtest #901 failed", source)
+        self.assertIn("def mock_dashboard_training_history(page)", source)
+        self.assertIn("def check_dashboard_training_history(page)", source)
+        self.assertIn('"a" * 64', source)
+        self.assertIn('"b" * 64', source)
+        self.assertIn('"width": 320', source)
+        self.assertIn("check_dashboard_training_history(page)", source)
         self.assertIn("def mock_dashboard_paper_account_details(page)", source)
         self.assertIn("def check_dashboard_paper_account_loading(page, state: dict)", source)
         self.assertIn('state["pending_details"].append(route)', source)
