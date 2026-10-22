@@ -12,6 +12,8 @@ from typing import Any
 
 _FULL_SHA = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})\Z")
 _DOC_SUFFIXES = {".md", ".mdx", ".rst", ".txt"}
+_VERIFICATION_EVIDENCE_DIRS = {"colab", "macos", "ci"}
+_VERIFICATION_EVIDENCE_SUFFIXES = {".json", ".zip", ".log", ".txt", ".md"}
 _FRONTEND_ROOT_FILES = {"package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"}
 _TIER_ORDER = ("docs", "frontend", "backend", "quant-core")
 _RELEASE_GATES = [
@@ -67,14 +69,21 @@ def changed_paths(repo: Path, base_sha: str, source_sha: str) -> list[str]:
 
 def tier_for_path(path: str) -> str:
     normalized = PurePosixPath(path)
-    if normalized.parts[:2] == ("artifacts", "colab"):
-        return "docs"
     if normalized.parts and normalized.parts[0] == "tests" and normalized.name.startswith(
         "test_quantlab_core_"
     ):
         return "quant-core"
     if normalized.name.startswith("requirements") and normalized.suffix.lower() == ".txt":
         return "backend"
+    parts = normalized.parts
+    if (
+        len(parts) >= 4
+        and parts[0] == "artifacts"
+        and parts[1] in _VERIFICATION_EVIDENCE_DIRS
+        and parts[2] == "verification"
+        and normalized.suffix.lower() in _VERIFICATION_EVIDENCE_SUFFIXES
+    ):
+        return "docs"
     if normalized.suffix.lower() in _DOC_SUFFIXES:
         return "docs"
     if path in _FRONTEND_ROOT_FILES or normalized.parts[:2] == ("apps", "web"):

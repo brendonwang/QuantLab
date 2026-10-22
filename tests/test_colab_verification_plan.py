@@ -33,9 +33,9 @@ class VerificationPlanTests(unittest.TestCase):
             "b" * 40,
             [
                 "TASKS.md",
-                "artifacts/colab/run.json",
-                "artifacts/colab/run.log",
-                "artifacts/colab/evidence.zip",
+                "artifacts/colab/verification/run.json",
+                "artifacts/colab/verification/run.log",
+                "artifacts/colab/verification/evidence.zip",
             ],
         )
 
@@ -43,6 +43,61 @@ class VerificationPlanTests(unittest.TestCase):
         self.assertEqual(len(plan["checks"]), 1)
         self.assertTrue(plan["checks"][0].startswith("Local: git diff --check "))
         self.assertEqual(plan["skipped_checks_status"], "pending")
+
+    def test_macos_and_ci_verification_evidence_only_change_runs_only_diff_check(self):
+        plan = make_plan(
+            "a" * 40,
+            "b" * 40,
+            [
+                "artifacts/macos/verification/arm64.json",
+                "artifacts/macos/verification/evidence.zip",
+                "artifacts/macos/verification/run.log",
+                "artifacts/ci/verification/jobs.txt",
+                "artifacts/ci/verification/manifest.md",
+            ],
+        )
+
+        self.assertEqual(plan["tiers"], ["docs-only"])
+        self.assertEqual(len(plan["checks"]), 1)
+        self.assertTrue(plan["checks"][0].startswith("Local: git diff --check "))
+
+    def test_verification_evidence_keeps_code_tier_and_adds_diff_check(self):
+        plan = make_plan(
+            "a" * 40,
+            "b" * 40,
+            [
+                "apps/api/app.py",
+                "artifacts/macos/verification/result.json",
+                "artifacts/ci/verification/evidence.zip",
+            ],
+        )
+
+        self.assertEqual(plan["tiers"], ["docs", "backend"])
+        self.assertIn("Local: git diff --check " + "a" * 40 + "..." + "b" * 40, plan["checks"])
+        self.assertIn("Colab: focused backend pytest files or node IDs", plan["checks"])
+        self.assertIn(
+            "Colab: relevant integration test or browser flow for the changed boundary",
+            plan["checks"],
+        )
+
+    def test_executable_and_unknown_verification_paths_keep_backend_tier(self):
+        paths = [
+            "artifacts/ci/verification/check.py",
+            "artifacts/macos/verification/package.sh",
+            "artifacts/ci/verification/unknown.data",
+            "artifacts/other/verification/evidence.json",
+            "artifacts/colab/export.py",
+        ]
+        plan = make_plan("a" * 40, "b" * 40, paths)
+
+        self.assertEqual(plan["tiers"], ["backend"])
+        self.assertEqual(
+            plan["checks"],
+            [
+                "Colab: focused backend pytest files or node IDs",
+                "Colab: relevant integration test or browser flow for the changed boundary",
+            ],
+        )
 
     def test_frontend_change_gets_frontend_checks(self):
         plan = make_plan("a" * 40, "b" * 40, ["apps/web/app/page.tsx"])
