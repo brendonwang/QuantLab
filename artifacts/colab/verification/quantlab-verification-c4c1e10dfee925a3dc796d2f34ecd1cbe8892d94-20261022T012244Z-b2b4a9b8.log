@@ -1,0 +1,105 @@
+.........                                                                [100%]
+9 passed in 32.82s
+
+=== t061-focused-pytest SOURCE_SHA=c4c1e10dfee925a3dc796d2f34ecd1cbe8892d94 COMMAND=['/content/quantlab-tools/uv-0.11.14/local/bin/uv', 'run', '--project', '/content/QuantLab-a3b6f888', '--python', '3.12.10', 'pytest', '-q', 'tests/test_quantlab_core_training_run.py::TrainingRunTests::test_synthetic_fixture_runs_shared_ridge_training_and_hashes_outputs', 'tests/test_quantlab_core_training_run.py::TrainingRunTests::test_synthetic_training_rejects_provider_bars_and_fake_generator_metadata', 'tests/test_quantlab_core_training_run.py::TrainingRunTests::test_synthetic_manifest_requires_exact_schema', 'tests/test_colab_workflows.py::ColabWorkflowValidationTests::test_synthetic_comparison_schema_is_separate_from_provider_review', 'tests/test_colab_workflows.py::ColabWorkflowValidationTests::test_synthetic_model_comparison_command_binds_outputs_to_source_sha', 'tests/test_colab_browser_smoke.py::ColabBrowserSmokeTests::test_targeted_research_models_imports_the_synthetic_comparison_after_restart', 'apps/api/tests/test_api.py::ApiTest::test_synthetic_manifest_comparison_import_requires_registered_exact_fixture', 'apps/api/tests/test_api.py::ApiTest::test_synthetic_job_registration_requires_exact_registered_manifest', 'tests/test_colab_notebook_setup.py::ColabNotebookSetupTests::test_t061_synthetic_model_comparison_vertical_is_pinned_and_allowlisted'] ===
+TAP version 13
+# Subtest: active models show a loading state while refresh is pending
+ok 1 - active models show a loading state while refresh is pending
+  ---
+  duration_ms: 4.658986
+  ...
+# Subtest: Research / Models data tables expose explicit column headers
+ok 2 - Research / Models data tables expose explicit column headers
+  ---
+  duration_ms: 1.315823
+  ...
+# Subtest: synthetic comparison reports are labeled as diagnostics without provider rights claims
+ok 3 - synthetic comparison reports are labeled as diagnostics without provider rights claims
+  ---
+  duration_ms: 0.819546
+  ...
+# Subtest: local inference rejects case-insensitive duplicate symbols before requesting a forecast
+ok 4 - local inference rejects case-insensitive duplicate symbols before requesting a forecast
+  ---
+  duration_ms: 0.629486
+  ...
+# Subtest: local inference rejects invalid ticker characters before requesting a forecast
+ok 5 - local inference rejects invalid ticker characters before requesting a forecast
+  ---
+  duration_ms: 0.294199
+  ...
+# Subtest: local inference allows a unique valid ticker list through to the API
+ok 6 - local inference allows a unique valid ticker list through to the API
+  ---
+  duration_ms: 0.303304
+  ...
+# Subtest: local inference source mirrors the API character, length, and credential constraints
+ok 7 - local inference source mirrors the API character, length, and credential constraints
+  ---
+  duration_ms: 2.073133
+  ...
+# Subtest: the inference form returns on symbol errors before calling the API
+ok 8 - the inference form returns on symbol errors before calling the API
+  ---
+  duration_ms: 1.009117
+  ...
+# Subtest: the inference form rejects invalid eligibility sources before calling the API
+ok 9 - the inference form rejects invalid eligibility sources before calling the API
+  ---
+  duration_ms: 3.850888
+  ...
+1..9
+# tests 9
+# suites 0
+# pass 9
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 233.606106
+
+=== t061-frontend-unit-tests SOURCE_SHA=c4c1e10dfee925a3dc796d2f34ecd1cbe8892d94 COMMAND=['/content/nodeenv/bin/node', '--test', '/content/QuantLab-a3b6f888/apps/web/app/research-models-panel.test.mjs'] ===
+{"comparison": {"data_status": "synthetic_only_not_market_evidence", "dataset_manifest_sha256": "cc382d01ffd6015ff10f3f0d481f1da230de691ca0b5fb6f2efb0152155c97de", "format": "quantlab-model-comparison-synthetic-v1", "input_files_sha256": {"bars.parquet": "32a8943351a25d081f73e7524a3ebd1680683e74de589953d1df0c908552cabe", "eligibility.parquet": "bc4754b3288cbfbd0aaeabd0b220eff1d4fca3b799d6ce1723fde9a59d2fe96b"}, "job_id": "synthetic-ridge-comparison-20261021", "report": {"baseline_model": "momentum_baseline", "models": [{"best_fold_mse": 2.0265045835826162e-05, "fold_mse_range": 5.1893549712814954e-05, "folds": [{"fold": 1, "mae": 0.005247637097578455, "mse": 4.435036372230769e-05, "mse_delta_vs_momentum_baseline": 0.0, "sample_count": 26, "validation_end": "2023-02-10", "validation_start": "2023-01-25"}, {"fold": 2, "mae": 0.005359637276089897, "mse": 4.818121492697173e-05, "mse_delta_vs_momentum_baseline": 0.0, "sample_count": 26, "validation_end": "2023-03-02", "validation_start": "2023-02-13"}, {"fold": 3, "mae": 0.0033032810427701333, "mse": 2.0265045835826162e-05, "mse_delta_vs_momentum_baseline": 0.0, "sample_count": 26, "validation_end": "2023-03-21", "validation_start": "2023-03-03"}, {"fold": 4, "mae": 0.006333795326782401, "mse": 7.215859554864112e-05, "mse_delta_vs_momentum_baseline": 0.0, "sample_count": 26, "validation_end": "2023-04-10", "validation_start": "2023-03-22"}, {"fold": 5, "mae": 0.00478518843663557, "mse": 4.1161348377173695e-05, "mse_delta_vs_momentum_baseline": 0.0, "sample_count": 26, "validation_end": "2023-04-27", "validation_start": "2023-04-11"}], "median_fold_mse": 4.435036372230769e-05, "model": "momentum_baseline", "pooled_mae": 0.005005907835971292, "pooled_mse": 4.522331368218408e-05, "pooled_mse_delta_vs_momentum_baseline": 0.0, "sample_count": 130, "worst_fold_mse": 7.215859554864112e-05}, {"best_fold_mse": 1.5051112997043992e-05, "fold_mse_range": 4.2103459700780995e-05, "folds": [{"fold": 1, "mae": 0.006175408906693469, "mse": 5.715457269782499e-05, "mse_delta_vs_momentum_baseline": 1.2804208975517298e-05, "sample_count": 26, "validation_end": "2023-02-10", "validation_start": "2023-01-25"}, {"fold": 2, "mae": 0.0056248929968511115, "mse": 4.3935661343247756e-05, "mse_delta_vs_momentum_baseline": -4.245553583723977e-06, "sample_count": 26, "validation_end": "2023-03-02", "validation_start": "2023-02-13"}, {"fold": 3, "mae": 0.0032688084108296917, "mse": 1.5051112997043992e-05, "mse_delta_vs_momentum_baseline": -5.213932838782171e-06, "sample_count": 26, "validation_end": "2023-03-21", "validation_start": "2023-03-03"}, {"fold": 4, "mae": 0.0051286938978392415, "mse": 4.84117557995542e-05, "mse_delta_vs_momentum_baseline": -2.3746839749086917e-05, "sample_count": 26, "validation_end": "2023-04-10", "validation_start": "2023-03-22"}, {"fold": 5, "mae": 0.004617283877682539, "mse": 4.133261121615308e-05, "mse_delta_vs_momentum_baseline": 1.71262838979384e-07, "sample_count": 26, "validation_end": "2023-04-27", "validation_start": "2023-04-11"}], "median_fold_mse": 4.3935661343247756e-05, "model": "ridge", "pooled_mae": 0.0049630176179792105, "pooled_mse": 4.11771428107648e-05, "pooled_mse_delta_vs_momentum_baseline": -4.0461708714192764e-06, "sample_count": 130, "worst_fold_mse": 5.715457269782499e-05}], "target": "absolute_five_session_open_to_open_return", "verification_status": "unverified"}}, "output_directory": "/content/quantlab-t061-c4c1e10dfee925a3dc796d2f34ecd1cbe8892d94", "result": {"dataset_manifest_sha256": "cc382d01ffd6015ff10f3f0d481f1da230de691ca0b5fb6f2efb0152155c97de", "input_files_sha256": {"bars.parquet": "32a8943351a25d081f73e7524a3ebd1680683e74de589953d1df0c908552cabe", "eligibility.parquet": "bc4754b3288cbfbd0aaeabd0b220eff1d4fca3b799d6ce1723fde9a59d2fe96b"}, "job_id": "synthetic-ridge-comparison-20261021", "model_bundle_sha256": "31906dbfb4cb660c1021100178b8f72b472a16c2abdc30c6fecaecf2cef49b71", "model_type": "ridge", "settings": {"alpha": 1.0, "type": "ridge"}, "train_rows": 132, "validation_mse": 3.6303018676328084e-05, "validation_rows": 98}}
+
+=== t061-synthetic-model-comparison SOURCE_SHA=c4c1e10dfee925a3dc796d2f34ecd1cbe8892d94 COMMAND=['/content/quantlab-tools/uv-0.11.14/local/bin/uv', 'run', '--project', '/content/QuantLab-a3b6f888', '--python', '3.12.10', 'python', 'scripts/colab_workflows.py', 'synthetic-model-comparison', '--output-directory', '/content/quantlab-t061-c4c1e10dfee925a3dc796d2f34ecd1cbe8892d94', '--source-revision', 'c4c1e10dfee925a3dc796d2f34ecd1cbe8892d94'] ===
+$ pnpm --filter @quantlab/web typecheck
+$ tsc --noEmit
+
+=== t061-frontend-typecheck SOURCE_SHA=c4c1e10dfee925a3dc796d2f34ecd1cbe8892d94 COMMAND=['pnpm', '--dir', '/content/QuantLab-a3b6f888', 'web:typecheck'] ===
+$ pnpm --filter @quantlab/web build
+$ next build
+   ▲ Next.js 15.5.27
+
+   Creating an optimized production build ...
+ ✓ Compiled successfully in 19.8s
+   Linting and checking validity of types ...
+   Collecting page data ...
+   Generating static pages (0/4) ...
+   Generating static pages (1/4) 
+   Generating static pages (2/4) 
+   Generating static pages (3/4) 
+ ✓ Generating static pages (4/4)
+   Finalizing page optimization ...
+   Collecting build traces ...
+   Exporting (0/2) ...
+ ✓ Exporting (2/2)
+
+Route (app)                                 Size  First Load JS
+┌ ○ /                                    39.8 kB         142 kB
+└ ○ /_not-found                            995 B         103 kB
++ First Load JS shared by all             102 kB
+  ├ chunks/181ffb36-32633609c302cfe6.js  54.2 kB
+  ├ chunks/468-08cb758b079f6488.js       45.9 kB
+  └ other shared chunks (total)           1.9 kB
+
+
+○  (Static)  prerendered as static content
+
+
+=== t061-static-build SOURCE_SHA=c4c1e10dfee925a3dc796d2f34ecd1cbe8892d94 COMMAND=['pnpm', '--dir', '/content/QuantLab-a3b6f888', 'web:build'] ===
+Static export valid: /content/QuantLab-a3b6f888/apps/web/out
+
+=== t061-static-export-validation SOURCE_SHA=c4c1e10dfee925a3dc796d2f34ecd1cbe8892d94 COMMAND=['/content/quantlab-tools/uv-0.11.14/local/bin/uv', 'run', '--project', '/content/QuantLab-a3b6f888', '--python', '3.12.10', 'python', 'scripts/validate_static_export.py', '/content/QuantLab-a3b6f888/apps/web/out'] ===
+Targeted browser check passed: #research-models heading and desktop/mobile navigation are correct.
+
+=== t061-research-models-browser SOURCE_SHA=c4c1e10dfee925a3dc796d2f34ecd1cbe8892d94 COMMAND=['/content/quantlab-tools/uv-0.11.14/local/bin/uv', 'run', '--project', '/content/QuantLab-a3b6f888', '--python', '3.12.10', '--with', 'playwright==1.63.0', 'python', 'scripts/colab_browser_targeted.py', '--section', 'research-models', '--synthetic-model-comparison-directory', '/content/quantlab-t061-c4c1e10dfee925a3dc796d2f34ecd1cbe8892d94'] ===
