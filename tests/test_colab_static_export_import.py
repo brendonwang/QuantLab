@@ -1,18 +1,25 @@
 import hashlib
+import io
 import json
 import runpy
 import subprocess
 import sys
+import tarfile
 import tempfile
 import unittest
 import zipfile
 from pathlib import Path
+from unittest.mock import patch
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "import_colab_static_export.py"
 IMPORTER = runpy.run_path(str(SCRIPT))
 stage_export = IMPORTER["stage_export"]
 stage_from_receipt = IMPORTER["stage_from_receipt"]
 check_archive_limits = IMPORTER["_check_archive_limits"]
+PACKAGE_SCRIPT = SCRIPT.with_name("package_macos.py")
+MANIFEST_VALIDATOR = runpy.run_path(str(SCRIPT.with_name("validate_macos_release_manifest.py")))[
+    "validate_release_manifest"
+]
 
 
 class ColabStaticExportImportTests(unittest.TestCase):
@@ -91,6 +98,68 @@ class ColabStaticExportImportTests(unittest.TestCase):
             stage_from_receipt(self.archive, self.receipt, self.destination), self.revision
         )
         self.assertEqual((self.destination / "index.html").read_text(), "<html></html>")
+
+    def test_receipt_staged_export_builds_a_valid_macos_package(self):
+        package = self.root / "QuantLab-macos-arm64.tar.gz"
+        staged = self.root / "receipt-staged-export"
+        uv = self.root / "uv"
+        uv.write_text("#!/bin/sh\necho 'uv 0.11.14 (aarch64-apple-darwin)'\n", encoding="utf-8")
+        uv.chmod(0o755)
+        self.assertEqual(stage_from_receipt(self.archive, self.receipt, staged), self.revision)
+
+        package_module = runpy.run_path(str(PACKAGE_SCRIPT))
+        package_globals = package_module["main"].__globals__
+        real_subprocess_run = subprocess.run
+
+        def package_command(*command):
+            if command[0] == "git":
+                if "status" in command:
+                    return ""
+                if "rev-parse" in command:
+                    return self.revision
+                if "show" in command:
+                    return "1"
+            if command[0] == "file":
+                return "Mach-O 64-bit arm64"
+            if command[0] == str(uv):
+                return "uv 0.11.14"
+            raise AssertionError(command)
+
+        def package_subprocess_run(command, *args, **kwargs):
+            if command[:4] == ["git", "-C", str(PACKAGE_SCRIPT.parents[1]), "archive"]:
+                source = io.BytesIO()
+                with tarfile.open(fileobj=source, mode="w") as archive:
+                    payload = b"# package source fixture\n"
+                    entry = tarfile.TarInfo("README.md")
+                    entry.size = len(payload)
+                    archive.addfile(entry, io.BytesIO(payload))
+                return subprocess.CompletedProcess(command, 0, source.getvalue(), b"")
+            return real_subprocess_run(command, *args, **kwargs)
+
+        with (
+            patch.dict(package_globals, {"run": package_command}),
+            patch.object(package_module["platform"], "system", return_value="Darwin"),
+            patch.object(package_module["platform"], "machine", return_value="arm64"),
+            patch.dict(package_module["os"].environ, {"UV_BIN": str(uv)}),
+            patch.object(package_module["subprocess"], "run", side_effect=package_subprocess_run),
+            patch.object(sys, "argv", [str(PACKAGE_SCRIPT), str(staged), str(package)]),
+        ):
+            package_module["main"]()
+
+        extracted = self.root / "extracted"
+        with tarfile.open(package, "r:gz") as archive:
+            archive.extractall(extracted, filter="data")
+        release_root = extracted / "QuantLab"
+        manifest = MANIFEST_VALIDATOR(release_root)
+        self.assertEqual(manifest["source_commit"], self.revision)
+        self.assertEqual(
+            (release_root / "apps/web/out/index.html").read_bytes(),
+            (staged / "index.html").read_bytes(),
+        )
+        self.assertEqual(
+            (release_root / "apps/web/out/_next/static/app.css").read_bytes(),
+            (staged / "_next/static/app.css").read_bytes(),
+        )
 
     def test_receipt_import_rejects_archive_and_content_mismatches_and_cleans_stage(self):
         failures = (
