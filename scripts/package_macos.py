@@ -81,6 +81,23 @@ def write_package(stage: Path, output: Path, source_date: int) -> None:
         temporary_output.unlink(missing_ok=True)
 
 
+def archive_source(root: Path, revision: str) -> bytes:
+    return subprocess.run(
+        [
+            "git",
+            "-C",
+            str(root),
+            "archive",
+            "--format=tar",
+            revision,
+            ".",
+            ":(top,exclude)artifacts",
+        ],
+        check=True,
+        capture_output=True,
+    ).stdout
+
+
 def matches_source_revision(static_export: Path, revision: str) -> bool:
     marker = static_export / SOURCE_REVISION_MARKER
     return (
@@ -158,11 +175,7 @@ def main() -> None:
     with tempfile.TemporaryDirectory(prefix="quantlab-package-") as temporary:
         stage = Path(temporary) / "QuantLab"
         stage.mkdir()
-        source_tar = subprocess.run(
-            ["git", "-C", str(root), "archive", "--format=tar", revision],
-            check=True,
-            capture_output=True,
-        ).stdout
+        source_tar = archive_source(root, revision)
         with tarfile.open(fileobj=io.BytesIO(source_tar), mode="r:") as source:
             for member in source:
                 path = PurePosixPath(member.name)

@@ -1,6 +1,7 @@
 import hashlib
 import io
 import runpy
+import subprocess
 import sys
 import tarfile
 import tempfile
@@ -12,12 +13,58 @@ SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "package_macos.py"
 PACKAGE_HELPERS = runpy.run_path(str(SCRIPT))
 matches_source_revision = PACKAGE_HELPERS["matches_source_revision"]
 write_package = PACKAGE_HELPERS["write_package"]
+archive_source = PACKAGE_HELPERS["archive_source"]
 blocked_path = PACKAGE_HELPERS["blocked_path"]
 copy_export_file = PACKAGE_HELPERS["copy_export_file"]
 resolve_output_path = PACKAGE_HELPERS["resolve_output_path"]
 
 
 class MacOSPackageTests(unittest.TestCase):
+    def test_source_archive_excludes_nested_artifacts_but_keeps_runtime_files(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            subprocess.run(["git", "init", str(root)], check=True, capture_output=True)
+            subprocess.run(
+                ["git", "-C", str(root), "config", "user.name", "Package test"],
+                check=True,
+            )
+            subprocess.run(
+                ["git", "-C", str(root), "config", "user.email", "package-test@example.invalid"],
+                check=True,
+            )
+            for relative, contents in {
+                "apps/api/app/main.py": "runtime source",
+                "apps/api/artifacts/runtime.json": "runtime artifact",
+                "scripts/package_macos.py": "packager source",
+                "artifacts/verification/nested/evidence.zip": "old release package",
+            }.items():
+                path = root / relative
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(contents, encoding="utf-8")
+            subprocess.run(["git", "-C", str(root), "add", "."], check=True)
+            subprocess.run(
+                ["git", "-C", str(root), "commit", "-m", "fixture"],
+                check=True,
+                capture_output=True,
+            )
+            revision = subprocess.run(
+                ["git", "-C", str(root), "rev-parse", "HEAD"],
+                check=True,
+                capture_output=True,
+                text=True,
+            ).stdout.strip()
+
+            source_tar = archive_source(root, revision)
+            with tarfile.open(fileobj=io.BytesIO(source_tar), mode="r:") as archive:
+                members = {member.name for member in archive.getmembers()}
+
+            self.assertIn("apps/api/app/main.py", members)
+            self.assertIn("apps/api/artifacts/runtime.json", members)
+            self.assertIn("scripts/package_macos.py", members)
+            self.assertFalse(
+                any(path == "artifacts" or path.startswith("artifacts/") for path in members)
+            )
+
     def test_package_path_filter_only_allows_root_env_example(self):
         from pathlib import PurePosixPath
 
