@@ -1,0 +1,42 @@
+{
+  "command": [
+    "env",
+    "-u",
+    "TIINGO_API_TOKEN",
+    "-u",
+    "ALPACA_PAPER_API_KEY",
+    "-u",
+    "ALPACA_PAPER_SECRET_KEY",
+    "-u",
+    "TIINGO_RIGHTS_REVIEW_JSON",
+    "-u",
+    "ALPACA_MARKET_DATA_RIGHTS_REVIEW_JSON",
+    "QUANTLAB_CODE_REVISION=4a67467d72f79853fafff813733e5f3729876409",
+    "./.venv/bin/python",
+    "scripts/verify_macos_arm64.py"
+  ],
+  "cwd": "/Users/paul.wang/workspace/brendon/trading",
+  "elapsed_seconds": 10.2,
+  "environment_variables_set": {
+    "QUANTLAB_CODE_REVISION": "4a67467d72f79853fafff813733e5f3729876409"
+  },
+  "environment_variables_unset": [
+    "TIINGO_API_TOKEN",
+    "ALPACA_PAPER_API_KEY",
+    "ALPACA_PAPER_SECRET_KEY",
+    "TIINGO_RIGHTS_REVIEW_JSON",
+    "ALPACA_MARKET_DATA_RIGHTS_REVIEW_JSON"
+  ],
+  "exit_code": 0,
+  "log": "artifacts/macos/verification/quantlab-arm64-4a67467d72f79853fafff813733e5f3729876409-20261023T083329Z-macarm64.log",
+  "log_sha256": "ef66afad3c9098c4898a5b297ea466978ddc7a2b7ff0056cd25e47aa5e7b281f",
+  "machine": "arm64",
+  "output_truncated": false,
+  "platform": "macOS-26.5.1-arm64-arm-64bit",
+  "python_version": "3.12.9",
+  "recorded_at_utc": "2026-10-23T08:33:29.820357+00:00",
+  "run_id": "20261023T083329Z-macarm64",
+  "scope": "Targeted lightweight macOS ARM64 compatibility and synthetic paper lifecycle check; not packaged-app or full browser acceptance.",
+  "source_sha": "4a67467d72f79853fafff813733e5f3729876409",
+  "status": "passed"
+}
