@@ -28,6 +28,12 @@ test("synthetic comparison reports are labeled as diagnostics without provider r
   assert.match(panel, /Choose a valid strict synthetic manifest or a Tiingo v2\/Alpaca v3 manifest with file digests and affirmative provider rights attestations/);
 });
 
+test("synthetic training jobs use the shared-core retrieval contract", () => {
+  const panel = readFileSync(new URL("./research-models-panel.tsx", import.meta.url), "utf8");
+
+  assert.match(panel, /Generated synthetic feature rows and targets for an ephemeral smoke artifact; no external data provider, market-data license, or provider credential\./);
+});
+
 test("local inference rejects case-insensitive duplicate symbols before requesting a forecast", () => {
   assert.equal(hasInvalidInferenceSymbols(["SPY", "spy"]), true);
 });
