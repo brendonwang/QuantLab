@@ -1,0 +1,41 @@
+{
+  "files": [
+    {
+      "bundle_path": "static-export/quantlab-static-export-4c136c66986613f103647b359fa9c87366a5c3bf-20261023T020151Z-80908d06.zip",
+      "name": "quantlab-static-export-4c136c66986613f103647b359fa9c87366a5c3bf-20261023T020151Z-80908d06.zip",
+      "path": "/content/quantlab-static-export-4c136c66986613f103647b359fa9c87366a5c3bf-20261023T020151Z-80908d06.zip",
+      "sha256": "c67450ae7042a1650e9a52a631d7f65fc12e07b0a4ee902b6161369ccbc3440b",
+      "size_bytes": 309659
+    },
+    {
+      "bundle_path": "static-export/quantlab-static-export-4c136c66986613f103647b359fa9c87366a5c3bf-20261023T020151Z-80908d06.json",
+      "name": "quantlab-static-export-4c136c66986613f103647b359fa9c87366a5c3bf-20261023T020151Z-80908d06.json",
+      "path": "/content/quantlab-static-export-4c136c66986613f103647b359fa9c87366a5c3bf-20261023T020151Z-80908d06.json",
+      "sha256": "e3e3cc1bc8782eb04b62d0260429b2fb9638e306bed83ea6b227d31196736aca",
+      "size_bytes": 373
+    },
+    {
+      "bundle_path": "verification/quantlab-verification-4c136c66986613f103647b359fa9c87366a5c3bf-20261023T014914Z-750f7296.json",
+      "name": "quantlab-verification-4c136c66986613f103647b359fa9c87366a5c3bf-20261023T014914Z-750f7296.json",
+      "path": "/content/quantlab-verification-4c136c66986613f103647b359fa9c87366a5c3bf-20261023T014914Z-750f7296.json",
+      "sha256": "2c49b91796ebfe7c63a473657b7241bb44ac1f1c3076d2d4cb1c2549a0ce000b",
+      "size_bytes": 13402
+    },
+    {
+      "bundle_path": "verification/quantlab-verification-4c136c66986613f103647b359fa9c87366a5c3bf-20261023T014914Z-750f7296.log",
+      "name": "quantlab-verification-4c136c66986613f103647b359fa9c87366a5c3bf-20261023T014914Z-750f7296.log",
+      "path": "/content/quantlab-verification-4c136c66986613f103647b359fa9c87366a5c3bf-20261023T014914Z-750f7296.log",
+      "sha256": "80c778591b1113fcfe96ef7b8be82b8cf53e449b443ab2187a7e5acb1edbcf16",
+      "size_bytes": 15591
+    }
+  ],
+  "source_revision": "4c136c66986613f103647b359fa9c87366a5c3bf",
+  "static_export": {
+    "archive": "quantlab-static-export-4c136c66986613f103647b359fa9c87366a5c3bf-20261023T020151Z-80908d06.zip",
+    "archive_sha256": "c67450ae7042a1650e9a52a631d7f65fc12e07b0a4ee902b6161369ccbc3440b",
+    "file_count": 19,
+    "receipt": "quantlab-static-export-4c136c66986613f103647b359fa9c87366a5c3bf-20261023T020151Z-80908d06.json",
+    "source_sha256": "392645fe60b359748e940fdf55a524eae5e759ed241ecb0c328f282832cabe1b"
+  },
+  "verification_run_id": "20261023T014914Z-750f7296"
+}
