@@ -1,0 +1,42 @@
+{
+  "base_sha": "d071967760861008350489c096490b646bbd73c0",
+  "classification": "These attempts are workflow/bootstrap authoring failures, not product test failures. The d071-to-c5 change plan is the recorded comparison because d071 was the verified actual source base.",
+  "pre_execution_attempts": [
+    {
+      "detail": "A stale visible preflight showed 5548, but a fresh filesystem probe found the source checkout at d071. The initial 5548 assertion stopped before mutation; the guarded c5 worktree was then created from verified d071.",
+      "status": "pre-mutation-guard-stopped"
+    },
+    {
+      "detail": "An export/browser wrapper cell failed to parse because of a JavaScript newline separator; no verification command ran.",
+      "status": "pre-execution-cell-authoring-error"
+    },
+    {
+      "detail": "A later wrapper used Python list.join and failed before any marker or verification command ran.",
+      "status": "pre-execution-cell-authoring-error"
+    },
+    {
+      "detail": "A subsequent wrapper repeated the list.join error before marker/check commands ran.",
+      "status": "pre-execution-cell-authoring-error"
+    }
+  ],
+  "runtime_kind": "active-runtime",
+  "runtime_note": "Fresh guarded worktree at c5 was created on the reused free Colab runtime; compatible locked dependencies and Chromium were reused. This is not a clean-runtime setup result.",
+  "skipped_release_gates": {
+    "Ruff": "pending",
+    "deterministic synthetic historical backtest": "pending",
+    "full browser smoke": "pending",
+    "macOS ARM64 acceptance": "pending",
+    "serial full Python suite with pytest --durations=20": "pending",
+    "setup in a separate clean Colab runtime": "pending"
+  },
+  "source_sha": "c5f335c35481e9955726e963c68c563847c8d0b0",
+  "successful_static_handoff": {
+    "file_count": 19,
+    "handoff_sha256": "1ca84ec359c8c0a1cccd1f597081429b44494ff5ba1273abce4a170e854e352b",
+    "local_download": "/Users/paul.wang/Downloads/quantlab-static-export-20261023T033353Z-686d7af4-handoff.zip",
+    "method": "checked-in cell executed with a fresh globals namespace and PERSIST_EXPORT_TO_DRIVE=False; google.colab.files.download returned the unique handoff ZIP, which arrived in local Downloads and was SHA-verified.",
+    "receipt_sha256": "f604f221f6bbc02ea9ae4cf4606b7a2444956d05a90829f16f8aebf519b0c7d9",
+    "source_content_sha256": "019286acccd455a88a5a1d5d50b1ae2f6fb2aded35255dde11af00cde9ab69fb",
+    "static_zip_sha256": "97415385fcc4051a3b7a07af70f676726f33b88e18fc8c78f066a72ed4efff52"
+  }
+}

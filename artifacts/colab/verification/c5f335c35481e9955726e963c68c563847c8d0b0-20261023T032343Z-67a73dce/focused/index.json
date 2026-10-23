@@ -1,0 +1,35 @@
+{
+  "base_sha": "d071967760861008350489c096490b646bbd73c0",
+  "file_count": 6,
+  "files": {
+    "quantlab-verification-c5f335c35481e9955726e963c68c563847c8d0b0-20261023T032343Z-67a73dce.json": {
+      "sha256": "cb6741baef04d2ac7b9929d413c89426d0c17597d2cb572bf726aeb6bebd50b6",
+      "size_bytes": 13630
+    },
+    "quantlab-verification-c5f335c35481e9955726e963c68c563847c8d0b0-20261023T032343Z-67a73dce.log": {
+      "sha256": "8b6fa692102945300b3a735808ccf721e65a2ad711e989f68de874d93eabecc6",
+      "size_bytes": 22870
+    },
+    "static-export/quantlab-static-export-20261023T033353Z-686d7af4-handoff.zip": {
+      "sha256": "1ca84ec359c8c0a1cccd1f597081429b44494ff5ba1273abce4a170e854e352b",
+      "size_bytes": 309171
+    },
+    "static-export/quantlab-static-export-20261023T033353Z-686d7af4.json": {
+      "sha256": "f604f221f6bbc02ea9ae4cf4606b7a2444956d05a90829f16f8aebf519b0c7d9",
+      "size_bytes": 332
+    },
+    "static-export/quantlab-static-export-20261023T033353Z-686d7af4.zip": {
+      "sha256": "97415385fcc4051a3b7a07af70f676726f33b88e18fc8c78f066a72ed4efff52",
+      "size_bytes": 309660
+    },
+    "workflow-notes.json": {
+      "sha256": "399bf6818438cb139ae6429fa15e4e0c83843448f97fdf0a85fcf56cbc66f1a8",
+      "size_bytes": 2535
+    }
+  },
+  "format": "quantlab-colab-verification-evidence-v1",
+  "run_id": "20261023T032343Z-67a73dce",
+  "runtime_kind": "active-runtime",
+  "skipped_checks_status": "pending",
+  "source_sha": "c5f335c35481e9955726e963c68c563847c8d0b0"
+}

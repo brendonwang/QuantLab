@@ -1,0 +1,60 @@
+{
+  "source_sha": "c5f335c35481e9955726e963c68c563847c8d0b0",
+  "app_source_sha": "c5f335c35481e9955726e963c68c563847c8d0b0",
+  "static_export_source_sha": "c5f335c35481e9955726e963c68c563847c8d0b0",
+  "static_export": {
+    "path": "/Users/paul.wang/workspace/brendon/trading/artifacts/colab/verification/c5f335c35481e9955726e963c68c563847c8d0b0-20261023T032343Z-67a73dce/static-export/quantlab-static-export-20261023T033353Z-686d7af4.zip",
+    "sha256": "97415385fcc4051a3b7a07af70f676726f33b88e18fc8c78f066a72ed4efff52",
+    "receipt_path": "/Users/paul.wang/workspace/brendon/trading/artifacts/colab/verification/c5f335c35481e9955726e963c68c563847c8d0b0-20261023T032343Z-67a73dce/static-export/quantlab-static-export-20261023T033353Z-686d7af4.json",
+    "receipt_sha256": "f604f221f6bbc02ea9ae4cf4606b7a2444956d05a90829f16f8aebf519b0c7d9",
+    "content_digest": "019286acccd455a88a5a1d5d50b1ae2f6fb2aded35255dde11af00cde9ab69fb",
+    "file_count": 19
+  },
+  "training_source_sha": "a3b6f88824608b226abbedace138cf26eef6aef4",
+  "model_bundle_sha256": "9d2a63815401ef0b1a3259a8ff3619d5b76cee52c1054d3532293cc293c93351",
+  "package": {
+    "sha256": "a5a2ae2745e6c91033eef5f04e0ccefd26ef9ef66a9ea1e53ef73281cc58761a",
+    "repeat_sha256": "a5a2ae2745e6c91033eef5f04e0ccefd26ef9ef66a9ea1e53ef73281cc58761a",
+    "byte_identical": true,
+    "retained_copy_member": "package/QuantLab-macos-arm64-c5.tar.gz",
+    "repeat_alias": "same bytes as retained primary; repeat run log and hash are included"
+  },
+  "evidence_archive": {
+    "path": "/Users/paul.wang/workspace/brendon/trading/artifacts/macos/verification/quantlab-production-macos-evidence-c5f335c35481e9955726e963c68c563847c8d0b0-20261023T034501Z.zip",
+    "sha256": "fee4888dca0da1b84ac0d7fce198e613b9a1db076e232a45a69a01c7b379579b",
+    "index_member": "evidence-index.json",
+    "index_sha256": "09fee2d419e91c34c2ee4f4f6ec225f0551378db107210df003ef74289209339",
+    "member_count_including_index": 28,
+    "crc_test": "pass",
+    "indexed_member_hashes": "pass"
+  },
+  "report": {
+    "path": "/Users/paul.wang/workspace/brendon/trading/artifacts/macos/verification/quantlab-production-macos-c5f335c35481e9955726e963c68c563847c8d0b0-20261023T034501Z.json",
+    "checks": {
+      "receipt_verified_static_export_import": "pass",
+      "deterministic_package_twice": "pass; both archives SHA-256 a5a2ae2745e6c91033eef5f04e0ccefd26ef9ef66a9ea1e53ef73281cc58761a; one copy retained and repeat explicitly aliases primary",
+      "package_excludes_root_artifacts": "pass; zero QuantLab/artifacts/ members",
+      "package_source_runtime_and_frontend_files": "pass",
+      "four_packaged_entrypoints_executable": "pass; each mode 0o775",
+      "installed_entrypoints_executable": "pass; each mode 0o755",
+      "wrapper_forwarding": "pass; one focused test",
+      "explicit_path_offline_locked_install": "pass; 55 locked packages, 1.853s installer subprocess",
+      "installed_release_manifest_source_binding": "pass",
+      "html_cache_policy": "pass; no-store",
+      "css_api_cache_policy": "pass; no Cache-Control header on CSS/API",
+      "fresh_browser_320_model_wrap": "pass after reload to matching c5 no-store HTML/CSS",
+      "model_and_paper_state_after_restart": "pass",
+      "same_local_forecast_before_and_after_restart": "pass; 0.176%",
+      "worker_liveness_ui": "pass; both alive",
+      "owned_service_shutdown": "pass; CLI stopped, process gone, port free"
+    },
+    "limitations": [
+      "The first browser document loaded old stylesheet 1e912\u2026 and overflowed before manual reload; this was preserved. Direct installed c5 HTML used no-store and fresh reload loaded expected c5 CSS ac21\u2026 and passed.",
+      "Default OS browser auto-opening remains pending; no native Chrome or launcher attempt was made.",
+      "Training history remains honestly empty; no experiment runs or imported Colab results were created.",
+      "Model provenance, reported metrics, and profitability remain unverified."
+    ],
+    "safety_boundary": "Synthetic/local-only; no provider credentials, rights review changes, new paper order, external order, paid CI, or actual HOME modification."
+  },
+  "working_tree": "No source changes from this acceptance. Existing shared TASKS.md and colab/README.md modifications were preserved."
+}

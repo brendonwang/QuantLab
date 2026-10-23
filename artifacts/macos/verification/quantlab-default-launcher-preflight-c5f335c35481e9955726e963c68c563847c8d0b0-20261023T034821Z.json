@@ -1,0 +1,44 @@
+{
+  "actual_launcher_open_check": {
+    "status": "pending"
+  },
+  "candidate_source_commit": "c5f335c35481e9955726e963c68c563847c8d0b0",
+  "default_data": {
+    "database": "/Users/paul.wang/Library/Application Support/QuantLab/quantlab.db",
+    "database_exists": false,
+    "directory": "/Users/paul.wang/Library/Application Support/QuantLab",
+    "directory_exists": false
+  },
+  "format": "quantlab-macos-default-launcher-preflight-v1",
+  "installed_app": {
+    "exists": false,
+    "path": "/Users/paul.wang/Library/Application Support/QuantLab/app",
+    "type": "missing"
+  },
+  "installed_source_metadata": {
+    "release_manifest": {
+      "exists": false,
+      "format": null,
+      "platform": null,
+      "source_commit": null,
+      "static_export_sha256": null
+    },
+    "source_revision_marker": {
+      "exists": false,
+      "source_commit": null
+    }
+  },
+  "launcher": {
+    "exists": false,
+    "path": "/Users/paul.wang/Applications/QuantLab.command",
+    "ready": false,
+    "target": null,
+    "type": "missing"
+  },
+  "next_required_action": "Install the candidate release at the default path, then perform the actual launcher-open check.",
+  "observed_at_utc": "2026-10-23T03:48:21Z",
+  "port_8765": {
+    "listening": false,
+    "owners": []
+  }
+}
