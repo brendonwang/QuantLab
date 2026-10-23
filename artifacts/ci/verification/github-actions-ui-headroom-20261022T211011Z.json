@@ -1,0 +1,40 @@
+{
+  "observed_at_utc": "2026-10-22T21:10:11Z",
+  "source": "Authenticated GitHub personal-account billing UI",
+  "account_login_observed": "brendonwang",
+  "account_context": "Your personal account",
+  "page": "https://github.com/settings/billing",
+  "plan_label": "GitHub Free, $0.00 per month",
+  "usage_timeframe": "Current month; October 1 - October 31, 2026",
+  "actions_minutes": {
+    "ui_text": "640.7 min used / 2,000 min included",
+    "used": 640.7,
+    "included": 2000,
+    "remaining": 1359.3,
+    "remaining_calculation": "2,000 - 640.7 = 1,359.3 minutes",
+    "reset_notice": "Included usage limits reset in 10 days."
+  },
+  "actions_storage": {
+    "ui_text": "0 GB used / 0.5 GB included",
+    "used_gb": 0,
+    "included_gb": 0.5
+  },
+  "actions_billable_usage": {
+    "billable_spend_usd": 0.0,
+    "consumed_usage_usd": 5.63,
+    "discounts_usd": 5.63
+  },
+  "existing_actions_budget": {
+    "scope": "Account brendonwang \u00b7 Actions",
+    "spent_usd": 0.0,
+    "budget_usd": 0.0,
+    "ui_status": "Usage blocked",
+    "included_usage_alerts": "On",
+    "interpretation_limit": "The page labels the zero-dollar Actions budget Usage blocked but does not clarify whether this blocks only billable overage or affects included minutes. No change was made."
+  },
+  "uncertainty": [
+    "The observed minute headroom is the page-displayed Actions included-minute quantity; no macOS runner multiplier or per-job minute conversion is asserted here.",
+    "No conclusion is made about whether a 12-minute macos-15 job fits the allowance or whether it should be dispatched; root owns that decision."
+  ],
+  "actions_taken": "Read-only page navigation and inspection only; no workflow dispatch, budget/payment change, subscription action, or payment-method inspection."
+}

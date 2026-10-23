@@ -1,0 +1,226 @@
+{
+  "recorded_at_utc": "2026-10-22T21:20:19.693533+00:00",
+  "candidate_sha": "c0ca3308dbf3965f19d22c1b210158ec0edcc464",
+  "workflow": {
+    "name": "macOS ARM64 compatibility",
+    "path": ".github/workflows/macos-arm64.yml",
+    "runner": "macos-15",
+    "timeout_minutes": 12
+  },
+  "run": {
+    "conclusion": "success",
+    "createdAt": "2026-10-22T21:15:49Z",
+    "databaseId": 39855809278,
+    "event": "workflow_dispatch",
+    "headSha": "c0ca3308dbf3965f19d22c1b210158ec0edcc464",
+    "jobs": [
+      {
+        "completedAt": "2026-10-22T21:18:11Z",
+        "conclusion": "success",
+        "databaseId": 120093594650,
+        "name": "smoke",
+        "startedAt": "2026-10-22T21:15:53Z",
+        "status": "completed",
+        "steps": [
+          {
+            "conclusion": "success",
+            "name": "Set up job",
+            "number": 1,
+            "status": "completed"
+          },
+          {
+            "conclusion": "success",
+            "name": "Run actions/checkout@v4",
+            "number": 2,
+            "status": "completed"
+          },
+          {
+            "conclusion": "success",
+            "name": "Run astral-sh/setup-uv@v6",
+            "number": 3,
+            "status": "completed"
+          },
+          {
+            "conclusion": "success",
+            "name": "Confirm Apple Silicon runner",
+            "number": 4,
+            "status": "completed"
+          },
+          {
+            "conclusion": "success",
+            "name": "Install LightGBM runtime dependency",
+            "number": 5,
+            "status": "completed"
+          },
+          {
+            "conclusion": "success",
+            "name": "Set isolated data directory",
+            "number": 6,
+            "status": "completed"
+          },
+          {
+            "conclusion": "success",
+            "name": "Install locked Python workspace",
+            "number": 7,
+            "status": "completed"
+          },
+          {
+            "conclusion": "success",
+            "name": "Verify staged macOS installer offline",
+            "number": 8,
+            "status": "completed"
+          },
+          {
+            "conclusion": "success",
+            "name": "Run macOS compatibility smoke check",
+            "number": 9,
+            "status": "completed"
+          },
+          {
+            "conclusion": "success",
+            "name": "Check Market Data persistence and provenance on Apple Silicon",
+            "number": 10,
+            "status": "completed"
+          },
+          {
+            "conclusion": "success",
+            "name": "Check optimizer budget and target contracts",
+            "number": 11,
+            "status": "completed"
+          },
+          {
+            "conclusion": "success",
+            "name": "Check shared portfolio input contracts",
+            "number": 12,
+            "status": "completed"
+          },
+          {
+            "conclusion": "success",
+            "name": "Check training manifest and result import APIs",
+            "number": 13,
+            "status": "completed"
+          },
+          {
+            "conclusion": "success",
+            "name": "Check single-process service lifecycle",
+            "number": 14,
+            "status": "completed"
+          },
+          {
+            "conclusion": "success",
+            "name": "Check offline backup and restore",
+            "number": 15,
+            "status": "completed"
+          },
+          {
+            "conclusion": "success",
+            "name": "Check local diagnostics and Mac launch scripts",
+            "number": 16,
+            "status": "completed"
+          },
+          {
+            "conclusion": "success",
+            "name": "Check portable model prediction parity",
+            "number": 17,
+            "status": "completed"
+          },
+          {
+            "conclusion": "success",
+            "name": "Check model import, inference, and registry APIs",
+            "number": 18,
+            "status": "completed"
+          },
+          {
+            "conclusion": "success",
+            "name": "Check paper-trading broker contract",
+            "number": 19,
+            "status": "completed"
+          },
+          {
+            "conclusion": "success",
+            "name": "Check persistent simulated accounts",
+            "number": 20,
+            "status": "completed"
+          },
+          {
+            "conclusion": "success",
+            "name": "Check durable idempotent order submission",
+            "number": 21,
+            "status": "completed"
+          },
+          {
+            "conclusion": "success",
+            "name": "Check broker reconciliation and emergency stop",
+            "number": 22,
+            "status": "completed"
+          },
+          {
+            "conclusion": "success",
+            "name": "Check pre-trade risk controls",
+            "number": 23,
+            "status": "completed"
+          },
+          {
+            "conclusion": "success",
+            "name": "Check local simulated paper-trading lifecycle",
+            "number": 24,
+            "status": "completed"
+          },
+          {
+            "conclusion": "success",
+            "name": "Check Alpaca paper order lifecycle API",
+            "number": 25,
+            "status": "completed"
+          },
+          {
+            "conclusion": "success",
+            "name": "Check Alpaca paper adapter contracts",
+            "number": 26,
+            "status": "completed"
+          },
+          {
+            "conclusion": "success",
+            "name": "Build local Python wheels",
+            "number": 27,
+            "status": "completed"
+          },
+          {
+            "conclusion": "success",
+            "name": "Post Run astral-sh/setup-uv@v6",
+            "number": 53,
+            "status": "completed"
+          },
+          {
+            "conclusion": "success",
+            "name": "Post Run actions/checkout@v4",
+            "number": 54,
+            "status": "completed"
+          },
+          {
+            "conclusion": "success",
+            "name": "Complete job",
+            "number": 55,
+            "status": "completed"
+          }
+        ],
+        "url": "https://github.com/brendonwang/QuantLab/actions/runs/39855809278/job/120093594650"
+      }
+    ],
+    "name": "macOS ARM64 compatibility",
+    "startedAt": "2026-10-22T21:15:49Z",
+    "status": "completed",
+    "updatedAt": "2026-10-22T21:18:12Z",
+    "url": "https://github.com/brendonwang/QuantLab/actions/runs/39855809278"
+  },
+  "jobs_api": "artifacts/ci/verification/github-actions-arm64-run-39855809278-20261022T211956Z.jobs.json",
+  "jobs_count": 1,
+  "steps_count": 30,
+  "successful_steps_count": 30,
+  "logs": {
+    "path": "artifacts/ci/verification/github-actions-arm64-run-39855809278-20261022T211956Z.log",
+    "sha256": "70ee2db1930a3215c9799e84c04c6d7590be2d2840d4ed51d2cc18796dd6beea",
+    "characters_saved": 101310,
+    "truncated_at_500000_chars": false
+  },
+  "evidence_scope": "One explicitly authorized workflow_dispatch run; source SHA checked against actual run.head_sha; jobs and step outcomes retrieved from GitHub; no retries."
+}

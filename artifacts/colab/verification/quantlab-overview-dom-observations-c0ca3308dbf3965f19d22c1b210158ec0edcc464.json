@@ -1,0 +1,49 @@
+{
+  "source_sha": "c0ca3308dbf3965f19d22c1b210158ec0edcc464",
+  "scope": "Diagnostic observations transcribed from the Colab agent's rendered output; not the original diagnostic file or acceptance evidence",
+  "acceptance_result": "The original 320px assertion failed and was preserved",
+  "viewport_width": 320,
+  "document": {"scroll_width": 427, "client_width": 320},
+  "activity_cards": {
+    "leftmost_x": 17,
+    "rightmost_x": 303,
+    "card_width": 143,
+    "overflowing_descendants_observed": false
+  },
+  "offender": {
+    "section": "#research-models",
+    "element": "span containing Artifact: followed by a 64-character fixture ID",
+    "x": 43,
+    "width": 384.062,
+    "right": 427.062,
+    "overflow_wrap": "normal",
+    "min_width": "auto",
+    "parent": {
+      "selector": "article.bt-status",
+      "x": 30,
+      "width": 260,
+      "right": 290,
+      "scroll_width": 396,
+      "client_width": 258,
+      "display": "grid",
+      "grid_template_columns": "384.062px",
+      "min_width": "0px",
+      "overflow_x": "visible"
+    }
+  },
+  "original_diagnostic_files": {
+    "status": "runtime-only; local recovery pending; hashes reported by Colab and not verified locally",
+    "json": {
+      "path": "/content/quantlab-overview-dom-diagnostic-c0ca3308dbf3965f19d22c1b210158ec0edcc464-20261023T004419Z-c28ff1d9.json",
+      "reported_sha256": "1d6cb6229282d1c00ee78acf7bee02c9d4c4b7c6dc311820378fc09c2f15e957"
+    },
+    "screenshot": {
+      "path": "/content/quantlab-overview-dom-diagnostic-c0ca3308dbf3965f19d22c1b210158ec0edcc464-20261023T004419Z-c28ff1d9.png",
+      "reported_sha256": "46015e183afb56095081ba554a77e36d2403b5724091be0529d5ac90628f338c"
+    }
+  },
+  "verified_failure_archive": {
+    "path": "artifacts/colab/verification/quantlab-overview-evidence-c0ca3308dbf3965f19d22c1b210158ec0edcc464-20261022T211536Z-09bc7896.zip",
+    "sha256": "3dacd87657580dddd4553bde366741288d050e85bd62334e6b30262a184f76ca"
+  }
+}

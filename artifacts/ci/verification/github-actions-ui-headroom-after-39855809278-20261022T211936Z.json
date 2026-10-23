@@ -1,0 +1,34 @@
+{
+  "observed_at_utc": "2026-10-22T21:19:36Z",
+  "source": "Authenticated GitHub personal-account billing UI, refreshed once after workflow completion",
+  "account_login_observed": "brendonwang",
+  "account_context": "Your personal account",
+  "page_url": "https://github.com/settings/billing",
+  "workflow_run": {
+    "id": 39855809278,
+    "url": "https://github.com/brendonwang/QuantLab/actions/runs/39855809278",
+    "head_sha": "c0ca3308dbf3965f19d22c1b210158ec0edcc464",
+    "conclusion": "success",
+    "completed_at_utc": "2026-10-22T21:18:12Z"
+  },
+  "usage_timeframe": "Current month; October 1 - October 31, 2026",
+  "actions_minutes": {
+    "ui_text": "640.7 min used / 2,000 min included",
+    "used": 640.7,
+    "included": 2000,
+    "displayed_remaining": 1359.3,
+    "remaining_calculation": "2,000 - 640.7 = 1,359.3 minutes",
+    "reset_notice": "Included usage limits reset in 10 days."
+  },
+  "actions_billable_usage": {
+    "ui_text": "$0 billable usage; $5.63 consumed usage; $5.63 discounts",
+    "billable_spend_usd": 0.0,
+    "consumed_usage_usd": 5.63,
+    "discounts_usd": 5.63
+  },
+  "post_run_display_vs_pre_run": "The displayed minute and dollar figures match the pre-run snapshot at artifacts/ci/verification/github-actions-ui-headroom-20261022T211011Z.json.",
+  "reporting_delay_caveat": "The billing UI may lag the completed run; unchanged displayed usage is not evidence that the run consumed no included allowance.",
+  "budget": "No budget settings were changed. The pre-run UI showed the account Actions budget at $0.00/$0.00 with Usage blocked; it was not rechecked after the run.",
+  "refresh_count": 1,
+  "actions_taken": "Read-only billing UI refresh and inspection; no dispatch, payment/budget change, subscription action, or payment-method inspection."
+}

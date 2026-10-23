@@ -1,0 +1,21 @@
+{
+  "source_sha": "6e3601b18926bba6a314a34fbc5519ebfd519642",
+  "branch": "codex/quantlab-corrected-allocation",
+  "created_at_utc": "2026-10-22T22:02:13Z",
+  "scope": "Change-based verification planner classification for non-executable evidence files",
+  "application_verification_candidate": "c0ca3308dbf3965f19d22c1b210158ec0edcc464",
+  "checks": [
+    {
+      "name": "focused planner pytest",
+      "command": ".venv/bin/python -m pytest -q tests/test_colab_verification_plan.py",
+      "result": "passed: 12 tests"
+    },
+    {
+      "name": "focused Ruff",
+      "command": ".venv/bin/ruff check scripts/colab_verification_plan.py tests/test_colab_verification_plan.py",
+      "result": "passed"
+    }
+  ],
+  "colab_runtime": "Not touched; remains pinned to application candidate c0ca3308dbf3965f19d22c1b210158ec0edcc464.",
+  "browser_or_build_checks_run": false
+}
