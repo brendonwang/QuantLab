@@ -1627,7 +1627,10 @@ async def enforce_local_api_origin(request: Request, call_next):
         and origin not in _ALLOWED_FRONTEND_ORIGINS
     ):
         return JSONResponse(status_code=403, content={"detail": "origin not allowed"})
-    return await call_next(request)
+    response = await call_next(request)
+    if response.headers.get("content-type", "").startswith("text/html"):
+        response.headers["cache-control"] = "no-store"
+    return response
 
 
 @app.exception_handler(RequestValidationError)

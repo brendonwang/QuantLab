@@ -22,6 +22,8 @@ Before release acceptance, separately pass serial `pytest --durations=20` with i
 
 The release workflow uses Colab to build the static frontend, then packages and runs the application on Apple Silicon. The Colab-built export must contain `quantlab-source-revision.txt` matching the committed source SHA. The notebook downloads the ZIP and matching JSON integrity receipt directly by default; save both on the Mac and commit them from the local private-repository checkout before ending the runtime. Set `PERSIST_EXPORT_TO_DRIVE = True` in the notebook export cell only when explicitly opting into Drive. Keep the source checkout on the same commit. The Mac packager validates the export and refuses a dirty tracked checkout, stale assets, non-ARM64 macOS, or a uv version other than 0.11.14.
 
+The supplied entrypoints are `scripts/install-mac.sh`, `scripts/start-mac.sh`, `scripts/stop-mac.sh`, and `QuantLab.command`. Run the installer first; the start, stop, and `.command` entrypoints use the installed application. Reload any open QuantLab browser tab after installing an update.
+
 On Apple Silicon, install Homebrew `libomp` with `brew install libomp`. For packaging, ensure `uv --version` reports exactly 0.11.14 and that `uv` is an ARM64 macOS executable; the packager checks its architecture and bundles that binary. Install or select that version if needed. From the clean source checkout run:
 
 ```sh
