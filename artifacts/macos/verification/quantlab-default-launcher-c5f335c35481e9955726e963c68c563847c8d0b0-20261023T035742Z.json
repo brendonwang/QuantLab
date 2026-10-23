@@ -1,0 +1,25 @@
+{
+  "app_source_sha": "c5f335c35481e9955726e963c68c563847c8d0b0",
+  "canonical_launcher_and_OS_browser_open": "pass",
+  "default_first_run_data": "empty apart from schema migration and default local-paper risk setting",
+  "default_install": "pass",
+  "evidence_archive": {
+    "crc_test": "pass",
+    "index_member": "evidence-index.json",
+    "index_sha256": "8bbac88e2c7cffa42ca6187944bd1db65ff36c2b3e5ef82b372cc4022acf065f",
+    "indexed_member_hashes": "pass",
+    "member_count_including_index": 15,
+    "path": "/Users/paul.wang/workspace/brendon/trading/artifacts/macos/verification/quantlab-default-launcher-evidence-c5f335c35481e9955726e963c68c563847c8d0b0-20261023T035742Z.zip",
+    "sha256": "267fa64e0462e8685d4bc1ca5dd023d470f36400a424cc780c9eaef18fcdd89e"
+  },
+  "external_report": "/Users/paul.wang/workspace/brendon/trading/artifacts/macos/verification/quantlab-default-launcher-c5f335c35481e9955726e963c68c563847c8d0b0-20261023T035742Z.json",
+  "graceful_owned_stop": "pass; port 8765 free",
+  "package_sha256": "a5a2ae2745e6c91033eef5f04e0ccefd26ef9ef66a9ea1e53ef73281cc58761a",
+  "scope_limits": [
+    "No source files, other Git files, or package bytes were modified or recopied into this evidence archive.",
+    "No model or training workflow was run; prior isolated synthetic state was not accessed.",
+    "The installed app and empty first-run data remain at the real default paths; its service is stopped."
+  ],
+  "source_sha": "c5f335c35481e9955726e963c68c563847c8d0b0",
+  "start_idempotence": "pass"
+}
