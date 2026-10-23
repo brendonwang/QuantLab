@@ -24,7 +24,11 @@ from quantlab_core import (
     xnys_sessions,
 )
 from quantlab_core.training_job import ALPACA_RETRIEVAL, SYNTHETIC_RETRIEVAL
-from quantlab_core.training_run import _load_dataset_manifest, _load_training_inputs
+from quantlab_core.training_run import (
+    _load_dataset_manifest,
+    _load_training_inputs,
+    _training_validation_partitions,
+)
 
 WORKFLOWS_SPEC = importlib.util.spec_from_file_location(
     "colab_workflows", Path(__file__).resolve().parents[1] / "scripts" / "colab_workflows.py"
@@ -181,7 +185,7 @@ class TrainingRunTests(unittest.TestCase):
     def test_alpaca_training_uses_all_adjusted_bars_and_never_falls_back_to_raw(self):
         sessions = xnys_sessions(date(2022, 1, 3), date(2024, 12, 31))[:337]
         raw_bars = synthetic_daily_bars(("SPY", "AAA", "BBB"), sessions, seed=12)
-        split_session = sessions[170]
+        split_session = sessions[208]
         bars = []
         for bar in raw_bars:
             post_split = bar.session >= split_session
@@ -229,6 +233,27 @@ class TrainingRunTests(unittest.TestCase):
         result = json.loads(result_bytes)
         self.assertGreater(result["train_rows"], 0)
         self.assertGreater(result["validation_rows"], 0)
+        job, _, loaded_bars, eligibility = _load_training_inputs(
+            _job(manifest, provider="alpaca"), manifest, self.directory
+        )
+        training, _ = _training_validation_partitions(job, loaded_bars, eligibility)
+        bars_by_session = {
+            bar.session: bar for bar in loaded_bars if bar.symbol == "AAA"
+        }
+        signal_session, entry_session, exit_session = sessions[205], sessions[206], sessions[211]
+        adjusted_target = (
+            bars_by_session[exit_session].adjusted_open
+            / bars_by_session[entry_session].adjusted_open
+            - 1.0
+        )
+        raw_target = (
+            bars_by_session[exit_session].open / bars_by_session[entry_session].open - 1.0
+        )
+        actual_target = training.filter(
+            (pl.col("session") == signal_session) & (pl.col("symbol") == "AAA")
+        )["target"][0]
+        self.assertAlmostEqual(actual_target, adjusted_target, places=12)
+        self.assertNotAlmostEqual(actual_target, raw_target, places=6)
         self.assertEqual(
             load_model_bundle(bundle)[1]["training_job"]["dataset"]["market_data"],
             {"feed": "iex", "adjustment": "all"},
