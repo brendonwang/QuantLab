@@ -1,8 +1,10 @@
 import ast
 import importlib.util
 import json
+import sys
 import unittest
 from pathlib import Path
+from types import ModuleType, SimpleNamespace
 from unittest.mock import patch
 
 NOTEBOOK = Path(__file__).resolve().parents[1] / "colab" / "00_setup.ipynb"
@@ -649,19 +651,13 @@ class ColabNotebookSetupTests(unittest.TestCase):
         self.assertIn("create_collision_before_publish", persist)
         self.assertIn("os.mkfifo(fifo)", persist)
 
-    def test_frontend_handoff_validates_and_persists_deterministic_zip(self):
+    def test_frontend_handoff_validates_and_downloads_deterministic_zip_by_default(self):
         notebook = json.loads(NOTEBOOK.read_text(encoding="utf-8"))
         handoff_index = next(
             index
             for index, cell in enumerate(notebook["cells"])
             if cell.get("id") == "frontend-export-handoff"
         )
-        helper_index = next(
-            index
-            for index, cell in enumerate(notebook["cells"])
-            if "def persist_artifact" in "".join(cell.get("source", []))
-        )
-        self.assertLess(helper_index, handoff_index)
         handoff = next(
             "".join(cell.get("source", []))
             for cell in notebook["cells"]
@@ -688,16 +684,131 @@ class ColabNotebookSetupTests(unittest.TestCase):
             '"source_revision": source_revision',
             '"source_sha256": source_digest',
             '"archive_sha256": archive_sha',
+            'from google.colab import files as colab_files',
+            'PERSIST_EXPORT_TO_DRIVE = False',
+            'if PERSIST_EXPORT_TO_DRIVE:',
             "persist_artifact(archive)",
             "persist_artifact(manifest)",
+            "colab_files.download(str(archive))",
+            "colab_files.download(str(manifest))",
         ):
             self.assertIn(required, handoff)
         self.assertEqual(handoff.count("persist_artifact("), 2)
+        self.assertEqual(handoff.count("files.download(str("), 2)
         self.assertNotIn("if len(files) != len(paths):", handoff)
         self.assertNotIn('archive = Path("/content/quantlab-static-export.zip")', handoff)
         instructions = "".join(notebook["cells"][handoff_index - 1].get("source", []))
-        self.assertIn("before the notebook output is rendered", instructions)
-        self.assertIn("My Drive/QuantLab/artifacts", instructions)
+        self.assertIn(
+            "downloads the deterministic ZIP and JSON integrity receipt directly",
+            instructions,
+        )
+        self.assertIn(
+            "commit them from the local private-repository checkout before ending the runtime",
+            instructions,
+        )
+        self.assertIn("the Colab GitHub token is read-only", instructions)
+        self.assertIn("To opt into Drive persistence", instructions)
+        self.assertIn("default download path does not require the helper", instructions)
+
+    def test_frontend_handoff_default_download_and_drive_opt_in_branches(self):
+        notebook = json.loads(NOTEBOOK.read_text(encoding="utf-8"))
+        handoff = next(
+            "".join(cell.get("source", []))
+            for cell in notebook["cells"]
+            if cell.get("id") == "frontend-export-handoff"
+        )
+        tree = ast.parse(handoff)
+        flag_assignment = next(
+            node
+            for node in tree.body
+            if isinstance(node, ast.Assign)
+            and any(
+                isinstance(target, ast.Name)
+                and target.id == "PERSIST_EXPORT_TO_DRIVE"
+                for target in node.targets
+            )
+        )
+        self.assertIsInstance(flag_assignment.value, ast.Constant)
+        self.assertIs(flag_assignment.value.value, False)
+        colab_import = next(
+            node
+            for node in tree.body
+            if isinstance(node, ast.ImportFrom)
+            and node.module == "google.colab"
+            and any(
+                alias.name == "files" and alias.asname == "colab_files"
+                for alias in node.names
+            )
+        )
+        file_list_assignment = next(
+            node
+            for node in tree.body
+            if isinstance(node, ast.Assign)
+            and any(
+                isinstance(target, ast.Name) and target.id == "files"
+                for target in node.targets
+            )
+            and isinstance(node.value, ast.ListComp)
+        )
+        drive_branch = next(
+            node
+            for node in tree.body
+            if isinstance(node, ast.If)
+            and isinstance(node.test, ast.Name)
+            and node.test.id == "PERSIST_EXPORT_TO_DRIVE"
+        )
+
+        def run_branch(enabled: bool, *, use_notebook_default: bool):
+            calls = []
+
+            def persist(path):
+                calls.append(("drive", Path(path).name))
+                return Path("/drive") / Path(path).name
+
+            def download(path):
+                calls.append(("download", Path(path).name))
+
+            fake_google = ModuleType("google")
+            fake_google.__path__ = []
+            fake_colab = ModuleType("google.colab")
+            fake_colab.__path__ = []
+            fake_colab.files = SimpleNamespace(download=download)
+            fake_google.colab = fake_colab
+            namespace = {
+                "PERSIST_EXPORT_TO_DRIVE": enabled,
+                "archive": Path("/content/quantlab-static-export-run.zip"),
+                "manifest": Path("/content/quantlab-static-export-run.json"),
+                "paths": [Path("/content/index.html")],
+                "persist_artifact": persist,
+                "print": lambda *args, **kwargs: None,
+            }
+            nodes = [colab_import, file_list_assignment, drive_branch]
+            if use_notebook_default:
+                nodes.insert(1, flag_assignment)
+            module = ast.fix_missing_locations(ast.Module(body=nodes, type_ignores=[]))
+            with patch.dict(
+                sys.modules,
+                {"google": fake_google, "google.colab": fake_colab},
+            ):
+                exec(compile(module, "frontend-export-handoff", "exec"), namespace)
+            self.assertIsInstance(namespace["files"], list)
+            self.assertIs(namespace["colab_files"], fake_colab.files)
+            return calls
+
+        self.assertEqual(
+            run_branch(False, use_notebook_default=True),
+            [
+                ("download", "quantlab-static-export-run.zip"),
+                ("download", "quantlab-static-export-run.json"),
+            ],
+        )
+        self.assertEqual(
+            run_branch(True, use_notebook_default=False),
+            [
+                ("drive", "quantlab-static-export-run.zip"),
+                ("drive", "quantlab-static-export-run.json"),
+            ],
+        )
 
     def test_training_bundle_records_the_synced_source_revision(self):
         notebook = json.loads(NOTEBOOK.read_text(encoding="utf-8"))

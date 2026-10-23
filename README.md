@@ -20,7 +20,7 @@ Before release acceptance, separately pass serial `pytest --durations=20` with i
 
 ## Install and operate on macOS ARM64
 
-The release workflow uses Colab to build the static frontend, then packages and runs the application on Apple Silicon. The Colab-built export must contain `quantlab-source-revision.txt` matching the committed source SHA. Copy the export to the Mac (for example, retain the `apps/web/out` directory with the Colab Drive artifact helper and download it from Drive); keep the source checkout on the same commit. The Mac packager validates the export and refuses a dirty tracked checkout, stale assets, non-ARM64 macOS, or a uv version other than 0.11.14.
+The release workflow uses Colab to build the static frontend, then packages and runs the application on Apple Silicon. The Colab-built export must contain `quantlab-source-revision.txt` matching the committed source SHA. The notebook downloads the ZIP and matching JSON integrity receipt directly by default; save both on the Mac and commit them from the local private-repository checkout before ending the runtime. Set `PERSIST_EXPORT_TO_DRIVE = True` in the notebook export cell only when explicitly opting into Drive. Keep the source checkout on the same commit. The Mac packager validates the export and refuses a dirty tracked checkout, stale assets, non-ARM64 macOS, or a uv version other than 0.11.14.
 
 On Apple Silicon, install Homebrew `libomp` with `brew install libomp`. For packaging, ensure `uv --version` reports exactly 0.11.14 and that `uv` is an ARM64 macOS executable; the packager checks its architecture and bundles that binary. Install or select that version if needed. From the clean source checkout run:
 
@@ -47,7 +47,7 @@ The stop launcher is also available at `~/Applications/QuantLab Stop.command`. T
 
 Stopping waits for an active backtest or market-data ingestion to finish before releasing the local worker and its storage lock. The stop command waits up to 10 seconds; if it reports that the service did not stop, check `"$HOME/Library/Application Support/QuantLab/app/scripts/quantlab" status` and allow the running job to finish. Queued jobs remain persisted and are processed after the next start.
 
-For staged Mac release checks, use the export produced from the same committed source revision. Download the ZIP and matching JSON receipt from `My Drive/QuantLab/artifacts`, then verify and stage them together:
+For staged Mac release checks, use the export produced from the same committed source revision. Download the ZIP and matching JSON receipt directly from Colab (or from Drive if you explicitly opted in), then verify and stage them together:
 
 ```sh
 export_dir="/tmp/quantlab-static-export-<source-sha>"
