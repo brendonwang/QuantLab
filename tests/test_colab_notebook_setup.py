@@ -679,6 +679,7 @@ class ColabNotebookSetupTests(unittest.TestCase):
             "if any(not path.is_file() and not path.is_dir() for path in paths):",
             "date_time=(1980, 1, 1, 0, 0, 0)",
             "info.external_attr = (stat.S_IFREG | 0o644) << 16",
+            "import stat",
             "datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')",
             "uuid.uuid4().hex[:8]",
             'Path(f"/content/quantlab-static-export-{run_id}.zip")',
