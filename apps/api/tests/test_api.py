@@ -1114,7 +1114,11 @@ class ApiTest(unittest.TestCase):
         self, source_revision: str | None = None, *, provider: str = "tiingo"
     ):
         manifest = (
-            self._alpaca_dataset_manifest() if provider == "alpaca" else self._dataset_manifest()
+            self._alpaca_dataset_manifest()
+            if provider == "alpaca"
+            else self._synthetic_dataset_manifest()
+            if provider == "synthetic"
+            else self._dataset_manifest()
         )
         registered = self.client.post("/api/training-dataset-manifests", json=manifest).json()
         bundle = _valid_model_bundle(
@@ -1173,6 +1177,23 @@ class ApiTest(unittest.TestCase):
         )
         self.assertEqual(conflicting.status_code, 409)
         self.assertEqual(self.client.get("/api/training-results").json(), [first.json()])
+
+    def test_synthetic_training_result_import_uses_registered_synthetic_manifest(self):
+        _, bundle, result = self._training_result_fixture(provider="synthetic")
+        imported_bundle = self.client.post(
+            "/api/models/import",
+            content=bundle,
+            headers={"Content-Type": "application/octet-stream"},
+        )
+        self.assertEqual(imported_bundle.status_code, 201, imported_bundle.text)
+
+        imported = self.client.post("/api/training-results/import", json=result)
+        self.assertEqual(imported.status_code, 201, imported.text)
+        self.assertEqual(imported.json()["artifact_id"], imported_bundle.json()["artifact_id"])
+        self.assertEqual(
+            imported.json()["dataset_manifest_sha256"], result["dataset_manifest_sha256"]
+        )
+        self.assertEqual(imported.json()["verification_status"], "unverified")
 
     def test_alpaca_training_result_import_uses_registered_v3_manifest(self):
         manifest, bundle, result = self._training_result_fixture(provider="alpaca")

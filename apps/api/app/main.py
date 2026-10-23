@@ -5052,6 +5052,7 @@ async def import_training_result(
                     "market_data": job["dataset"].get("market_data"),
                 }
             },
+            allow_synthetic=job["dataset"]["provider"].casefold() == "synthetic",
         )
     except (TypeError, ValueError):
         raise HTTPException(status_code=500, detail="stored dataset manifest is invalid") from None
