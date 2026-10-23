@@ -1,0 +1,41 @@
+{
+  "base_sha": "a9ff7f463ff61b1669bfb20de4a0dd02bf056148",
+  "checkout_clean_after": true,
+  "checks": [
+    {
+      "command": "uv run --project /content/QuantLab-a9ff7f4 --python 3.12.10 ruff check colab/00_setup.ipynb",
+      "exit_code": 0,
+      "log": "ruff.log",
+      "log_sha256": "82b3e6a6c090a57601d22943bd23fca9218d1031dbe5a7b754092f9a156b4f18",
+      "name": "Colab notebook Ruff",
+      "status": "passed"
+    },
+    {
+      "command": "uv run --project /content/QuantLab-a9ff7f4 --python 3.12.10 pytest -q tests/test_colab_notebook_setup.py tests/test_colab_workflows.py",
+      "elapsed_seconds": 19.73,
+      "exit_code": 0,
+      "log": "focused-tests.log",
+      "log_sha256": "e9615f48fe33f7e03584f65058ab0ba3119219bb452eb59987bc03282964306b",
+      "name": "focused notebook setup and workflow tests",
+      "status": "passed",
+      "tests_passed": 32
+    }
+  ],
+  "format": "quantlab-focused-colab-v1",
+  "pending_release_gates": [
+    "full Python suite with pytest --durations=20",
+    "full Ruff",
+    "full browser smoke",
+    "synthetic historical backtest",
+    "separate clean-runtime setup",
+    "macOS ARM64 acceptance for this SHA"
+  ],
+  "python": "3.12.10 via reused uv environment",
+  "run_id": "20261023T085157Z",
+  "runtime": "free Colab CPU active runtime",
+  "source_sha": "088e8a2e3e16f8537a641628ef33e46c09e05712",
+  "verification_tiers": [
+    "docs",
+    "backend/workflow"
+  ]
+}
