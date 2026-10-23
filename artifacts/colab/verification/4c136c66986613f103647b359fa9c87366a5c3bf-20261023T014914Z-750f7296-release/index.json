@@ -1,0 +1,81 @@
+{
+  "files": [
+    {
+      "bundle_path": "static-export/quantlab-static-export-4c136c66986613f103647b359fa9c87366a5c3bf-20261023T020151Z-80908d06.zip",
+      "name": "quantlab-static-export-4c136c66986613f103647b359fa9c87366a5c3bf-20261023T020151Z-80908d06.zip",
+      "path": "/content/quantlab-static-export-4c136c66986613f103647b359fa9c87366a5c3bf-20261023T020151Z-80908d06.zip",
+      "sha256": "c67450ae7042a1650e9a52a631d7f65fc12e07b0a4ee902b6161369ccbc3440b",
+      "size_bytes": 309659
+    },
+    {
+      "bundle_path": "static-export/quantlab-static-export-4c136c66986613f103647b359fa9c87366a5c3bf-20261023T020151Z-80908d06.json",
+      "name": "quantlab-static-export-4c136c66986613f103647b359fa9c87366a5c3bf-20261023T020151Z-80908d06.json",
+      "path": "/content/quantlab-static-export-4c136c66986613f103647b359fa9c87366a5c3bf-20261023T020151Z-80908d06.json",
+      "sha256": "e3e3cc1bc8782eb04b62d0260429b2fb9638e306bed83ea6b227d31196736aca",
+      "size_bytes": 373
+    },
+    {
+      "bundle_path": "verification/quantlab-verification-4c136c66986613f103647b359fa9c87366a5c3bf-20261023T014914Z-750f7296.json",
+      "name": "quantlab-verification-4c136c66986613f103647b359fa9c87366a5c3bf-20261023T014914Z-750f7296.json",
+      "path": "/content/quantlab-verification-4c136c66986613f103647b359fa9c87366a5c3bf-20261023T014914Z-750f7296.json",
+      "sha256": "3d3641f97d94b737d3cd50f36393b6ecca175065ec1b4a18fa5b720bb7953451",
+      "size_bytes": 16330
+    },
+    {
+      "bundle_path": "verification/quantlab-verification-4c136c66986613f103647b359fa9c87366a5c3bf-20261023T014914Z-750f7296.log",
+      "name": "quantlab-verification-4c136c66986613f103647b359fa9c87366a5c3bf-20261023T014914Z-750f7296.log",
+      "path": "/content/quantlab-verification-4c136c66986613f103647b359fa9c87366a5c3bf-20261023T014914Z-750f7296.log",
+      "sha256": "734e966c0bc4f1d56e5e82c007fad9ec3a41aceef5979de3789519827a376960",
+      "size_bytes": 27353
+    },
+    {
+      "bundle_path": "verification/quantlab-workflow-attempt-notes-4c136c66986613f103647b359fa9c87366a5c3bf-20261023T014914Z-750f7296.json",
+      "name": "quantlab-workflow-attempt-notes-4c136c66986613f103647b359fa9c87366a5c3bf-20261023T014914Z-750f7296.json",
+      "path": "/content/quantlab-workflow-attempt-notes-4c136c66986613f103647b359fa9c87366a5c3bf-20261023T014914Z-750f7296.json",
+      "sha256": "e1d504e73b1ab79bd355b963e850a67175f185fa6a80963a2d76b56d4fa2d30a",
+      "size_bytes": 1729
+    }
+  ],
+  "release_gates": [
+    {
+      "gate": "serial full Python suite with pytest --durations=20",
+      "source_sha": "4c136c66986613f103647b359fa9c87366a5c3bf",
+      "status": "passed"
+    },
+    {
+      "gate": "Ruff",
+      "source_sha": "4c136c66986613f103647b359fa9c87366a5c3bf",
+      "status": "passed"
+    },
+    {
+      "gate": "full browser smoke",
+      "source_sha": "4c136c66986613f103647b359fa9c87366a5c3bf",
+      "status": "passed"
+    },
+    {
+      "gate": "deterministic synthetic historical backtest",
+      "source_sha": "4c136c66986613f103647b359fa9c87366a5c3bf",
+      "status": "pending"
+    },
+    {
+      "gate": "setup in a separate clean Colab runtime",
+      "source_sha": "4c136c66986613f103647b359fa9c87366a5c3bf",
+      "status": "pending"
+    },
+    {
+      "gate": "macOS ARM64 acceptance",
+      "source_sha": "4c136c66986613f103647b359fa9c87366a5c3bf",
+      "status": "pending"
+    }
+  ],
+  "runtime_context": "reused active free Colab CPU runtime; not a clean-runtime setup pass",
+  "source_revision": "4c136c66986613f103647b359fa9c87366a5c3bf",
+  "static_export": {
+    "archive": "quantlab-static-export-4c136c66986613f103647b359fa9c87366a5c3bf-20261023T020151Z-80908d06.zip",
+    "archive_sha256": "c67450ae7042a1650e9a52a631d7f65fc12e07b0a4ee902b6161369ccbc3440b",
+    "file_count": 19,
+    "receipt": "quantlab-static-export-4c136c66986613f103647b359fa9c87366a5c3bf-20261023T020151Z-80908d06.json",
+    "source_sha256": "392645fe60b359748e940fdf55a524eae5e759ed241ecb0c328f282832cabe1b"
+  },
+  "verification_run_id": "20261023T014914Z-750f7296"
+}

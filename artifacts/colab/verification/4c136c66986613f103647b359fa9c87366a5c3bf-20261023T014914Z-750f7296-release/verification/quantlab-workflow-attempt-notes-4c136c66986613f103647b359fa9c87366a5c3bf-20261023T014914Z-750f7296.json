@@ -1,0 +1,35 @@
+{
+  "attempts": [
+    {
+      "error": "ValueError: Static export source revision marker is missing or invalid.",
+      "raw_evidence": "Reported Colab cell-output transcription; output was replaced during repair and is not included in the recorder log.",
+      "stage": "initial existing static-export handoff cell",
+      "status": "failed",
+      "timestamp_utc": null
+    },
+    {
+      "check_name": "frontend-static-source-marker",
+      "error": "SyntaxError: unterminated string literal (detected at line 7).",
+      "raw_evidence": "Recorded in the 4c verification manifest and log; nested python -c received a literal newline inside a quoted string.",
+      "stage": "first nested marker write command",
+      "status": "failed"
+    },
+    {
+      "error": "SyntaxError: invalid syntax after pasted marker code was appended to the read-only log-inspection source.",
+      "raw_evidence": "Observed in the task transcript; that notebook cell output was replaced by the passing corrected marker cell.",
+      "stage": "intermediate notebook marker-cell edit",
+      "status": "failed",
+      "timestamp_utc": null
+    },
+    {
+      "cause": "The recorder tuple was read as (manifest, log) instead of (log, manifest); no bundle was written before the error.",
+      "error": "JSONDecodeError: Expecting value: line 1 column 1 (char 0).",
+      "raw_evidence": "Observed in the task transcript; cell output was replaced by the corrected assembly.",
+      "stage": "first transfer-bundle assembly",
+      "status": "failed",
+      "timestamp_utc": null
+    }
+  ],
+  "runtime_context": "reused active free Colab CPU runtime; not a clean-runtime setup pass",
+  "source_revision": "4c136c66986613f103647b359fa9c87366a5c3bf"
+}

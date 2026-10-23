@@ -1,0 +1,115 @@
+{
+  "browser_ui": {
+    "observations_path_in_evidence_zip": "acceptance/browser-ui-observations.json",
+    "result": "post-restart state and repeated synthetic forecast persisted in owned Chrome extension tab"
+  },
+  "commands": [
+    {
+      "command": "python3 scripts/package_macos.py <verified-static-export> <output.tar.gz> (twice)",
+      "elapsed_seconds": [
+        2.639,
+        2.535
+      ],
+      "exit_code": 0,
+      "name": "receipt-backed package reproducibility",
+      "result": "byte-identical package archives"
+    },
+    {
+      "command": "./scripts/verify_macos_release.sh",
+      "elapsed_seconds": 73.127,
+      "environment": {
+        "HOME": "/private/tmp/quantlab-mac-c0ca.XZrmrg/runner-env-home",
+        "QUANTLAB_REQUIRE_STATIC_EXPORT": "1",
+        "UV_OFFLINE": "1"
+      },
+      "exit_code": 0,
+      "name": "release harness",
+      "result": "offline locked install, package/export serving, model import and restart forecast parity, backup/restore, no orders/targets, shutdown"
+    },
+    {
+      "command": "sh ./scripts/install-macos.sh",
+      "elapsed_seconds": 3.42,
+      "environment": {
+        "HOME": "/private/tmp/quantlab-mac-c0ca.XZrmrg/ui-acceptance/home",
+        "QUANTLAB_DATA_DIR": "/private/tmp/quantlab-mac-c0ca.XZrmrg/ui-acceptance/data",
+        "UV_OFFLINE": "1"
+      },
+      "exit_code": 0,
+      "name": "documented installer",
+      "result": "installed manifest bound to exact 4c source"
+    },
+    {
+      "command": "env QUANTLAB_DATA_DIR='<isolated-data>' '<isolated-app>/scripts/quantlab' start",
+      "elapsed_seconds": 2.51,
+      "exit_code": 0,
+      "name": "isolated app restart",
+      "result": "PID 29574 listening only on 127.0.0.1:8765"
+    },
+    {
+      "command": "env QUANTLAB_DATA_DIR='<isolated-data>' '<isolated-app>/scripts/quantlab' stop",
+      "elapsed_seconds": 0.35,
+      "exit_code": 0,
+      "name": "owned service shutdown",
+      "result": "stopped; port free; PID 29574 gone"
+    }
+  ],
+  "criteria_assessment": {
+    "T081": "package and documented installer passed; installed app CLI start/stop passed; automatic browser launch is unverified and remains pending",
+    "T082": "isolated single process start/status/stop and clean port release passed; persisted state visible after restart",
+    "T084": "receipt-bound 19-file static export packaged reproducibly and served; fresh exact-4c CSS passed real 320px active-model/artifact-ID wrapping check",
+    "T085": "Settings showed app/version, worker liveness, provider/broker unconfigured states, risk/assumptions, storage usage, and service log; no credentials changed",
+    "T089": "exact-source package and offline locked runtime harness passed locally; current-SHA ARM64 CI and broader release gates remain pending",
+    "T090": "substantial synthetic-only production UI walkthrough and persistence passed; automatic OS browser opening and populated real Colab training history remain pending; task stays open"
+  },
+  "evidence_archive": {
+    "member_count": 24,
+    "path": "/Users/paul.wang/workspace/brendon/trading/artifacts/macos/verification/quantlab-production-macos-evidence-4c136c66986613f103647b359fa9c87366a5c3bf-20261023T022414Z-deduplicated.zip",
+    "sha256": "7c8f9333d6aeca95a2b243ea790ede61c442e0f7f518d47e7c747bf2b25a1045"
+  },
+  "git_checkout": {
+    "head": "4c136c66986613f103647b359fa9c87366a5c3bf",
+    "path": "/private/tmp/quantlab-mac-c0ca.XZrmrg/checkout",
+    "worktree_clean": true
+  },
+  "honest_pending": [
+    "automatic OS browser launch",
+    "populated actual persisted Colab training history; no fixtures or fake history inserted",
+    "current-SHA ARM64 CI and remaining release gates"
+  ],
+  "important_observation": "An initial 320px DOM observation used an older cached document stylesheet and overflowed; after a normal reload, the exact 4c source marker and stylesheet ac21cc7b26566411.css loaded and the real active-model row plus full 64-character ID passed at 320px. Preserve both observations; the initial one is not a fresh 4c CSS failure.",
+  "model": {
+    "bundle_sha256": "9d2a63815401ef0b1a3259a8ff3619d5b76cee52c1054d3532293cc293c93351",
+    "forecast_harness_reference": 0.001473771885,
+    "orders": 0,
+    "targets": "absent",
+    "training_source_sha": "a3b6f88824608b226abbedace138cf26eef6aef4"
+  },
+  "package": {
+    "byte_identical": true,
+    "primary_sha256": "f88bdbc0f6f33fa6eb5bedbae36d8649c8361a0222166b835dd83d93a756f1c6",
+    "repeat_sha256": "f88bdbc0f6f33fa6eb5bedbae36d8649c8361a0222166b835dd83d93a756f1c6"
+  },
+  "platform": {
+    "architecture": "arm64",
+    "macos": "26.5.1",
+    "python": "3.12.9",
+    "uv": "0.11.14"
+  },
+  "raw_evidence_archive": {
+    "member_count": 25,
+    "path": "/Users/paul.wang/workspace/brendon/trading/artifacts/macos/verification/quantlab-production-macos-evidence-4c136c66986613f103647b359fa9c87366a5c3bf-20261023T022414Z.zip",
+    "sha256": "dcd37f1d8c3a50d57f929e4d62dbccec910a6bd6dcea029b109647857b35678a"
+  },
+  "recorded_at_utc": "2026-10-23T02:24:14Z",
+  "schema_version": 1,
+  "source_sha": "4c136c66986613f103647b359fa9c87366a5c3bf",
+  "static_export": {
+    "archive_path": "/private/tmp/quantlab-4c136c66986613f103647b359fa9c87366a5c3bf-handoff/quantlab-static-export-4c136c66986613f103647b359fa9c87366a5c3bf-20261023T020151Z-80908d06.zip",
+    "archive_sha256": "c67450ae7042a1650e9a52a631d7f65fc12e07b0a4ee902b6161369ccbc3440b",
+    "content_sha256": "392645fe60b359748e940fdf55a524eae5e759ed241ecb0c328f282832cabe1b",
+    "file_count": 19,
+    "receipt_path": "/private/tmp/quantlab-4c136c66986613f103647b359fa9c87366a5c3bf-handoff/quantlab-static-export-4c136c66986613f103647b359fa9c87366a5c3bf-20261023T020151Z-80908d06.json",
+    "receipt_sha256": "e3e3cc1bc8782eb04b62d0260429b2fb9638e306bed83ea6b227d31196736aca"
+  },
+  "storage_note": "The raw archive remains on the Mac. Persistent archive omits only the repeat package after verifying it is byte-identical to the retained primary package. Both run logs/hashes and the declared duplicate identity remain in its index."
+}
