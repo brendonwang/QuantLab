@@ -44,6 +44,14 @@ test("dashboard activity items are navigable headings", () => {
   assert.doesNotMatch(activity, /<strong>/);
 });
 
+test("dashboard activity rows wrap long values without clipping", () => {
+  const styles = readFileSync(new URL("./globals.css", import.meta.url), "utf8");
+
+  assert.match(styles, /\.overview-job-list li\{min-width:0;[^}]*flex-wrap:wrap/);
+  assert.match(styles, /\.overview-job-list li>\*\{min-width:0;overflow-wrap:anywhere\}/);
+  assert.match(styles, /\.activity-item:has\(\.overview-job-list\)\{[^}]*min-width:0\}/);
+});
+
 test("dashboard keeps a loaded completed result visible when recent activity fails", () => {
   const overview = readFileSync(new URL("./backtest-overview.tsx", import.meta.url), "utf8");
   const summary = overview.match(/<div className="equity-empty">([\s\S]*?)<button className="overview-refresh"/)?.[1];

@@ -332,7 +332,49 @@ def mock_dashboard_training_history(page) -> None:
     )
 
 
-def check_dashboard_training_history(page) -> None:
+def seed_dashboard_synthetic_active_model(page, base_url: str) -> dict:
+    from colab_browser_smoke import checked_out_source_revision, synthetic_model_bundle
+
+    bundle = synthetic_model_bundle(checked_out_source_revision())
+    artifact_id = hashlib.sha256(bundle).hexdigest()
+    imported = page.request.post(
+        f"{base_url}/api/models/import",
+        data=bundle,
+        headers={"content-type": "application/octet-stream"},
+        timeout=30000,
+    )
+    if imported.status != 201:
+        raise AssertionError(f"Synthetic Dashboard model import failed: HTTP {imported.status}")
+    imported_model = imported.json()
+    if (
+        imported_model.get("artifact_id") != artifact_id
+        or imported_model.get("integrity_validated") is not True
+        or imported_model.get("provenance_verified") is not False
+    ):
+        raise AssertionError("Synthetic Dashboard model import violated its provenance contract")
+
+    registered = page.request.post(
+        f"{base_url}/api/models/{artifact_id}/register", data=b"", timeout=30000
+    )
+    if registered.status != 201:
+        raise AssertionError(
+            f"Synthetic Dashboard model registration failed: HTTP {registered.status}"
+        )
+    registered_model = registered.json()
+    activated = page.request.post(
+        f"{base_url}/api/models/{artifact_id}/activate", data=b"", timeout=30000
+    )
+    if activated.status != 200:
+        raise AssertionError(
+            f"Synthetic Dashboard model activation failed: HTTP {activated.status}"
+        )
+    active_model = activated.json()
+    if active_model.get("provenance_verified") is not False:
+        raise AssertionError("Synthetic Dashboard active model was not labeled unverified")
+    return {**active_model, "model_type": registered_model["model_type"]}
+
+
+def check_dashboard_training_history(page, active_model: dict) -> None:
     activity = page.get_by_role(
         "region", name="Recent research and paper-trading activity"
     )
@@ -364,11 +406,30 @@ def check_dashboard_training_history(page) -> None:
     if "unverified" not in newest_import or "unverified" not in older_import:
         raise AssertionError("Dashboard imported-result provenance is not labeled unverified")
 
+    active_card = activity.get_by_role(
+        "heading", name="Active inference models"
+    ).locator("xpath=..")
+    active_rows = active_card.get_by_role("list").get_by_role("listitem")
+    active_rows.first.wait_for(timeout=10000)
+    if active_rows.count() != 1:
+        raise AssertionError("Dashboard did not render the seeded active synthetic model")
+    active_text = active_rows.first.inner_text()
+    if (
+        active_model["target"] not in active_text
+        or active_model["model_type"] not in active_text
+        or f"v{active_model['registry_version']}" not in active_text
+        or "unverified" not in active_text
+    ):
+        raise AssertionError("Dashboard active model is missing metadata or its unverified label")
+
     page.set_viewport_size({"width": 320, "height": 844})
     dimensions = page.evaluate(
         """() => {
           const grid = document.querySelector('.activity-grid');
           const history = [...document.querySelectorAll('.overview-training-history-list')];
+          const activeHeading = [...document.querySelectorAll('.activity-item h3')]
+            .find(heading => heading.textContent.trim() === 'Active inference models');
+          const activeList = activeHeading?.parentElement?.querySelector('.overview-job-list');
           return {
             page: [document.documentElement.scrollWidth, document.documentElement.clientWidth],
             grid: [grid.scrollWidth, grid.clientWidth],
@@ -378,6 +439,10 @@ def check_dashboard_training_history(page) -> None:
                 row.clientWidth,
               ])
             ),
+            activeRows: [...(activeList?.querySelectorAll('li') ?? [])].map(row => [
+              row.scrollWidth,
+              row.clientWidth,
+            ]),
           };
         }"""
     )
@@ -387,6 +452,11 @@ def check_dashboard_training_history(page) -> None:
         scroll_width > client_width for scroll_width, client_width in dimensions["rows"]
     ):
         raise AssertionError("Dashboard training history overflows at 320px")
+    if not dimensions["activeRows"] or any(
+        scroll_width > client_width
+        for scroll_width, client_width in dimensions["activeRows"]
+    ):
+        raise AssertionError("Dashboard active-model history overflows at 320px")
 
 
 def check_dashboard_alerts(page) -> None:
@@ -2889,10 +2959,14 @@ def main() -> None:
                                 """
                             )
                         dashboard_paper_state = None
+                        dashboard_active_model = None
                         if args.section == "overview":
                             mock_dashboard_alerts(page)
                             mock_dashboard_training_history(page)
                             dashboard_paper_state = mock_dashboard_paper_account_details(page)
+                            dashboard_active_model = seed_dashboard_synthetic_active_model(
+                                page, base_url
+                            )
                         portfolio_fixture = (
                             create_synthetic_portfolio_backtest(
                                 page, base_url, temporary_path / "data"
@@ -2956,7 +3030,8 @@ def main() -> None:
                             )
                         if args.section == "overview":
                             check_dashboard_alerts(page)
-                            check_dashboard_training_history(page)
+                            assert dashboard_active_model is not None
+                            check_dashboard_training_history(page, dashboard_active_model)
                             assert dashboard_paper_state is not None
                             check_dashboard_paper_account_loading(page, dashboard_paper_state)
                         if args.section == "paper-trading":
