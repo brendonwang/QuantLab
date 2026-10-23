@@ -1,0 +1,187 @@
+{
+  "run_id": "quantlab-macos-acceptance-5548a93fc6614870938294a3112dad07088370ff-20261023T014350Z",
+  "recorded_at_utc": "2026-10-23T01:47:44.627933+00:00",
+  "application": {
+    "source_sha": "5548a93fc6614870938294a3112dad07088370ff",
+    "isolated_checkout": "/private/tmp/quantlab-mac-c0ca.XZrmrg/checkout",
+    "isolated_checkout_clean": true,
+    "version": "0.1.0"
+  },
+  "static_export": {
+    "zip_path": "/Users/paul.wang/workspace/brendon/trading/artifacts/colab/verification/5548a93fc6614870938294a3112dad07088370ff-20261023T005102Z-886ad58c/static-export/quantlab-static-export-20261023T010958Z-c742caab.zip",
+    "zip_sha256": "64fc70a25f8155d3256a082fbbf25a72f36b8243228cb7e8ce6f5fb2b912d910",
+    "receipt_path": "/Users/paul.wang/workspace/brendon/trading/artifacts/colab/verification/5548a93fc6614870938294a3112dad07088370ff-20261023T005102Z-886ad58c/static-export/quantlab-static-export-20261023T010958Z-c742caab.json",
+    "receipt_sha256": "72c7a546ff88135382b4f0f9b628c5eae423be724c41501c65017f990aa893ff",
+    "receipt_source_sha": "5548a93fc6614870938294a3112dad07088370ff",
+    "file_count": 19,
+    "content_digest": "24c1d4c0e170b968b4a147d06a6c4dccdd069f99a44ca180cc77208414f956bc"
+  },
+  "platform": {
+    "macos": "26.5.1",
+    "architecture": "arm64",
+    "kernel": "25.5.0",
+    "uv": "uv 0.11.14 (3fdfdc7d4 2026-05-12 aarch64-apple-darwin)",
+    "python_used_by_runner": "CPython 3.12.9"
+  },
+  "release_harness": {
+    "command": "./scripts/verify_macos_release.sh",
+    "environment": {
+      "UV_OFFLINE": "1",
+      "UV_BIN": "/Users/paul.wang/.local/bin/uv (0.11.14 aarch64)",
+      "HOMEBREW_TEMP": "/private/tmp/quantlab-mac-c0ca.XZrmrg/runner-env-home/brew-temp",
+      "HOMEBREW_NO_AUTO_UPDATE": "1",
+      "HOMEBREW_NO_INSTALL_FROM_API": "1",
+      "HOMEBREW_NO_ANALYTICS": "1",
+      "HOME": "runner-managed temporary HOME"
+    },
+    "exit_code": 0,
+    "elapsed_seconds": null,
+    "elapsed_note": "Exact harness wall time was not retained; no rerun was made.",
+    "bounded_output": [
+      "Static export valid for source SHA 5548a93fc6614870938294a3112dad07088370ff.",
+      "Reproducible package archive SHA-256 c7f5e99d5ad37e3346884dc2b45d56301287b2e9a0b952206d6a43cedb005efb; independently hashed normal and repeat archives matched.",
+      "Offline locked install completed with 55 packages; static package validator passed.",
+      "Synthetic Ridge model import/restart smoke matched QLSMOKE_RETURN_5D=0.001473771885; orders=0; targets absent.",
+      "Backup/restore and package launcher stub URL-handoff smoke passed.",
+      "macOS release smoke passed; EXIT_CODE=0."
+    ],
+    "package_sha256": "c7f5e99d5ad37e3346884dc2b45d56301287b2e9a0b952206d6a43cedb005efb",
+    "package_path_in_evidence_zip": "QuantLab-macos-arm64.tar.gz",
+    "harness_log": "/private/tmp/quantlab-mac-c0ca.XZrmrg/evidence/mac-release-attempt-04.log",
+    "harness_log_sha256": "7769f0808e59b06516a9e05b005f6f6b27bb81ff8c38c33555d0bb7f3ceac5da",
+    "command_note": "The bundled attempt-04 log is the production package-release harness output. The exact env-assignment prefix was not preserved in the successful tool result; the recorded environment is kept separately.",
+    "attempt_history": [
+      {
+        "log": "mac-release-attempt-03.log",
+        "sha256": "07bb9e6715aee9d8a2f1c13e3915c72305884c941852a768df560ddf9c05ee9c",
+        "exit_code": 1,
+        "outcome": "failed before installation: missing Homebrew libomp; preserved isolated runner files at /private/tmp/quantlab-mac-c0ca.XZrmrg/runner-tmp/quantlab-release.IFFo7k"
+      },
+      {
+        "log": "mac-release.log",
+        "sha256": "944e82ee1ad11b3edef849091a948d6b5191a8fed9764b092b9e707997a09e98",
+        "exit_code": 1,
+        "outcome": "failed before installation: missing Homebrew libomp; preserved isolated runner files at /private/tmp/quantlab-mac-c0ca.XZrmrg/runner-tmp/quantlab-release.jGRUQH"
+      },
+      {
+        "log": "mac-release-attempt-04.log",
+        "sha256": "7769f0808e59b06516a9e05b005f6f6b27bb81ff8c38c33555d0bb7f3ceac5da",
+        "exit_code": 0,
+        "outcome": "successful receipt-backed package/release harness"
+      }
+    ]
+  },
+  "synthetic_model": {
+    "training_source_sha": "a3b6f88824608b226abbedace138cf26eef6aef4",
+    "bundle_path": "/private/tmp/quantlab-mac-c0ca.XZrmrg/input/model.qmodel",
+    "bundle_sha256": "9d2a63815401ef0b1a3259a8ff3619d5b76cee52c1054d3532293cc293c93351",
+    "orders_created_by_inference": 0,
+    "targets_absent": true,
+    "forecast_return_5d": 0.001473771885
+  },
+  "browser_acceptance": {
+    "chrome_extension_tabs": {
+      "pre_restart_owned_tab": "1496370898",
+      "post_restart_owned_tab": "1496370951",
+      "owned_tabs_closed_after_acceptance": true
+    },
+    "workflow": {
+      "import_register_activate_model": "passed; model artifact id 9d2a63815401ef0b1a3259a8ff3619d5b76cee52c1054d3532293cc293c93351, Ridge v1, provenance unverified",
+      "forecast": "passed for synthetic QQQ; displayed 0.276% expected absolute 5-session return; freshness/eligibility/provenance unverified; no orders",
+      "synthetic_demo": "906 bars for QQQ+SPY over 2025-10-22 through 2026-10-22; generated/test only; 252 QQQ sessions; fingerprint eea078b05e2a991ae4f9d8f50b94edef161db90d10da366945d092ce561a78e1",
+      "strategy": "Synthetic momentum demo QQQ 2025-10-22 to 2026-10-22 v1 persisted",
+      "backtest": {
+        "run_id": "e42de0175551a100a6c90d3bb5066904ebb1e4b074c662ef0396744db0a5b846",
+        "sessions": 249,
+        "fills": 26,
+        "strategy_return": -0.0006,
+        "benchmark_return": -0.0101,
+        "relative_return_pp": 0.95,
+        "synthetic_only": true,
+        "claim_boundary": "historical simulation; not live portfolio data or a profitability claim"
+      },
+      "portfolio": "persisted historical simulation displayed; not live holdings",
+      "overview_after_restart": "latest backtest and strategy persisted; no experiment runs and no Colab result imported; active inference model displayed",
+      "paper_trading": {
+        "new_isolated_account_id": "2b70a913-e6ed-4b84-95d3-a5a54e37d4d8",
+        "local_only": true,
+        "order_id": "0ec65ff4-f13e-4624-a284-acc5a4bfbb8a",
+        "symbol": "QQQ",
+        "eligible_session": "2026-10-21",
+        "status": "filled",
+        "filled_quantity": 1,
+        "average_fill_price_usd": 716.74,
+        "cash_after_fill_usd": 9283.26,
+        "equity_after_fill_usd": 9998.31,
+        "position": "1 QQQ; market value $715.05 at UI observation",
+        "survived_service_restart": true,
+        "external_orders": 0
+      },
+      "preexisting_isolated_account_id": "810426a0-26cf-49a5-897b-2a4d6624a7dc",
+      "preexisting_queued_order_id": "82649c27-3169-457e-b68d-f7a0c81075b3",
+      "rejected_backdated_order_id": "822b25ee-b389-492e-bfc2-aa2b6b782070",
+      "service_shutdown": "CLI stop exit 0; port 8765 listener absent; service.pid removed"
+    },
+    "settings": {
+      "application": "ok",
+      "workers_observed_before_restart": {
+        "backtest": "alive",
+        "supervised_paper": "alive"
+      },
+      "version": "0.1.0",
+      "credentials": "market-data and Alpaca broker credentials not configured",
+      "rights_review": "not configured",
+      "risk_limit": "20% max symbol weight",
+      "execution_assumptions_after_normal_browser_reload_and_restart": "0 bps commission; 0 bps slippage; 1% daily volume cap",
+      "managed_storage": "1.0 MB at initial calculation; database 168.0 KB; market data 825.6 KB; models 6.3 KB; backtests 59.0 KB; logs 15.7 KB"
+    },
+    "empty_states": "No fabricated experiment/training-history records; overview reports no experiment runs and no Colab result imported.",
+    "responsive_layout": {
+      "viewport_css_px": 320,
+      "inner_width": 320,
+      "document_client_width": 305,
+      "root_body_scroll_width": 378,
+      "result": "FAIL at app SHA 5548a93fc6614870938294a3112dad07088370ff",
+      "offender": "Overview ul.overview-job-list/li; width 345.8px, left 32px, right 377.8px; active inference row absolute_five_session_open_to_open_return \u00b7 ridge \u00b7 v1 and unverified status; status span overflowed",
+      "research_card_full_64_char_artifact_id_wrapped": true,
+      "screenshot": "Captured and emitted by CUA in task output; screenshot binary did not expose a local path and is not in this archive. Offender dimensions are preserved here."
+    },
+    "launcher": {
+      "command": "env -i HOME='/private/tmp/quantlab-mac-c0ca.XZrmrg/ui-acceptance/home' PATH='/usr/bin:/bin:/usr/sbin:/sbin' QUANTLAB_DATA_DIR='/private/tmp/quantlab-mac-c0ca.XZrmrg/ui-acceptance/data' '/private/tmp/quantlab-mac-c0ca.XZrmrg/ui-acceptance/home/Applications/QuantLab.command'",
+      "exit_code": 0,
+      "elapsed_seconds": 4.056327917,
+      "stdout": "running",
+      "open_url": "http://127.0.0.1:8765",
+      "launchservices_default_browser": "Google Chrome per prior read-only LaunchServices observation",
+      "new_localhost_tab_observed_after_open": false,
+      "boundary": "open returned 0 and service started; automatic Chrome tab launch was not verified. A fresh owned extension tab was opened manually for persisted-state verification.",
+      "restart_service_pid": 15953,
+      "final_stop_exit_code": 0,
+      "final_listener": false,
+      "stop_attempts": [
+        {
+          "scope": "default sandbox",
+          "outcome": "CLI refused to signal PID 41262 because its process command could not be verified from that scope; no signal sent"
+        },
+        {
+          "scope": "scoped process visibility",
+          "exit_code": 0,
+          "outcome": "CLI verified and stopped the isolated service"
+        }
+      ]
+    }
+  },
+  "evidence_boundary": {
+    "synthetic_only": true,
+    "real_provider_or_broker_credentials": false,
+    "live_money_or_external_orders": false,
+    "source_modified": false,
+    "new_ci_or_colab_run": false,
+    "post_run_result_not_committed": true
+  },
+  "evidence_zip": {
+    "path": "/Users/paul.wang/workspace/brendon/trading/artifacts/macos/verification/quantlab-macos-acceptance-5548a93fc6614870938294a3112dad07088370ff-20261023T014350Z-evidence.zip",
+    "sha256": "cbf2bcacd9be4744e5728362bbd9ae143ea86aa059139a540bac14c30067407e",
+    "bytes": 26353710
+  }
+}
