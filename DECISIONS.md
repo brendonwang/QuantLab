@@ -515,6 +515,8 @@ Strategy backtests may pin a registered bundle by its exact SHA. Validate the re
 
 **Reason:** Supporting the user's Alpaca candidate requires an explicit price basis without weakening raw execution, action-completeness, or provider-rights gates.
 
+**Verification (2026-10-23 UTC, exact source SHA `09a82c28d61e3ad6c5402abff02cdff031764ff5`):** the split-crossing regression confirms the shared training target equals the adjusted-open return and differs from the raw-open return. The local macOS ARM64 test passed 1 test in 3.46s; the free Colab CPU focused selection passed 6 tests in 11.29s with `pytest --durations=20`. Provider credentials were unset and no provider calls were made. [Colab evidence archive](artifacts/colab/verification/quantlab-d071-adjusted-label-09a82c28d61e-20261023T064758Z-09a82c28-evidence.zip), SHA-256 `2ebb556ceebc0aa82a9060b874381364df8e5a02cc9a9ce5f64ebbf1956135b6`; [Mac record](artifacts/macos/verification/quantlab-d071-adjusted-label-09a82c28d61e3ad6c5402abff02cdff031764ff5-20261023T065030Z.json), SHA-256 `e1d83c8ce61c9544586b54e7b35b41bdf4c7111105150a7cc7d67fb67c53eb12`. This validates the synthetic training-price basis only; provider rights and real-data training remain pending.
+
 ## D-072 — Allocate QuantLab development and compute by environment
 
 **Status:** Accepted
