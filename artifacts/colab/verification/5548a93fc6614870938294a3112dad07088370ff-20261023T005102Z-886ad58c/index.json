@@ -1,0 +1,112 @@
+{
+  "checks": [
+    {
+      "name": "planner-focused-tests",
+      "result": "12 passed",
+      "status": "passed"
+    },
+    {
+      "name": "planner-actual-cli-c0ca-base",
+      "status": "passed"
+    },
+    {
+      "name": "focused-frontend-unit-tests",
+      "result": "20 passed",
+      "status": "passed"
+    },
+    {
+      "name": "frontend-typecheck",
+      "status": "passed"
+    },
+    {
+      "name": "frontend-static-build",
+      "status": "passed"
+    },
+    {
+      "name": "frontend-static-export-validation",
+      "status": "passed"
+    },
+    {
+      "name": "targeted-browser-overview",
+      "status": "passed"
+    },
+    {
+      "name": "targeted-browser-research-models",
+      "status": "passed"
+    },
+    {
+      "elapsed_seconds": 481.56,
+      "name": "release-synthetic-historical-backtest",
+      "status": "passed"
+    }
+  ],
+  "environment": {
+    "dependencies_and_chromium": "compatible cached environment reused; no reinstall",
+    "kernel_python": "3.13.16",
+    "node": "22.14.0",
+    "paid_infrastructure": false,
+    "pnpm": "11.1.2",
+    "runtime": "existing free Colab CPU runtime reused; not a fresh runtime",
+    "verification_python": "3.12.10 via existing uv environment"
+  },
+  "evidence_boundary": "Synthetic diagnostics only; no market-performance or provider-rights claim.",
+  "files": [
+    {
+      "bundle_path": "static-export/quantlab-static-export-20261023T010958Z-c742caab.zip",
+      "name": "quantlab-static-export-20261023T010958Z-c742caab.zip",
+      "path": "/content/quantlab-static-export-20261023T010958Z-c742caab.zip",
+      "sha256": "64fc70a25f8155d3256a082fbbf25a72f36b8243228cb7e8ce6f5fb2b912d910",
+      "size_bytes": 309678
+    },
+    {
+      "bundle_path": "static-export/quantlab-static-export-20261023T010958Z-c742caab.json",
+      "name": "quantlab-static-export-20261023T010958Z-c742caab.json",
+      "path": "/content/quantlab-static-export-20261023T010958Z-c742caab.json",
+      "sha256": "72c7a546ff88135382b4f0f9b628c5eae423be724c41501c65017f990aa893ff",
+      "size_bytes": 332
+    },
+    {
+      "bundle_path": "synthetic-backtest/synthetic-backtest-5548a93fc6614870938294a3112dad07088370ff-20261023T005102Z-886ad58c.json",
+      "name": "synthetic-backtest-5548a93fc6614870938294a3112dad07088370ff-20261023T005102Z-886ad58c.json",
+      "path": "/content/QuantLab-synthetic-backtest-output/synthetic-backtest-5548a93fc6614870938294a3112dad07088370ff-20261023T005102Z-886ad58c.json",
+      "sha256": "36fdb9285346cbe250e4f6ffcd664baf731bd884d9340b5459ae277283278f40",
+      "size_bytes": 3495
+    },
+    {
+      "bundle_path": "verification/quantlab-verification-5548a93fc6614870938294a3112dad07088370ff-20261023T005102Z-886ad58c.json",
+      "name": "quantlab-verification-5548a93fc6614870938294a3112dad07088370ff-20261023T005102Z-886ad58c.json",
+      "path": "/content/quantlab-verification-5548a93fc6614870938294a3112dad07088370ff-20261023T005102Z-886ad58c.json",
+      "sha256": "b2cc35ffa855c56dc818ffafc05b573d9932013086ac9a10a1a346462be4c99c",
+      "size_bytes": 8629
+    },
+    {
+      "bundle_path": "verification/quantlab-verification-5548a93fc6614870938294a3112dad07088370ff-20261023T005102Z-886ad58c.log",
+      "name": "quantlab-verification-5548a93fc6614870938294a3112dad07088370ff-20261023T005102Z-886ad58c.log",
+      "path": "/content/quantlab-verification-5548a93fc6614870938294a3112dad07088370ff-20261023T005102Z-886ad58c.log",
+      "sha256": "a8dfc309ec848b9ae7efcaa859ca7bf6f4f01d9c4cdee3dd03edce88a8b0277c",
+      "size_bytes": 13365
+    }
+  ],
+  "pending_release_gates": [
+    "serial full Python suite on this SHA",
+    "full Ruff on this SHA",
+    "full browser smoke on this SHA",
+    "setup in a separate clean Colab runtime",
+    "macOS ARM64 package acceptance"
+  ],
+  "source_revision": "5548a93fc6614870938294a3112dad07088370ff",
+  "static_export": {
+    "archive": "quantlab-static-export-20261023T010958Z-c742caab.zip",
+    "archive_sha256": "64fc70a25f8155d3256a082fbbf25a72f36b8243228cb7e8ce6f5fb2b912d910",
+    "file_count": 19,
+    "receipt": "quantlab-static-export-20261023T010958Z-c742caab.json",
+    "source_content_sha256": "24c1d4c0e170b968b4a147d06a6c4dccdd069f99a44ca180cc77208414f956bc",
+    "source_marker": "5548a93fc6614870938294a3112dad07088370ff"
+  },
+  "synthetic_report": {
+    "data_status": "synthetic_only_not_market_evidence",
+    "file": "synthetic-backtest-5548a93fc6614870938294a3112dad07088370ff-20261023T005102Z-886ad58c.json",
+    "sha256": "36fdb9285346cbe250e4f6ffcd664baf731bd884d9340b5459ae277283278f40"
+  },
+  "verification_run_id": "20261023T005102Z-886ad58c"
+}
