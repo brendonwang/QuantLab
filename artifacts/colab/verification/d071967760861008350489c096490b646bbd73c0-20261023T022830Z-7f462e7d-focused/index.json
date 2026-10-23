@@ -1,0 +1,161 @@
+{
+  "base_sha": "4c136c66986613f103647b359fa9c87366a5c3bf",
+  "checks": [
+    {
+      "check": "change-plan-4c-to-d071",
+      "elapsed_seconds": 0.08,
+      "exit_code": 0,
+      "status": "passed"
+    },
+    {
+      "check": "focused-static-macos-notebook-integration-tests",
+      "elapsed_seconds": 4.49,
+      "exit_code": 0,
+      "status": "passed"
+    },
+    {
+      "check": "focused-static-macos-notebook-ruff",
+      "elapsed_seconds": 0.05,
+      "exit_code": 0,
+      "status": "passed"
+    },
+    {
+      "check": "frontend-static-build-d071",
+      "elapsed_seconds": 39.24,
+      "exit_code": 0,
+      "status": "passed"
+    },
+    {
+      "check": "frontend-static-export-validation-d071",
+      "elapsed_seconds": 0.06,
+      "exit_code": 0,
+      "status": "passed"
+    },
+    {
+      "check": "frontend-static-source-marker-d071",
+      "elapsed_seconds": 0.06,
+      "exit_code": 0,
+      "status": "passed"
+    },
+    {
+      "check": "notebook-static-export-default-download-contract-d071",
+      "elapsed_seconds": 0.06,
+      "exit_code": 0,
+      "status": "passed"
+    },
+    {
+      "check": "real-static-html-asset-api-cache-policy-d071",
+      "elapsed_seconds": 3.06,
+      "exit_code": 0,
+      "status": "passed"
+    },
+    {
+      "check": "static-export-artifact-integrity-d071",
+      "elapsed_seconds": 0.08,
+      "exit_code": 0,
+      "status": "passed"
+    },
+    {
+      "check": "targeted-browser-overview-d071",
+      "elapsed_seconds": 10.32,
+      "exit_code": 0,
+      "status": "passed"
+    },
+    {
+      "check": "targeted-browser-settings-d071",
+      "elapsed_seconds": 5.01,
+      "exit_code": 0,
+      "status": "passed"
+    }
+  ],
+  "download_attempts": [
+    {
+      "local_files_observed": [
+        "quantlab-static-export-20261023T023537Z-699ab787.zip"
+      ],
+      "receipt_missing_locally": true,
+      "stage": "checked-in default export cell; separate ZIP and receipt downloads",
+      "status": "partial-local-transfer"
+    },
+    {
+      "bundle_sha256": "e61c906c2070f3464c24990138a7cad000dc692ed9f94681962479c8c2275b03",
+      "local_bundle_path": "/content/quantlab-static-export-evidence-d071967760861008350489c096490b646bbd73c0-20261023T022830Z-7f462e7d.zip",
+      "stage": "single normal bundle download via colab_files.download",
+      "status": "not-observed-locally"
+    },
+    {
+      "download_policy": "one user-gesture download; no Drive or Chrome Downloads page",
+      "stage": "final one-file evidence archive",
+      "status": "created; explicit Colab Files-pane download not yet attempted"
+    }
+  ],
+  "files": [
+    {
+      "archive_path": "static-export/quantlab-static-export-20261023T023537Z-699ab787.zip",
+      "name": "quantlab-static-export-20261023T023537Z-699ab787.zip",
+      "sha256": "a3deec72d46f009abdf44dc16ce9600f5b865bbc31ebdc98d5ac1643df09998d",
+      "size_bytes": 309653
+    },
+    {
+      "archive_path": "static-export/quantlab-static-export-20261023T023537Z-699ab787.json",
+      "name": "quantlab-static-export-20261023T023537Z-699ab787.json",
+      "sha256": "3d1d2d4a37737b60542633dc326df6940f5fbbb17a154a94e71226e4df0b4f83",
+      "size_bytes": 332
+    },
+    {
+      "archive_path": "verification/quantlab-verification-d071967760861008350489c096490b646bbd73c0-20261023T022830Z-7f462e7d.json",
+      "name": "quantlab-verification-d071967760861008350489c096490b646bbd73c0-20261023T022830Z-7f462e7d.json",
+      "sha256": "0a66d350b93bb05986a77858199294a8cd8038c0355eb485fc88433f871d31c6",
+      "size_bytes": 14424
+    },
+    {
+      "archive_path": "verification/quantlab-verification-d071967760861008350489c096490b646bbd73c0-20261023T022830Z-7f462e7d.log",
+      "name": "quantlab-verification-d071967760861008350489c096490b646bbd73c0-20261023T022830Z-7f462e7d.log",
+      "sha256": "5779dd68e521a2c33dbcecf301974c29d4ff49ea404acfa88799c298916af981",
+      "size_bytes": 17033
+    }
+  ],
+  "release_gates": [
+    {
+      "gate": "serial full Python suite with pytest --durations=20",
+      "source_sha": "d071967760861008350489c096490b646bbd73c0",
+      "status": "pending"
+    },
+    {
+      "gate": "Ruff",
+      "source_sha": "d071967760861008350489c096490b646bbd73c0",
+      "status": "pending"
+    },
+    {
+      "gate": "full browser smoke",
+      "source_sha": "d071967760861008350489c096490b646bbd73c0",
+      "status": "pending"
+    },
+    {
+      "gate": "deterministic synthetic historical backtest",
+      "source_sha": "d071967760861008350489c096490b646bbd73c0",
+      "status": "pending"
+    },
+    {
+      "gate": "setup in a separate clean Colab runtime",
+      "source_sha": "d071967760861008350489c096490b646bbd73c0",
+      "status": "pending"
+    },
+    {
+      "gate": "macOS ARM64 acceptance",
+      "source_sha": "d071967760861008350489c096490b646bbd73c0",
+      "status": "pending"
+    }
+  ],
+  "runtime_context": "reused active free Colab CPU runtime; not a clean-runtime setup pass",
+  "runtime_kind": "active-runtime",
+  "source_revision": "d071967760861008350489c096490b646bbd73c0",
+  "static_export": {
+    "archive": "quantlab-static-export-20261023T023537Z-699ab787.zip",
+    "archive_sha256": "a3deec72d46f009abdf44dc16ce9600f5b865bbc31ebdc98d5ac1643df09998d",
+    "content_sha256": "1ec073e621c68d72d9298c79c1f6092359ae663c7fe92795d3ab850bda803dcf",
+    "file_count": 19,
+    "receipt": "quantlab-static-export-20261023T023537Z-699ab787.json"
+  },
+  "verification_run_id": "20261023T022830Z-7f462e7d"
+}
