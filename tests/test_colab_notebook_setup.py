@@ -1,8 +1,12 @@
 import ast
+import hashlib
 import importlib.util
+import io
 import json
 import sys
+import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
 from unittest.mock import patch
@@ -689,17 +693,22 @@ class ColabNotebookSetupTests(unittest.TestCase):
             'if PERSIST_EXPORT_TO_DRIVE:',
             "persist_artifact(archive)",
             "persist_artifact(manifest)",
-            "colab_files.download(str(archive))",
-            "colab_files.download(str(manifest))",
+            'handoff_archive = archive.with_name(f"{archive.stem}-handoff.zip")',
+            'handoff.write(archive, archive.name)',
+            'handoff.write(manifest, manifest.name)',
+            'hashlib.sha256(handoff_archive.read_bytes()).hexdigest()',
+            'print(f"Handoff ZIP: {handoff_archive} SHA-256: {handoff_sha}")',
+            'colab_files.download(str(handoff_archive))',
         ):
             self.assertIn(required, handoff)
         self.assertEqual(handoff.count("persist_artifact("), 2)
-        self.assertEqual(handoff.count("files.download(str("), 2)
+        self.assertEqual(handoff.count("files.download(str("), 1)
         self.assertNotIn("if len(files) != len(paths):", handoff)
         self.assertNotIn('archive = Path("/content/quantlab-static-export.zip")', handoff)
         instructions = "".join(notebook["cells"][handoff_index - 1].get("source", []))
         self.assertIn(
-            "downloads the deterministic ZIP and JSON integrity receipt directly",
+            "downloads one handoff ZIP containing the deterministic static ZIP "
+            "and JSON integrity receipt",
             instructions,
         )
         self.assertIn(
@@ -766,7 +775,8 @@ class ColabNotebookSetupTests(unittest.TestCase):
                 return Path("/drive") / Path(path).name
 
             def download(path):
-                calls.append(("download", Path(path).name))
+                downloaded = Path(path)
+                calls.append(("download", downloaded.name, downloaded.read_bytes()))
 
             fake_google = ModuleType("google")
             fake_google.__path__ = []
@@ -774,36 +784,60 @@ class ColabNotebookSetupTests(unittest.TestCase):
             fake_colab.__path__ = []
             fake_colab.files = SimpleNamespace(download=download)
             fake_google.colab = fake_colab
-            namespace = {
-                "PERSIST_EXPORT_TO_DRIVE": enabled,
-                "archive": Path("/content/quantlab-static-export-run.zip"),
-                "manifest": Path("/content/quantlab-static-export-run.json"),
-                "paths": [Path("/content/index.html")],
-                "persist_artifact": persist,
-                "print": lambda *args, **kwargs: None,
-            }
-            nodes = [colab_import, file_list_assignment, drive_branch]
-            if use_notebook_default:
-                nodes.insert(1, flag_assignment)
-            module = ast.fix_missing_locations(ast.Module(body=nodes, type_ignores=[]))
-            with patch.dict(
-                sys.modules,
-                {"google": fake_google, "google.colab": fake_colab},
-            ):
-                exec(compile(module, "frontend-export-handoff", "exec"), namespace)
-            self.assertIsInstance(namespace["files"], list)
-            self.assertIs(namespace["colab_files"], fake_colab.files)
-            return calls
+            with tempfile.TemporaryDirectory() as temporary_directory:
+                root = Path(temporary_directory)
+                archive = root / "quantlab-static-export-run.zip"
+                manifest = root / "quantlab-static-export-run.json"
+                export_file = root / "index.html"
+                archive_bytes = b"existing deterministic static ZIP bytes"
+                manifest_bytes = b'{"archive_sha256":"verified-inner-hash"}\n'
+                archive.write_bytes(archive_bytes)
+                manifest.write_bytes(manifest_bytes)
+                export_file.write_text("static export", encoding="utf-8")
+                namespace = {
+                    "PERSIST_EXPORT_TO_DRIVE": enabled,
+                    "archive": archive,
+                    "manifest": manifest,
+                    "paths": [export_file],
+                    "persist_artifact": persist,
+                    "hashlib": hashlib,
+                    "zipfile": zipfile,
+                    "print": lambda *args, **kwargs: None,
+                }
+                nodes = [colab_import, file_list_assignment, drive_branch]
+                if use_notebook_default:
+                    nodes.insert(1, flag_assignment)
+                module = ast.fix_missing_locations(ast.Module(body=nodes, type_ignores=[]))
+                with patch.dict(
+                    sys.modules,
+                    {"google": fake_google, "google.colab": fake_colab},
+                ):
+                    exec(compile(module, "frontend-export-handoff", "exec"), namespace)
+                self.assertIsInstance(namespace["files"], list)
+                self.assertIs(namespace["colab_files"], fake_colab.files)
+                return calls, archive_bytes, manifest_bytes
 
-        self.assertEqual(
-            run_branch(False, use_notebook_default=True),
-            [
-                ("download", "quantlab-static-export-run.zip"),
-                ("download", "quantlab-static-export-run.json"),
-            ],
+        default_calls, archive_bytes, manifest_bytes = run_branch(
+            False, use_notebook_default=True
         )
+        self.assertEqual(len(default_calls), 1)
         self.assertEqual(
-            run_branch(True, use_notebook_default=False),
+            default_calls[0][:2],
+            ("download", "quantlab-static-export-run-handoff.zip"),
+        )
+        with zipfile.ZipFile(io.BytesIO(default_calls[0][2])) as handoff:
+            self.assertEqual(
+                handoff.namelist(),
+                ["quantlab-static-export-run.zip", "quantlab-static-export-run.json"],
+            )
+            self.assertEqual(
+                handoff.read("quantlab-static-export-run.zip"), archive_bytes
+            )
+            self.assertEqual(
+                handoff.read("quantlab-static-export-run.json"), manifest_bytes
+            )
+        self.assertEqual(
+            run_branch(True, use_notebook_default=False)[0],
             [
                 ("drive", "quantlab-static-export-run.zip"),
                 ("drive", "quantlab-static-export-run.json"),
