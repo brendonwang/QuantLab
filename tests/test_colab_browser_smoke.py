@@ -144,7 +144,16 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         for expected in (
             "load_synthetic_model_comparison(comparison_directory, source_revision)",
             'f"{base_url}/api/training-dataset-manifests"',
+            '"/api/training-results/import"',
             '"/api/model-comparisons/import"',
+            'name="Training result import"',
+            'locator("#training-result")',
+            '"Experiment · unverified"',
+            '"source provenance unverified"',
+            '"verification_status") != "unverified"',
+            '"dataset_manifest_sha256")',
+            '"input_files_sha256")',
+            "assert_training_result_visible()",
             '"synthetic_only_not_market_evidence"',
             '"Generated synthetic report · diagnostics only · not market evidence"',
             'name="Model comparison reports"',
@@ -154,6 +163,7 @@ class ColabBrowserSmokeTests(unittest.TestCase):
             '"bars.parquet", "eligibility.parquet"',
             "manifest.get(\"files\") != expected_hashes",
             "_validate_training_outputs(",
+            "return model_bundle, manifest_bytes, result_bytes, comparison_bytes",
         ):
             self.assertIn(expected, flow)
 

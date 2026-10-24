@@ -227,10 +227,11 @@ class ColabWorkflowValidationTests(unittest.TestCase):
             targeted = importlib.util.module_from_spec(target_spec)
             target_spec.loader.exec_module(targeted)
             with patch.dict("sys.modules", {"colab_workflows": WORKFLOWS}):
-                imported_bundle, imported_manifest, imported_comparison = (
+                imported_bundle, imported_manifest, imported_result, imported_comparison = (
                     targeted.load_synthetic_model_comparison(output, revision)
                 )
             self.assertEqual(imported_bundle, model_bytes)
+            self.assertEqual(imported_result, (output / "training-result.json").read_bytes())
             self.assertEqual(
                 json.loads(imported_manifest)["provider"], "synthetic"
             )

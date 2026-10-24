@@ -2555,11 +2555,12 @@ def check_research_models(
         bundle_path = Path(temporary) / "synthetic.qmodel"
         comparison_manifest = None
         comparison_report = None
+        training_result_bytes = None
         source_revision = checked_out_source_revision()
         if comparison_directory is None:
             bundle = synthetic_model_bundle(source_revision)
         else:
-            bundle, comparison_manifest, comparison_report = (
+            bundle, comparison_manifest, training_result_bytes, comparison_report = (
                 load_synthetic_model_comparison(comparison_directory, source_revision)
             )
         bundle_path.write_bytes(bundle)
@@ -2645,8 +2646,14 @@ def check_research_models(
         inference.get_by_label("ELIGIBILITY SOURCE").fill("synthetic browser fixture")
 
         comparison_artifact_id = None
-        if comparison_manifest is not None and comparison_report is not None:
+        training_result_artifact_id = None
+        if (
+            comparison_manifest is not None
+            and training_result_bytes is not None
+            and comparison_report is not None
+        ):
             manifest_sha256 = hashlib.sha256(comparison_manifest).hexdigest()
+            manifest_files = json.loads(comparison_manifest).get("files")
             registered_manifest = page.request.post(
                 f"{base_url}/api/training-dataset-manifests",
                 data=comparison_manifest,
@@ -2658,9 +2665,59 @@ def check_research_models(
             ):
                 raise AssertionError("Synthetic training manifest registration failed.")
             manifest_path = Path(temporary) / "dataset-manifest.json"
+            training_result_path = Path(temporary) / "training-result.json"
             report_path = Path(temporary) / "model-comparison.json"
             manifest_path.write_bytes(comparison_manifest)
+            training_result_path.write_bytes(training_result_bytes)
             report_path.write_bytes(comparison_report)
+
+            training_result_section = section.get_by_role(
+                "region", name="Training result import"
+            )
+            with page.expect_response(
+                lambda response: response.url.endswith("/api/training-results/import")
+                and response.request.method == "POST"
+            ) as imported_training_result:
+                training_result_section.locator("#training-result").set_input_files(
+                    str(training_result_path)
+                )
+            if imported_training_result.value.status != 201:
+                raise AssertionError(
+                    "Synthetic training result import failed: "
+                    f"HTTP {imported_training_result.value.status}"
+                )
+            training_result_payload = imported_training_result.value.json()
+            training_result_artifact_id = training_result_payload.get("artifact_id")
+            if (
+                training_result_payload.get("verification_status") != "unverified"
+                or training_result_artifact_id != artifact_id
+                or training_result_payload.get("dataset_manifest_sha256")
+                != manifest_sha256
+                or training_result_payload.get("input_files_sha256") != manifest_files
+            ):
+                raise AssertionError(
+                    "Imported synthetic training result linkage is invalid."
+                )
+
+            def assert_training_result_visible():
+                result_entry = section.get_by_role(
+                    "region", name="Training result import"
+                ).filter(has_text=training_result_artifact_id)
+                result_entry.get_by_text(
+                    "Experiment · unverified", exact=True
+                ).wait_for(timeout=30000)
+                result_entry.get_by_text(training_result_artifact_id, exact=True).wait_for(
+                    timeout=30000
+                )
+                result_entry.get_by_text(manifest_sha256, exact=True).wait_for(
+                    timeout=30000
+                )
+                result_entry.get_by_text(
+                    "source provenance unverified", exact=False
+                ).wait_for(timeout=30000)
+
+            assert_training_result_visible()
+
             comparison_section = section.get_by_role(
                 "region", name="Model comparison reports"
             )
@@ -2706,6 +2763,8 @@ def check_research_models(
         section.get_by_role("region", name="Active models").filter(
             has_text=artifact_id
         ).wait_for(timeout=30000)
+        if training_result_artifact_id is not None:
+            assert_training_result_visible()
         if comparison_artifact_id is not None:
             section.get_by_role("region", name="Model comparison reports").filter(
                 has_text=comparison_artifact_id
@@ -2748,6 +2807,8 @@ def check_research_models(
         section.get_by_role("region", name="Active models").filter(
             has_text=artifact_id
         ).wait_for(timeout=30000)
+        if training_result_artifact_id is not None:
+            assert_training_result_visible()
         if comparison_artifact_id is not None:
             section.get_by_role("region", name="Model comparison reports").filter(
                 has_text=comparison_artifact_id
@@ -2818,7 +2879,7 @@ def load_synthetic_model_comparison(directory: Path, source_revision: str):
     _validate_training_outputs(
         manifest_bytes, job, model_bundle, result_bytes, comparison_bytes, source_revision
     )
-    return model_bundle, manifest_bytes, comparison_bytes
+    return model_bundle, manifest_bytes, result_bytes, comparison_bytes
 
 
 def main() -> None:
