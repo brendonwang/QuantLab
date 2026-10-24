@@ -4,6 +4,7 @@ import csv
 import json
 from dataclasses import dataclass, replace
 from datetime import date, datetime
+from datetime import time as datetime_time
 from decimal import Decimal, InvalidOperation
 from math import isfinite
 from pathlib import Path
@@ -11,6 +12,9 @@ from typing import Iterable
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 from uuid import UUID
+from zoneinfo import ZoneInfo
+
+_NEW_YORK_TIMEZONE = ZoneInfo("America/New_York")
 
 
 def _finite_number(value: object) -> bool:
@@ -522,7 +526,10 @@ class AlpacaMarketDataProvider:
                     )
                     if parsed_time.tzinfo is None:
                         raise ValueError
-                    session = parsed_time.date()
+                    new_york_time = parsed_time.astimezone(_NEW_YORK_TIMEZONE)
+                    if new_york_time.time() != datetime_time.min:
+                        raise ValueError
+                    session = new_york_time.date()
                     if not start <= session <= end or session in bars:
                         raise ValueError
                     values = (record["o"], record["h"], record["l"], record["c"], record["v"])

@@ -344,6 +344,80 @@ class MarketDataTests(unittest.TestCase):
             )
         self.assertEqual(fetch.call_count, 2)
 
+    def test_alpaca_uses_new_york_midnight_for_standard_and_daylight_sessions(self):
+        class Response:
+            def __init__(self, payload):
+                self.payload = payload
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                pass
+
+            def read(self):
+                return json.dumps(self.payload).encode()
+
+        provider = AlpacaMarketDataProvider("key", "secret")
+        for session, timestamp in (
+            (date(2024, 1, 3), "2024-01-02T23:00:00-06:00"),
+            (date(2024, 7, 3), "2024-07-02T21:00:00-07:00"),
+        ):
+            with patch(
+                "quantlab_core.market_data.urlopen",
+                return_value=Response(
+                    {
+                        "bars": [
+                            {
+                                "t": timestamp,
+                                "o": 100,
+                                "h": 102,
+                                "l": 99,
+                                "c": 101,
+                                "v": 10,
+                            }
+                        ],
+                        "next_page_token": None,
+                    }
+                ),
+            ):
+                bars = provider._get_daily_bars("SPY", session, session, "raw")
+            self.assertEqual(tuple(bars), (session,))
+
+    def test_alpaca_rejects_non_midnight_bar_that_crosses_new_york_date(self):
+        class Response:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                pass
+
+            def read(self):
+                return json.dumps(
+                    {
+                        "bars": [
+                            {
+                                "t": "2024-01-04T00:30:00Z",
+                                "o": 100,
+                                "h": 102,
+                                "l": 99,
+                                "c": 101,
+                                "v": 10,
+                            }
+                        ],
+                        "next_page_token": None,
+                    }
+                ).encode()
+
+        with patch(
+            "quantlab_core.market_data.urlopen",
+            return_value=Response(),
+        ):
+            with self.assertRaisesRegex(ValueError, "invalid Alpaca daily record"):
+                AlpacaMarketDataProvider("key", "secret")._get_daily_bars(
+                    "SPY", date(2024, 1, 4), date(2024, 1, 4), "raw"
+                )
+
     def test_alpaca_rejects_invalid_schema_or_repeated_pagination(self):
         class Response:
             def __init__(self, payload):
