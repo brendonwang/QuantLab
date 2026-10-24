@@ -557,6 +557,41 @@ class MarketDataTests(unittest.TestCase):
         self.assertEqual(bars[0].split_factor, 0.25)
         self.assertEqual(bars[0].corporate_actions_status, "snapshot")
 
+    def test_alpaca_rejects_malformed_corporate_action_symbols(self):
+        class Response:
+            def __init__(self, payload):
+                self.payload = payload
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                pass
+
+            def read(self):
+                return json.dumps(self.payload).encode()
+
+        for index, symbol in enumerate(("", " ")):
+            event = {
+                "id": f"00000000-0000-0000-0000-{index + 20:012d}",
+                "symbol": symbol,
+                "cusip": "123456789",
+                "rate": 0.1,
+                "special": False,
+                "foreign": False,
+                "process_date": date.today().isoformat(),
+                "ex_date": "2024-01-03",
+                "currency": "USD",
+            }
+            response = Response(
+                {"corporate_actions": {"cash_dividends": [event]}, "next_page_token": None}
+            )
+            with patch("quantlab_core.market_data.urlopen", return_value=response):
+                with self.assertRaisesRegex(ValueError, "invalid or ambiguous"):
+                    AlpacaMarketDataProvider("key", "secret")._get_corporate_actions(
+                        "SPY", date(2024, 1, 3), date(2024, 1, 3)
+                    )
+
     def test_alpaca_rejects_revised_or_unsupported_corporate_actions(self):
         class Response:
             def __init__(self, payload):

@@ -671,8 +671,9 @@ class AlpacaMarketDataProvider:
                                 if not isinstance(value, str):
                                     raise ValueError
                         symbols = {
-                            value for name, value in record.items()
-                            if name.endswith("symbol") and isinstance(value, str)
+                            _symbol(value)
+                            for name, value in record.items()
+                            if name.endswith("symbol") and value is not None
                         }
                         if symbols and ticker not in symbols:
                             continue
