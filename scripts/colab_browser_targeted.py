@@ -94,6 +94,97 @@ def check_market_controls_single_column(page, width: int) -> None:
         )
 
 
+def check_paper_trading_mobile_layout(page) -> None:
+    page.set_viewport_size({"width": 320, "height": 844})
+    metrics = page.locator("#paper-trading").evaluate(
+        """section => {
+          const captions = [
+            "Local simulated account positions",
+            "Local simulated order history",
+            "Local simulated recorded fills",
+          ];
+          const tables = captions.map(caption => {
+            const wrapper = Array.from(section.querySelectorAll(".table-scroll"))
+              .find(
+                candidate => candidate.querySelector("caption")?.textContent?.trim() === caption
+              );
+            if (!wrapper) return { caption, missing: true };
+            const rect = wrapper.getBoundingClientRect();
+            const table = wrapper.querySelector("table");
+            return {
+              caption,
+              width: rect.width,
+              clientWidth: wrapper.clientWidth,
+              scrollWidth: wrapper.scrollWidth,
+              overflowX: getComputedStyle(wrapper).overflowX,
+              rows: table?.querySelectorAll("tbody tr").length ?? 0,
+            };
+          });
+          const controls = Array.from(section.querySelectorAll(
+            ".paper-layout .paper-order-form input, " +
+            ".paper-layout .paper-order-form select, " +
+            ".paper-layout .paper-order-form button"
+          )).map(control => {
+            const rect = control.getBoundingClientRect();
+            return {
+              left: rect.left,
+              right: rect.right,
+              visible: rect.width > 0 && rect.height > 0 &&
+                getComputedStyle(control).visibility !== "hidden",
+              disabled: Boolean(control.disabled),
+            };
+          });
+          return {
+            viewport: window.innerWidth,
+            documentWidth: document.documentElement.scrollWidth,
+            bodyWidth: document.body.scrollWidth,
+            controls,
+            tables,
+          };
+        }"""
+    )
+    if (
+        metrics["viewport"] != 320
+        or metrics["documentWidth"] > 320
+        or metrics["bodyWidth"] > 320
+    ):
+        raise AssertionError(f"Paper Trading overflows at 320px: {metrics}")
+    if not metrics["controls"] or any(
+        not control["visible"]
+        or control["disabled"]
+        or control["left"] < 0
+        or control["right"] > 320
+        for control in metrics["controls"]
+    ):
+        raise AssertionError(f"Paper order controls are not reachable at 320px: {metrics}")
+    tables = {table["caption"]: table for table in metrics["tables"]}
+    positions = tables.get("Local simulated account positions", {})
+    if (
+        positions.get("missing")
+        or not positions.get("rows")
+        or positions["width"] <= 0
+        or positions["clientWidth"] <= 0
+        or positions["width"] > 320
+    ):
+        raise AssertionError(f"Paper positions are not populated at 320px: {metrics}")
+    for caption in (
+        "Local simulated order history",
+        "Local simulated recorded fills",
+    ):
+        table = tables.get(caption, {})
+        if (
+            table.get("missing")
+            or not table.get("rows")
+            or table["width"] <= 0
+            or table["clientWidth"] <= 0
+            or table["width"] > 320
+            or table["scrollWidth"] <= table["clientWidth"]
+            or table["overflowX"] not in {"auto", "scroll"}
+        ):
+            raise AssertionError(f"{caption} does not scroll within its wrapper: {metrics}")
+    print("Populated Paper Trading 320px layout passed: " + json.dumps(metrics, sort_keys=True))
+
+
 def seed_targeted_market_data(data_dir: Path) -> None:
     from datetime import date
 
@@ -3100,6 +3191,7 @@ def main() -> None:
                             check_supervised_paper_lifecycle(
                                 page, base_url, uvicorn_log_path
                             )
+                            check_paper_trading_mobile_layout(page)
                         if args.section == "settings":
                             check_settings_worker_liveness(page, base_url)
                         if args.expect_text:

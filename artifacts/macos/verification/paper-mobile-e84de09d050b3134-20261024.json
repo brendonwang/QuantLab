@@ -1,0 +1,60 @@
+{
+  "format": "quantlab-browser-acceptance-v1",
+  "task": "T087",
+  "source_sha": "e84de09d050b3134bf55b9c634c2b4c962b91e65",
+  "platform": "macOS ARM64",
+  "browser_control": "Chrome extension",
+  "application_mode": "local source frontend and API development servers",
+  "packaged_application": false,
+  "data_root": "/private/tmp/quantlab-mobile-e84-320/data",
+  "viewport": {
+    "width": 320,
+    "height": 844,
+    "window_inner_width": 320,
+    "document_scroll_width": 305,
+    "body_scroll_width": 305
+  },
+  "order_controls": {
+    "visible_and_reachable": true,
+    "controls": ["symbol", "side", "quantity", "signal session", "submit"]
+  },
+  "tables": {
+    "positions": {"populated": true, "wrapper_width": 243, "rows": 1},
+    "orders": {
+      "populated": true,
+      "wrapper_width": 243,
+      "table_scroll_width": 650,
+      "overflow_x": "auto",
+      "horizontal_scroll_reached_end": true,
+      "rows": 1
+    },
+    "fills": {
+      "populated": true,
+      "wrapper_width": 243,
+      "table_scroll_width": 650,
+      "overflow_x": "auto",
+      "horizontal_scroll_reached_end": true,
+      "rows": 1
+    }
+  },
+  "synthetic_lifecycle": {
+    "symbol": "QQQ",
+    "account_id": "b511d92f-8606-492b-ba52-bc9ffa2ddf73",
+    "starting_cash": 10000,
+    "quantity": 1,
+    "signal_session": "2026-10-22",
+    "execution_session": "2026-10-23",
+    "raw_open_fill": 712.48,
+    "close_mark": 711.91,
+    "ending_cash": 9287.52,
+    "equity": 9999.43,
+    "provider_requests": 0,
+    "broker_orders": 0,
+    "performance_claim": false
+  },
+  "result": "passed",
+  "limitations": [
+    "Targeted 320px Paper Trading view only; T087 remains open for broader responsive polish.",
+    "This was a source-browser check and does not replace packaged-app acceptance."
+  ]
+}

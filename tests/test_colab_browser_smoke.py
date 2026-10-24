@@ -1014,6 +1014,9 @@ class ColabBrowserSmokeTests(unittest.TestCase):
 
     def test_targeted_paper_trading_checks_supervised_order_lifecycle(self):
         source = TARGETED_SCRIPT.read_text(encoding="utf-8")
+        dispatch = source.split('if args.section == "paper-trading":', 1)[1].split(
+            'if args.section == "settings":', 1
+        )[0]
         check = source.split("def check_supervised_paper_lifecycle(", 1)[1].split(
             "\ndef hold_initial_strategy_list(", 1
         )[0]
@@ -1034,6 +1037,7 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         self.assertIn('corporate_actions_status="verified"', fixture)
         self.assertIn("dividend_cash=0", fixture)
         self.assertIn("split_factor=1", fixture)
+        self.assertIn("check_paper_trading_mobile_layout(page)", dispatch)
         self.assertIn("store.put(bars)", fixture)
         self.assertNotIn("/import-csv", check)
         self.assertIn('seed_targeted_paper_data(temporary_path / "data")', source)
