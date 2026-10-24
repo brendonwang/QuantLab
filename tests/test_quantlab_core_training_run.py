@@ -947,6 +947,52 @@ class ColabSyntheticBacktestNotebookTests(unittest.TestCase):
         self.assertIs(captured["check"], True)
         self.assertEqual(captured["cwd"], namespace["DEST"])
         self.assertEqual(captured["check_name"], "release-synthetic-historical-backtest")
+        persistence_cell = next(
+            "".join(candidate["source"])
+            for candidate in notebook["cells"]
+            if candidate.get("id") == "persist-synthetic-backtest-report"
+        )
+        ast.parse(persistence_cell)
+        output_path.write_text("synthetic report")
+        persisted = []
+
+        def persist_artifact(source):
+            path = Path(source)
+            persisted.append(path)
+            return Path("/persistent/artifacts") / path.name
+
+        namespace.update(
+            {
+                "_VERIFICATION_RESULTS": {
+                    revision: [
+                        {
+                            "check": "release-synthetic-historical-backtest",
+                            "status": "pending",
+                        }
+                    ]
+                },
+                "persist_artifact": persist_artifact,
+            }
+        )
+        exec(
+            compile(
+                persistence_cell,
+                "colab/00_setup.ipynb#persist-synthetic-backtest-report",
+                "exec",
+            ),
+            namespace,
+        )
+        self.assertEqual(persisted, [])
+        namespace["_VERIFICATION_RESULTS"][revision][0]["status"] = "passed"
+        exec(
+            compile(
+                persistence_cell,
+                "colab/00_setup.ipynb#persist-synthetic-backtest-report",
+                "exec",
+            ),
+            namespace,
+        )
+        self.assertEqual(persisted, [output_path])
         output_path.write_text("preserve existing report")
         captured.clear()
         with self.assertRaises(FileExistsError):
