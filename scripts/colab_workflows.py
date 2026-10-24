@@ -11,7 +11,7 @@ import re
 import subprocess
 import tempfile
 from dataclasses import asdict, replace
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -68,6 +68,18 @@ def _validate_revision(revision: str) -> str:
     if not _SHA.fullmatch(revision):
         raise ValueError("source revision must be a full Git SHA")
     return revision
+
+
+def _synthetic_liquidity_window(bars_by_key, symbols, signal_session):
+    sessions = xnys_sessions(signal_session - timedelta(days=40), signal_session)[-20:]
+    rows = []
+    for symbol in symbols:
+        for session in sessions:
+            bar = bars_by_key.get((symbol, session))
+            if bar is not None:
+                rows.append(bar)
+    # Leave missing rows for the core helper's existing validation.
+    return tuple(rows)
 
 
 def _validate_optimizer_events(
@@ -487,6 +499,7 @@ def synthetic_backtest(args: argparse.Namespace) -> dict[str, Any]:
         participation_rate=participation_rate,
     )
     performance = analyze_backtest(backtest, (bar for bar in bars if bar.symbol == "SPY"))
+    bars_by_key = {(bar.symbol, bar.session): bar for bar in bars}
     # Keep the established baseline above intact; exercise the production optimizer
     # independently over the same generated bars and signal universe.
     optimizer_start = sessions[1260]
@@ -530,7 +543,11 @@ def synthetic_backtest(args: argparse.Namespace) -> dict[str, Any]:
             min_cash_weight=0.10,
             symbol_max_weights={symbol: 0.20 for symbol in symbols_for_optimizer},
             average_daily_dollar_volume=average_daily_dollar_volume(
-                bars, symbols_for_optimizer, event.signal_session
+                _synthetic_liquidity_window(
+                    bars_by_key, symbols_for_optimizer, event.signal_session
+                ),
+                symbols_for_optimizer,
+                event.signal_session,
             ),
             portfolio_equity=equity,
             participation_rate=participation_rate,

@@ -13,7 +13,9 @@ from quantlab_core import (
     OptimizerDiagnostics,
     RebalanceEvent,
     SimulatedOrderFill,
+    average_daily_dollar_volume,
     next_xnys_session,
+    synthetic_daily_bars,
     xnys_sessions,
 )
 
@@ -39,6 +41,29 @@ def _optimizer_fill_entry(quantity):
 
 
 class ColabWorkflowValidationTests(unittest.TestCase):
+    def test_indexed_synthetic_liquidity_window_matches_full_history(self):
+        signal = date(2024, 3, 28)
+        sessions = xnys_sessions(date(2023, 1, 3), signal)
+        bars = synthetic_daily_bars(("AAA", "BBB", "CCC"), sessions, seed=42)
+        symbols = ("AAA", "CCC")
+        bars_by_key = {(bar.symbol, bar.session): bar for bar in bars}
+
+        expected = average_daily_dollar_volume(bars, symbols, signal)
+        window = WORKFLOWS._synthetic_liquidity_window(bars_by_key, symbols, signal)
+        self.assertEqual(len(window), len(symbols) * 20)
+        self.assertEqual(average_daily_dollar_volume(window, symbols, signal), expected)
+
+        missing_index = {
+            key: bar for key, bar in bars_by_key.items() if key != ("AAA", signal)
+        }
+        missing_window = WORKFLOWS._synthetic_liquidity_window(
+            missing_index, symbols, signal
+        )
+        with self.assertRaisesRegex(
+            ValueError, "missing bars for signal-date liquidity estimates"
+        ):
+            average_daily_dollar_volume(missing_window, symbols, signal)
+
     def test_synthetic_optimizer_acceptance_allows_drifted_actual_weights(self):
         signal = date(2024, 1, 5)
         execution = next_xnys_session(signal)
