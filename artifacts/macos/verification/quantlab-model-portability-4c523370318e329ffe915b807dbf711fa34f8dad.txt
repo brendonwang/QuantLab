@@ -1,0 +1,1 @@
+PASS: synthetic Ridge import/register/activate and forecast-only inference APP_SOURCE_SHA=4c523370318e329ffe915b807dbf711fa34f8dad BUNDLE_SOURCE_SHA=f5b462daab9e95598b0468da3eb2b9aa62621c9a MODEL_SHA256=5fab45334437b6996a4a43fa69ebdef3cb690f710a4a79d8d1353a929bb82eb9 QLSMOKE_RETURN_5D=0.004265231819 REFERENCE_PARITY_ERROR=0 orders=0 targets=absent restart=stable
