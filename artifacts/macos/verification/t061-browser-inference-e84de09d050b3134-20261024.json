@@ -1,0 +1,29 @@
+{
+  "format": "quantlab-t061-manual-browser-inference-v1",
+  "recorded_at_utc": "2026-10-24",
+  "evidence_type": "manual Chrome extension observation",
+  "app_source_sha": "e84de09d050b3134bf55b9c634c2b4c962b91e65",
+  "static_export_source_sha": "e84de09d050b3134bf55b9c634c2b4c962b91e65",
+  "training_source_sha": "f5b462daab9e95598b0468da3eb2b9aa62621c9a",
+  "model_bundle_sha256": "5fab45334437b6996a4a43fa69ebdef3cb690f710a4a79d8d1353a929bb82eb9",
+  "url": "http://127.0.0.1:8765/#research-models",
+  "platform": "macOS ARM64",
+  "data_classification": "synthetic; unverified provenance, eligibility, and freshness",
+  "forecast": {
+    "model": "Ridge",
+    "as_of": "2026-10-23",
+    "symbols": {
+      "QQQ": -0.761,
+      "SPY": -0.627
+    },
+    "unit": "percent expected five-session return",
+    "display_classification": "forecast only; unverified",
+    "orders_created": 0
+  },
+  "screenshot_persisted": false,
+  "limitations": [
+    "This manual observation is workflow evidence only and makes no market-performance claim.",
+    "The exact app SHA differs from the training source SHA.",
+    "This follow-up did not independently verify API-restart persistence or portfolio-target creation."
+  ]
+}
