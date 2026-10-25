@@ -1,0 +1,80 @@
+{
+  "schema_version": 1,
+  "recorded_at_utc": "2026-10-24T23:28:09Z",
+  "status": "partial_acceptance",
+  "application_source_sha": "7d60005b4dd1a13a7b2ae0d4bbc2cb8d393f45df",
+  "static_export_source_sha": "7d60005b4dd1a13a7b2ae0d4bbc2cb8d393f45df",
+  "colab": {
+    "environment": "free Google Colab CPU, reused active runtime",
+    "run_id": "20261024T223420Z-2791eda6",
+    "static_build": {"status": "passed", "elapsed_seconds": 63.12},
+    "static_export_validation": {"status": "passed", "elapsed_seconds": 0.11},
+    "handoff_archive": "artifacts/colab/verification/quantlab-static-export-7d60005b4dd1a13a7b2ae0d4bbc2cb8d393f45df-20261024T232113Z-139e7e49-handoff.zip",
+    "handoff_sha256": "9c9dab28712cbc6ab7a8e20321a35faef36e61d9c5d46846a2ef3c1333f154b1",
+    "static_export_sha256": "b1801e711927d8b77452f31c44f66238c4ecb21cdda96bd2d198fe7b1f549466",
+    "static_export_files": 19,
+    "local_export_validation": "passed"
+  },
+  "macos_arm64": {
+    "runtime_compatibility": "passed",
+    "checks": [
+      "optimizer constraints",
+      "model loading and inference",
+      "shared quantlab_core imports",
+      "SQLite",
+      "DuckDB and Parquet",
+      "stored-market search",
+      "API startup",
+      "persistence",
+      "shutdown"
+    ],
+    "synthetic_model_portability": "passed",
+    "synthetic_model_portability_details": {
+      "bundle_source_sha": "f5b462daab9e95598b0468da3eb2b9aa62621c9a",
+      "bundle_sha256": "5fab45334437b6996a4a43fa69ebdef3cb690f710a4a79d8d1353a929bb82eb9",
+      "import_register_activate": "passed",
+      "forecast_only_inference": "passed",
+      "reference_parity_error": 0,
+      "restart": "stable",
+      "orders": 0,
+      "targets": "absent"
+    },
+    "chrome_extension_ui": {
+      "route": "http://127.0.0.1:8765/#research-models",
+      "data_directory": "/private/tmp/quantlab-mac-browser-7d60005b4dd1a13a7b2ae0d4bbc2cb8d393f45df/data",
+      "model": "ridge · v1",
+      "signal_session": "2024-01-02",
+      "symbol": "QLSMOKE",
+      "eligibility_source": "Synthetic ARM64 portability fixture",
+      "forecast_horizon_sessions": 5,
+      "forecast_percent": 0.427,
+      "result_label": "forecast only; provenance, eligibility, and freshness unverified",
+      "orders_created": 0,
+      "screenshot_captured_in_acceptance_session": true
+    },
+    "provider_credentials_configured": false,
+    "external_market_data_or_orders": false
+  },
+  "release_package": {
+    "manifest_validation": "passed",
+    "fresh_locked_dependency_install": "pending",
+    "install_attempts": [
+      "offline sandbox cache access was denied",
+      "online retry could not resolve PyPI",
+      "scoped offline retry found polars-runtime-32==1.44.2 missing from cache"
+    ]
+  },
+  "release_gates_pending": [
+    "full Python suite and pytest --durations=20 profile",
+    "Ruff",
+    "full browser release smoke",
+    "deterministic synthetic historical backtest",
+    "separate clean-runtime setup",
+    "fresh locked package dependency installation",
+    "current-SHA ARM64 CI"
+  ],
+  "limitations": [
+    "The model bundle was trained at an earlier source SHA than the application/export.",
+    "Synthetic fixture results establish portability and workflow behavior only, not market performance or provider rights."
+  ]
+}
