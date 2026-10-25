@@ -687,7 +687,7 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         self.assertEqual(page.viewport, {"width": 320, "height": 844})
         self.assertEqual(page.section_id, "portfolio")
         self.assertIn("document.documentElement.scrollWidth", page.expression)
-        self.assertIn("section.getBoundingClientRect()", page.expression)
+        self.assertIn("section?.getBoundingClientRect()", page.expression)
 
         page.metrics["documentWidth"] = 321
         with self.assertRaisesRegex(AssertionError, "#portfolio.*320px"):
