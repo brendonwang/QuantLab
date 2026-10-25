@@ -696,7 +696,10 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         source = TARGETED_SCRIPT.read_text(encoding="utf-8")
         self.assertIn("for width in (390, 320):", source)
         self.assertIn("check_populated_responsive_layout(page, args.section, width)", source)
-        self.assertIn("a[href], button, input, select, textarea, [role=\"button\"]", source)
+        self.assertIn(
+            "a[href], button, input, select, textarea, summary, [role=\"button\"]",
+            source,
+        )
 
     def test_targeted_responsive_layout_rejects_clipped_controls(self):
         class Page:
@@ -877,6 +880,10 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         self.assertIn('payload["status"] = "degraded"', source)
         self.assertIn('page.get_by_role("alert")', source)
         self.assertIn('state["degraded"] = False', source)
+        self.assertIn(
+            'state["degraded"] = True\n    page.reload(wait_until="domcontentloaded")',
+            source,
+        )
         self.assertIn('name="Refresh diagnostics and log"', source)
         self.assertIn('if args.section == "settings":', source)
         self.assertIn("check_settings_worker_liveness(page, base_url)", source)

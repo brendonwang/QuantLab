@@ -48,7 +48,7 @@ def check_populated_responsive_layout(page, section: str, width: int) -> None:
           const section = document.getElementById(sectionId);
           const rect = section?.getBoundingClientRect();
           const controls = Array.from(section?.querySelectorAll(
-            'a[href], button, input, select, textarea, [role="button"]'
+            'a[href], button, input, select, textarea, summary, [role="button"]'
           ) ?? []);
           return {
             viewport: window.innerWidth,
@@ -161,6 +161,10 @@ def check_settings_worker_liveness(page, base_url: str) -> None:
     facts.nth(0).get_by_text("ok", exact=True).wait_for(timeout=10000)
     facts.nth(1).get_by_text("alive", exact=True).wait_for(timeout=10000)
     facts.nth(2).get_by_text("alive", exact=True).wait_for(timeout=10000)
+    state["degraded"] = True
+    page.reload(wait_until="domcontentloaded")
+    facts.nth(0).get_by_text("degraded", exact=True).wait_for(timeout=10000)
+    facts.nth(1).get_by_text("unavailable", exact=True).wait_for(timeout=10000)
 
 
 def check_market_controls_single_column(page, width: int) -> None:
