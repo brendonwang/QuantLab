@@ -60,6 +60,8 @@ def check_populated_responsive_layout(page, section: str, width: int) -> None:
             controls: controls.map(control => {
               const controlRect = control.getBoundingClientRect();
               const style = getComputedStyle(control);
+              const table = control.closest('.table-scroll');
+              const tableStyle = table && getComputedStyle(table);
               return {
                 left: controlRect.left,
                 right: controlRect.right,
@@ -67,6 +69,8 @@ def check_populated_responsive_layout(page, section: str, width: int) -> None:
                   style.display !== 'none' && style.visibility !== 'hidden',
                 enabled: !control.matches(':disabled') &&
                   control.getAttribute('aria-disabled') !== 'true',
+                scrollableTable: Boolean(table && table.scrollWidth > table.clientWidth &&
+                  ['auto', 'scroll'].includes(tableStyle.overflowX)),
               };
             }),
             tables: Array.from(section?.querySelectorAll('.table-scroll') ?? [])
@@ -97,7 +101,11 @@ def check_populated_responsive_layout(page, section: str, width: int) -> None:
             f"Populated #{section} layout overflows or is clipped at {width}px: {metrics}"
         )
     visible_controls = [control for control in metrics["controls"] if control["visible"]]
-    if any(control["left"] < 0 or control["right"] > width for control in visible_controls):
+    if any(
+        (control["left"] < 0 or control["right"] > width)
+        and not control.get("scrollableTable", False)
+        for control in visible_controls
+    ):
         raise AssertionError(
             f"Visible controls are clipped in populated #{section} at {width}px: {metrics}"
         )
