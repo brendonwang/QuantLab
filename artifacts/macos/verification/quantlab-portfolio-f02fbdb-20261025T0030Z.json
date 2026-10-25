@@ -1,0 +1,45 @@
+{
+  "allocation_events": 9,
+  "allocation_method": "mean_variance",
+  "api_export_match": true,
+  "api_restart_and_browser_reload": "passed",
+  "artifact_provenance_and_forecast_validation": "passed",
+  "code_revision": "f02fbdb728c35d36cf404821102c60ec740e39e3",
+  "data_class": "generated synthetic bars only",
+  "data_dir": "/private/tmp/quantlab-portfolio-mac-f02fbdb-1wsD0G/data",
+  "effective_config_sha256": "cc8bc82671f84b99e4aa13a8477c219cc7a6855b17866c09e80c2ce56bbcb1bc",
+  "input_bars_sha256": "3a1685f41945f70a2ea9b66acd5cc2aa23d66b96dc068bc3f5d3a83375b5a851",
+  "job_id": 1,
+  "job_status": "completed",
+  "last_optimizer_event": {
+    "actual_cash_weight": 0.9999999966504536,
+    "actual_weights": {
+      "QLPORT": 3.3495463532322665e-09
+    },
+    "cash_weight": 1.0,
+    "execution_session": "2025-02-18",
+    "optimizer_diagnostics": {
+      "actual_sector_exposure": null,
+      "estimated_cost_fraction": 0.0,
+      "expected_return_5d": 0.0,
+      "expected_risk_5d": 0.0,
+      "sector_classifications": null,
+      "target_sector_exposure": null,
+      "turnover_fraction": 3.3495463532322665e-09
+    },
+    "signal_session": "2025-02-14",
+    "weights": {
+      "QLPORT": 0.0
+    }
+  },
+  "market_data_provider": "synthetic",
+  "market_data_rows": null,
+  "optimizer_events_checked": 9,
+  "orders_created": false,
+  "platform": "macOS ARM64 local development app",
+  "portfolio_browser_initial_render": "passed",
+  "provider_credentials_used": false,
+  "result_status": "synthetic workflow evidence only; no performance claim",
+  "run_id": "ec5ae6d89534f933b29c8392fe8733fb95017fa836ec38f16b8a68bf814ce51e",
+  "source_sha": "f02fbdb728c35d36cf404821102c60ec740e39e3"
+}

@@ -1,0 +1,224 @@
+{
+  "base_sha": "7d60005b4dd1a13a7b2ae0d4bbc2cb8d393f45df",
+  "checks": [
+    {
+      "check": "change-based-plan",
+      "elapsed_seconds": 0.22,
+      "exit_code": 0,
+      "source_sha": "f02fbdb728c35d36cf404821102c60ec740e39e3",
+      "status": "passed"
+    },
+    {
+      "check": "focused-training-result-import-tests",
+      "elapsed_seconds": 35.12,
+      "exit_code": 0,
+      "source_sha": "f02fbdb728c35d36cf404821102c60ec740e39e3",
+      "status": "passed"
+    },
+    {
+      "check": "focused-training-result-api-integration",
+      "elapsed_seconds": 11.88,
+      "exit_code": 0,
+      "source_sha": "f02fbdb728c35d36cf404821102c60ec740e39e3",
+      "status": "passed"
+    },
+    {
+      "check": "docs-only-diff-check",
+      "elapsed_seconds": 0.21,
+      "exit_code": 0,
+      "source_sha": "f02fbdb728c35d36cf404821102c60ec740e39e3",
+      "status": "passed"
+    },
+    {
+      "check": "focused-settings-optimizer-notebook-harness",
+      "elapsed_seconds": 17.68,
+      "exit_code": 0,
+      "source_sha": "f02fbdb728c35d36cf404821102c60ec740e39e3",
+      "status": "passed"
+    },
+    {
+      "check": "focused-settings-optimizer-notebook-harness",
+      "elapsed_seconds": 25.76,
+      "exit_code": 0,
+      "source_sha": "f02fbdb728c35d36cf404821102c60ec740e39e3",
+      "status": "passed"
+    },
+    {
+      "check": "focused-python-tests",
+      "elapsed_seconds": 14.51,
+      "exit_code": 0,
+      "source_sha": "f02fbdb728c35d36cf404821102c60ec740e39e3",
+      "status": "passed"
+    },
+    {
+      "check": "targeted-browser-portfolio",
+      "elapsed_seconds": 0.32,
+      "exit_code": 1,
+      "source_sha": "f02fbdb728c35d36cf404821102c60ec740e39e3",
+      "status": "failed"
+    },
+    {
+      "check": "targeted-browser-static-build",
+      "elapsed_seconds": 116.44,
+      "exit_code": 0,
+      "source_sha": "f02fbdb728c35d36cf404821102c60ec740e39e3",
+      "status": "passed"
+    },
+    {
+      "check": "targeted-browser-static-export-validation",
+      "elapsed_seconds": 0.11,
+      "exit_code": 0,
+      "source_sha": "f02fbdb728c35d36cf404821102c60ec740e39e3",
+      "status": "passed"
+    },
+    {
+      "check": "targeted-browser-portfolio",
+      "elapsed_seconds": 117.72,
+      "exit_code": 0,
+      "source_sha": "f02fbdb728c35d36cf404821102c60ec740e39e3",
+      "status": "passed"
+    },
+    {
+      "check": "release-full-python-suite",
+      "elapsed_seconds": 525.28,
+      "exit_code": 0,
+      "source_sha": "f02fbdb728c35d36cf404821102c60ec740e39e3",
+      "status": "passed"
+    }
+  ],
+  "evidence": {
+    "archive": "quantlab-verification-f02fbdb728c35d36cf404821102c60ec740e39e3-20261024T223420Z-2791eda6-evidence.zip",
+    "archive_sha256": "e02f28d274dfa968f0307a5ac481792cc6dc05ec3de98450b9f766bdccb5e10e",
+    "log": "quantlab-verification-f02fbdb728c35d36cf404821102c60ec740e39e3-20261024T223420Z-2791eda6.log",
+    "log_sha256": "fa4313369024cab960245523b5b9ba563096ba9253b71e038a36c9acd076ca06",
+    "manifest": "quantlab-verification-f02fbdb728c35d36cf404821102c60ec740e39e3-20261024T223420Z-2791eda6.json",
+    "manifest_sha256": "af1ec3dca4e26def54a0a0b1eb96d7fc25d1d056ae4b1fe8df6786c243e45d63"
+  },
+  "format": "quantlab-colab-verification-summary-v1",
+  "python_suite_profile": {
+    "command": "uv run --python 3.12.10 pytest --durations=20",
+    "display_elapsed": "0:08:41",
+    "manifest_elapsed_seconds": 525.28,
+    "parallelism": "serial; isolation is unverified",
+    "passed": 758,
+    "slowest_20": [
+      {
+        "seconds": 40.45,
+        "test": "apps/api/tests/test_api.py::ApiTest::test_experiment_validation_rejects_leakage_and_unapproved_fields"
+      },
+      {
+        "seconds": 20.25,
+        "test": "apps/api/tests/test_api.py::ApiTest::test_model_registry_actions_reject_metadata_that_differs_from_bundle"
+      },
+      {
+        "seconds": 15.73,
+        "test": "apps/api/tests/test_api.py::ApiTest::test_registered_model_backtest_is_exact_and_out_of_sample"
+      },
+      {
+        "seconds": 13.53,
+        "test": "tests/test_quantlab_core_training_run.py::TrainingRunTests::test_rejects_modified_dataset_rights_and_holdout_observations"
+      },
+      {
+        "seconds": 9.5,
+        "test": "apps/api/tests/test_api.py::ApiTest::test_alpaca_training_result_import_uses_registered_v3_manifest"
+      },
+      {
+        "seconds": 9.43,
+        "test": "tests/test_quantlab_core_training_run.py::TrainingRunTests::test_synthetic_fixture_runs_shared_ridge_training_and_hashes_outputs"
+      },
+      {
+        "seconds": 9.38,
+        "test": "apps/api/tests/test_api.py::ApiTest::test_model_registry_versions_are_immutable_and_activation_is_audited"
+      },
+      {
+        "seconds": 9.1,
+        "test": "tests/test_quantlab_core_training_run.py::TrainingRunTests::test_alpaca_training_uses_all_adjusted_bars_and_never_falls_back_to_raw"
+      },
+      {
+        "seconds": 8.56,
+        "test": "tests/test_quantlab_core_training_run.py::TrainingRunTests::test_colab_hyperparameter_cell_saves_validated_search_report"
+      },
+      {
+        "seconds": 7.59,
+        "test": "apps/api/tests/test_api.py::ApiTest::test_experiment_requires_registered_job_and_exact_job_contract"
+      },
+      {
+        "seconds": 7.12,
+        "test": "apps/api/tests/test_api.py::ApiTest::test_experiment_history_is_metadata_only_and_newest_first"
+      },
+      {
+        "seconds": 6.6,
+        "test": "tests/test_quantlab_core_training_run.py::TrainingRunTests::test_synthetic_training_rejects_provider_bars_and_fake_generator_metadata"
+      },
+      {
+        "seconds": 6.54,
+        "test": "apps/api/tests/test_api.py::ApiTest::test_training_job_registration_is_bounded_and_content_addressed"
+      },
+      {
+        "seconds": 6.52,
+        "test": "tests/test_quantlab_core_model_bundle.py::ModelBundleTests::test_source_revision_is_validated_and_embedded_in_bundle"
+      },
+      {
+        "seconds": 6.25,
+        "test": "apps/api/tests/test_api.py::ApiTest::test_mean_variance_backtest_uses_point_in_time_history_and_persists_targets"
+      },
+      {
+        "seconds": 5.8,
+        "test": "tests/test_colab_workflows.py::ColabWorkflowValidationTests::test_synthetic_model_comparison_command_binds_outputs_to_source_sha"
+      },
+      {
+        "seconds": 5.75,
+        "test": "apps/api/tests/test_api.py::ApiTest::test_training_result_import_validates_linkage_and_is_idempotent"
+      },
+      {
+        "seconds": 5.74,
+        "test": "apps/api/tests/test_api.py::ApiTest::test_training_result_import_rejects_hash_and_bundle_metadata_mismatches"
+      },
+      {
+        "seconds": 5.71,
+        "test": "apps/api/tests/test_supervised_paper_sessions.py::SupervisedPaperSessionTest::test_signal_builder_uses_point_in_time_features_and_exact_membership"
+      },
+      {
+        "seconds": 5.52,
+        "test": "apps/api/tests/test_api.py::ApiTest::test_synthetic_job_registration_requires_exact_registered_manifest"
+      }
+    ],
+    "status": "passed",
+    "test_elapsed_seconds": 521.33
+  },
+  "release_gates": [
+    {
+      "gate": "serial full Python suite with pytest --durations=20",
+      "source_sha": "f02fbdb728c35d36cf404821102c60ec740e39e3",
+      "status": "passed"
+    },
+    {
+      "gate": "Ruff",
+      "source_sha": "f02fbdb728c35d36cf404821102c60ec740e39e3",
+      "status": "pending"
+    },
+    {
+      "gate": "full browser smoke",
+      "source_sha": "f02fbdb728c35d36cf404821102c60ec740e39e3",
+      "status": "pending"
+    },
+    {
+      "gate": "deterministic synthetic historical backtest",
+      "source_sha": "f02fbdb728c35d36cf404821102c60ec740e39e3",
+      "status": "pending"
+    },
+    {
+      "gate": "setup in a separate clean Colab runtime",
+      "source_sha": "f02fbdb728c35d36cf404821102c60ec740e39e3",
+      "status": "pending"
+    },
+    {
+      "gate": "macOS ARM64 acceptance",
+      "source_sha": "f02fbdb728c35d36cf404821102c60ec740e39e3",
+      "status": "pending"
+    }
+  ],
+  "run_id": "20261024T223420Z-2791eda6",
+  "runtime": "active free Colab Linux CPU; dependencies and Chromium reused; not a clean-runtime setup pass",
+  "source_sha": "f02fbdb728c35d36cf404821102c60ec740e39e3"
+}
