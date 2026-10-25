@@ -1277,6 +1277,12 @@ class ColabBrowserSmokeTests(unittest.TestCase):
             "manifest": {
                 "input_bars_sha256": input_bars_sha256([bar]),
                 "parameters": {"strategy_config_sha256": config_sha256},
+                "events": [{
+                    "signals": [{
+                        "symbol": "QLPORT",
+                        "expected_absolute_return_5d": 0.01,
+                    }]
+                }],
             }
         }
 
@@ -1292,6 +1298,23 @@ class ColabBrowserSmokeTests(unittest.TestCase):
             TARGETED.assert_portfolio_artifact_provenance(
                 artifact, [bar], {**config, "threshold": 0}
             )
+
+    def test_portfolio_provenance_rejects_missing_or_non_finite_forecasts(self):
+        for events in (
+            [],
+            [{"signals": []}],
+            [{"signals": [{"expected_absolute_return_5d": None}]}],
+            [{"signals": [{"expected_absolute_return_5d": float("nan")}]}],
+            [{"signals": [{"expected_absolute_return_5d": float("inf")}]}],
+        ):
+            with self.subTest(events=events), self.assertRaisesRegex(
+                AssertionError, "forecasts are missing or non-finite"
+            ):
+                TARGETED.assert_portfolio_forecasts_finite(events)
+
+        TARGETED.assert_portfolio_forecasts_finite(
+            [{"signals": [{"expected_absolute_return_5d": 0.01}]}]
+        )
 
     def test_portfolio_artifact_input_bars_reconstructs_exact_union(self):
         from datetime import date

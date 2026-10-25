@@ -2062,6 +2062,7 @@ def assert_portfolio_artifact_provenance(
 
     manifest = artifact.get("manifest", {})
     parameters = manifest.get("parameters", {})
+    assert_portfolio_forecasts_finite(manifest.get("events", []))
     expected_config_sha256 = hashlib.sha256(
         json.dumps(
             strategy_config, sort_keys=True, separators=(",", ":"), allow_nan=False
@@ -2074,6 +2075,25 @@ def assert_portfolio_artifact_provenance(
         raise AssertionError(
             "Persisted artifact does not match stored fixture bars and submitted strategy config."
         )
+
+
+def assert_portfolio_forecasts_finite(events: list[dict[str, object]]) -> None:
+    from math import isfinite
+
+    if not events or any(
+        not event.get("signals")
+        or any(
+            isinstance(value, bool)
+            or not isinstance(value, (int, float))
+            or not isfinite(value)
+            for value in (
+                signal.get("expected_absolute_return_5d")
+                for signal in event["signals"]
+            )
+        )
+        for event in events
+    ):
+        raise AssertionError("Persisted Portfolio forecasts are missing or non-finite.")
 
 
 def portfolio_artifact_input_bars(
