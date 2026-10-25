@@ -408,6 +408,13 @@ class ColabNotebookSetupTests(unittest.TestCase):
         )
         self.assertIn("setup-only gate", clean_gate)
         self.assertIn("Record full-suite, Ruff, browser-smoke", clean_gate)
+        self.assertIn("run the first code cell under Change-based verification tiers", clean_gate)
+        clean_setup_instructions = next(
+            "".join(cell.get("source", []))
+            for cell in notebook["cells"]
+            if cell.get("id") == "clean-runtime-setup-check"
+        )
+        self.assertIn("SHA-pinned manifest/log helpers", clean_setup_instructions)
 
     def test_alpaca_fixture_vertical_runs_as_a_pinned_linux_browser_check(self):
         notebook = json.loads(NOTEBOOK.read_text(encoding="utf-8"))
