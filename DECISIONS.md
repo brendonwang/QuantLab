@@ -490,7 +490,7 @@ Strategy backtests may pin a registered bundle by its exact SHA. Validate the re
 ## D-068 — Report corporate-action coverage separately from bar completeness
 
 **Status:** Accepted
-**Decision:** The market-data quality response reports counts of stored rows marked `unknown`, `snapshot`, and `verified`; display those counts in the Market Data panel. Keep the existing `valid` field limited to session coverage, duplicates, and unexpected rows. A `verified` value remains an operator attestation, not independent proof of source rights or action completeness, and the report must not promote snapshot or unknown rows or weaken action-sensitive consumer gates.
+**Decision:** The market-data quality response reports counts of stored rows marked `unknown`, `snapshot`, and `verified`; display those counts in the Market Data panel. Keep the existing `valid` field limited to session coverage, duplicates, and unexpected rows. Corporate-action status describes action-data completeness for the interval and is separate from provider-rights review and data provenance. Generated synthetic histories may be marked verified because their action data is known by construction; for operator-supplied imports, `verified` is an operator attestation, not independent proof. The report must not promote snapshot or unknown rows or weaken action-sensitive consumer gates.
 
 **Reason:** Operators need to see which persisted rows remain ineligible for raw action-sensitive analysis without conflating corporate-action coverage with bar-session completeness or provider entitlement.
 
