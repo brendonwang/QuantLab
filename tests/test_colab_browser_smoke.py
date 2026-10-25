@@ -657,6 +657,134 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         )
         self.assertIn(("active.wait_for", {"state": "visible", "timeout": 10000}), calls)
 
+    def test_targeted_responsive_layout_checks_populated_sections_at_mobile_widths(self):
+        class Page:
+            def __init__(self):
+                self.viewport = None
+                self.section_id = None
+                self.metrics = {
+                    "viewport": 320,
+                    "documentWidth": 320,
+                    "bodyWidth": 320,
+                    "sectionVisible": True,
+                    "sectionLeft": 0,
+                    "sectionRight": 320,
+                    "controls": [],
+                    "tables": [],
+                }
+
+            def set_viewport_size(self, viewport):
+                self.viewport = viewport
+
+            def evaluate(self, expression, section_id):
+                self.expression = expression
+                self.section_id = section_id
+                return self.metrics
+
+        page = Page()
+        TARGETED.check_populated_responsive_layout(page, "portfolio", 320)
+
+        self.assertEqual(page.viewport, {"width": 320, "height": 844})
+        self.assertEqual(page.section_id, "portfolio")
+        self.assertIn("document.documentElement.scrollWidth", page.expression)
+        self.assertIn("section.getBoundingClientRect()", page.expression)
+
+        page.metrics["documentWidth"] = 321
+        with self.assertRaisesRegex(AssertionError, "#portfolio.*320px"):
+            TARGETED.check_populated_responsive_layout(page, "portfolio", 320)
+
+        source = TARGETED_SCRIPT.read_text(encoding="utf-8")
+        self.assertIn("for width in (390, 320):", source)
+        self.assertIn("check_populated_responsive_layout(page, args.section, width)", source)
+        self.assertIn("a[href], button, input, select, textarea, [role=\"button\"]", source)
+
+    def test_targeted_responsive_layout_rejects_clipped_controls(self):
+        class Page:
+            def set_viewport_size(self, viewport):
+                pass
+
+            def evaluate(self, expression, section_id):
+                return {
+                    "viewport": 390,
+                    "documentWidth": 390,
+                    "bodyWidth": 390,
+                    "sectionVisible": True,
+                    "sectionLeft": 0,
+                    "sectionRight": 390,
+                    "controls": [
+                        {"left": -1, "right": 40, "visible": True, "enabled": True}
+                    ],
+                    "tables": [],
+                }
+
+        with self.assertRaisesRegex(AssertionError, "Visible controls are clipped"):
+            TARGETED.check_populated_responsive_layout(Page(), "settings", 390)
+
+    def test_targeted_responsive_layout_requires_enabled_control_when_present(self):
+        class Page:
+            def set_viewport_size(self, viewport):
+                pass
+
+            def evaluate(self, expression, section_id):
+                return {
+                    "viewport": 320,
+                    "documentWidth": 320,
+                    "bodyWidth": 320,
+                    "sectionVisible": True,
+                    "sectionLeft": 0,
+                    "sectionRight": 320,
+                    "controls": [
+                        {"left": 8, "right": 40, "visible": True, "enabled": False}
+                    ],
+                    "tables": [],
+                }
+
+        with self.assertRaisesRegex(AssertionError, "no enabled visible control"):
+            TARGETED.check_populated_responsive_layout(Page(), "paper-trading", 320)
+
+    def test_targeted_responsive_layout_allows_sections_without_controls(self):
+        class Page:
+            def set_viewport_size(self, viewport):
+                pass
+
+            def evaluate(self, expression, section_id):
+                return {
+                    "viewport": 320,
+                    "documentWidth": 320,
+                    "bodyWidth": 320,
+                    "sectionVisible": True,
+                    "sectionLeft": 0,
+                    "sectionRight": 320,
+                    "controls": [],
+                    "tables": [],
+                }
+
+        TARGETED.check_populated_responsive_layout(Page(), "portfolio", 320)
+
+    def test_targeted_responsive_layout_allows_contained_scrollable_table(self):
+        class Page:
+            def set_viewport_size(self, viewport):
+                pass
+
+            def evaluate(self, expression, section_id):
+                return {
+                    "viewport": 320,
+                    "documentWidth": 320,
+                    "bodyWidth": 320,
+                    "sectionVisible": True,
+                    "sectionLeft": 0,
+                    "sectionRight": 320,
+                    "controls": [
+                        {"left": 8, "right": 40, "visible": True, "enabled": True}
+                    ],
+                    "tables": [{
+                        "left": 8, "right": 312, "visible": True,
+                        "clientWidth": 304, "scrollWidth": 650, "overflowX": "auto",
+                    }],
+                }
+
+        TARGETED.check_populated_responsive_layout(Page(), "portfolio", 320)
+
     def test_targeted_dashboard_check_covers_alerts_and_training_history(self):
         targeted = SCRIPT.parents[1] / "scripts" / "colab_browser_targeted.py"
         source = targeted.read_text(encoding="utf-8")

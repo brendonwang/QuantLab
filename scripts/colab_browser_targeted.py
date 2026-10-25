@@ -41,6 +41,86 @@ def check_navigation(page, section: str, heading: str, *, mobile: bool) -> None:
     page.get_by_role("heading", name=heading, exact=True, level=1).wait_for(timeout=10000)
 
 
+def check_populated_responsive_layout(page, section: str, width: int) -> None:
+    page.set_viewport_size({"width": width, "height": 844})
+    metrics = page.evaluate(
+        """sectionId => {
+          const section = document.getElementById(sectionId);
+          const rect = section?.getBoundingClientRect();
+          const controls = Array.from(section?.querySelectorAll(
+            'a[href], button, input, select, textarea, [role="button"]'
+          ) ?? []);
+          return {
+            viewport: window.innerWidth,
+            documentWidth: document.documentElement.scrollWidth,
+            bodyWidth: document.body.scrollWidth,
+            sectionVisible: Boolean(section && rect.width > 0 && rect.height > 0),
+            sectionLeft: rect?.left ?? null,
+            sectionRight: rect?.right ?? null,
+            controls: controls.map(control => {
+              const controlRect = control.getBoundingClientRect();
+              const style = getComputedStyle(control);
+              return {
+                left: controlRect.left,
+                right: controlRect.right,
+                visible: controlRect.width > 0 && controlRect.height > 0 &&
+                  style.display !== 'none' && style.visibility !== 'hidden',
+                enabled: !control.matches(':disabled') &&
+                  control.getAttribute('aria-disabled') !== 'true',
+              };
+            }),
+            tables: Array.from(section?.querySelectorAll('.table-scroll') ?? [])
+              .map(wrapper => {
+                const wrapperRect = wrapper.getBoundingClientRect();
+                return {
+                  left: wrapperRect.left,
+                  right: wrapperRect.right,
+                  visible: wrapperRect.width > 0 && wrapperRect.height > 0,
+                  clientWidth: wrapper.clientWidth,
+                  scrollWidth: wrapper.scrollWidth,
+                  overflowX: getComputedStyle(wrapper).overflowX,
+                };
+              }),
+          };
+        }""",
+        section,
+    )
+    if (
+        metrics["viewport"] != width
+        or metrics["documentWidth"] > width
+        or metrics["bodyWidth"] > width
+        or not metrics["sectionVisible"]
+        or metrics["sectionLeft"] < 0
+        or metrics["sectionRight"] > width
+    ):
+        raise AssertionError(
+            f"Populated #{section} layout overflows or is clipped at {width}px: {metrics}"
+        )
+    visible_controls = [control for control in metrics["controls"] if control["visible"]]
+    if any(control["left"] < 0 or control["right"] > width for control in visible_controls):
+        raise AssertionError(
+            f"Visible controls are clipped in populated #{section} at {width}px: {metrics}"
+        )
+    if visible_controls and not any(control["enabled"] for control in visible_controls):
+        raise AssertionError(
+            f"Populated #{section} has no enabled visible control at {width}px: {metrics}"
+        )
+    for table in metrics["tables"]:
+        if not table["visible"]:
+            continue
+        if table["left"] < 0 or table["right"] > width:
+            raise AssertionError(
+                f"Table wrapper is clipped in populated #{section} at {width}px: {metrics}"
+            )
+        if table["scrollWidth"] > table["clientWidth"] and table["overflowX"] not in {
+            "auto",
+            "scroll",
+        }:
+            raise AssertionError(
+                f"Wide table lacks horizontal scrolling in populated #{section} at {width}px: {metrics}"
+            )
+
+
 def check_settings_worker_liveness(page, base_url: str) -> None:
     response = page.request.get(f"{base_url}/api/settings/diagnostics", timeout=10000)
     if response.status != 200:
@@ -3219,8 +3299,11 @@ def main() -> None:
                                 timeout=10000
                             )
 
-                        page.set_viewport_size({"width": 390, "height": 844})
-                        check_navigation(page, args.section, SECTIONS[args.section], mobile=True)
+                        for width in (390, 320):
+                            check_populated_responsive_layout(page, args.section, width)
+                            check_navigation(
+                                page, args.section, SECTIONS[args.section], mobile=True
+                            )
                         if args.section == "market-data":
                             check_market_controls_single_column(page, 390)
                             check_market_controls_single_column(page, 320)

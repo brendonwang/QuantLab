@@ -365,17 +365,25 @@ class ColabNotebookSetupTests(unittest.TestCase):
         self.assertIn("QUANTLAB_FOCUSED_INTEGRATION_PYTEST", focused_integration)
         self.assertIn('"focused-api-integration"', focused_integration)
         self.assertIn("run_verification_check", focused_integration)
+        self.assertIn("QUANTLAB_BROWSER_SECTIONS", targeted_browser)
         self.assertIn("QUANTLAB_BROWSER_SECTION", targeted_browser)
         self.assertIn(
-            'os.environ.get("QUANTLAB_BROWSER_SECTION", "").strip()',
+            'os.environ.get("QUANTLAB_BROWSER_SECTIONS", "")',
             targeted_browser,
         )
-
         self.assertIn(
-            "Set QUANTLAB_BROWSER_SECTION to the changed frontend section",
+            'os.environ.get("QUANTLAB_BROWSER_SECTION", "")',
             targeted_browser,
         )
-        self.assertIn("Run this cell once per affected section", targeted_browser_instructions)
+        self.assertIn("for section in sections:", targeted_browser)
+        self.assertIn(
+            "unknown_sections = sorted(set(sections) - expected_sections)",
+            targeted_browser,
+        )
+        self.assertIn(
+            "Set `QUANTLAB_BROWSER_SECTIONS` to a comma-separated list of changed sections",
+            targeted_browser_instructions,
+        )
         self.assertIn("uploads two synthetic bars through the UI", targeted_browser_instructions)
         self.assertIn("provider/license labels remain unverified", targeted_browser_instructions)
         self.assertIn("does not contact an external data provider", targeted_browser_instructions)
