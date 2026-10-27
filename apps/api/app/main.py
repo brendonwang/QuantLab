@@ -5076,50 +5076,58 @@ async def import_hyperparameter_search(
                 pass
 
     trials = [trial.model_dump() for trial in payload.trials]
-    for existing in session.scalars(
-        select(ExperimentRun).where(ExperimentRun.training_job_sha256 == job_row.sha256)
-    ):
-        if (
-            existing.status == "completed"
-            and existing.model == source.model
-            and existing.target == source.target
-            and existing.train_start == source.train_start
-            and existing.train_end == source.train_end
-            and existing.validation_start == source.validation_start
-            and existing.validation_end == source.validation_end
-            and existing.seed == payload.seed
-            and existing.model_settings == payload.best_settings
-            and existing.trials == trials
-            and existing.selected_validation_mse == best_mse
-            and existing.code_revision == payload.source_revision
-            and existing.shared_core_version == payload.shared_core_version
+    with _training_result_lock:
+        session.rollback()
+        source = session.get(ExperimentRun, experiment_id)
+        if source is None:
+            raise HTTPException(status_code=404, detail="source experiment not found")
+        job_row = session.get(TrainingJobBundle, source.training_job_sha256)
+        if job_row is None:
+            raise HTTPException(status_code=409, detail="register the matching training job first")
+        for existing in session.scalars(
+            select(ExperimentRun).where(ExperimentRun.training_job_sha256 == job_row.sha256)
         ):
-            response.status_code = 200
-            return existing
+            if (
+                existing.status == "completed"
+                and existing.model == source.model
+                and existing.target == source.target
+                and existing.train_start == source.train_start
+                and existing.train_end == source.train_end
+                and existing.validation_start == source.validation_start
+                and existing.validation_end == source.validation_end
+                and existing.seed == payload.seed
+                and existing.model_settings == payload.best_settings
+                and existing.trials == trials
+                and existing.selected_validation_mse == best_mse
+                and existing.code_revision == payload.source_revision
+                and existing.shared_core_version == payload.shared_core_version
+            ):
+                response.status_code = 200
+                return existing
 
-    experiment = ExperimentRun(
-        status="completed",
-        model=source.model,
-        target=source.target,
-        train_start=source.train_start,
-        train_end=source.train_end,
-        validation_start=source.validation_start,
-        validation_end=source.validation_end,
-        seed=payload.seed,
-        model_settings=payload.best_settings,
-        trials=trials,
-        selected_validation_mse=best_mse,
-        code_revision=payload.source_revision,
-        shared_core_version=payload.shared_core_version,
-        artifact_id=artifact_id,
-        training_job_sha256=job_row.sha256,
-        failure_code=None,
-        created_at=datetime.now(timezone.utc),
-    )
-    session.add(experiment)
-    session.commit()
-    session.refresh(experiment)
-    return experiment
+        experiment = ExperimentRun(
+            status="completed",
+            model=source.model,
+            target=source.target,
+            train_start=source.train_start,
+            train_end=source.train_end,
+            validation_start=source.validation_start,
+            validation_end=source.validation_end,
+            seed=payload.seed,
+            model_settings=payload.best_settings,
+            trials=trials,
+            selected_validation_mse=best_mse,
+            code_revision=payload.source_revision,
+            shared_core_version=payload.shared_core_version,
+            artifact_id=artifact_id,
+            training_job_sha256=job_row.sha256,
+            failure_code=None,
+            created_at=datetime.now(timezone.utc),
+        )
+        session.add(experiment)
+        session.commit()
+        session.refresh(experiment)
+        return experiment
 
 
 @app.post("/api/training-dataset-manifests", status_code=201)

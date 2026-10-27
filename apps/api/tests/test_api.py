@@ -6,6 +6,7 @@ import tempfile
 import time
 import unittest
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -5357,21 +5358,29 @@ class ApiTest(unittest.TestCase):
             selected,
             result["validation_mse"],
         )
-        imported_search = self.client.post(
-            f"/api/experiments/{source['id']}/hyperparameter-search/import", json=matching
+
+        def import_search(_):
+            return self.client.post(
+                f"/api/experiments/{source['id']}/hyperparameter-search/import",
+                json=matching,
+            )
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            concurrent_imports = list(executor.map(import_search, range(2)))
+        self.assertEqual(
+            sorted(response.status_code for response in concurrent_imports), [200, 201]
         )
-        self.assertEqual(imported_search.status_code, 201, imported_search.text)
+        self.assertEqual(
+            concurrent_imports[0].json()["id"], concurrent_imports[1].json()["id"]
+        )
+        imported_search = next(
+            response for response in concurrent_imports if response.status_code == 201
+        )
         self.assertEqual(
             imported_search.json()["artifact_id"], imported_bundle.json()["artifact_id"]
         )
         self.assertEqual(imported_search.json()["model_settings"], selected)
         self.assertEqual(imported_search.json()["verification_status"], "unverified")
-        duplicate = self.client.post(
-            f"/api/experiments/{source['id']}/hyperparameter-search/import", json=matching
-        )
-        self.assertEqual(duplicate.status_code, 200)
-        self.assertEqual(duplicate.json()["id"], imported_search.json()["id"])
-
         mismatched_metric = report(
             [{"settings": selected, "validation_mse": 0.02}], selected, 0.02
         )
