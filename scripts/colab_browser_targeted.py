@@ -28,6 +28,34 @@ SECTIONS = {
     "research-models": "Research / Models",
     "settings": "Settings",
 }
+STATIC_SOURCE_REVISION_MARKER = "quantlab-source-revision.txt"
+
+
+def configured_static_dir() -> Path:
+    configured = os.environ.get("QUANTLAB_STATIC_DIR")
+    static_dir = (
+        Path(configured).expanduser()
+        if configured
+        else ROOT / "apps" / "web" / "out"
+    )
+    if not static_dir.is_absolute():
+        static_dir = ROOT / static_dir
+    return static_dir.resolve()
+
+
+def read_static_source_revision(static_dir: Path) -> str:
+    marker = static_dir / STATIC_SOURCE_REVISION_MARKER
+    if marker.is_symlink() or not marker.is_file():
+        raise SystemExit("Static export source revision marker is missing or invalid.")
+    try:
+        revision = marker.read_text(encoding="ascii").strip()
+    except (OSError, UnicodeError) as error:
+        raise SystemExit(
+            "Static export source revision marker is missing or invalid."
+        ) from error
+    if not re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", revision):
+        raise SystemExit("Static export source revision must be a full lowercase Git SHA.")
+    return revision
 
 
 def check_navigation(page, section: str, heading: str, *, mobile: bool) -> None:
@@ -73,16 +101,23 @@ def check_populated_responsive_layout(page, section: str, width: int) -> None:
                   ['auto', 'scroll'].includes(tableStyle.overflowX)),
               };
             }),
-            tables: Array.from(section?.querySelectorAll('.table-scroll') ?? [])
-              .map(wrapper => {
-                const wrapperRect = wrapper.getBoundingClientRect();
+            tables: Array.from(section?.querySelectorAll('table') ?? [])
+              .map(table => {
+                const rect = table.getBoundingClientRect();
+                const wrapper = table.closest('.table-scroll');
+                const wrapperRect = wrapper?.getBoundingClientRect();
+                const overflowX = wrapper && getComputedStyle(wrapper).overflowX;
                 return {
-                  left: wrapperRect.left,
-                  right: wrapperRect.right,
-                  visible: wrapperRect.width > 0 && wrapperRect.height > 0,
-                  clientWidth: wrapper.clientWidth,
-                  scrollWidth: wrapper.scrollWidth,
-                  overflowX: getComputedStyle(wrapper).overflowX,
+                  visible: rect.width > 0 && rect.height > 0,
+                  overflowing: table.scrollWidth > table.clientWidth ||
+                    rect.left < 0 || rect.right > window.innerWidth,
+                  wrapperPresent: Boolean(wrapper),
+                  wrapperContained: Boolean(wrapper && wrapperRect.width > 0 &&
+                    wrapperRect.height > 0 && wrapperRect.left >= 0 &&
+                    wrapperRect.right <= window.innerWidth),
+                  wrapperScrollable: Boolean(wrapper &&
+                    wrapper.scrollWidth > wrapper.clientWidth &&
+                    ['auto', 'scroll'].includes(overflowX)),
                 };
               }),
           };
@@ -109,23 +144,23 @@ def check_populated_responsive_layout(page, section: str, width: int) -> None:
         raise AssertionError(
             f"Visible controls are clipped in populated #{section} at {width}px: {metrics}"
         )
-    if visible_controls and not any(control["enabled"] for control in visible_controls):
+    if metrics["controls"] and not any(
+        control["visible"] and control["enabled"] for control in metrics["controls"]
+    ):
         raise AssertionError(
             f"Populated #{section} has no enabled visible control at {width}px: {metrics}"
         )
     for table in metrics["tables"]:
-        if not table["visible"]:
-            continue
-        if table["left"] < 0 or table["right"] > width:
+        if table["visible"] and table["wrapperPresent"] and not table["wrapperContained"]:
             raise AssertionError(
                 f"Table wrapper is clipped in populated #{section} at {width}px: {metrics}"
             )
-        if table["scrollWidth"] > table["clientWidth"] and table["overflowX"] not in {
-            "auto",
-            "scroll",
-        }:
+        if table["visible"] and table["overflowing"] and not (
+            table["wrapperContained"] and table["wrapperScrollable"]
+        ):
             raise AssertionError(
-                f"Wide table lacks horizontal scrolling in populated #{section} "
+                "Wide table lacks a contained horizontally scrollable wrapper "
+                f"in populated #{section} "
                 f"at {width}px: {metrics}"
             )
 
@@ -3131,7 +3166,7 @@ def load_synthetic_model_comparison(directory: Path, source_revision: str):
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Check one QuantLab section in the Linux static app with Playwright."
+        description="Check one QuantLab section in the local static app with Playwright."
     )
     parser.add_argument("--section", required=True, choices=SECTIONS)
     parser.add_argument("--expect-text", help="Optional text that must appear in the page.")
@@ -3144,12 +3179,14 @@ def main() -> None:
     if args.synthetic_model_comparison_directory and args.section != "research-models":
         parser.error("--synthetic-model-comparison-directory requires --section research-models")
 
-    if platform.system() != "Linux":
-        raise SystemExit("This targeted browser check is restricted to Linux/Colab.")
+    if platform.system() not in {"Linux", "Darwin"}:
+        raise SystemExit("This targeted browser check supports Linux/Colab and macOS.")
 
-    static_dir = ROOT / "apps" / "web" / "out"
+    static_dir = configured_static_dir()
     if not (static_dir / "index.html").is_file():
-        raise SystemExit("Build the static frontend first; apps/web/out/index.html is missing.")
+        raise SystemExit(f"Static frontend index.html is missing: {static_dir}")
+    static_source_revision = read_static_source_revision(static_dir)
+    print(f"Static source revision: {static_source_revision}", flush=True)
 
     from playwright.sync_api import sync_playwright
 

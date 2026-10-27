@@ -2,6 +2,7 @@ import hashlib
 import importlib.util
 import io
 import json
+import os
 import socket
 import tempfile
 import unittest
@@ -722,6 +723,46 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         )
         self.assertIn(("active.wait_for", {"state": "visible", "timeout": 10000}), calls)
 
+    def test_targeted_runner_uses_static_directory_override_and_keeps_default(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            custom_dir = Path(temporary) / "export"
+            with patch.dict(os.environ, {"QUANTLAB_STATIC_DIR": str(custom_dir)}):
+                self.assertEqual(TARGETED.configured_static_dir(), custom_dir.resolve())
+            self.assertFalse(custom_dir.exists())
+
+        with patch.dict(os.environ, {}, clear=True):
+            self.assertEqual(
+                TARGETED.configured_static_dir(),
+                (TARGETED.ROOT / "apps" / "web" / "out").resolve(),
+            )
+
+        source = TARGETED_SCRIPT.read_text(encoding="utf-8")
+        self.assertIn('platform.system() not in {"Linux", "Darwin"}', source)
+        self.assertIn("static_source_revision = read_static_source_revision(static_dir)", source)
+        self.assertIn('print(f"Static source revision: {static_source_revision}"', source)
+
+    def test_targeted_runner_requires_a_full_lowercase_static_source_revision(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            static_dir = Path(temporary)
+            marker = static_dir / TARGETED.STATIC_SOURCE_REVISION_MARKER
+            with self.assertRaisesRegex(SystemExit, "marker is missing or invalid"):
+                TARGETED.read_static_source_revision(static_dir)
+
+            for revision in ("a" * 40, "b" * 64):
+                marker.write_text(revision + "\n", encoding="ascii")
+                self.assertEqual(TARGETED.read_static_source_revision(static_dir), revision)
+
+            for invalid in ("a" * 39, "A" * 40, "a" * 40 + "\nextra"):
+                marker.write_text(invalid, encoding="ascii")
+                with self.assertRaisesRegex(SystemExit, "full lowercase Git SHA"):
+                    TARGETED.read_static_source_revision(static_dir)
+
+            marker.unlink()
+            marker.symlink_to(static_dir / "marker-target")
+            (static_dir / "marker-target").write_text("c" * 40, encoding="ascii")
+            with self.assertRaisesRegex(SystemExit, "marker is missing or invalid"):
+                TARGETED.read_static_source_revision(static_dir)
+
     def test_targeted_responsive_layout_checks_populated_sections_at_mobile_widths(self):
         class Page:
             def __init__(self):
@@ -810,6 +851,28 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         with self.assertRaisesRegex(AssertionError, "no enabled visible control"):
             TARGETED.check_populated_responsive_layout(Page(), "paper-trading", 320)
 
+    def test_targeted_responsive_layout_rejects_sections_with_only_hidden_controls(self):
+        class Page:
+            def set_viewport_size(self, viewport):
+                pass
+
+            def evaluate(self, expression, section_id):
+                return {
+                    "viewport": 320,
+                    "documentWidth": 320,
+                    "bodyWidth": 320,
+                    "sectionVisible": True,
+                    "sectionLeft": 0,
+                    "sectionRight": 320,
+                    "controls": [
+                        {"left": 8, "right": 40, "visible": False, "enabled": True}
+                    ],
+                    "tables": [],
+                }
+
+        with self.assertRaisesRegex(AssertionError, "no enabled visible control"):
+            TARGETED.check_populated_responsive_layout(Page(), "settings", 320)
+
     def test_targeted_responsive_layout_allows_sections_without_controls(self):
         class Page:
             def set_viewport_size(self, viewport):
@@ -846,12 +909,40 @@ class ColabBrowserSmokeTests(unittest.TestCase):
                         {"left": 8, "right": 40, "visible": True, "enabled": True}
                     ],
                     "tables": [{
-                        "left": 8, "right": 312, "visible": True,
-                        "clientWidth": 304, "scrollWidth": 650, "overflowX": "auto",
+                        "visible": True, "overflowing": True,
+                        "wrapperPresent": True,
+                        "wrapperContained": True, "wrapperScrollable": True,
                     }],
                 }
 
         TARGETED.check_populated_responsive_layout(Page(), "portfolio", 320)
+
+    def test_targeted_responsive_layout_rejects_overflowing_table_without_wrapper(self):
+        class Page:
+            def set_viewport_size(self, viewport):
+                pass
+
+            def evaluate(self, expression, section_id):
+                self.expression = expression
+                return {
+                    "viewport": 320,
+                    "documentWidth": 320,
+                    "bodyWidth": 320,
+                    "sectionVisible": True,
+                    "sectionLeft": 0,
+                    "sectionRight": 320,
+                    "controls": [],
+                    "tables": [{
+                        "visible": True, "overflowing": True,
+                        "wrapperPresent": False,
+                        "wrapperContained": False, "wrapperScrollable": False,
+                    }],
+                }
+
+        page = Page()
+        with self.assertRaisesRegex(AssertionError, "contained horizontally scrollable wrapper"):
+            TARGETED.check_populated_responsive_layout(page, "portfolio", 320)
+        self.assertIn("section?.querySelectorAll('table')", page.expression)
 
     def test_targeted_layout_allows_scrollable_table_control(self):
         class Page:
@@ -877,8 +968,9 @@ class ColabBrowserSmokeTests(unittest.TestCase):
                         }
                     ],
                     "tables": [{
-                        "left": 8, "right": 312, "visible": True,
-                        "clientWidth": 304, "scrollWidth": 650, "overflowX": "auto",
+                        "visible": True, "overflowing": True,
+                        "wrapperPresent": True,
+                        "wrapperContained": True, "wrapperScrollable": True,
                     }],
                 }
 
