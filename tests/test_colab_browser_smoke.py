@@ -1693,7 +1693,10 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         self.assertIn('quality_panel.get_by_text(', source)
         self.assertIn('response, "/api/market-data/search", "GET"', source)
         self.assertIn('"Search locally stored"', source)
-        self.assertIn("Status describes corporate-action data completeness for this interval", panel_source)
+        self.assertIn(
+            "Status describes corporate-action data completeness for this interval",
+            panel_source,
+        )
         self.assertIn("it does not verify provider rights or data provenance", panel_source)
         self.assertIn("“verified” is an operator attestation", panel_source)
 

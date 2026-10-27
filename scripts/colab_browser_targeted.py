@@ -125,7 +125,8 @@ def check_populated_responsive_layout(page, section: str, width: int) -> None:
             "scroll",
         }:
             raise AssertionError(
-                f"Wide table lacks horizontal scrolling in populated #{section} at {width}px: {metrics}"
+                f"Wide table lacks horizontal scrolling in populated #{section} "
+                f"at {width}px: {metrics}"
             )
 
 

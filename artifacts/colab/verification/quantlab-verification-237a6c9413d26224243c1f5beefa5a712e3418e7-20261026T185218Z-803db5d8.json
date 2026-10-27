@@ -110,6 +110,44 @@
       "elapsed_seconds": 386.23,
       "log_path": "/content/quantlab-verification-237a6c9413d26224243c1f5beefa5a712e3418e7-20261026T185218Z-803db5d8.log",
       "completed_at_utc": "2026-10-26T19:10:04.918210+00:00"
+    },
+    {
+      "check": "release-ruff",
+      "source_sha": "237a6c9413d26224243c1f5beefa5a712e3418e7",
+      "command": [
+        "/content/quantlab-tools/uv-0.11.14/local/bin/uv",
+        "run",
+        "--python",
+        "3.12.10",
+        "ruff",
+        "check",
+        "."
+      ],
+      "status": "failed",
+      "started_at_utc": "2026-10-26T21:52:49.057191+00:00",
+      "exit_code": 1,
+      "elapsed_seconds": 0.22,
+      "log_path": "/content/quantlab-verification-237a6c9413d26224243c1f5beefa5a712e3418e7-20261026T185218Z-803db5d8.log",
+      "completed_at_utc": "2026-10-26T21:52:49.280341+00:00"
+    },
+    {
+      "check": "release-ruff",
+      "source_sha": "237a6c9413d26224243c1f5beefa5a712e3418e7",
+      "command": [
+        "/content/quantlab-tools/uv-0.11.14/local/bin/uv",
+        "run",
+        "--python",
+        "3.12.10",
+        "ruff",
+        "check",
+        "."
+      ],
+      "status": "failed",
+      "started_at_utc": "2026-10-27T00:18:39.998757+00:00",
+      "exit_code": 1,
+      "elapsed_seconds": 0.06,
+      "log_path": "/content/quantlab-verification-237a6c9413d26224243c1f5beefa5a712e3418e7-20261026T185218Z-803db5d8.log",
+      "completed_at_utc": "2026-10-27T00:18:40.066512+00:00"
     }
   ],
   "release_gates": [
@@ -120,7 +158,7 @@
     },
     {
       "gate": "Ruff",
-      "status": "pending",
+      "status": "failed",
       "source_sha": "237a6c9413d26224243c1f5beefa5a712e3418e7"
     },
     {

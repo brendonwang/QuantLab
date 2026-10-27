@@ -124,3 +124,51 @@ tests/test_verify_macos_model_portability.py ..............              [100%]
 ======================= 764 passed in 383.87s (0:06:23) ========================
 
 === release-full-python-suite SOURCE_SHA=237a6c9413d26224243c1f5beefa5a712e3418e7 COMMAND=['/content/quantlab-tools/uv-0.11.14/local/bin/uv', 'run', '--python', '3.12.10', 'pytest', '--durations=20'] ===
+E501 Line too long (104 > 100)
+   --> scripts/colab_browser_targeted.py:128:101
+    |
+126 |         }:
+127 |             raise AssertionError(
+128 |                 f"Wide table lacks horizontal scrolling in populated #{section} at {width}px: {metrics}"
+    |                                                                                                     ^^^^
+129 |             )
+    |
+
+E501 Line too long (108 > 100)
+    --> tests/test_colab_browser_smoke.py:1696:101
+     |
+1694 |         self.assertIn('response, "/api/market-data/search", "GET"', source)
+1695 |         self.assertIn('"Search locally stored"', source)
+1696 |         self.assertIn("Status describes corporate-action data completeness for this interval", panel_source)
+     |                                                                                                     ^^^^^^^^
+1697 |         self.assertIn("it does not verify provider rights or data provenance", panel_source)
+1698 |         self.assertIn("“verified” is an operator attestation", panel_source)
+     |
+
+Found 2 errors.
+
+=== release-ruff SOURCE_SHA=237a6c9413d26224243c1f5beefa5a712e3418e7 COMMAND=['/content/quantlab-tools/uv-0.11.14/local/bin/uv', 'run', '--python', '3.12.10', 'ruff', 'check', '.'] ===
+E501 Line too long (104 > 100)
+   --> scripts/colab_browser_targeted.py:128:101
+    |
+126 |         }:
+127 |             raise AssertionError(
+128 |                 f"Wide table lacks horizontal scrolling in populated #{section} at {width}px: {metrics}"
+    |                                                                                                     ^^^^
+129 |             )
+    |
+
+E501 Line too long (108 > 100)
+    --> tests/test_colab_browser_smoke.py:1696:101
+     |
+1694 |         self.assertIn('response, "/api/market-data/search", "GET"', source)
+1695 |         self.assertIn('"Search locally stored"', source)
+1696 |         self.assertIn("Status describes corporate-action data completeness for this interval", panel_source)
+     |                                                                                                     ^^^^^^^^
+1697 |         self.assertIn("it does not verify provider rights or data provenance", panel_source)
+1698 |         self.assertIn("“verified” is an operator attestation", panel_source)
+     |
+
+Found 2 errors.
+
+=== release-ruff SOURCE_SHA=237a6c9413d26224243c1f5beefa5a712e3418e7 COMMAND=['/content/quantlab-tools/uv-0.11.14/local/bin/uv', 'run', '--python', '3.12.10', 'ruff', 'check', '.'] ===
