@@ -1,0 +1,9 @@
+QuantLab macOS ARM64 source compatibility check
+UTC: 2026-10-27T02:31:51Z
+Source SHA: 6922610ddf0094c91d9dd5e49655ec2f58e4605a
+Platform: macOS 26.5.1, Darwin arm64, Python 3.12.9
+Command: env PYTHONPATH=apps/api:packages/quantlab_core/src .venv/bin/python scripts/verify_macos_arm64.py
+Outcome: PASS
+Checks: optimizer constraints and accounting; model load and inference; shared quantlab_core; SQLite; DuckDB/Parquet; stored-market search; API startup; temporary persistence; shutdown.
+Fixture: generated synthetic data in temporary storage. No provider data, credentials, or orders used.
+Scope: this is source-tree ARM64 compatibility evidence. It does not verify T049 browser acceptance, a packaged install, Colab build output, or the remaining T090 release walkthrough.

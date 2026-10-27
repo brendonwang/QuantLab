@@ -1,0 +1,7 @@
+QuantLab T049 focused API checks on macOS ARM64
+UTC: 2026-10-27T02:47:50Z
+Source SHA: 6922610ddf0094c91d9dd5e49655ec2f58e4605a
+Platform: macOS 26.5.1, Darwin arm64, Python 3.12.9
+Command: PYTHONPATH=apps/api:packages/quantlab_core/src .venv/bin/pytest -q apps/api/tests/test_api.py -k 'registered_model_backtest_is_exact_and_out_of_sample or backtest_submission_snapshots_latest_version_and_hides_errors'
+Outcome: 2 passed, 141 deselected, 5.17s; 111 existing NumPy/exchange-calendar deprecation warnings.
+Scope: synthetic API tests for registered-model out-of-sample validation and submission-time strategy snapshot behavior. This is not the T049 browser walkthrough, packaged application acceptance, or a provider/performance claim.
