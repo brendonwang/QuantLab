@@ -1,0 +1,141 @@
+{
+  "acceptance": "T049 model-backed strategy/backtest and local paper workflow; T090 packaged Mac slice",
+  "backtest": {
+    "allocation_method": "mean_variance",
+    "code_revision": "f56e8ee9f59bf1bd8791caba108db84a7297b19b",
+    "data_origin": [
+      "synthetic_generated"
+    ],
+    "end": "2026-10-26",
+    "fills": 40,
+    "final_equity_usd": 99013.44688526118,
+    "initial_cash_usd": 100000.0,
+    "input_bars_sha256": "b7c3654cb404d3628e5ae7943c5a9fe2640628a732151ccb75b61d3833feb21c",
+    "job_id": 2,
+    "max_drawdown": -0.013050246803708365,
+    "model_artifact_id": "41a1321b961eaf0134b9d0f56ca79949a7f0f656c067c4ce035e49c23a8df43f",
+    "persisted_across_service_restart_and_browser_reload": true,
+    "portfolio_cash_at_end_usd": 99013.44688526118,
+    "profit_loss_usd": -986.5531147388247,
+    "result_file": "backtest-result.json",
+    "result_sha256": "362443c548985d0a84e131dd9445e685c3bb40d092bace9ed16e326b162db20a",
+    "run_id": "d14116e591e7522f0e815f3ea786b523633e41435958da11428332f584fc32f3",
+    "start": "2025-10-27",
+    "strictly_after_model_holdout": true,
+    "total_return": -0.009865531147388196,
+    "xnys_sessions": 251
+  },
+  "forecast_after_restart": {
+    "eligibility_source": "synthetic generated demo v1",
+    "expected_absolute_return_5d_percent": -0.726,
+    "forecast_only": true,
+    "orders_created": 0,
+    "provenance_eligibility_freshness_verified": false,
+    "signal_session": "2026-10-26",
+    "symbol": "QLT090"
+  },
+  "local_paper_replay": {
+    "account_id": "a18eaaca-a610-45d1-b38a-7be6825fc214",
+    "average_fill_price_usd": 600.9,
+    "client_order_id": "71af07da-996f-5f02-927b-c14fa8bf5cfd",
+    "eligible_execution_session": "2025-11-03",
+    "ending_cash_usd": 8000.0,
+    "ending_equity_usd": 9883.04,
+    "execution_mode": "local_simulated",
+    "external_orders": 0,
+    "filled_quantity": 3.32834,
+    "initial_cash_usd": 10000.0,
+    "max_symbol_weight": 0.2,
+    "persisted_across_service_restart_and_browser_reload": true,
+    "requested_quantity": 3.32834,
+    "risk_outcome": "passed",
+    "side": "buy",
+    "signal_session": "2025-10-31",
+    "supervised_session_stopped": true,
+    "symbol": "QLT090"
+  },
+  "model": {
+    "bundle_sha256": "41a1321b961eaf0134b9d0f56ca79949a7f0f656c067c4ce035e49c23a8df43f",
+    "bundle_version": "synthetic-ridge-comparison-20261021",
+    "model_type": "ridge",
+    "provenance_verified": false,
+    "registered_and_active_after_restart": true,
+    "target": "absolute_five_session_open_to_open_return",
+    "training_source_sha": "1e355441ee2f9c2c32a79dcd1dc3709234bcccbf"
+  },
+  "recorded_at_utc": "2026-10-27T04:25:00Z",
+  "schema": "quantlab-macos-acceptance-v1",
+  "settings_after_restart": {
+    "alpaca_credentials_configured": false,
+    "application": "ok",
+    "data_directory": "/private/tmp/quantlab-t090-browser-data-long",
+    "tiingo_credentials_configured": false,
+    "version": "0.1.0"
+  },
+  "source": {
+    "app_sha": "f56e8ee9f59bf1bd8791caba108db84a7297b19b",
+    "colab_t049_run": "20261027T031535Z-64edd1ce",
+    "colab_t049_sha": "cb38402867148c4216336aa20a2ce70b8f598b03",
+    "platform": {
+      "architecture": "arm64",
+      "os": "macOS 26.5.1"
+    }
+  },
+  "static_export": {
+    "archive_sha256": "7f288dd4b8dd6402c7e6c40e3b65341687ee0ea439ebf300804c27439a6f7dbd",
+    "content_sha256": "ed04f27ff3ec27c9a6c820dcef973e48527a7600f3856c1ca9401f799c7c4f44",
+    "file_count": 19,
+    "handoff_archive_sha256": "243ebd43f5c5922f66c7ce51498a76d46bb4e461de7a0dedb2414108324be6d7",
+    "package": {
+      "deterministic_builds": "passed",
+      "homepage_served_byte_for_byte": "passed",
+      "locked_runtime_dependencies_installed": 55
+    },
+    "source_revision": "f56e8ee9f59bf1bd8791caba108db84a7297b19b",
+    "validation": "passed"
+  },
+  "strategy": {
+    "allocation_method": "mean_variance",
+    "configuration_sha256": "1b34db59f44d7113ff16dc7b3040f56bc4edc480e390cf883a69c10d6f99d3ec",
+    "max_weight": 0.2,
+    "model_artifact_id": "41a1321b961eaf0134b9d0f56ca79949a7f0f656c067c4ce035e49c23a8df43f",
+    "name": "T049 Synthetic Ridge mean variance",
+    "risk_aversion": 1.0,
+    "strategy_id": 2,
+    "threshold": -1.0,
+    "turnover_penalty": 0.0,
+    "version": 2
+  },
+  "synthetic_market_data": {
+    "coverage": {
+      "duplicates": 0,
+      "end": "2026-10-26",
+      "expected_xnys_sessions": 1713,
+      "missing_sessions": 0,
+      "start": "2020-01-02"
+    },
+    "license_label": "generated",
+    "market_performance_claim": false,
+    "provider": "synthetic",
+    "provider_rights_attestations": 0,
+    "symbol": "QLT090"
+  },
+  "verification_boundary": {
+    "claims": [
+      "all inputs in this acceptance run were synthetic",
+      "model provenance and provider rights remain unverified",
+      "results do not establish predictive performance or model suitability",
+      "paper execution used the local simulator only"
+    ],
+    "colab_linux_t049": "passed at cb38402867148c4216336aa20a2ce70b8f598b03; distinct from Mac app SHA",
+    "macos_arm64_packaged_browser_t049": "passed at f56e8ee9f59bf1bd8791caba108db84a7297b19b",
+    "pending_release_gates": [
+      "full Python suite and duration profile at current SHA",
+      "full Ruff at current SHA",
+      "full browser release smoke at current SHA",
+      "deterministic synthetic historical backtest at current SHA",
+      "separate clean-runtime setup at current SHA",
+      "current-SHA ARM64 CI"
+    ]
+  }
+}
