@@ -29,6 +29,15 @@ SECTIONS = {
     "settings": "Settings",
 }
 STATIC_SOURCE_REVISION_MARKER = "quantlab-source-revision.txt"
+FULL_GIT_SHA = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})\Z")
+MANIFEST_FORMAT = "quantlab-t087-responsive-acceptance-v1"
+STATIC_COMPATIBILITY_PATHS = (
+    "apps/web/",
+    "apps/api/",
+    "packages/quantlab_core/",
+    "pyproject.toml",
+    "uv.lock",
+)
 
 
 def configured_static_dir() -> Path:
@@ -53,9 +62,119 @@ def read_static_source_revision(static_dir: Path) -> str:
         raise SystemExit(
             "Static export source revision marker is missing or invalid."
         ) from error
-    if not re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", revision):
+    if not FULL_GIT_SHA.fullmatch(revision):
         raise SystemExit("Static export source revision must be a full lowercase Git SHA.")
     return revision
+
+
+def checked_out_source_sha() -> str:
+    revision = subprocess.run(
+        ["git", "rev-parse", "HEAD"],
+        cwd=ROOT,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+    if not FULL_GIT_SHA.fullmatch(revision):
+        raise SystemExit("Manifest requires a full lowercase checked-out Git SHA.")
+    return revision
+
+
+def require_clean_tracked_worktree() -> None:
+    status = subprocess.run(
+        ["git", "status", "--porcelain", "--untracked-files=no"],
+        cwd=ROOT,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+    if status:
+        raise SystemExit("Refusing to write a browser manifest with tracked worktree changes.")
+
+
+def require_static_export_compatible(static_source_sha: str, source_sha: str) -> None:
+    changed_paths = subprocess.run(
+        [
+            "git",
+            "diff",
+            "--name-only",
+            static_source_sha,
+            source_sha,
+            "--",
+            *STATIC_COMPATIBILITY_PATHS,
+        ],
+        cwd=ROOT,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.splitlines()
+    if changed_paths:
+        raise SystemExit(
+            "Static export cannot be paired with app-code changes since its marker: "
+            + ", ".join(changed_paths)
+        )
+
+
+def write_section_manifest(
+    path: Path,
+    *,
+    section: str,
+    source_sha: str,
+    static_source_sha: str,
+    platform_name: str,
+    architecture: str,
+    heading_navigation_checks: dict[str, object],
+    responsive_metrics: dict[int, dict[str, object]],
+) -> Path:
+    if not FULL_GIT_SHA.fullmatch(source_sha) or not FULL_GIT_SHA.fullmatch(
+        static_source_sha
+    ):
+        raise ValueError("Manifest revisions must be full lowercase Git SHAs.")
+    if set(responsive_metrics) != {390, 320}:
+        raise ValueError("Manifest requires responsive metrics for 390px and 320px.")
+    manifest = {
+        "format": MANIFEST_FORMAT,
+        "source_sha": source_sha,
+        "static_export_source_sha": static_source_sha,
+        "platform": platform_name,
+        "architecture": architecture,
+        "entries": [
+            {
+                "section": section,
+                "status": "passed",
+                "heading_navigation_checks": heading_navigation_checks,
+                "responsive_metrics": {
+                    str(width): responsive_metrics[width] for width in (390, 320)
+                },
+            }
+        ],
+    }
+    manifest_path = path.expanduser()
+    if not manifest_path.is_absolute():
+        manifest_path = ROOT / manifest_path
+    manifest_path.parent.mkdir(parents=True, exist_ok=True)
+    with manifest_path.open("x", encoding="utf-8") as output:
+        json.dump(manifest, output, indent=2, sort_keys=True)
+        output.write("\n")
+    return manifest_path
+
+
+def isolated_server_environment(source_sha: str | None = None) -> dict[str, str]:
+    env = os.environ.copy()
+    for name in (
+        "TIINGO_API_TOKEN",
+        "TIINGO_RIGHTS_REVIEW_JSON",
+        "ALPACA_PAPER_API_KEY",
+        "ALPACA_PAPER_SECRET_KEY",
+        "ALPACA_MARKET_DATA_RIGHTS_REVIEW_JSON",
+        "QUANTLAB_GITHUB_TOKEN",
+        "GITHUB_TOKEN",
+        "GH_TOKEN",
+    ):
+        env.pop(name, None)
+    if source_sha is not None:
+        env["QUANTLAB_CODE_REVISION"] = source_sha
+    return env
 
 
 def check_navigation(page, section: str, heading: str, *, mobile: bool) -> None:
@@ -69,7 +188,9 @@ def check_navigation(page, section: str, heading: str, *, mobile: bool) -> None:
     page.get_by_role("heading", name=heading, exact=True, level=1).wait_for(timeout=10000)
 
 
-def check_populated_responsive_layout(page, section: str, width: int) -> None:
+def check_populated_responsive_layout(
+    page, section: str, width: int
+) -> dict[str, object]:
     page.set_viewport_size({"width": width, "height": 844})
     metrics = page.evaluate(
         """sectionId => {
@@ -163,6 +284,7 @@ def check_populated_responsive_layout(page, section: str, width: int) -> None:
                 f"in populated #{section} "
                 f"at {width}px: {metrics}"
             )
+    return metrics
 
 
 def check_settings_worker_liveness(page, base_url: str) -> None:
@@ -3175,6 +3297,11 @@ def main() -> None:
         type=Path,
         help="Import the generated synthetic training bundle and comparison report.",
     )
+    parser.add_argument(
+        "--manifest",
+        type=Path,
+        help="Write one exact-source responsive acceptance entry after all checks pass.",
+    )
     args = parser.parse_args()
     if args.synthetic_model_comparison_directory and args.section != "research-models":
         parser.error("--synthetic-model-comparison-directory requires --section research-models")
@@ -3187,22 +3314,21 @@ def main() -> None:
         raise SystemExit(f"Static frontend index.html is missing: {static_dir}")
     static_source_revision = read_static_source_revision(static_dir)
     print(f"Static source revision: {static_source_revision}", flush=True)
+    manifest_source_sha = None
+    if args.manifest is not None:
+        require_clean_tracked_worktree()
+        manifest_source_sha = checked_out_source_sha()
+        require_static_export_compatible(static_source_revision, manifest_source_sha)
+    responsive_metrics: dict[int, dict[str, object]] = {}
+    mobile_navigation_checks: dict[str, object] = {}
 
     from playwright.sync_api import sync_playwright
 
     with tempfile.TemporaryDirectory(prefix="quantlab-targeted-browser-") as temporary:
         temporary_path = Path(temporary)
-        env = os.environ.copy()
-        for name in (
-            "TIINGO_API_TOKEN",
-            "TIINGO_RIGHTS_REVIEW_JSON",
-            "ALPACA_PAPER_API_KEY",
-            "ALPACA_PAPER_SECRET_KEY",
-            "QUANTLAB_GITHUB_TOKEN",
-            "GITHUB_TOKEN",
-            "GH_TOKEN",
-        ):
-            env.pop(name, None)
+        env = isolated_server_environment(
+            manifest_source_sha if args.manifest is not None else None
+        )
         env["QUANTLAB_DATA_DIR"] = str(temporary_path / "data")
         env["QUANTLAB_STATIC_DIR"] = str(static_dir)
         env["PYTHONPATH"] = os.pathsep.join(
@@ -3339,6 +3465,7 @@ def main() -> None:
                         else:
                             page.goto(f"{base_url}/#{args.section}", wait_until="domcontentloaded")
                         check_navigation(page, args.section, SECTIONS[args.section], mobile=False)
+                        desktop_navigation_checked = True
                         if args.section == "market-data":
                             assert market_data_state is not None
                             check_market_data_ingestion(
@@ -3393,17 +3520,25 @@ def main() -> None:
                             )
 
                         for width in (390, 320):
-                            check_populated_responsive_layout(page, args.section, width)
+                            responsive_metrics[width] = check_populated_responsive_layout(
+                                page, args.section, width
+                            )
                             check_navigation(
                                 page, args.section, SECTIONS[args.section], mobile=True
                             )
+                            mobile_navigation_checks[str(width)] = {
+                                "heading": SECTIONS[args.section],
+                                "navigation": "Mobile navigation",
+                                "passed": True,
+                            }
                         if args.section == "market-data":
                             check_market_controls_single_column(page, 390)
                             check_market_controls_single_column(page, 320)
-                        print(
-                            f"Targeted browser check passed: #{args.section} heading and "
-                            "desktop/mobile navigation are correct."
-                        )
+                        if args.manifest is None:
+                            print(
+                                f"Targeted browser check passed: #{args.section} heading and "
+                                "desktop/mobile navigation are correct."
+                            )
                     finally:
                         browser.close()
             finally:
@@ -3413,6 +3548,34 @@ def main() -> None:
                 except subprocess.TimeoutExpired:
                     process.kill()
                     process.wait()
+
+    if args.manifest is not None:
+        require_clean_tracked_worktree()
+        completed_source_sha = checked_out_source_sha()
+        if completed_source_sha != manifest_source_sha:
+            raise SystemExit("Checked-out source SHA changed during the browser check.")
+        require_static_export_compatible(static_source_revision, completed_source_sha)
+        manifest_path = write_section_manifest(
+            args.manifest,
+            section=args.section,
+            source_sha=completed_source_sha,
+            static_source_sha=static_source_revision,
+            platform_name=platform.system(),
+            architecture=platform.machine(),
+            heading_navigation_checks={
+                "desktop": {
+                    "heading": SECTIONS[args.section],
+                    "navigation": "Main navigation",
+                    "passed": desktop_navigation_checked,
+                },
+                "mobile": mobile_navigation_checks,
+            },
+            responsive_metrics=responsive_metrics,
+        )
+        print(
+            f"Targeted browser check passed: #{args.section} heading and "
+            f"desktop/mobile navigation are correct; manifest={manifest_path}"
+        )
 
 
 if __name__ == "__main__":

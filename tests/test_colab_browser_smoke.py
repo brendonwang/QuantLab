@@ -4,6 +4,7 @@ import io
 import json
 import os
 import socket
+import subprocess
 import tempfile
 import unittest
 from datetime import date
@@ -763,6 +764,151 @@ class ColabBrowserSmokeTests(unittest.TestCase):
             with self.assertRaisesRegex(SystemExit, "marker is missing or invalid"):
                 TARGETED.read_static_source_revision(static_dir)
 
+    def test_targeted_manifest_uses_full_head_sha_and_checks_only_tracked_changes(self):
+        source_sha = "a" * 40
+        with patch.object(
+            TARGETED.subprocess,
+            "run",
+            side_effect=[SimpleNamespace(stdout=source_sha + "\n"), SimpleNamespace(stdout="")],
+        ) as run:
+            self.assertEqual(TARGETED.checked_out_source_sha(), source_sha)
+            TARGETED.require_clean_tracked_worktree()
+
+        self.assertEqual(run.call_args_list[0].args[0], ["git", "rev-parse", "HEAD"])
+        status_command = run.call_args_list[1].args[0]
+        self.assertEqual(status_command[:3], ["git", "status", "--porcelain"])
+        self.assertIn("--untracked-files=no", status_command)
+
+        with patch.object(
+            TARGETED.subprocess,
+            "run",
+            return_value=SimpleNamespace(stdout=" M scripts/colab_browser_targeted.py\n"),
+        ):
+            with self.assertRaisesRegex(SystemExit, "tracked worktree changes"):
+                TARGETED.require_clean_tracked_worktree()
+
+        with patch.object(
+            TARGETED.subprocess,
+            "run",
+            return_value=SimpleNamespace(stdout="main\n"),
+        ):
+            with self.assertRaisesRegex(SystemExit, "full lowercase checked-out Git SHA"):
+                TARGETED.checked_out_source_sha()
+
+    def test_targeted_server_environment_removes_review_and_pins_manifest_code_revision(self):
+        ambient = {
+            "ALPACA_MARKET_DATA_RIGHTS_REVIEW_JSON": "configured review",
+            "TIINGO_RIGHTS_REVIEW_JSON": "configured review",
+            "TIINGO_API_TOKEN": "configured token",
+            "ALPACA_PAPER_API_KEY": "configured key",
+            "QUANTLAB_CODE_REVISION": "ambient revision",
+        }
+        with patch.dict(os.environ, ambient):
+            manifest_env = TARGETED.isolated_server_environment("a" * 40)
+            default_env = TARGETED.isolated_server_environment()
+
+        self.assertNotIn("ALPACA_MARKET_DATA_RIGHTS_REVIEW_JSON", manifest_env)
+        self.assertNotIn("TIINGO_RIGHTS_REVIEW_JSON", manifest_env)
+        self.assertNotIn("TIINGO_API_TOKEN", manifest_env)
+        self.assertNotIn("ALPACA_PAPER_API_KEY", manifest_env)
+        self.assertEqual(manifest_env["QUANTLAB_CODE_REVISION"], "a" * 40)
+        self.assertEqual(default_env["QUANTLAB_CODE_REVISION"], "ambient revision")
+        source = TARGETED_SCRIPT.read_text(encoding="utf-8")
+        self.assertIn("env = isolated_server_environment(", source)
+        self.assertIn("manifest_source_sha if args.manifest is not None else None", source)
+
+    def test_targeted_manifest_allows_docs_only_changes_and_rejects_app_code_changes(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            repo = Path(temporary)
+
+            def git(*args):
+                return subprocess.run(
+                    ["git", *args],
+                    cwd=repo,
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                ).stdout.strip()
+
+            git("init", "--quiet")
+            git("config", "user.name", "QuantLab test")
+            git("config", "user.email", "quantlab-test@example.invalid")
+            app_file = repo / "apps" / "web" / "app.js"
+            app_file.parent.mkdir(parents=True)
+            app_file.write_text("base app\n", encoding="utf-8")
+            docs_file = repo / "TASKS.md"
+            docs_file.write_text("base docs\n", encoding="utf-8")
+            git("add", "--all")
+            git("commit", "--quiet", "-m", "base")
+            static_sha = git("rev-parse", "HEAD")
+
+            docs_file.write_text("updated docs\n", encoding="utf-8")
+            git("add", "TASKS.md")
+            git("commit", "--quiet", "-m", "docs only")
+            docs_sha = git("rev-parse", "HEAD")
+
+            with patch.object(TARGETED, "ROOT", repo):
+                TARGETED.require_static_export_compatible(static_sha, docs_sha)
+
+                app_file.write_text("changed app\n", encoding="utf-8")
+                git("add", "apps/web/app.js")
+                git("commit", "--quiet", "-m", "app change")
+                app_sha = git("rev-parse", "HEAD")
+                with self.assertRaisesRegex(SystemExit, "app-code changes"):
+                    TARGETED.require_static_export_compatible(static_sha, app_sha)
+
+    def test_targeted_manifest_writes_one_section_with_sha_and_responsive_metrics(self):
+        source_sha = "a" * 40
+        static_sha = "b" * 40
+        checks = {
+            "desktop": {
+                "heading": "Overview",
+                "navigation": "Main navigation",
+                "passed": True,
+            },
+            "mobile": {
+                "390": {
+                    "heading": "Overview",
+                    "navigation": "Mobile navigation",
+                    "passed": True,
+                },
+                "320": {
+                    "heading": "Overview",
+                    "navigation": "Mobile navigation",
+                    "passed": True,
+                },
+            },
+        }
+        metrics = {
+            390: {"viewport": 390, "documentWidth": 390, "bodyWidth": 390},
+            320: {"viewport": 320, "documentWidth": 320, "bodyWidth": 320},
+        }
+        with tempfile.TemporaryDirectory() as temporary:
+            manifest_path = Path(temporary) / "overview.json"
+            written_path = TARGETED.write_section_manifest(
+                manifest_path,
+                section="overview",
+                source_sha=source_sha,
+                static_source_sha=static_sha,
+                platform_name="Darwin",
+                architecture="arm64",
+                heading_navigation_checks=checks,
+                responsive_metrics=metrics,
+            )
+            written = json.loads(written_path.read_text(encoding="utf-8"))
+
+        self.assertEqual(written["source_sha"], source_sha)
+        self.assertEqual(written["static_export_source_sha"], static_sha)
+        self.assertEqual(written["format"], "quantlab-t087-responsive-acceptance-v1")
+        self.assertEqual(written["platform"], "Darwin")
+        self.assertEqual(written["architecture"], "arm64")
+        self.assertEqual(len(written["entries"]), 1)
+        entry = written["entries"][0]
+        self.assertEqual(entry["section"], "overview")
+        self.assertEqual(entry["status"], "passed")
+        self.assertEqual(entry["heading_navigation_checks"], checks)
+        self.assertEqual(entry["responsive_metrics"], {"390": metrics[390], "320": metrics[320]})
+
     def test_targeted_responsive_layout_checks_populated_sections_at_mobile_widths(self):
         class Page:
             def __init__(self):
@@ -788,10 +934,11 @@ class ColabBrowserSmokeTests(unittest.TestCase):
                 return self.metrics
 
         page = Page()
-        TARGETED.check_populated_responsive_layout(page, "portfolio", 320)
+        metrics = TARGETED.check_populated_responsive_layout(page, "portfolio", 320)
 
         self.assertEqual(page.viewport, {"width": 320, "height": 844})
         self.assertEqual(page.section_id, "portfolio")
+        self.assertEqual(metrics, page.metrics)
         self.assertIn("document.documentElement.scrollWidth", page.expression)
         self.assertIn("section?.getBoundingClientRect()", page.expression)
 
@@ -801,7 +948,8 @@ class ColabBrowserSmokeTests(unittest.TestCase):
 
         source = TARGETED_SCRIPT.read_text(encoding="utf-8")
         self.assertIn("for width in (390, 320):", source)
-        self.assertIn("check_populated_responsive_layout(page, args.section, width)", source)
+        self.assertIn("check_populated_responsive_layout(", source)
+        self.assertIn("page, args.section, width", source)
         self.assertIn(
             "a[href], button, input, select, textarea, summary, [role=\"button\"]",
             source,
