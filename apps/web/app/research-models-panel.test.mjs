@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { hasInvalidInferenceSymbols } from "./inference-symbols.mjs";
 import { hasInvalidInferenceSource } from "./inference-source.mjs";
+import { manifestProviderLabel } from "./training-result-provider.mjs";
 
 test("active models show a loading state while refresh is pending", () => {
   const panel = readFileSync(new URL("./research-models-panel.tsx", import.meta.url), "utf8");
@@ -32,6 +33,16 @@ test("synthetic training jobs use the shared-core retrieval contract", () => {
   const panel = readFileSync(new URL("./research-models-panel.tsx", import.meta.url), "utf8");
 
   assert.match(panel, /Generated synthetic feature rows and targets for an ephemeral smoke artifact; no external data provider, market-data license, or provider credential\./);
+});
+
+test("imported training-result history labels the manifest provider as unverified", () => {
+  const panel = readFileSync(new URL("./research-models-panel.tsx", import.meta.url), "utf8");
+
+  assert.match(panel, /\{manifestProviderLabel\(result\.data_provider\)\}/);
+  assert.equal(manifestProviderLabel("synthetic"), "Manifest provider: synthetic · unverified");
+  for (const provider of [null, undefined, "unknown", "unsupported"]) {
+    assert.equal(manifestProviderLabel(provider), "Manifest provider: unknown · unverified");
+  }
 });
 
 test("hyperparameter search imports require a selected registered run and stay unverified", () => {
