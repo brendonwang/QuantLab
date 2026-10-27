@@ -77,6 +77,12 @@ class FakeDatePage:
 
 
 class ColabBrowserSmokeTests(unittest.TestCase):
+    def test_targeted_browser_uses_installed_chrome_only_on_macos(self):
+        with patch.object(TARGETED.platform, "system", return_value="Darwin"):
+            self.assertEqual(TARGETED.browser_launch_options(), {"channel": "chrome"})
+        with patch.object(TARGETED.platform, "system", return_value="Linux"):
+            self.assertEqual(TARGETED.browser_launch_options(), {})
+
     def test_research_models_fixture_uses_verified_synthetic_history(self):
         from quantlab_core import (
             ParquetMarketDataStore,

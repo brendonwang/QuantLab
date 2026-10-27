@@ -43,6 +43,10 @@ class ColabNotebookSetupTests(unittest.TestCase):
         self.assertIn('"--source-revision", SOURCE_REVISION', check)
         self.assertIn('"--synthetic-model-comparison-directory"', check)
         self.assertIn('str(t061_output)', check)
+        self.assertLess(
+            check.index('static_marker.write_text(SOURCE_REVISION + "\\n"'),
+            check.index('"t061-research-models-browser"'),
+        )
         recorder = next(cell for cell in cells if "def run_verification_check" in cell)
         self.assertIn('"status": "pending"', recorder)
         for member in (

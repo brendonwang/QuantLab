@@ -540,6 +540,10 @@ def open_server_socket(port: int = 0) -> socket.socket:
     return server
 
 
+def browser_launch_options() -> dict[str, str]:
+    return {"channel": "chrome"} if platform.system() == "Darwin" else {}
+
+
 def mock_dashboard_alerts(page) -> None:
     def backtests(route) -> None:
         if (
@@ -3384,7 +3388,9 @@ def main() -> None:
                     raise RuntimeError("QuantLab API did not become healthy within 60 seconds.")
 
                 with sync_playwright() as playwright:
-                    browser = playwright.chromium.launch(headless=True)
+                    browser = playwright.chromium.launch(
+                        headless=True, **browser_launch_options()
+                    )
                     try:
                         page = browser.new_page(viewport={"width": 1280, "height": 900})
                         if args.section == "strategies":
