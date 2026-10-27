@@ -1168,6 +1168,7 @@ class ApiTest(unittest.TestCase):
         first = self.client.post("/api/training-results/import", json=result)
         self.assertEqual(first.status_code, 201, first.text)
         self.assertEqual(first.json()["verification_status"], "unverified")
+        self.assertEqual(first.json()["data_provider"], "tiingo")
         self.assertEqual(first.json()["artifact_id"], imported_bundle.json()["artifact_id"])
         duplicate = self.client.post("/api/training-results/import", json=result)
         self.assertEqual(duplicate.status_code, 200)
@@ -1194,6 +1195,7 @@ class ApiTest(unittest.TestCase):
             imported.json()["dataset_manifest_sha256"], result["dataset_manifest_sha256"]
         )
         self.assertEqual(imported.json()["verification_status"], "unverified")
+        self.assertEqual(imported.json()["data_provider"], "synthetic")
 
     def test_alpaca_training_result_import_uses_registered_v3_manifest(self):
         manifest, bundle, result = self._training_result_fixture(provider="alpaca")
@@ -1205,6 +1207,9 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(imported_bundle.status_code, 201, imported_bundle.text)
         imported = self.client.post("/api/training-results/import", json=result)
         self.assertEqual(imported.status_code, 201, imported.text)
+        self.assertEqual(imported.json()["data_provider"], "alpaca")
+        listed = self.client.get("/api/training-results").json()
+        self.assertEqual(listed[0]["data_provider"], "alpaca")
         self.assertEqual(imported.json()["artifact_id"], imported_bundle.json()["artifact_id"])
         self.assertEqual(
             imported.json()["dataset_manifest_sha256"], result["dataset_manifest_sha256"]
@@ -5311,6 +5316,131 @@ class ApiTest(unittest.TestCase):
         }
         accepted = self.client.post("/api/experiments", json=hpo_metadata)
         self.assertEqual(accepted.status_code, 201, accepted.text)
+
+    def test_hyperparameter_search_import_checks_provenance_and_only_links_matching_model(self):
+        manifest, bundle, result = self._training_result_fixture(source_revision="c" * 40)
+        imported_bundle = self.client.post(
+            "/api/models/import",
+            content=bundle,
+            headers={"Content-Type": "application/octet-stream"},
+        )
+        self.assertEqual(imported_bundle.status_code, 201, imported_bundle.text)
+        imported_result = self.client.post("/api/training-results/import", json=result)
+        self.assertEqual(imported_result.status_code, 201, imported_result.text)
+        source = self.client.get("/api/experiments").json()[0]
+        job = load_model_bundle(bundle)[1]["training_job"]
+        selected = {key: value for key, value in job["model"].items() if key != "type"}
+
+        def report(trials, best_settings, best_validation_mse):
+            return {
+                "format": "quantlab-hyperparameter-search-v1",
+                "job_id": job["job_id"],
+                "training_job_sha256": source["training_job_sha256"],
+                "dataset_manifest_sha256": result["dataset_manifest_sha256"],
+                "input_files_sha256": manifest["files"],
+                "license_review": manifest["license_review"],
+                "seed": job["seed"],
+                "source_revision": source["code_revision"],
+                "shared_core_version": source["shared_core_version"],
+                "best_settings": best_settings,
+                "best_validation_mse": best_validation_mse,
+                "trials": trials,
+                "verification_status": "unverified",
+            }
+
+        slower = {"alpha": 0.75}
+        matching = report(
+            [
+                {"settings": selected, "validation_mse": result["validation_mse"]},
+                {"settings": slower, "validation_mse": 0.03},
+            ],
+            selected,
+            result["validation_mse"],
+        )
+        imported_search = self.client.post(
+            f"/api/experiments/{source['id']}/hyperparameter-search/import", json=matching
+        )
+        self.assertEqual(imported_search.status_code, 201, imported_search.text)
+        self.assertEqual(
+            imported_search.json()["artifact_id"], imported_bundle.json()["artifact_id"]
+        )
+        self.assertEqual(imported_search.json()["model_settings"], selected)
+        self.assertEqual(imported_search.json()["verification_status"], "unverified")
+        duplicate = self.client.post(
+            f"/api/experiments/{source['id']}/hyperparameter-search/import", json=matching
+        )
+        self.assertEqual(duplicate.status_code, 200)
+        self.assertEqual(duplicate.json()["id"], imported_search.json()["id"])
+
+        mismatched_metric = report(
+            [{"settings": selected, "validation_mse": 0.02}], selected, 0.02
+        )
+        metric_result = self.client.post(
+            f"/api/experiments/{source['id']}/hyperparameter-search/import",
+            json=mismatched_metric,
+        )
+        self.assertEqual(metric_result.status_code, 201, metric_result.text)
+        self.assertIsNone(metric_result.json()["artifact_id"])
+
+        selected_other = {"alpha": 0.75}
+        mismatch = report(
+            [
+                {"settings": selected, "validation_mse": 0.02},
+                {"settings": selected_other, "validation_mse": 0.01},
+            ],
+            selected_other,
+            0.01,
+        )
+        mismatch_result = self.client.post(
+            f"/api/experiments/{source['id']}/hyperparameter-search/import", json=mismatch
+        )
+        self.assertEqual(mismatch_result.status_code, 201, mismatch_result.text)
+        self.assertIsNone(mismatch_result.json()["artifact_id"])
+        bundle_path = (
+            Settings.from_env().models_dir
+            / f"{imported_bundle.json()['artifact_id']}.qmodel"
+        )
+        bundle_path.unlink()
+        duplicate_after_bundle_cleanup = self.client.post(
+            f"/api/experiments/{source['id']}/hyperparameter-search/import", json=matching
+        )
+        self.assertEqual(duplicate_after_bundle_cleanup.status_code, 200)
+        self.assertEqual(
+            duplicate_after_bundle_cleanup.json()["id"], imported_search.json()["id"]
+        )
+
+        invalid_hash = report(
+            [{"settings": selected, "validation_mse": 0.01}], selected, 0.01
+        )
+        invalid_hash["input_files_sha256"] = {**manifest["files"], "bars.parquet": "0" * 64}
+        rejected = self.client.post(
+            f"/api/experiments/{source['id']}/hyperparameter-search/import", json=invalid_hash
+        )
+        self.assertEqual(rejected.status_code, 422)
+
+        for field, value in (
+            ("training_job_sha256", "e" * 64),
+            ("source_revision", "f" * 40),
+        ):
+            with self.subTest(field=field):
+                invalid_provenance = report(
+                    [{"settings": selected, "validation_mse": 0.01}], selected, 0.01
+                )
+                invalid_provenance[field] = value
+                rejected = self.client.post(
+                    f"/api/experiments/{source['id']}/hyperparameter-search/import",
+                    json=invalid_provenance,
+                )
+                self.assertEqual(rejected.status_code, 422)
+
+        invalid_selection = report(
+            [{"settings": selected, "validation_mse": 0.01}], selected, 0.02
+        )
+        rejected = self.client.post(
+            f"/api/experiments/{source['id']}/hyperparameter-search/import",
+            json=invalid_selection,
+        )
+        self.assertEqual(rejected.status_code, 422)
 
     def test_experiment_response_rejects_impossible_persisted_status(self):
         row = SimpleNamespace(

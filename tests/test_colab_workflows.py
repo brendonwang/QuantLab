@@ -388,22 +388,43 @@ class ColabWorkflowValidationTests(unittest.TestCase):
         candidates = [{"alpha": 0.5}]
         candidate_bytes = json.dumps(candidates).encode()
         job = {"job_id": "run-1", "seed": 9}
+        source_revision = "c" * 40
+        job_sha256 = "d" * 64
         report = {
             "format": "quantlab-hyperparameter-search-v1",
             "job_id": "run-1",
+            "training_job_sha256": job_sha256,
             "dataset_manifest_sha256": hashlib.sha256(manifest_bytes).hexdigest(),
             "input_files_sha256": manifest["files"],
             "license_review": manifest["license_review"],
             "seed": 9,
+            "source_revision": source_revision,
+            "shared_core_version": WORKFLOWS.version("quantlab-core"),
             "verification_status": "unverified",
             "trials": [{"settings": candidates[0]}],
             "best_settings": candidates[0],
             "best_validation_mse": 0.5,
         }
-        WORKFLOWS._validate_search(report, candidates, candidate_bytes, job, manifest_bytes)
+        WORKFLOWS._validate_search(
+            report,
+            candidates,
+            candidate_bytes,
+            job,
+            manifest_bytes,
+            source_revision,
+            job_sha256,
+        )
         report["license_review"] = {"cloud_processing_allowed": False}
         with self.assertRaisesRegex(ValueError, "provenance/status"):
-            WORKFLOWS._validate_search(report, candidates, candidate_bytes, job, manifest_bytes)
+            WORKFLOWS._validate_search(
+                report,
+                candidates,
+                candidate_bytes,
+                job,
+                manifest_bytes,
+                source_revision,
+                job_sha256,
+            )
 
     def test_output_directory_publish_does_not_replace_existing_results(self):
         with tempfile.TemporaryDirectory() as temporary:

@@ -12,6 +12,7 @@ import subprocess
 import tempfile
 from dataclasses import asdict, replace
 from datetime import date, timedelta
+from importlib.metadata import version
 from pathlib import Path
 from typing import Any
 
@@ -389,15 +390,20 @@ def _validate_search(
     candidates_bytes: bytes,
     job: dict[str, Any],
     manifest_bytes: bytes,
+    source_revision: str,
+    training_job_sha256: str,
 ) -> None:
     manifest = json.loads(manifest_bytes)
     expected = {
         "format": "quantlab-hyperparameter-search-v1",
         "job_id": job["job_id"],
+        "training_job_sha256": training_job_sha256,
         "dataset_manifest_sha256": hashlib.sha256(manifest_bytes).hexdigest(),
         "input_files_sha256": manifest["files"],
         "license_review": manifest["license_review"],
         "seed": job["seed"],
+        "source_revision": source_revision,
+        "shared_core_version": version("quantlab-core"),
         "verification_status": "unverified",
     }
     if any(report.get(key) != value for key, value in expected.items()):
@@ -453,7 +459,24 @@ def search(args: argparse.Namespace) -> dict[str, Any]:
     report = json.loads(report_bytes)
     if not isinstance(report, dict):
         raise ValueError("Search report must be a JSON object.")
-    _validate_search(report, candidates, candidates_bytes, job, dataset_manifest)
+    training_job_sha256 = hashlib.sha256(make_training_job_bundle(job)).hexdigest()
+    report.update(
+        training_job_sha256=training_job_sha256,
+        source_revision=source_revision,
+        shared_core_version=version("quantlab-core"),
+    )
+    _validate_search(
+        report,
+        candidates,
+        candidates_bytes,
+        job,
+        dataset_manifest,
+        source_revision,
+        training_job_sha256,
+    )
+    report_bytes = (
+        json.dumps(report, sort_keys=True, separators=(",", ":"), allow_nan=False) + "\n"
+    ).encode("utf-8")
     search_path = run_directory / "hyperparameter-search.json"
     with search_path.open("xb") as output:
         output.write(report_bytes)

@@ -34,6 +34,19 @@ test("synthetic training jobs use the shared-core retrieval contract", () => {
   assert.match(panel, /Generated synthetic feature rows and targets for an ephemeral smoke artifact; no external data provider, market-data license, or provider credential\./);
 });
 
+test("hyperparameter search imports require a selected registered run and stay unverified", () => {
+  const panel = readFileSync(new URL("./research-models-panel.tsx", import.meta.url), "utf8");
+  const client = readFileSync(new URL("./api-client.ts", import.meta.url), "utf8");
+
+  assert.match(panel, /SOURCE TRAINING RUN/);
+  assert.match(panel, /run\.status === "completed" && run\.training_job_sha256/);
+  assert.match(panel, /result\.data_provider === "tiingo" \|\| result\.data_provider === "alpaca"/);
+  assert.match(panel, /Choose the registered training run that produced this search report/);
+  assert.match(panel, /api\.importHyperparameterSearch\(Number\(searchExperimentId\)/);
+  assert.match(panel, /Search trials are unverified diagnostics/);
+  assert.match(client, /\/hyperparameter-search\/import/);
+});
+
 test("local inference rejects case-insensitive duplicate symbols before requesting a forecast", () => {
   assert.equal(hasInvalidInferenceSymbols(["SPY", "spy"]), true);
 });

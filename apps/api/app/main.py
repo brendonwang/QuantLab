@@ -914,6 +914,35 @@ class ExperimentCreate(BaseModel):
         return self
 
 
+class HyperparameterSearchImport(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    format: Literal["quantlab-hyperparameter-search-v1"]
+    job_id: str = Field(min_length=1, max_length=128, pattern=r"^[A-Za-z0-9._-]+$")
+    training_job_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    dataset_manifest_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    input_files_sha256: dict[str, str]
+    license_review: ModelComparisonLicenseReview
+    seed: int = Field(ge=0, le=2**32 - 1, strict=True)
+    source_revision: str = Field(pattern=r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
+    shared_core_version: str = Field(
+        pattern=r"^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$", max_length=32
+    )
+    best_settings: dict[str, Any]
+    best_validation_mse: float = Field(ge=0, allow_inf_nan=False, strict=True)
+    trials: list[ExperimentTrial] = Field(min_length=1, max_length=16)
+    verification_status: Literal["unverified"]
+
+    @model_validator(mode="after")
+    def validate_input_hashes(self):
+        if set(self.input_files_sha256) != {"bars.parquet", "eligibility.parquet"} or any(
+            not re.fullmatch(r"[0-9a-f]{64}", digest)
+            for digest in self.input_files_sha256.values()
+        ):
+            raise ValueError("input_files_sha256 must contain the two expected file digests")
+        return self
+
+
 class ExperimentOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -4896,6 +4925,203 @@ def create_experiment(payload: ExperimentCreate, session: Session = Depends(get_
     return experiment
 
 
+@app.post(
+    "/api/experiments/{experiment_id}/hyperparameter-search/import",
+    response_model=ExperimentOut,
+    status_code=201,
+)
+async def import_hyperparameter_search(
+    experiment_id: int,
+    request: Request,
+    response: Response,
+    session: Session = Depends(get_session),
+):
+    content_type = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+    if content_type != "application/json":
+        raise HTTPException(
+            status_code=415, detail="hyperparameter search must use application/json"
+        )
+    body = bytearray()
+    async for chunk in request.stream():
+        if len(body) + len(chunk) > 64 * 1024:
+            raise HTTPException(status_code=413, detail="hyperparameter search exceeds size limit")
+        body.extend(chunk)
+
+    def reject_duplicate_keys(pairs):
+        value = {}
+        for key, item in pairs:
+            if key in value:
+                raise ValueError("duplicate JSON key")
+            value[key] = item
+        return value
+
+    try:
+        payload = HyperparameterSearchImport.model_validate(
+            json.loads(body, object_pairs_hook=reject_duplicate_keys)
+        )
+    except (UnicodeDecodeError, json.JSONDecodeError, RecursionError, TypeError, ValueError):
+        raise HTTPException(
+            status_code=422, detail="invalid hyperparameter search report"
+        ) from None
+
+    source = session.get(ExperimentRun, experiment_id)
+    if source is None:
+        raise HTTPException(status_code=404, detail="source experiment not found")
+    if source.training_job_sha256 is None:
+        raise HTTPException(
+            status_code=409, detail="source experiment has no registered training job"
+        )
+    job_row = session.get(TrainingJobBundle, source.training_job_sha256)
+    if job_row is None:
+        raise HTTPException(status_code=409, detail="register the matching training job first")
+    manifest_row = session.get(TrainingDatasetManifest, job_row.dataset_manifest_sha256)
+    if manifest_row is None:
+        raise HTTPException(status_code=409, detail="register the matching dataset manifest first")
+    try:
+        job = load_training_job_bundle(job_row.job_json.encode("utf-8"))
+        manifest_bytes = manifest_row.manifest_json.encode("utf-8")
+        manifest = json.loads(manifest_bytes)
+        if (
+            hashlib.sha256(make_training_job_bundle(job)).hexdigest() != job_row.sha256
+            or job["dataset"]["manifest_sha256"] != job_row.dataset_manifest_sha256
+            or hashlib.sha256(manifest_bytes).hexdigest() != job_row.dataset_manifest_sha256
+        ):
+            raise ValueError("stored training job or manifest hash mismatch")
+        _load_dataset_manifest(
+            manifest_bytes,
+            {
+                "dataset": {
+                    "manifest_sha256": job_row.dataset_manifest_sha256,
+                    "provider": job["dataset"]["provider"],
+                    "market_data": job["dataset"].get("market_data"),
+                }
+            },
+            allow_synthetic=job["dataset"]["provider"].casefold() == "synthetic",
+        )
+    except (TypeError, ValueError, json.JSONDecodeError):
+        raise HTTPException(
+            status_code=500, detail="stored training job or manifest is invalid"
+        ) from None
+
+    if (
+        source.status != "completed"
+        or source.failure_code is not None
+        or job["dataset"]["provider"].casefold() == "synthetic"
+        or payload.job_id != job["job_id"]
+        or payload.training_job_sha256 != job_row.sha256
+        or payload.seed != job["seed"]
+        or payload.dataset_manifest_sha256 != job_row.dataset_manifest_sha256
+        or payload.input_files_sha256 != manifest.get("files")
+        or payload.license_review.model_dump(mode="json") != manifest.get("license_review")
+        or source.model != job["model"]["type"]
+        or source.target != job["target"]["name"]
+        or source.train_start.isoformat() != job["split"]["train_start"]
+        or source.train_end.isoformat() != job["split"]["train_end"]
+        or source.validation_start.isoformat() != job["split"]["validation_start"]
+        or source.validation_end.isoformat() != job["split"]["validation_end"]
+        or source.seed != job["seed"]
+        or payload.source_revision != source.code_revision
+        or payload.shared_core_version != source.shared_core_version
+    ):
+        raise HTTPException(
+            status_code=422, detail="search report does not match the registered training job"
+        )
+
+    try:
+        _validate_model_settings(job["model"]["type"], payload.best_settings)
+        for trial in payload.trials:
+            _validate_model_settings(job["model"]["type"], trial.settings)
+    except (KeyError, TypeError, ValueError):
+        raise HTTPException(
+            status_code=422, detail="search report contains invalid model settings"
+        ) from None
+    best_mse = min(trial.validation_mse for trial in payload.trials)
+    if payload.best_validation_mse != best_mse or not any(
+        trial.validation_mse == best_mse and trial.settings == payload.best_settings
+        for trial in payload.trials
+    ):
+        raise HTTPException(
+            status_code=422, detail="search report selection does not match its best trial"
+        )
+
+    artifact_id = None
+    if source.artifact_id is not None:
+        model_path = Settings.from_env().models_dir / f"{source.artifact_id}.qmodel"
+        if not model_path.is_symlink() and model_path.is_file():
+            try:
+                models_dir = Settings.from_env().models_dir
+                _, model_bundle = ModelBundleStore(models_dir).load(source.artifact_id)
+                bundle_job = model_bundle["training_job"]
+                bundle_job_sha256 = hashlib.sha256(
+                    make_training_job_bundle(bundle_job)
+                ).hexdigest()
+                bundle_settings = {
+                    key: value for key, value in bundle_job["model"].items() if key != "type"
+                }
+                if (
+                    bundle_job_sha256 == job_row.sha256
+                    and bundle_settings == payload.best_settings
+                    and model_bundle.get("source_revision") == payload.source_revision
+                    and model_bundle.get("software", {}).get("quantlab-core")
+                    == payload.shared_core_version
+                    and isclose(
+                        model_bundle["validation_mse"],
+                        payload.best_validation_mse,
+                        rel_tol=1e-9,
+                        abs_tol=1e-12,
+                    )
+                ):
+                    artifact_id = source.artifact_id
+            except (OSError, KeyError, TypeError, ValueError):
+                pass
+
+    trials = [trial.model_dump() for trial in payload.trials]
+    for existing in session.scalars(
+        select(ExperimentRun).where(ExperimentRun.training_job_sha256 == job_row.sha256)
+    ):
+        if (
+            existing.status == "completed"
+            and existing.model == source.model
+            and existing.target == source.target
+            and existing.train_start == source.train_start
+            and existing.train_end == source.train_end
+            and existing.validation_start == source.validation_start
+            and existing.validation_end == source.validation_end
+            and existing.seed == payload.seed
+            and existing.model_settings == payload.best_settings
+            and existing.trials == trials
+            and existing.selected_validation_mse == best_mse
+            and existing.code_revision == payload.source_revision
+            and existing.shared_core_version == payload.shared_core_version
+        ):
+            response.status_code = 200
+            return existing
+
+    experiment = ExperimentRun(
+        status="completed",
+        model=source.model,
+        target=source.target,
+        train_start=source.train_start,
+        train_end=source.train_end,
+        validation_start=source.validation_start,
+        validation_end=source.validation_end,
+        seed=payload.seed,
+        model_settings=payload.best_settings,
+        trials=trials,
+        selected_validation_mse=best_mse,
+        code_revision=payload.source_revision,
+        shared_core_version=payload.shared_core_version,
+        artifact_id=artifact_id,
+        training_job_sha256=job_row.sha256,
+        failure_code=None,
+        created_at=datetime.now(timezone.utc),
+    )
+    session.add(experiment)
+    session.commit()
+    session.refresh(experiment)
+    return experiment
+
+
 @app.post("/api/training-dataset-manifests", status_code=201)
 async def register_training_dataset_manifest(
     request: Request, session: Session = Depends(get_session)
@@ -5031,6 +5257,7 @@ async def import_training_result(
         raise HTTPException(status_code=422, detail="stored model bundle is invalid") from None
 
     job = bundle["training_job"]
+    data_provider = job["dataset"]["provider"].casefold()
     if (
         result.job_id != job["job_id"]
         or result.model_type != job["model"]["type"]
@@ -5138,7 +5365,11 @@ async def import_training_result(
                 imported_at = imported_at.replace(tzinfo=timezone.utc)
             add_experiment_history(imported_at)
             session.commit()
-            return {**record, "imported_at": imported_at}
+            return {
+                **record,
+                "data_provider": data_provider,
+                "imported_at": imported_at,
+            }
         imported_at = datetime.now(timezone.utc)
         session.add(
             ImportedTrainingResult(
@@ -5150,7 +5381,7 @@ async def import_training_result(
         )
         add_experiment_history(imported_at)
         session.commit()
-    return {**record, "imported_at": imported_at}
+    return {**record, "data_provider": data_provider, "imported_at": imported_at}
 
 
 @app.get("/api/training-results")
@@ -5162,17 +5393,22 @@ def list_training_results(
         .order_by(ImportedTrainingResult.imported_at.desc())
         .limit(limit)
     ).all()
-    return [
-        {
-            **json.loads(row.record_json),
-            "imported_at": (
-                row.imported_at
-                if row.imported_at.tzinfo is not None
-                else row.imported_at.replace(tzinfo=timezone.utc)
-            ),
-        }
-        for row in rows
-    ]
+    records = []
+    for row in rows:
+        record = json.loads(row.record_json)
+        manifest = session.get(TrainingDatasetManifest, row.dataset_manifest_sha256)
+        record["data_provider"] = (
+            json.loads(manifest.manifest_json).get("provider", "").casefold()
+            if manifest is not None
+            else None
+        )
+        record["imported_at"] = (
+            row.imported_at
+            if row.imported_at.tzinfo is not None
+            else row.imported_at.replace(tzinfo=timezone.utc)
+        )
+        records.append(record)
+    return records
 
 
 @app.get("/api/experiments", response_model=list[ExperimentOut])

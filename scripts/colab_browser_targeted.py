@@ -2761,6 +2761,45 @@ def check_research_models(
         comparison_report = None
         training_result_bytes = None
         source_revision = checked_out_source_revision()
+
+        def assert_hyperparameter_search_import_blocked():
+            search_section = section.get_by_role(
+                "region", name="Hyperparameter search import"
+            )
+            search_section.get_by_text(
+                "Synthetic smoke runs cannot import HPO reports.", exact=False
+            ).wait_for(timeout=30000)
+            results_response = page.request.get(f"{base_url}/api/training-results")
+            if results_response.status != 200:
+                raise AssertionError(
+                    "Could not verify Research / Models training-result eligibility"
+                )
+            training_results = results_response.json()
+            if not isinstance(training_results, list) or any(
+                result.get("data_provider") in {"tiingo", "alpaca"}
+                for result in training_results
+            ):
+                raise AssertionError(
+                    "Synthetic T061 data unexpectedly includes a provider-backed training result"
+                )
+            source_runs = search_section.locator(
+                "#search-source-experiment option"
+            )
+            if (
+                source_runs.count() != 1
+                or source_runs.first.inner_text()
+                != "Choose a provider-backed completed run"
+            ):
+                raise AssertionError(
+                    "Synthetic T061 data exposed an eligible HPO source run"
+                )
+            if not search_section.locator(
+                "#hyperparameter-search-report"
+            ).is_disabled():
+                raise AssertionError(
+                    "HPO report input is enabled without a provider-backed training result"
+                )
+
         if comparison_directory is None:
             bundle = synthetic_model_bundle(source_revision)
         else:
@@ -2790,6 +2829,7 @@ def check_research_models(
         )
         registry.get_by_role("button", name="Activate explicitly").click()
         section.get_by_role("region", name="Active models").filter(has_text=artifact_id).wait_for()
+        assert_hyperparameter_search_import_blocked()
         inference = section.get_by_role("region", name="Local model inference")
         inference.get_by_label("REGISTERED MODEL").select_option(artifact_id)
         inference.get_by_label("SIGNAL SESSION (XNYS)").fill(signal_date)
@@ -2894,6 +2934,7 @@ def check_research_models(
             training_result_artifact_id = training_result_payload.get("artifact_id")
             if (
                 training_result_payload.get("verification_status") != "unverified"
+                or training_result_payload.get("data_provider") != "synthetic"
                 or training_result_artifact_id != artifact_id
                 or training_result_payload.get("dataset_manifest_sha256")
                 != manifest_sha256
@@ -2902,6 +2943,7 @@ def check_research_models(
                 raise AssertionError(
                     "Imported synthetic training result linkage is invalid."
                 )
+            assert_hyperparameter_search_import_blocked()
 
             def assert_training_result_visible():
                 result_entry = section.get_by_role(
@@ -2969,6 +3011,7 @@ def check_research_models(
         ).wait_for(timeout=30000)
         if training_result_artifact_id is not None:
             assert_training_result_visible()
+        assert_hyperparameter_search_import_blocked()
         if comparison_artifact_id is not None:
             section.get_by_role("region", name="Model comparison reports").filter(
                 has_text=comparison_artifact_id

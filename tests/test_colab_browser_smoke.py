@@ -164,8 +164,19 @@ class ColabBrowserSmokeTests(unittest.TestCase):
             "manifest.get(\"files\") != expected_hashes",
             "_validate_training_outputs(",
             "return model_bundle, manifest_bytes, result_bytes, comparison_bytes",
+            "def assert_hyperparameter_search_import_blocked():",
+            '"region", name="Hyperparameter search import"',
+            '"Synthetic smoke runs cannot import HPO reports."',
+            'page.request.get(f"{base_url}/api/training-results")',
+            'result.get("data_provider") in {"tiingo", "alpaca"}',
+            '"#search-source-experiment option"',
+            '"Choose a provider-backed completed run"',
+            '"#hyperparameter-search-report"',
+            'training_result_payload.get("data_provider") != "synthetic"',
+            "assert_hyperparameter_search_import_blocked()",
         ):
             self.assertIn(expected, flow)
+        self.assertNotIn("/hyperparameter-search/import", flow)
 
     def test_model_bundle_output_option_and_receipt_fields(self):
         args = SMOKE.parse_args(["--model-backtest-bundle-archive", "/tmp/quantlab-evidence.zip"])
