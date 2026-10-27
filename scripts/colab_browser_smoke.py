@@ -28,9 +28,10 @@ SMOKE_HOLDOUT_START = date(2023, 1, 20)
 SMOKE_HOLDOUT_END = date(2024, 12, 31)
 SMOKE_BACKTEST_START = date(2024, 1, 2)
 SMOKE_BACKTEST_END = date(2024, 2, 2)
-VERTICAL_MODEL_SOURCE_SHA = "d231b19b123523858cd3105e3588ae858eb90754"
-VERTICAL_MODEL_BUNDLE_SHA256 = "8db13f415783f069ebee921a57077f08b306b01f44fc51d739d67b0ced5e0ec8"
-VERTICAL_MODEL_HOLDOUT_START = date(2023, 1, 20)
+VERTICAL_MODEL_SOURCE_SHA = "1e355441ee2f9c2c32a79dcd1dc3709234bcccbf"
+VERTICAL_MODEL_BUNDLE_SHA256 = "41a1321b961eaf0134b9d0f56ca79949a7f0f656c067c4ce035e49c23a8df43f"
+VERTICAL_MODEL_HOLDOUT_START = date(2023, 5, 9)
+VERTICAL_MODEL_HOLDOUT_END = date(2023, 6, 26)
 
 
 def response_matches(response, path: str, method: str) -> bool:
@@ -299,6 +300,7 @@ def model_bundle_from_evidence_archive(path: str) -> bytes:
     if (
         manifest.get("source_revision") != VERTICAL_MODEL_SOURCE_SHA
         or dataset.get("holdout_start") != VERTICAL_MODEL_HOLDOUT_START.isoformat()
+        or dataset.get("holdout_end") != VERTICAL_MODEL_HOLDOUT_END.isoformat()
         or dataset.get("provider") != "synthetic"
     ):
         raise ValueError("evidence archive model provenance does not match the milestone")
@@ -311,11 +313,18 @@ def model_backtest_receipt(
     backtest_job_id: int,
     run_id: str,
     input_bars_sha256: str,
+    holdout_start: date = SMOKE_HOLDOUT_START,
+    holdout_end: date = SMOKE_HOLDOUT_END,
+    bundle_source_sha: str | None = None,
 ) -> dict[str, object]:
     return {
         "source_sha": source_revision,
+        "bundle_source_sha": (
+            source_revision if bundle_source_sha is None else bundle_source_sha
+        ),
         "bundle_sha256": bundle_sha256,
-        "synthetic_holdout_start": SMOKE_HOLDOUT_START.isoformat(),
+        "synthetic_holdout_start": holdout_start.isoformat(),
+        "synthetic_holdout_end": holdout_end.isoformat(),
         "backtest_job_id": backtest_job_id,
         "run_id": run_id,
         "input_bars_sha256": input_bars_sha256,
@@ -331,6 +340,9 @@ def validate_model_backtest_artifact(
     model_id: str,
     start: date,
     end: date,
+    holdout_start: date = SMOKE_HOLDOUT_START,
+    holdout_end: date = SMOKE_HOLDOUT_END,
+    require_post_holdout: bool = False,
     eligible_symbols_by_session: dict[str, list[str]],
     bars: list[dict],
 ) -> None:
@@ -341,7 +353,12 @@ def validate_model_backtest_artifact(
     parameters = manifest.get("parameters", {})
     result = artifact.get("result", {})
     performance = artifact.get("performance", {})
-    if not SMOKE_HOLDOUT_START <= start <= end <= SMOKE_HOLDOUT_END:
+    valid_window = (
+        holdout_end < start <= end <= SMOKE_HOLDOUT_END
+        if require_post_holdout
+        else holdout_start <= start <= end <= holdout_end
+    )
+    if not valid_window:
         raise RuntimeError("Model backtest request is outside its declared holdout.")
     expected_metadata = {
         "manifest.code_revision": source_revision,
@@ -1363,6 +1380,20 @@ def main() -> None:
                             prefix="quantlab-model-bundle-"
                         ) as model_temporary:
                             model_path = Path(model_temporary) / "synthetic-smoke.qmodel"
+                            uses_t061_model = bool(args.model_backtest_bundle_archive)
+                            model_holdout_start = (
+                                VERTICAL_MODEL_HOLDOUT_START
+                                if uses_t061_model
+                                else SMOKE_HOLDOUT_START
+                            )
+                            model_holdout_end = (
+                                VERTICAL_MODEL_HOLDOUT_END
+                                if uses_t061_model
+                                else SMOKE_HOLDOUT_END
+                            )
+                            model_source_sha = (
+                                VERTICAL_MODEL_SOURCE_SHA if uses_t061_model else source_revision
+                            )
                             model_bundle = (
                                 model_bundle_from_evidence_archive(
                                     args.model_backtest_bundle_archive
@@ -1513,16 +1544,33 @@ def main() -> None:
                             submitted_payload = (
                                 optimized_backtest_response.value.request.post_data_json
                             )
+                            submitted_start = (
+                                date.fromisoformat(submitted_payload["start"])
+                                if isinstance(submitted_payload, dict)
+                                and submitted_payload.get("start")
+                                == SMOKE_BACKTEST_START.isoformat()
+                                else None
+                            )
+                            outside_declared_window = (
+                                submitted_start is None
+                                or (
+                                    submitted_start <= model_holdout_end
+                                    if uses_t061_model
+                                    else submitted_start < model_holdout_start
+                                )
+                            )
                             if (
                                 not isinstance(submitted_payload, dict)
                                 or submitted_payload.get("start")
                                 != SMOKE_BACKTEST_START.isoformat()
                                 or submitted_payload.get("end") != SMOKE_BACKTEST_END.isoformat()
-                                or date.fromisoformat(submitted_payload["start"])
-                                < SMOKE_HOLDOUT_START
+                                or outside_declared_window
                             ):
                                 raise RuntimeError(
-                                    "Model-backed backtest did not start inside its "
+                                    "Model-backed backtest did not start after its "
+                                    "synthetic holdout."
+                                    if uses_t061_model
+                                    else "Model-backed backtest did not start inside its "
                                     "synthetic holdout."
                                 )
                             wait_for_completed_run(page, optimized_job_id)
@@ -1561,6 +1609,9 @@ def main() -> None:
                                 model_id=model_id_text,
                                 start=date.fromisoformat(submitted_payload["start"]),
                                 end=date.fromisoformat(submitted_payload["end"]),
+                                holdout_start=model_holdout_start,
+                                holdout_end=model_holdout_end,
+                                require_post_holdout=uses_t061_model,
                                 eligible_symbols_by_session=saved_config.get(
                                     "eligible_symbols_by_session", {}
                                 ),
@@ -1687,6 +1738,9 @@ def main() -> None:
                                         optimized_job_id,
                                         optimized_artifact["run_id"],
                                         optimized_manifest["input_bars_sha256"],
+                                        model_holdout_start,
+                                        model_holdout_end,
+                                        model_source_sha,
                                     ),
                                     sort_keys=True,
                                     separators=(",", ":"),

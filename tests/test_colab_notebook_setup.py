@@ -58,6 +58,94 @@ class ColabNotebookSetupTests(unittest.TestCase):
         self.assertIn("SHA256SUMS.json", check)
         self.assertIn("synthetic pipeline evidence only", instructions)
 
+    def test_model_backtest_smoke_reuses_or_uploads_only_matching_t061_archive(self):
+        notebook = json.loads(NOTEBOOK.read_text(encoding="utf-8"))
+        by_id = {cell.get("id"): "".join(cell.get("source", [])) for cell in notebook["cells"]}
+        instructions = by_id["b6ded4c7a5234fcbb832b166aaf32122"]
+        smoke = by_id["ef886762760247e68165a61b9a45327e"]
+
+        archive_name = "quantlab-t061-1e355441ee2f9c2c32a79dcd1dc3709234bcccbf.zip"
+        archive_sha256 = "cb55c4b19eae00a31ec1078ca54dcee476e661e3ad0770983d5d9d272fb684fd"
+        self.assertIn(archive_name, instructions)
+        self.assertIn(f't049_model_archive_name = "{archive_name}"', smoke)
+        self.assertIn(f't049_model_archive_sha256 = "{archive_sha256}"', smoke)
+        self.assertIn("t049_model_upload = files.upload()", smoke)
+        self.assertIn('os.chdir("/content")', smoke)
+        self.assertIn("finally:\n        os.chdir(t049_original_cwd)", smoke)
+        self.assertIn("if set(t049_model_upload) != {t049_model_archive_name}", smoke)
+        self.assertIn("Existing T061 archive SHA-256 does not match.", smoke)
+        self.assertIn("Uploaded T061 archive SHA-256 does not match.", smoke)
+        self.assertIn('str(t049_model_archive)', smoke)
+        self.assertNotIn("quantlab-model-milestone-d231", smoke)
+
+        setup = smoke.split("\nrun_verification_check(\n", 1)[0]
+        archive_bytes = b"local T061 archive fixture"
+        fixture_sha256 = hashlib.sha256(archive_bytes).hexdigest()
+
+        def execute_setup(directory, upload):
+            source = setup.replace(
+                f't049_model_archive_sha256 = "{archive_sha256}"',
+                f't049_model_archive_sha256 = "{fixture_sha256}"',
+            )
+            source = source.replace('Path("/content")', f"Path({str(directory)!r})")
+            source = source.replace('os.chdir("/content")', f"os.chdir({str(directory)!r})")
+            files_module = ModuleType("google.colab.files")
+            files_module.upload = upload
+            colab_module = ModuleType("google.colab")
+            colab_module.files = files_module
+            google_module = ModuleType("google")
+            google_module.colab = colab_module
+            namespace = {}
+            with patch.dict(
+                sys.modules,
+                {"google": google_module, "google.colab": colab_module},
+            ):
+                exec(compile(source, "<T049 notebook archive setup>", "exec"), namespace)
+            return namespace
+
+        def unexpected_upload():
+            raise AssertionError("a matching or mismatched existing archive prompted upload")
+
+        with tempfile.TemporaryDirectory() as temporary:
+            existing = Path(temporary) / archive_name
+            existing.write_bytes(archive_bytes)
+            namespace = execute_setup(Path(temporary), unexpected_upload)
+            self.assertEqual(namespace["t049_model_archive"], existing)
+
+            tampered_bytes = b"tampered existing archive"
+            existing.write_bytes(tampered_bytes)
+            with self.assertRaisesRegex(ValueError, "Existing T061 archive SHA-256"):
+                execute_setup(Path(temporary), unexpected_upload)
+            self.assertEqual(existing.read_bytes(), tampered_bytes)
+
+        with tempfile.TemporaryDirectory() as temporary:
+            upload_calls = []
+
+            def upload_valid_archive():
+                upload_calls.append(True)
+                (Path.cwd() / archive_name).write_bytes(archive_bytes)
+                return {archive_name: archive_bytes}
+
+            namespace = execute_setup(Path(temporary), upload_valid_archive)
+            uploaded_archive = namespace["t049_model_archive"]
+            self.assertEqual(upload_calls, [True])
+            self.assertEqual(
+                hashlib.sha256(uploaded_archive.read_bytes()).hexdigest(), fixture_sha256
+            )
+
+        with tempfile.TemporaryDirectory() as temporary:
+            tampered_upload = b"tampered uploaded archive"
+
+            def upload_tampered_archive():
+                (Path.cwd() / archive_name).write_bytes(tampered_upload)
+                return {archive_name: tampered_upload}
+
+            with self.assertRaisesRegex(ValueError, "Uploaded T061 archive SHA-256"):
+                execute_setup(Path(temporary), upload_tampered_archive)
+            self.assertEqual(
+                (Path(temporary) / archive_name).read_bytes(), tampered_upload
+            )
+
     def test_next_ridge_model_milestone_exports_a_pinned_synthetic_bundle(self):
         notebook = json.loads(NOTEBOOK.read_text(encoding="utf-8"))
         cells = ["".join(cell.get("source", [])) for cell in notebook["cells"]]

@@ -5,6 +5,7 @@ import json
 import socket
 import tempfile
 import unittest
+from datetime import date
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -75,8 +76,6 @@ class FakeDatePage:
 
 class ColabBrowserSmokeTests(unittest.TestCase):
     def test_research_models_fixture_uses_verified_synthetic_history(self):
-        from datetime import date
-
         from quantlab_core import (
             ParquetMarketDataStore,
             build_point_in_time_features,
@@ -188,8 +187,10 @@ class ColabBrowserSmokeTests(unittest.TestCase):
             receipt,
             {
                 "source_sha": source_sha,
+                "bundle_source_sha": source_sha,
                 "bundle_sha256": bundle_sha,
                 "synthetic_holdout_start": SMOKE.SMOKE_HOLDOUT_START.isoformat(),
+                "synthetic_holdout_end": SMOKE.SMOKE_HOLDOUT_END.isoformat(),
                 "backtest_job_id": 23,
                 "run_id": "b" * 64,
                 "input_bars_sha256": "c" * 64,
@@ -269,11 +270,21 @@ class ColabBrowserSmokeTests(unittest.TestCase):
     def test_evidence_archive_bundle_validation_reads_exact_bytes_without_extraction(self):
         with tempfile.TemporaryDirectory() as temporary:
             archive_path = Path(temporary) / "evidence.zip"
+            self.assertEqual(
+                SMOKE.VERTICAL_MODEL_SOURCE_SHA,
+                "1e355441ee2f9c2c32a79dcd1dc3709234bcccbf",
+            )
+            self.assertEqual(
+                SMOKE.VERTICAL_MODEL_BUNDLE_SHA256,
+                "41a1321b961eaf0134b9d0f56ca79949a7f0f656c067c4ce035e49c23a8df43f",
+            )
+            self.assertEqual(SMOKE.VERTICAL_MODEL_HOLDOUT_START, date(2023, 5, 9))
+            self.assertEqual(SMOKE.VERTICAL_MODEL_HOLDOUT_END, date(2023, 6, 26))
             model_bytes = io.BytesIO()
             with SMOKE.zipfile.ZipFile(model_bytes, "w") as model_zip:
                 model_zip.writestr(
                     "manifest.json",
-                    json.dumps({"source_revision": "a" * 40}),
+                    json.dumps({"source_revision": SMOKE.VERTICAL_MODEL_SOURCE_SHA}),
                 )
                 model_zip.writestr(
                     "training.json",
@@ -281,7 +292,8 @@ class ColabBrowserSmokeTests(unittest.TestCase):
                         {
                             "training_job": {
                                 "dataset": {
-                                    "holdout_start": "2023-01-20",
+                                    "holdout_start": SMOKE.VERTICAL_MODEL_HOLDOUT_START.isoformat(),
+                                    "holdout_end": SMOKE.VERTICAL_MODEL_HOLDOUT_END.isoformat(),
                                     "provider": "synthetic",
                                 }
                             }
@@ -295,7 +307,6 @@ class ColabBrowserSmokeTests(unittest.TestCase):
                 patch.object(
                     SMOKE, "VERTICAL_MODEL_BUNDLE_SHA256", hashlib.sha256(bundle).hexdigest()
                 ),
-                patch.object(SMOKE, "VERTICAL_MODEL_SOURCE_SHA", "a" * 40),
             ):
                 self.assertEqual(
                     SMOKE.model_bundle_from_evidence_archive(str(archive_path)), bundle
@@ -303,7 +314,28 @@ class ColabBrowserSmokeTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "provenance"):
                     with patch.object(SMOKE, "VERTICAL_MODEL_SOURCE_SHA", "d" * 40):
                         SMOKE.model_bundle_from_evidence_archive(str(archive_path))
+                with self.assertRaisesRegex(ValueError, "SHA-256"):
+                    with patch.object(SMOKE, "VERTICAL_MODEL_BUNDLE_SHA256", "d" * 64):
+                        SMOKE.model_bundle_from_evidence_archive(str(archive_path))
             self.assertEqual(list(Path(temporary).iterdir()), [archive_path])
+            receipt = SMOKE.model_backtest_receipt(
+                "f" * 40,
+                SMOKE.VERTICAL_MODEL_BUNDLE_SHA256,
+                23,
+                "b" * 64,
+                "c" * 64,
+                SMOKE.VERTICAL_MODEL_HOLDOUT_START,
+                SMOKE.VERTICAL_MODEL_HOLDOUT_END,
+                SMOKE.VERTICAL_MODEL_SOURCE_SHA,
+            )
+            self.assertEqual(receipt["bundle_source_sha"], SMOKE.VERTICAL_MODEL_SOURCE_SHA)
+            self.assertEqual(
+                (
+                    receipt["synthetic_holdout_start"],
+                    receipt["synthetic_holdout_end"],
+                ),
+                ("2023-05-09", "2023-06-26"),
+            )
             link_path = Path(temporary) / "linked.zip"
             link_path.symlink_to(archive_path)
             with self.assertRaisesRegex(ValueError, "non-symlink"):
@@ -535,6 +567,22 @@ class ColabBrowserSmokeTests(unittest.TestCase):
             "bars": bars,
         }
         SMOKE.validate_model_backtest_artifact(artifact, **kwargs)
+        t061_kwargs = {
+            **kwargs,
+            "holdout_start": SMOKE.VERTICAL_MODEL_HOLDOUT_START,
+            "holdout_end": SMOKE.VERTICAL_MODEL_HOLDOUT_END,
+            "require_post_holdout": True,
+        }
+        SMOKE.validate_model_backtest_artifact(artifact, **t061_kwargs)
+        with self.assertRaisesRegex(RuntimeError, "outside its declared holdout"):
+            SMOKE.validate_model_backtest_artifact(
+                artifact,
+                **{
+                    **t061_kwargs,
+                    "start": SMOKE.VERTICAL_MODEL_HOLDOUT_END,
+                    "end": SMOKE.VERTICAL_MODEL_HOLDOUT_END,
+                },
+            )
         for path, bad_value in (
             (("result", "daily", 1, "equity"), 99.0),
             (("result", "final_ledger", "fills", 0, "fee"), 0.0),
