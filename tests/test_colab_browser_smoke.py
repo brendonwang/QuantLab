@@ -349,6 +349,10 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         self.assertIn("optimized_result_response.json() != optimized_artifact", source)
         self.assertIn('job_response.json().get("artifact_id")', source)
         self.assertIn("restart_smoke_api(", source)
+        self.assertIn(
+            "expected_bundle_version = registration_response.value.json()[", source
+        )
+        self.assertIn("expected_bundle_version=expected_bundle_version", source)
         self.assertIn("restarted_result.json() != optimized_artifact", source)
         self.assertIn("restarted_export.json() != optimized_artifact", source)
         self.assertIn("next_xnys_session(", source)
@@ -495,7 +499,7 @@ class ColabBrowserSmokeTests(unittest.TestCase):
                     "model_type": "ridge",
                     "model_target": "absolute_five_session_open_to_open_return",
                     "model_registry_version": 1,
-                    "model_bundle_version": "1",
+                    "model_bundle_version": "synthetic-ridge-comparison-20261021",
                     "benchmark_forecast_model": "momentum_baseline",
                     "commission_bps": 1.0,
                     "slippage_bps": 5.0,
@@ -559,6 +563,7 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         kwargs = {
             "source_revision": source_revision,
             "model_id": model_id,
+            "expected_bundle_version": "synthetic-ridge-comparison-20261021",
             "start": SMOKE.SMOKE_BACKTEST_START,
             "end": SMOKE.SMOKE_BACKTEST_END,
             "eligible_symbols_by_session": {
@@ -587,6 +592,7 @@ class ColabBrowserSmokeTests(unittest.TestCase):
             (("result", "daily", 1, "equity"), 99.0),
             (("result", "final_ledger", "fills", 0, "fee"), 0.0),
             (("manifest", "code_revision"), "e" * 40),
+            (("manifest", "parameters", "model_bundle_version"), "1"),
         ):
             corrupted = json.loads(json.dumps(artifact))
             target = corrupted

@@ -338,6 +338,7 @@ def validate_model_backtest_artifact(
     *,
     source_revision: str,
     model_id: str,
+    expected_bundle_version: str,
     start: date,
     end: date,
     holdout_start: date = SMOKE_HOLDOUT_START,
@@ -367,7 +368,7 @@ def validate_model_backtest_artifact(
         "parameters.model_type": "ridge",
         "parameters.model_target": "absolute_five_session_open_to_open_return",
         "parameters.model_registry_version": 1,
-        "parameters.model_bundle_version": "1",
+        "parameters.model_bundle_version": expected_bundle_version,
         "parameters.benchmark_forecast_model": "momentum_baseline",
     }
     actual_metadata = {
@@ -1426,6 +1427,9 @@ def main() -> None:
                                     "Synthetic model registration failed: "
                                     f"HTTP {registration_response.value.status}."
                                 )
+                            expected_bundle_version = registration_response.value.json()[
+                                "bundle_version"
+                            ]
                             registry_model = page.locator(
                                 '[aria-label="Registered models"]'
                             ).filter(has_text=model_id_text)
@@ -1607,6 +1611,7 @@ def main() -> None:
                                 optimized_artifact,
                                 source_revision=source_revision,
                                 model_id=model_id_text,
+                                expected_bundle_version=expected_bundle_version,
                                 start=date.fromisoformat(submitted_payload["start"]),
                                 end=date.fromisoformat(submitted_payload["end"]),
                                 holdout_start=model_holdout_start,
