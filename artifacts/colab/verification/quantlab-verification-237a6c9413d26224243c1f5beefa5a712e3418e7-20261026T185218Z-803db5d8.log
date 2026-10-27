@@ -1,0 +1,126 @@
+{"chromium": "/root/.cache/ms-playwright/chromium-1243/chrome-linux64/chrome", "python": "3.12.10", "source_sha": "237a6c9413d26224243c1f5beefa5a712e3418e7"}
+
+=== release-clean-runtime-setup SOURCE_SHA=237a6c9413d26224243c1f5beefa5a712e3418e7 COMMAND=['/content/quantlab-tools/uv-0.11.14/local/bin/uv', 'run', '--project', '/content/QuantLab-237a6c94', '--python', '3.12.10', '--with', 'playwright==1.63.0', 'python', '-c', "import importlib.util, json, subprocess, sys\nfrom pathlib import Path\nassert sys.version_info[:3] == (3, 12, 10), sys.version\nrequired = ['quantlab_core', 'fastapi', 'duckdb', 'cvxpy', 'lightgbm', 'pytest']\nmissing = [name for name in required if importlib.util.find_spec(name) is None]\nassert not missing, f'missing Python packages: {missing}'\nassert subprocess.check_output(['/content/quantlab-tools/uv-0.11.14/local/bin/uv', '--version'], text=True).strip().split()[:2] == ['uv', '0.11.14']\nassert subprocess.check_output(['node', '--version'], text=True).strip() == 'v22.14.0'\nassert subprocess.check_output(['pnpm', '--version'], text=True).strip() == '11.1.2'\nassert Path('node_modules').is_dir(), 'frozen frontend dependencies are missing'\nfrom playwright.sync_api import sync_playwright\nwith sync_playwright() as playwright:\n    chromium = Path(playwright.chromium.executable_path)\n    assert chromium.is_file(), f'Chromium is missing: {chromium}'\nprint(json.dumps({'python': sys.version.split()[0], 'source_sha': '237a6c9413d26224243c1f5beefa5a712e3418e7', 'chromium': str(chromium)}, sort_keys=True))"] ===
+VERIFICATION_BASE_SHA=7ea65cd5f09f3ee3d5b8a0835f9577537e8df09f
+VERIFICATION_SOURCE_SHA=237a6c9413d26224243c1f5beefa5a712e3418e7
+VERIFICATION_TIERS=docs, backend
+CHANGED_PATHS:
+  TASKS.md
+  colab/00_setup.ipynb
+  tests/test_colab_notebook_setup.py
+CHANGE_BASED_CHECKS:
+  Local: git diff --check 7ea65cd5f09f3ee3d5b8a0835f9577537e8df09f...237a6c9413d26224243c1f5beefa5a712e3418e7
+  Colab: focused backend pytest files or node IDs
+  Colab: relevant integration test or browser flow for the changed boundary
+RELEASE_GATES (not replaced by focused checks):
+  serial full Python suite with pytest --durations=20
+  Ruff
+  full browser smoke
+  deterministic synthetic historical backtest
+  setup in a separate clean Colab runtime
+  macOS ARM64 acceptance
+SKIPPED_CHECKS_STATUS=pending
+
+=== change-based-plan SOURCE_SHA=237a6c9413d26224243c1f5beefa5a712e3418e7 COMMAND=['/content/quantlab-tools/uv-0.11.14/local/bin/uv', 'run', '--python', '3.12.10', 'python', 'scripts/colab_verification_plan.py', '--base-sha', '7ea65cd5f09f3ee3d5b8a0835f9577537e8df09f'] ===
+.....................                                                    [100%]
+21 passed in 28.15s
+
+=== focused-settings-optimizer-notebook-harness SOURCE_SHA=237a6c9413d26224243c1f5beefa5a712e3418e7 COMMAND=['/content/quantlab-tools/uv-0.11.14/local/bin/uv', 'run', '--python', '3.12.10', 'pytest', '-q', 'apps/api/tests/test_api.py::ApiTest::test_settings_diagnostics_report_local_storage_and_bounded_log_tail', 'apps/api/tests/test_api.py::ApiTest::test_settings_diagnostics_degrades_when_backtest_worker_is_unavailable', 'apps/api/tests/test_api.py::ApiTest::test_settings_diagnostics_degrades_when_supervised_worker_is_unavailable', 'tests/test_colab_workflows.py', 'tests/test_quantlab_core_training_run.py::ColabSyntheticBacktestNotebookTests::test_large_synthetic_cell_is_reproducible_and_keeps_execution_in_range', 'tests/test_colab_notebook_setup.py::ColabNotebookSetupTests::test_change_based_verification_is_sha_pinned_and_keeps_release_gates', 'tests/test_colab_notebook_setup.py::ColabNotebookSetupTests::test_verification_evidence_index_is_written_before_zip_closes', 'tests/test_colab_browser_smoke.py::ColabBrowserSmokeTests::test_targeted_dashboard_check_covers_alerts_and_training_history', 'tests/test_colab_browser_smoke.py::ColabBrowserSmokeTests::test_targeted_settings_check_covers_degraded_worker_and_recovery'] ===
+....................                                                     [100%]
+20 passed in 2.83s
+
+=== focused-python-tests SOURCE_SHA=237a6c9413d26224243c1f5beefa5a712e3418e7 COMMAND=['/content/quantlab-tools/uv-0.11.14/local/bin/uv', 'run', '--python', '3.12.10', 'pytest', '-q', 'tests/test_colab_notebook_setup.py'] ===
+============================= test session starts ==============================
+platform linux -- Python 3.12.10, pytest-8.4.2, pluggy-1.6.0
+rootdir: /content/QuantLab-237a6c94
+configfile: pyproject.toml
+testpaths: apps/api/tests, tests
+plugins: anyio-4.15.1
+collected 764 items
+
+apps/api/tests/test_alpaca.py ..........                                 [  1%]
+apps/api/tests/test_api.py ............................................. [  7%]
+........................................................................ [ 16%]
+.........................                                                [ 19%]
+apps/api/tests/test_backup.py .......................                    [ 22%]
+apps/api/tests/test_broker.py ....                                       [ 23%]
+apps/api/tests/test_config.py ..........                                 [ 24%]
+apps/api/tests/test_service.py ..............................            [ 28%]
+apps/api/tests/test_static_frontend.py .                                 [ 28%]
+apps/api/tests/test_supervised_paper_sessions.py ...........             [ 30%]
+apps/api/tests/test_supervised_session_status.py .....                   [ 30%]
+tests/test_colab_browser_smoke.py ...................................... [ 35%]
+................................                                         [ 40%]
+tests/test_colab_notebook_setup.py ....................                  [ 42%]
+tests/test_colab_static_export_import.py ..........                      [ 43%]
+tests/test_colab_verification_plan.py ............                       [ 45%]
+tests/test_colab_workflows.py .............                              [ 47%]
+tests/test_macos_entrypoints.py .                                        [ 47%]
+tests/test_macos_installer.py ........................                   [ 50%]
+tests/test_macos_package.py .......                                      [ 51%]
+tests/test_macos_release_manifest.py ...........                         [ 52%]
+tests/test_paper_trading_panel_accessibility.py ..                       [ 53%]
+tests/test_quantlab_core_allocation.py .....                             [ 53%]
+tests/test_quantlab_core_backtest.py ..............                      [ 55%]
+tests/test_quantlab_core_backtest_store.py ..................            [ 57%]
+tests/test_quantlab_core_calendar.py ........                            [ 59%]
+tests/test_quantlab_core_covariance.py .......                           [ 59%]
+tests/test_quantlab_core_csv_market_data.py ......                       [ 60%]
+tests/test_quantlab_core_data_quality.py ...............                 [ 62%]
+tests/test_quantlab_core_events.py .....                                 [ 63%]
+tests/test_quantlab_core_features.py ........                            [ 64%]
+tests/test_quantlab_core_financial_invariants.py .                       [ 64%]
+tests/test_quantlab_core_inference.py ........                           [ 65%]
+tests/test_quantlab_core_ingestion.py .................................. [ 70%]
+                                                                         [ 70%]
+tests/test_quantlab_core_labels.py ..                                    [ 70%]
+tests/test_quantlab_core_ledger.py .............                         [ 71%]
+tests/test_quantlab_core_lightgbm.py ......                              [ 72%]
+tests/test_quantlab_core_market_data.py ...................              [ 75%]
+tests/test_quantlab_core_model_bundle.py ................                [ 77%]
+tests/test_quantlab_core_model_evaluation.py .......                     [ 78%]
+tests/test_quantlab_core_model_importance.py ..                          [ 78%]
+tests/test_quantlab_core_model_search.py .....                           [ 79%]
+tests/test_quantlab_core_optimizer.py ..............                     [ 81%]
+tests/test_quantlab_core_orders.py ......                                [ 81%]
+tests/test_quantlab_core_performance.py ..........                       [ 83%]
+tests/test_quantlab_core_portfolio_inputs.py .......................     [ 86%]
+tests/test_quantlab_core_preprocessing.py ...                            [ 86%]
+tests/test_quantlab_core_ridge.py .....                                  [ 87%]
+tests/test_quantlab_core_risk.py ....                                    [ 87%]
+tests/test_quantlab_core_storage.py ...............                      [ 89%]
+tests/test_quantlab_core_strategies.py ...                               [ 90%]
+tests/test_quantlab_core_synthetic.py ..                                 [ 90%]
+tests/test_quantlab_core_temporal_split.py .......                       [ 91%]
+tests/test_quantlab_core_training_job.py ...........                     [ 92%]
+tests/test_quantlab_core_training_run.py ...................             [ 95%]
+tests/test_quantlab_core_transaction_costs.py ....                       [ 95%]
+tests/test_reset_data.py .......                                         [ 96%]
+tests/test_static_export.py .........                                    [ 97%]
+tests/test_verify_linux_lifecycle.py ...                                 [ 98%]
+tests/test_verify_macos_model_portability.py ..............              [100%]
+
+============================= slowest 20 durations =============================
+31.49s call     apps/api/tests/test_api.py::ApiTest::test_experiment_validation_rejects_leakage_and_unapproved_fields
+17.59s call     apps/api/tests/test_api.py::ApiTest::test_experiment_history_is_metadata_only_and_newest_first
+16.70s call     apps/api/tests/test_api.py::ApiTest::test_model_registry_actions_reject_metadata_that_differs_from_bundle
+9.96s call     apps/api/tests/test_api.py::ApiTest::test_registered_model_backtest_is_exact_and_out_of_sample
+9.59s call     apps/api/tests/test_api.py::ApiTest::test_experiment_requires_registered_job_and_exact_job_contract
+8.70s call     tests/test_quantlab_core_training_run.py::TrainingRunTests::test_synthetic_fixture_runs_shared_ridge_training_and_hashes_outputs
+8.63s call     apps/api/tests/test_api.py::ApiTest::test_model_registry_versions_are_immutable_and_activation_is_audited
+8.33s call     tests/test_quantlab_core_training_run.py::TrainingRunTests::test_rejects_modified_dataset_rights_and_holdout_observations
+6.46s call     tests/test_quantlab_core_training_run.py::TrainingRunTests::test_colab_hyperparameter_cell_saves_validated_search_report
+6.36s call     apps/api/tests/test_api.py::ApiTest::test_training_job_registration_is_bounded_and_content_addressed
+5.98s call     tests/test_quantlab_core_training_run.py::TrainingRunTests::test_alpaca_training_uses_all_adjusted_bars_and_never_falls_back_to_raw
+5.62s call     apps/api/tests/test_api.py::ApiTest::test_local_inference_uses_exact_signal_bars_and_returns_forecasts_only
+5.35s call     tests/test_quantlab_core_training_run.py::TrainingRunTests::test_training_accepts_legacy_bars_and_keeps_review_metadata_out_of_features
+5.18s call     tests/test_colab_workflows.py::ColabWorkflowValidationTests::test_synthetic_model_comparison_command_binds_outputs_to_source_sha
+4.89s call     tests/test_quantlab_core_model_bundle.py::ModelBundleTests::test_source_revision_is_validated_and_embedded_in_bundle
+4.57s call     apps/api/tests/test_supervised_paper_sessions.py::SupervisedPaperSessionTest::test_signal_builder_uses_point_in_time_features_and_exact_membership
+4.54s call     apps/api/tests/test_api.py::ApiTest::test_training_result_import_validates_linkage_and_is_idempotent
+4.54s call     tests/test_quantlab_core_model_bundle.py::ModelBundleTests::test_export_requires_matching_training_config_and_validation_score
+4.41s call     tests/test_quantlab_core_training_run.py::TrainingRunTests::test_synthetic_training_rejects_provider_bars_and_fake_generator_metadata
+4.37s call     apps/api/tests/test_api.py::ApiTest::test_training_result_import_records_revision_from_hashed_model_bundle
+======================= 764 passed in 383.87s (0:06:23) ========================
+
+=== release-full-python-suite SOURCE_SHA=237a6c9413d26224243c1f5beefa5a712e3418e7 COMMAND=['/content/quantlab-tools/uv-0.11.14/local/bin/uv', 'run', '--python', '3.12.10', 'pytest', '--durations=20'] ===
