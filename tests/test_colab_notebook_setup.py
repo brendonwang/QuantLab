@@ -640,6 +640,27 @@ class ColabNotebookSetupTests(unittest.TestCase):
         ):
             self.assertIn(expected, source)
 
+    def test_alpaca_training_inference_vertical_is_pinned_and_fixture_only(self):
+        notebook = json.loads(NOTEBOOK.read_text(encoding="utf-8"))
+        cells = ["".join(cell.get("source", [])) for cell in notebook["cells"]]
+        instructions = next(
+            cell
+            for cell in cells
+            if "## Fixture-only Alpaca-shaped training, import, and inference vertical" in cell
+        )
+        check = next(
+            cell for cell in cells if '"alpaca-training-inference-vertical"' in cell
+        )
+        self.assertIn("inference fixture begins after the holdout", instructions)
+        self.assertIn("makes no Alpaca API request", instructions)
+        self.assertIn("not a rights review", instructions)
+        self.assertIn("no strategies, backtests, portfolio targets, or paper accounts", instructions)
+        self.assertIn(
+            "apps/api/tests/test_api.py::ApiTest::test_generated_alpaca_fixture_trains_registers_and_imports_unverified",
+            check,
+        )
+        self.assertIn("run_verification_check", check)
+
     def test_alpaca_fixture_runner_maps_actions_by_effective_date(self):
         runner_path = NOTEBOOK.parents[1] / "scripts" / "verify_alpaca_fixture_vertical.py"
         spec = importlib.util.spec_from_file_location("alpaca_fixture_vertical", runner_path)

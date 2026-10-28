@@ -1315,6 +1315,54 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(
             imported_result.json()["artifact_id"], imported_bundle.json()["artifact_id"]
         )
+        artifact_id = imported_bundle.json()["artifact_id"]
+        registered_model = self.client.post(f"/api/models/{artifact_id}/register")
+        self.assertEqual(registered_model.status_code, 201, registered_model.text)
+        self.assertFalse(registered_model.json()["provenance_verified"])
+        self.assertEqual(
+            self.client.post(f"/api/models/{artifact_id}/activate").status_code, 200
+        )
+
+        # Keep inference inputs strictly after the training fixture's holdout.
+        inference_session = sessions[700]
+        self.assertGreater(inference_session, sessions[370])
+        inference_bars = synthetic_daily_bars(
+            ("SPY", "AAA", "BBB"), sessions[371:701], seed=24
+        )
+        market_data = Path(self.temp_dir.name) / "market-data" / "market.duckdb"
+        with ParquetMarketDataStore(market_data) as store:
+            store.put(inference_bars)
+        inference = self.client.post(
+            f"/api/models/{artifact_id}/predict",
+            json={
+                "as_of": inference_session.isoformat(),
+                "eligible_symbols": ["AAA", "BBB"],
+                "eligibility_source": "generated fixture; unverified",
+            },
+        )
+        self.assertEqual(inference.status_code, 200, inference.text)
+        prediction = inference.json()
+        self.assertEqual(prediction["artifact_id"], artifact_id)
+        self.assertEqual(prediction["signal_session"], inference_session.isoformat())
+        self.assertEqual(
+            [row["symbol"] for row in prediction["predictions"]], ["AAA", "BBB"]
+        )
+        self.assertTrue(
+            all(
+                np.isfinite(row["expected_absolute_return_5d"])
+                for row in prediction["predictions"]
+            )
+        )
+        self.assertFalse(prediction["provenance_verified"])
+        self.assertFalse(prediction["data_freshness_verified"])
+        self.assertFalse(prediction["eligibility_source_verified"])
+        self.assertTrue(prediction["forecast_only"])
+        self.assertFalse(prediction["orders_created"])
+        self.assertNotIn("weights", prediction)
+        self.assertNotIn("targets", prediction)
+        self.assertEqual(self.client.get("/api/strategies").json(), [])
+        self.assertEqual(self.client.get("/api/backtests").json(), [])
+        self.assertEqual(self.client.get("/api/paper-trading/accounts").json(), [])
 
     def test_training_result_import_records_revision_from_hashed_model_bundle(self):
         source_revision = "c" * 40

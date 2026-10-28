@@ -1,0 +1,52 @@
+{
+  "source_sha": "7df28a20c6773a4956fe79c1e2b5c801efe8248a",
+  "date_utc": "2026-10-28",
+  "colab_run_id": "20261028T162855Z-e2739e61",
+  "colab_evidence": {
+    "static_build_and_export_validation": "pending_archive_recovery",
+    "static_export_receipt": "artifacts/macos/verification/t048-7df28a20c6773a4956fe79c1e2b5c801efe8248a-20261028T162855Z-e2739e61/static-export-receipt.json",
+    "static_export_source_sha256": "6d656d0d9b8aff8a421696edc89ddf3be28fb452be84d89e8cd62a1453aff135",
+    "static_export_archive": "artifacts/macos/verification/t048-7df28a20c6773a4956fe79c1e2b5c801efe8248a-20261028T162855Z-e2739e61/quantlab-static-export-20261028T163246Z-c913ea74.zip",
+    "static_export_archive_sha256": "61a29ea6a05b2793d90c5db3bf6e1d42b39ed195648d9fb80bc1397b6cf1e265",
+    "handoff_archive": "artifacts/macos/verification/t048-7df28a20c6773a4956fe79c1e2b5c801efe8248a-20261028T162855Z-e2739e61/quantlab-static-export-20261028T163246Z-c913ea74-handoff.zip",
+    "handoff_archive_sha256": "306032320caaa8fbd0d73e697ae70b4431416a411aa59e289296e9ef38312525",
+    "manifest_log_archive": "pending_recovery"
+  },
+  "macos_arm64_package_acceptance": {
+    "status": "passed",
+    "script": "scripts/verify_macos_release.sh",
+    "log": "artifacts/macos/verification/t048-7df28a20c6773a4956fe79c1e2b5c801efe8248a-20261028T162855Z-e2739e61/macos-release-acceptance-offline-cache-access.log",
+    "log_sha256": "149f87c3c2ea8739f827a65081fed0d8e4f4f54a375d3b9d67752d466e610a71",
+    "checks": [
+      "repeat packaging and receipt validation",
+      "ARM64 dependency installation and startup health",
+      "byte-identical static serving",
+      "SQLite persistence across restart",
+      "synthetic Ridge model import, activation, and inference parity across restart",
+      "backup and restore",
+      "launcher shutdown"
+    ],
+    "synthetic_model_sha256": "41a1321b961eaf0134b9d0f56ca79949a7f0f656c067c4ce035e49c23a8df43f",
+    "synthetic_model_source_sha": "1e355441ee2f9c2c32a79dcd1dc3709234bcccbf",
+    "inference": "QLSMOKE_RETURN_5D=0.004265231819; orders=0; targets=absent"
+  },
+  "macos_chrome_targeted_check": {
+    "status": "passed",
+    "route": "http://127.0.0.1:8765/#research-models",
+    "observed": [
+      "QuantLab page title and Research / Models heading",
+      "API online status and application=ok diagnostics",
+      "worker threads alive",
+      "empty model state with no model activated"
+    ],
+    "scope": "targeted packaged UI startup check; not full browser release smoke or T048 Backtesting flow"
+  },
+  "shutdown": {
+    "status": "passed",
+    "log": "artifacts/macos/verification/t048-7df28a20c6773a4956fe79c1e2b5c801efe8248a-20261028T162855Z-e2739e61/macos-browser-shutdown.log",
+    "log_sha256": "f247a76b2893208aae7751dbf51f4c495efacfb6d9e743802870300f31ac45c8",
+    "launcher_state": "stopped",
+    "port_8765_listener": false
+  },
+  "data_boundary": "Synthetic local fixture only; no provider or broker credentials, live market data, external orders, or performance claim."
+}
