@@ -23,6 +23,13 @@ test("completed backtests explain while persisted results are loading", () => {
   assert.match(source, /job\.status === "completed" && !currentArtifact && artifactError\?\.jobId !== job\.id[\s\S]*?role="status" aria-live="polite">Loading saved backtest results/);
 });
 
+test("operation and run-history errors remain visible independently", () => {
+  const source = readFileSync(new URL("./backtesting-panel.tsx", import.meta.url), "utf8");
+
+  assert.match(source, /\{operationError && <p role="alert" className="bt-error">\{operationError\}<\/p>\}/);
+  assert.match(source, /\{refreshError && <p role="alert" className="bt-error">\{refreshError\}<\/p>\}/);
+});
+
 test("slow history requests do not overlap and invalidate every polling response", () => {
   const source = readFileSync(new URL("./backtesting-panel.tsx", import.meta.url), "utf8");
 
