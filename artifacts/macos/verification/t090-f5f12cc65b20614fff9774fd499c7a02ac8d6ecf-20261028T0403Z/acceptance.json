@@ -1,0 +1,188 @@
+{
+  "schema": "quantlab-t090-macos-acceptance-v1",
+  "recorded_at_utc": "2026-10-28T04:05:52Z",
+  "acceptance": "T061 synthetic model import and inference, T049 model-backed strategy/backtest and local paper workflow, and the T090 packaged Mac slice",
+  "source": {
+    "app_sha": "f5f12cc65b20614fff9774fd499c7a02ac8d6ecf",
+    "platform": {
+      "os": "macOS",
+      "architecture": "arm64"
+    },
+    "app_version": "0.1.0",
+    "data_directory": "/private/tmp/quantlab-t090-browser-f5f12cc/data-clean"
+  },
+  "colab_static_export": {
+    "run_id": "20261028T034323Z-0029039c",
+    "source_sha": "f5f12cc65b20614fff9774fd499c7a02ac8d6ecf",
+    "runtime_kind": "free active Colab CPU runtime",
+    "checks": [
+      {
+        "name": "pnpm web:build",
+        "status": "passed",
+        "elapsed_seconds": 59.19
+      },
+      {
+        "name": "scripts/validate_static_export.py apps/web/out",
+        "status": "passed",
+        "elapsed_seconds": 0.16
+      }
+    ],
+    "export": {
+      "file_count": 19,
+      "content_sha256": "b8d68765c71b3ccc911141fe81d80b4b52889a0b2f39842fc65a5d299a40537f",
+      "archive": "artifacts/colab/verification/t090-f5f12cc65b20614fff9774fd499c7a02ac8d6ecf-20261028T034323Z-0029039c/quantlab-static-export-20261028T034638Z-2aa17b78.zip",
+      "archive_sha256": "34a0fa373940ee4b8ca77c2c9f372a38bd8baba2cbe02b1e1c607c0b195d1fd8",
+      "receipt": "artifacts/colab/verification/t090-f5f12cc65b20614fff9774fd499c7a02ac8d6ecf-20261028T034323Z-0029039c/quantlab-static-export-20261028T034638Z-2aa17b78.json",
+      "receipt_sha256": "ddaba3daf1054d1f3932b2faee23d848b9776f607d9ed8a5381d1b7be62a73c3"
+    },
+    "evidence": {
+      "archive": "artifacts/colab/verification/t090-f5f12cc65b20614fff9774fd499c7a02ac8d6ecf-20261028T034323Z-0029039c/quantlab-verification-evidence-20261028T034323Z-0029039c.zip",
+      "archive_sha256": "a99f63f8d253d91b3c253e7e5af837ff13d493c4c8f0b8b60f6c85467320c193",
+      "manifest_sha256": "f5fbc9f19e3e43027cee579c29c666b6df56fff51a7e2c764c5a46f9fc67dff7",
+      "log_sha256": "7f7b456ee7052e80c69775e2657f50fce39c6de865d89a55442f48119e175948"
+    },
+    "unrun_release_gates_at_colab_run": [
+      "full Python suite with pytest --durations=20",
+      "Ruff",
+      "full browser release smoke",
+      "deterministic synthetic historical backtest",
+      "separate clean-runtime setup",
+      "macOS ARM64 acceptance"
+    ]
+  },
+  "macos_package_smoke": {
+    "script": "scripts/verify_macos_release.sh",
+    "status": "passed",
+    "app_sha": "f5f12cc65b20614fff9774fd499c7a02ac8d6ecf",
+    "static_export_sha": "b8d68765c71b3ccc911141fe81d80b4b52889a0b2f39842fc65a5d299a40537f",
+    "locked_runtime_dependencies_installed": 55,
+    "checks": [
+      "deterministic repeat packaging and receipt validation",
+      "macOS ARM64 package installation",
+      "application startup and health status",
+      "byte-identical static homepage serving",
+      "strategy persistence",
+      "model bundle import, registration, activation, and post-restart forecast parity",
+      "zero forecast orders and no portfolio targets",
+      "backup and restore",
+      "launcher start and stop"
+    ]
+  },
+  "synthetic_market_data": {
+    "symbol": "QLSMOKE",
+    "provider": "synthetic",
+    "license_label": "generated",
+    "start": "2020-01-02",
+    "end": "2026-10-26",
+    "xnys_sessions": 1713,
+    "generated_bars_across_demo_symbols": 3828,
+    "qlsmoke_range_fingerprint": "3320de772521b5047b2d5bb6b166e3530211df6de4721ee4addd4211a838072c",
+    "market_performance_claim": false
+  },
+  "model": {
+    "artifact_sha256": "41a1321b961eaf0134b9d0f56ca79949a7f0f656c067c4ce035e49c23a8df43f",
+    "training_source_sha": "1e355441ee2f9c2c32a79dcd1dc3709234bcccbf",
+    "bundle_version": "synthetic-ridge-comparison-20261021",
+    "model_type": "ridge",
+    "target": "absolute_five_session_open_to_open_return",
+    "registered_and_active_after_restart": true,
+    "provenance_verified": false,
+    "forecast_only": {
+      "symbol": "QLSMOKE",
+      "signal_session": "2026-10-26",
+      "expected_absolute_return_5d_percent": -0.633,
+      "same_after_restart": true,
+      "orders_created": 0,
+      "targets_created": false,
+      "eligibility_source": "synthetic generated demo v1"
+    }
+  },
+  "strategy": {
+    "name": "T049 Synthetic Ridge mean variance",
+    "strategy_id": 1,
+    "version": 2,
+    "allocation_method": "mean_variance",
+    "model_artifact_id": "41a1321b961eaf0134b9d0f56ca79949a7f0f656c067c4ce035e49c23a8df43f",
+    "threshold": -1.0,
+    "max_weight": 0.2,
+    "risk_aversion": 1.0,
+    "turnover_penalty": 0.0,
+    "eligible_session_snapshot_count": 1914
+  },
+  "backtest": {
+    "run_id": "07c6ad3646258bc3fe866e9fd0da1f0082af504f31bccb1dec11b2d8dc876a2f",
+    "source_sha": "f5f12cc65b20614fff9774fd499c7a02ac8d6ecf",
+    "start": "2025-10-27",
+    "end": "2026-10-26",
+    "xnys_sessions": 251,
+    "allocation_method": "mean_variance",
+    "fills": 38,
+    "initial_cash_usd": 100000.0,
+    "final_equity_usd": 99780.198340836,
+    "profit_loss_usd": -219.80165916400438,
+    "total_return": -0.002198016591640095,
+    "max_drawdown": -0.004657718917157161,
+    "input_bars_sha256": "647d588be908bdda7a7d2eabdd93eee1b93dcfaf76ffb2c9cde3eb447575905f",
+    "strategy_config_sha256": "612946a2d8c83027873e4254b225812bba00a6fcb9dbf8180c66adab491143f2",
+    "result_payload_sha256": "bd266c2db0333c54b3da3ca78f87a4f4fcb7d80bc6e6c82aa9c34b28bdf63c9a",
+    "result_file": "backtest-result.json",
+    "result_file_sha256": "a68f53ca9d5aac90de0103697f0864ebda2b9dc63136bbe30840fd606619aaa5",
+    "persisted_after_restart_and_browser_reload": true,
+    "market_performance_claim": false
+  },
+  "local_paper": {
+    "account_id": "32b6a93a-eb41-4c3f-afe8-3b4134a6ea41",
+    "initial_cash_usd": 10000.0,
+    "client_order_id": "da4f5fe0-3db6-4c57-9a21-3c81c0771a45",
+    "symbol": "QLSMOKE",
+    "side": "buy",
+    "requested_quantity": 1.0,
+    "filled_quantity": 1.0,
+    "signal_session": "2025-10-30",
+    "eligible_execution_session": "2025-10-31",
+    "average_fill_price_usd": 970.58,
+    "ending_cash_usd": 9029.42,
+    "ending_equity_usd": 9996.87,
+    "positions": 1,
+    "execution_mode": "local_simulated",
+    "risk_outcome": "passed",
+    "persisted_after_restart_and_browser_reload": true,
+    "external_orders": 0
+  },
+  "persistence_and_shutdown": {
+    "model_active_after_restart": true,
+    "backtest_after_restart_and_browser_reload": true,
+    "paper_account_and_fill_after_restart_and_browser_reload": true,
+    "service_stop_command": "packaged quantlab CLI stop",
+    "service_status_after_stop": "stopped"
+  },
+  "screenshots": [
+    {
+      "file": "paper-acceptance.png",
+      "sha256": "1655f3fb52d17fe6d0f2f3260f878a3861ccc2503aadcdc2c5159a7504218e96"
+    },
+    {
+      "file": "backtest-acceptance.png",
+      "sha256": "fff2cccf901d321502cf29b27c96b60aa7ad48805f7efb87e2c6b7c808bbe26d"
+    },
+    {
+      "file": "model-inference-acceptance.png",
+      "sha256": "128756a8b92a9e6954c174157c09d28c7bb95be394497d3f45be44830bb50bf1"
+    }
+  ],
+  "verification_boundary": {
+    "all_market_inputs_were_synthetic": true,
+    "model_provenance_and_provider_rights_verified": false,
+    "paper_execution_used_local_simulator_only": true,
+    "no_external_orders": true,
+    "no_profitability_or_live_performance_claim": true,
+    "pending_release_gates": [
+      "serial full Python suite with pytest --durations=20",
+      "Ruff",
+      "full browser release smoke",
+      "deterministic synthetic historical backtest gate",
+      "separate clean-runtime Colab setup",
+      "current-SHA macOS ARM64 CI"
+    ]
+  }
+}
