@@ -3349,7 +3349,7 @@ def check_research_models(
                         "(count) => document.querySelectorAll("
                         "'#research-models [aria-label=\"Generated synthetic diagnostics\"] "
                         "article.bt-status').length === count",
-                        synthetic_count + 1,
+                        arg=synthetic_count + 1,
                         timeout=30000,
                     )
                     search_card = synthetic_history.locator("article.bt-status").first

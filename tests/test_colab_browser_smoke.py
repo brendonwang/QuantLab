@@ -209,6 +209,7 @@ class ColabBrowserSmokeTests(unittest.TestCase):
             'locator("#synthetic-hyperparameter-search-report").set_input_files',
             '"Generated synthetic diagnostic · not market evidence"',
             '"Synthetic HPO result appeared in provider-backed experiment history"',
+            "arg=synthetic_count + 1",
             "assert_synthetic_search_visible()",
             "synthetic_source_experiment_id",
         ):
