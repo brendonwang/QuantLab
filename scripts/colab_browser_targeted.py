@@ -2006,7 +2006,9 @@ def mock_backtest_progress(page) -> dict[str, object]:
 
     def mock_result(route) -> None:
         state["result_requests"] += 1
-        if state["result_requests"] == 1:
+        if state["result_requests"] <= 2:
+            if state["result_requests"] == 2:
+                time.sleep(0.4)
             route.fulfill(
                 status=503,
                 json={"detail": "Temporary result read failure."},
@@ -2088,8 +2090,11 @@ def mock_backtest_progress(page) -> dict[str, object]:
         if "status=completed" in route.request.url:
             route.fulfill(json=[])
             return
-        if route.request.method == "GET" and state["result_requests"] == 1:
-            if state["history_failures_after_result"] == 0:
+        if route.request.method == "GET" and state["result_requests"] in (1, 2):
+            if (
+                state["result_requests"] == 1
+                and state["history_failures_after_result"] == 0
+            ):
                 state["history_failures_after_result"] += 1
                 route.fulfill(
                     status=503,
@@ -2834,6 +2839,20 @@ def check_backtest_progress(page, state: dict[str, object]) -> None:
         result_error.wait_for(timeout=10000)
     if failed_history.value.status != 503 or state["result_requests"] != 1:
         raise AssertionError("A failed history refresh must not retry the result read")
+    retry_button = section.get_by_role("button", name="Retry result", exact=True)
+    with page.expect_response(
+        lambda response: response.url.endswith("/api/backtests/1/result")
+        and response.request.method == "GET"
+        and response.status == 503,
+        timeout=10000,
+    ) as manual_retry:
+        retry_button.click()
+        status.filter(has_text="Loading saved backtest results…").wait_for(timeout=10000)
+        if retry_button.count() != 0:
+            raise AssertionError("Manual result retry stayed enabled while the request was pending")
+    if manual_retry.value.status != 503 or state["result_requests"] != 2:
+        raise AssertionError("Manual result retry did not issue exactly one request")
+    result_error.wait_for(timeout=10000)
     with page.expect_response(
         lambda response: response.url.split("?", 1)[0].endswith("/api/backtests")
         and response.request.method == "GET"
@@ -2854,7 +2873,7 @@ def check_backtest_progress(page, state: dict[str, object]) -> None:
         or recovered_result.value.status != 200
         or state["history_successes_after_result"] < 1
         or state["retry_before_history_success"]
-        or state["result_requests"] != 2
+        or state["result_requests"] != 3
     ):
         raise AssertionError(
             "A successful history poll must retry the failed result exactly once"

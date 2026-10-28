@@ -1447,6 +1447,17 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         self.assertIn('history_fetches["maxActive"] != 1', source)
         self.assertIn('get_by_role("heading", name="Performance", exact=False)', source)
 
+    def test_targeted_backtest_check_hides_manual_retry_while_result_is_pending(self):
+        targeted = SCRIPT.parents[1] / "scripts" / "colab_browser_targeted.py"
+        source = targeted.read_text(encoding="utf-8")
+        check = source.split("def check_backtest_progress(", 1)[1].split(
+            "def check_backtest_", 1
+        )[0]
+
+        self.assertIn('name="Retry result", exact=True', check)
+        self.assertIn('has_text="Loading saved backtest results…"', check)
+        self.assertIn('state["result_requests"] != 3', check)
+
     def test_targeted_backtest_check_preserves_comparison_error_during_polling(self):
         targeted = SCRIPT.parents[1] / "scripts" / "colab_browser_targeted.py"
         panel = SCRIPT.parents[1] / "apps" / "web" / "app" / "backtesting-panel.tsx"

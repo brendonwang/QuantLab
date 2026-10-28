@@ -58,7 +58,8 @@ test("a successful history poll retries a failed result read once for the unchan
   assert.match(source, /updateArtifactError\(\{ \.\.\.failedArtifact, historyRetryUsed: true \}\);[\s\S]*?setArtifactRetry\(current => current \+ 1\)/);
   assert.match(source, /historyRetryUsed: previousError\?\.jobId === job\.id \? previousError\.historyRetryUsed : false/);
   assert.match(source, /onClick=\{\(\) => void refresh\(true\)\}>Refresh<\/button>/);
-  assert.match(source, /onClick=\{\(\) => setArtifactRetry\(current => current \+ 1\)\}>Retry result<\/button>/);
+  assert.match(source, /onClick=\{\(\) => \{ updateArtifactError\(null\); setArtifactRetry\(current => current \+ 1\); \}\}>Retry result<\/button>/);
+  assert.match(source, /job\.status === "completed" && !currentArtifact && artifactError\?\.jobId !== job\.id[\s\S]*?role="status" aria-live="polite">Loading saved backtest results/);
   assert.match(source, /setInterval\(\(\) => \{ void refresh\(\); \}, 1500\)/);
   assert.match(source, /setSubmittedJobId\(created\.id\); selectedJobIdRef\.current = created\.id; selectedJobRevision\.current \+= 1; setSelected\(created\.id\); await refresh\(\)/);
   const refreshCatch = source.slice(source.indexOf("} catch (e) {", source.indexOf("const refresh = useCallback")), source.indexOf("} finally {", source.indexOf("const refresh = useCallback")));
