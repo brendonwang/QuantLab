@@ -1454,6 +1454,12 @@ class ColabBrowserSmokeTests(unittest.TestCase):
             "def check_backtest_", 1
         )[0]
 
+        self.assertIn("window.__quantlabHoldNextBacktestResult = true", check)
+        self.assertIn(
+            '"window.__quantlabBacktestResultResponsePending", timeout=10000', check
+        )
+        self.assertIn('window.__quantlabReleaseBacktestResult()', check)
+        self.assertIn("window.__quantlabBacktestResultResponsePending = true", source)
         self.assertIn('name="Retry result", exact=True', check)
         self.assertIn('has_text="Loading saved backtest results…"', check)
         self.assertIn('state["result_requests"] != 3', check)

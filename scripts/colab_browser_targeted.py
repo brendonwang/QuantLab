@@ -2007,8 +2007,6 @@ def mock_backtest_progress(page) -> dict[str, object]:
     def mock_result(route) -> None:
         state["result_requests"] += 1
         if state["result_requests"] <= 2:
-            if state["result_requests"] == 2:
-                time.sleep(0.4)
             route.fulfill(
                 status=503,
                 json={"detail": "Temporary result read failure."},
@@ -2840,6 +2838,7 @@ def check_backtest_progress(page, state: dict[str, object]) -> None:
     if failed_history.value.status != 503 or state["result_requests"] != 1:
         raise AssertionError("A failed history refresh must not retry the result read")
     retry_button = section.get_by_role("button", name="Retry result", exact=True)
+    page.evaluate("window.__quantlabHoldNextBacktestResult = true")
     with page.expect_response(
         lambda response: response.url.endswith("/api/backtests/1/result")
         and response.request.method == "GET"
@@ -2847,9 +2846,14 @@ def check_backtest_progress(page, state: dict[str, object]) -> None:
         timeout=10000,
     ) as manual_retry:
         retry_button.click()
+        page.wait_for_function(
+            "window.__quantlabBacktestResultResponsePending", timeout=10000
+        )
         status.filter(has_text="Loading saved backtest results…").wait_for(timeout=10000)
         if retry_button.count() != 0:
+            page.evaluate("window.__quantlabReleaseBacktestResult()")
             raise AssertionError("Manual result retry stayed enabled while the request was pending")
+        page.evaluate("window.__quantlabReleaseBacktestResult()")
     if manual_retry.value.status != 503 or state["result_requests"] != 2:
         raise AssertionError("Manual result retry did not issue exactly one request")
     result_error.wait_for(timeout=10000)
@@ -3802,6 +3806,19 @@ def main() -> None:
                                   window.__quantlabBacktestHistoryFetches = {
                                     active: 0, maxActive: 0, total: 0
                                   };
+                                  window.__quantlabHoldNextBacktestResult = false;
+                                  window.__quantlabBacktestResultResponsePending = false;
+                                  window.__quantlabReleaseBacktestResult = null;
+                                  const holdBacktestResult = response => {
+                                    window.__quantlabBacktestResultResponsePending = true;
+                                    return new Promise(resolve => {
+                                      window.__quantlabReleaseBacktestResult = () => {
+                                        window.__quantlabBacktestResultResponsePending = false;
+                                        window.__quantlabReleaseBacktestResult = null;
+                                        resolve(response);
+                                      };
+                                    });
+                                  };
                                   window.fetch = (input, init = {}) => {
                                     const requestUrl =
                                       typeof input === "string" ? input : input.url;
@@ -3809,6 +3826,12 @@ def main() -> None:
                                       init.method || input.method || "GET"
                                     ).toUpperCase();
                                     const url = new URL(requestUrl, window.location.href);
+                                    const result = method === "GET"
+                                      && url.pathname.endsWith("/api/backtests/1/result");
+                                    if (result && window.__quantlabHoldNextBacktestResult) {
+                                      window.__quantlabHoldNextBacktestResult = false;
+                                      return nativeFetch(input, init).then(holdBacktestResult);
+                                    }
                                     const tracked = method === "GET"
                                       && url.pathname.endsWith("/api/backtests")
                                       && !url.searchParams.has("status");
