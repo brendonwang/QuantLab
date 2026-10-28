@@ -654,7 +654,10 @@ class ColabNotebookSetupTests(unittest.TestCase):
         self.assertIn("inference fixture begins after the holdout", instructions)
         self.assertIn("makes no Alpaca API request", instructions)
         self.assertIn("not a rights review", instructions)
-        self.assertIn("no strategies, backtests, portfolio targets, or paper accounts", instructions)
+        self.assertIn(
+            "no strategies, backtests, portfolio targets, or paper accounts",
+            instructions,
+        )
         self.assertIn(
             "apps/api/tests/test_api.py::ApiTest::test_generated_alpaca_fixture_trains_registers_and_imports_unverified",
             check,

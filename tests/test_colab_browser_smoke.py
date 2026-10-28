@@ -1439,9 +1439,10 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         self.assertIn(
             'counts.maxActive = Math.max(counts.maxActive, counts.active)', source
         )
-        self.assertIn(
-            'state.update(status="completed", phase="completed", delay_next_history=True)',
+        self.assertRegex(
             source,
+            r'state\.update\(\s*status="completed",\s*phase="completed",\s*'
+            r'delay_next_history=True',
         )
         self.assertIn('completed_history.value.status != 200', source)
         self.assertIn('history_fetches["maxActive"] != 1', source)
@@ -1478,7 +1479,14 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         self.assertIn('alert.get_by_text("temporary comparison failure", exact=False)', source)
         self.assertIn("setRefreshError(\"\")", panel_source)
         self.assertIn("setOperationError(safeMessage", panel_source)
-        self.assertIn("operationError || refreshError", panel_source)
+        self.assertIn(
+            '{operationError && <p role="alert" className="bt-error">{operationError}</p>}',
+            panel_source,
+        )
+        self.assertIn(
+            '{refreshError && <p role="alert" className="bt-error">{refreshError}</p>}',
+            panel_source,
+        )
 
     def test_targeted_backtest_flow_keeps_submission_time_strategy_versions(self):
         targeted = SCRIPT.parents[1] / "scripts" / "colab_browser_targeted.py"

@@ -1337,7 +1337,7 @@ class ApiTest(unittest.TestCase):
             json={
                 "as_of": inference_session.isoformat(),
                 "eligible_symbols": ["AAA", "BBB"],
-                "eligibility_source": "generated fixture; unverified",
+                "eligibility_source": "generated fixture unverified",
             },
         )
         self.assertEqual(inference.status_code, 200, inference.text)
