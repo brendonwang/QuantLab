@@ -45,19 +45,24 @@ test("a submitted job keeps history polling through a transient refresh failure"
 
   assert.match(source, /const \[submittedJobId, setSubmittedJobId\] = useState<number \| null>\(null\)/);
   assert.match(source, /const active = submittedJobId !== null \|\| jobs\.some/);
-  assert.match(source, /setSubmittedJobId\(created\.id\); setSelected\(created\.id\); await refresh\(\)/);
+  assert.match(source, /setSubmittedJobId\(created\.id\); selectedJobIdRef\.current = created\.id; selectedJobRevision\.current \+= 1; setSelected\(created\.id\); await refresh\(\)/);
   assert.match(source, /jobs\.find\(item => item\.id === submittedJobId\)[\s\S]*?\["completed", "failed"\][\s\S]*?setSubmittedJobId\(null\)/);
 });
 
-test("only an explicit history refresh retries a failed result read", () => {
+test("a successful history poll retries a failed result read once for the unchanged completed selection", () => {
   const source = readFileSync(new URL("./backtesting-panel.tsx", import.meta.url), "utf8");
 
-  assert.match(source, /const refresh = useCallback\(async \(retryFailedArtifact = false\) => \{/);
-  assert.match(source, /if \(retryFailedArtifact && artifactErrorRef\.current\) setArtifactRetry\(current => current \+ 1\)/);
+  assert.match(source, /const selectedAtStart = selectedJobIdRef\.current;[\s\S]*?const selectionRevisionAtStart = selectedJobRevision\.current;[\s\S]*?const artifactErrorAtStart = artifactErrorRef\.current;/);
+  assert.match(source, /if \(requestId !== refreshRequest\.current \|\| controller\.signal\.aborted \|\| refreshController\.current !== controller\) return;/);
+  assert.match(source, /selectedJobId === selectedAtStart[\s\S]*?selectedJobRevision\.current === selectionRevisionAtStart[\s\S]*?failedArtifact === artifactErrorAtStart[\s\S]*?rows\.find\(item => item\.id === selectedJobId\)\?\.status === "completed"[\s\S]*?retryFailedArtifact \|\| !failedArtifact\.historyRetryUsed/);
+  assert.match(source, /updateArtifactError\(\{ \.\.\.failedArtifact, historyRetryUsed: true \}\);[\s\S]*?setArtifactRetry\(current => current \+ 1\)/);
+  assert.match(source, /historyRetryUsed: previousError\?\.jobId === job\.id \? previousError\.historyRetryUsed : false/);
   assert.match(source, /onClick=\{\(\) => void refresh\(true\)\}>Refresh<\/button>/);
+  assert.match(source, /onClick=\{\(\) => setArtifactRetry\(current => current \+ 1\)\}>Retry result<\/button>/);
   assert.match(source, /setInterval\(\(\) => \{ void refresh\(\); \}, 1500\)/);
-  assert.match(source, /setSubmittedJobId\(created\.id\); setSelected\(created\.id\); await refresh\(\)/);
-  assert.doesNotMatch(source, /if \(failedResult && rows\.some/);
+  assert.match(source, /setSubmittedJobId\(created\.id\); selectedJobIdRef\.current = created\.id; selectedJobRevision\.current \+= 1; setSelected\(created\.id\); await refresh\(\)/);
+  const refreshCatch = source.slice(source.indexOf("} catch (e) {", source.indexOf("const refresh = useCallback")), source.indexOf("} finally {", source.indexOf("const refresh = useCallback")));
+  assert.doesNotMatch(refreshCatch, /setArtifactRetry/);
 });
 
 test("equity chart aligns both series to shared session dates", () => {

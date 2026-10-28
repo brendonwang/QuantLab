@@ -1995,11 +1995,25 @@ def mock_backtest_progress(page) -> dict[str, object]:
         "completed_sessions": 0,
         "total_sessions": None,
         "delay_next_history": False,
+        "keep_polling_after_completion": False,
+        "result_requests": 0,
+        "history_failures_after_result": 0,
+        "history_successes_after_result": 0,
+        "retry_before_history_success": False,
         "strategy": strategy,
         "submitted_snapshots": {},
     }
 
     def mock_result(route) -> None:
+        state["result_requests"] += 1
+        if state["result_requests"] == 1:
+            route.fulfill(
+                status=503,
+                json={"detail": "Temporary result read failure."},
+            )
+            return
+        if state["history_successes_after_result"] == 0:
+            state["retry_before_history_success"] = True
         route.fulfill(
             json={
                 "run_id": "targeted-chart-accessibility",
@@ -2074,6 +2088,15 @@ def mock_backtest_progress(page) -> dict[str, object]:
         if "status=completed" in route.request.url:
             route.fulfill(json=[])
             return
+        if route.request.method == "GET" and state["result_requests"] == 1:
+            if state["history_failures_after_result"] == 0:
+                state["history_failures_after_result"] += 1
+                route.fulfill(
+                    status=503,
+                    json={"detail": "Temporary history refresh failure."},
+                )
+                return
+            state["history_successes_after_result"] += 1
         if state["delay_next_history"]:
             state["delay_next_history"] = False
             time.sleep(2.2)
@@ -2138,6 +2161,23 @@ def mock_backtest_progress(page) -> dict[str, object]:
             }
             for job_id, snapshot in snapshots.items()
         )
+        if state["keep_polling_after_completion"]:
+            rows.append(
+                {
+                    "id": 999,
+                    "status": "running",
+                    "phase": "simulating",
+                    "completed_sessions": 3,
+                    "total_sessions": 10,
+                    "created_at": "2026-01-01T00:00:04Z",
+                    "started_at": "2026-01-01T00:00:05Z",
+                    "finished_at": None,
+                    "error": None,
+                    "artifact_id": None,
+                    "strategy_id": strategy["id"],
+                    "strategy_version": strategy["version"],
+                }
+            )
         route.fulfill(json=rows)
 
     page.route("**/api/backtests**", mock_backtests)
@@ -2762,7 +2802,12 @@ def check_backtest_progress(page, state: dict[str, object]) -> None:
     page.evaluate(
         "window.__quantlabBacktestHistoryFetches = { active: 0, maxActive: 0, total: 0 }"
     )
-    state.update(status="completed", phase="completed", delay_next_history=True)
+    state.update(
+        status="completed",
+        phase="completed",
+        delay_next_history=True,
+        keep_polling_after_completion=True,
+    )
     with page.expect_response(
         lambda response: response.url.split("?", 1)[0].endswith("/api/backtests")
         and response.request.method == "GET"
@@ -2777,7 +2822,44 @@ def check_backtest_progress(page, state: dict[str, object]) -> None:
         )
     if completed_history.value.status != 200:
         raise AssertionError("The delayed completed-job response was not successful")
-    page.get_by_role("heading", name="Performance", exact=False).wait_for(timeout=10000)
+    result_error = section.get_by_role("alert").filter(
+        has_text="Temporary result read failure."
+    )
+    with page.expect_response(
+        lambda response: response.url.split("?", 1)[0].endswith("/api/backtests")
+        and response.request.method == "GET"
+        and response.status == 503,
+        timeout=10000,
+    ) as failed_history:
+        result_error.wait_for(timeout=10000)
+    if failed_history.value.status != 503 or state["result_requests"] != 1:
+        raise AssertionError("A failed history refresh must not retry the result read")
+    with page.expect_response(
+        lambda response: response.url.split("?", 1)[0].endswith("/api/backtests")
+        and response.request.method == "GET"
+        and response.status == 200,
+        timeout=10000,
+    ) as recovered_history:
+        with page.expect_response(
+            lambda response: response.url.endswith("/api/backtests/1/result")
+            and response.request.method == "GET"
+            and response.status == 200,
+            timeout=10000,
+        ) as recovered_result:
+            page.get_by_role("heading", name="Performance", exact=False).wait_for(
+                timeout=10000
+            )
+    if (
+        recovered_history.value.status != 200
+        or recovered_result.value.status != 200
+        or state["history_successes_after_result"] < 1
+        or state["retry_before_history_success"]
+        or state["result_requests"] != 2
+    ):
+        raise AssertionError(
+            "A successful history poll must retry the failed result exactly once"
+        )
+    result_error.wait_for(state="hidden", timeout=10000)
     page.wait_for_function(
         "window.__quantlabBacktestHistoryFetches.active === 0", timeout=10000
     )

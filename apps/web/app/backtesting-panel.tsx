@@ -55,9 +55,10 @@ function MetricGrid({ values }: { values: Record<string, number | null> }) {
 
 export default function BacktestingPanel({ strategies, strategiesLoaded, demoBacktest, onCompleted }: { strategies: Strategy[]; strategiesLoaded: boolean; demoBacktest?: { strategyId: number; start: string; end: string } | null; onCompleted: () => void }) {
   const [jobs, setJobs] = useState<BacktestJob[]>([]), [selected, setSelected] = useState<number | null>(null), [artifact, setArtifact] = useState<{ jobId: number; value: BacktestArtifact } | null>(null);
-  const [artifactError, setArtifactError] = useState<{ jobId: number; message: string } | null>(null), [artifactRetry, setArtifactRetry] = useState(0);
+  const [artifactError, setArtifactError] = useState<{ jobId: number; message: string; historyRetryUsed: boolean } | null>(null), [artifactRetry, setArtifactRetry] = useState(0);
   const artifactErrorRef = useRef(artifactError);
   const updateArtifactError = useCallback((value: typeof artifactError) => { artifactErrorRef.current = value; setArtifactError(value); }, []);
+  const selectedJobIdRef = useRef<number | null>(null), selectedJobRevision = useRef(0);
   const refreshRequest = useRef(0);
   const refreshInProgress = useRef(false);
   const refreshController = useRef<AbortController | null>(null);
@@ -69,19 +70,38 @@ export default function BacktestingPanel({ strategies, strategiesLoaded, demoBac
   const [submittedJobId, setSubmittedJobId] = useState<number | null>(null);
   useEffect(() => { if (demoBacktest) { setStrategyId(String(demoBacktest.strategyId)); setStart(demoBacktest.start); setEnd(demoBacktest.end); } }, [demoBacktest]);
   const refresh = useCallback(async (retryFailedArtifact = false) => {
-    if (retryFailedArtifact && artifactErrorRef.current) setArtifactRetry(current => current + 1);
     if (refreshInProgress.current) return;
     refreshInProgress.current = true;
     const requestId = ++refreshRequest.current;
+    const selectedAtStart = selectedJobIdRef.current;
+    const selectionRevisionAtStart = selectedJobRevision.current;
+    const artifactErrorAtStart = artifactErrorRef.current;
     const controller = new AbortController();
     refreshController.current = controller;
     const timeout = window.setTimeout(() => controller.abort(), 15000);
     try {
       const rows = await api.listBacktests(undefined, controller.signal);
-      if (requestId !== refreshRequest.current) return;
+      if (requestId !== refreshRequest.current || controller.signal.aborted || refreshController.current !== controller) return;
       setJobs(rows);
-      setSelected(current => current ?? rows[0]?.id ?? null);
+      if (selectedJobIdRef.current === null && rows[0]) {
+        selectedJobIdRef.current = rows[0].id;
+        selectedJobRevision.current += 1;
+        setSelected(rows[0].id);
+      }
       setRefreshError("");
+      const selectedJobId = selectedJobIdRef.current;
+      const failedArtifact = artifactErrorRef.current;
+      if (
+        selectedJobId === selectedAtStart &&
+        selectedJobRevision.current === selectionRevisionAtStart &&
+        failedArtifact === artifactErrorAtStart &&
+        failedArtifact?.jobId === selectedJobId &&
+        rows.find(item => item.id === selectedJobId)?.status === "completed" &&
+        (retryFailedArtifact || !failedArtifact.historyRetryUsed)
+      ) {
+        updateArtifactError({ ...failedArtifact, historyRetryUsed: true });
+        setArtifactRetry(current => current + 1);
+      }
     } catch (e) {
       if (requestId === refreshRequest.current) {
         setRefreshError(controller.signal.aborted ? "Run history did not respond in time. Try refreshing again." : safeMessage(e instanceof Error ? e.message : ""));
@@ -94,7 +114,7 @@ export default function BacktestingPanel({ strategies, strategiesLoaded, demoBac
       }
       if (requestId === refreshRequest.current) setLoading(false);
     }
-  }, []);
+  }, [updateArtifactError]);
   useEffect(() => () => {
     refreshRequest.current += 1;
     refreshController.current?.abort();
@@ -112,10 +132,10 @@ export default function BacktestingPanel({ strategies, strategiesLoaded, demoBac
     setSubmittedJobId(null);
     if (submitted.status === "completed") onCompleted();
   }, [jobs, onCompleted, submittedJobId]);
-  useEffect(() => { let cancelled = false; setArtifact(null); if (!job || job.status !== "completed") { updateArtifactError(null); return; } if (artifactErrorRef.current?.jobId !== job.id) updateArtifactError(null); api.getBacktestResult(job.id).then(value => { if (!cancelled) { setArtifact({ jobId: job.id, value }); updateArtifactError(null); } }).catch(e => { if (!cancelled) updateArtifactError({ jobId: job.id, message: safeMessage(e instanceof Error ? e.message : "") }); }); return () => { cancelled = true; }; }, [job?.id, job?.status, artifactRetry, updateArtifactError]);
+  useEffect(() => { let cancelled = false; setArtifact(null); if (!job || job.status !== "completed") { updateArtifactError(null); return; } if (artifactErrorRef.current?.jobId !== job.id) updateArtifactError(null); api.getBacktestResult(job.id).then(value => { if (!cancelled) { setArtifact({ jobId: job.id, value }); updateArtifactError(null); } }).catch(e => { if (!cancelled) { const previousError = artifactErrorRef.current; updateArtifactError({ jobId: job.id, message: safeMessage(e instanceof Error ? e.message : ""), historyRetryUsed: previousError?.jobId === job.id ? previousError.historyRetryUsed : false }); } }); return () => { cancelled = true; }; }, [job?.id, job?.status, artifactRetry, updateArtifactError]);
   async function submit(event: FormEvent) {
     event.preventDefault(); setOperationError(""); setBusy(true);
-    try { const created = await api.submitBacktest({ strategy_id: Number(strategyId), start, end, initial_cash: Number(cash), participation_rate: Number(participation), commission_bps: Number(commission), slippage_bps: Number(slippage) }); setSubmittedJobId(created.id); setSelected(created.id); await refresh(); }
+    try { const created = await api.submitBacktest({ strategy_id: Number(strategyId), start, end, initial_cash: Number(cash), participation_rate: Number(participation), commission_bps: Number(commission), slippage_bps: Number(slippage) }); setSubmittedJobId(created.id); selectedJobIdRef.current = created.id; selectedJobRevision.current += 1; setSelected(created.id); await refresh(); }
     catch (e) { setOperationError(safeMessage(e instanceof Error ? e.message : "")); } finally { setBusy(false); }
   }
   async function compareRuns() {
@@ -143,7 +163,7 @@ export default function BacktestingPanel({ strategies, strategiesLoaded, demoBac
       </section>
       <section className="bt-results" aria-label="Backtest jobs and results">
         <div className="bt-job-head"><h3>Run history</h3><button type="button" className="bt-refresh" onClick={() => void refresh(true)}>Refresh</button></div>
-        {loading ? <p className="state">Loading saved runs…</p> : jobs.length ? <label className="bt-job-select">SELECT RUN<select value={selected ?? ""} onChange={e => setSelected(Number(e.target.value))}>{jobs.map(item => <option key={item.id} value={item.id}>#{item.id} · {item.status} · {new Date(item.created_at).toLocaleString()}</option>)}</select></label> : <p className="state empty">No saved backtests yet.</p>}
+        {loading ? <p className="state">Loading saved runs…</p> : jobs.length ? <label className="bt-job-select">SELECT RUN<select value={selected ?? ""} onChange={e => { const id = Number(e.target.value); selectedJobIdRef.current = id; selectedJobRevision.current += 1; setSelected(id); }}>{jobs.map(item => <option key={item.id} value={item.id}>#{item.id} · {item.status} · {new Date(item.created_at).toLocaleString()}</option>)}</select></label> : <p className="state empty">No saved backtests yet.</p>}
         {jobs.some(item => item.status === "completed") && <div className="bt-compare"><h4>Compare completed runs</h4><p>Select 2–4 runs with matching data, code, sessions, and execution costs.</p>{jobs.filter(item => item.status === "completed").map(item => <label key={item.id}><input type="checkbox" checked={compareIds.includes(item.id)} onChange={e => { ++compareRequest.current; setCompareIds(current => e.target.checked ? current.length < 4 ? [...current, item.id] : current : current.filter(id => id !== item.id)); setComparison(null); }} /> Run #{item.id}</label>)}<button type="button" className="bt-refresh" disabled={compareIds.length < 2 || compareIds.length > 4} onClick={() => void compareRuns()}>Compare runs</button></div>}
         {(operationError || refreshError) && <p role="alert" className="bt-error">{operationError || refreshError}</p>}
         {comparison && <div className="bt-chart"><h4>Descriptive comparison</h4><p>Historical simulated results; this comparison does not establish profitability. Compared runs share the same persisted sessions.</p><div className="table-scroll"><table><caption>Performance metrics and settings for the selected completed backtest runs</caption><thead><tr><th scope="col">RUN / STRATEGY</th><th scope="col">Run-period strategy return (%)</th><th scope="col">CAGR (%/year; 252 sessions)</th><th scope="col">Annualized Sharpe (ratio)</th><th scope="col">Run-period max drawdown (%)</th><th scope="col">Run-period return vs SPY (pp)</th><th scope="col">STRATEGY / MODEL / ALLOCATION SETTINGS</th></tr></thead><tbody>{comparison.rows.map(row => <tr key={row.job_id}><td>#{row.job_id}<br />Strategy {row.strategy_id ?? "unavailable"} · version {row.strategy_version ?? "unavailable"}</td><td>{formatComparisonMetric(row.strategy.total_return, true)}</td><td>{formatComparisonMetric(row.strategy.annualized_return, true)}</td><td>{formatComparisonMetric(row.strategy.sharpe_ratio)}</td><td>{formatComparisonMetric(row.strategy.max_drawdown, true)}</td><td>{formatComparisonMetric(row.benchmark_relative_return, true, " pp")}</td><td><details><summary>View settings</summary><code>{JSON.stringify(Object.fromEntries(Object.entries(row.parameters).filter(([key]) => !["initial_cash", "participation_rate", "commission_bps", "slippage_bps"].includes(key))), null, 2)}</code></details></td></tr>)}</tbody></table></div></div>}
