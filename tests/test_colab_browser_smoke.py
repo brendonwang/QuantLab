@@ -186,6 +186,8 @@ class ColabBrowserSmokeTests(unittest.TestCase):
             '"#hyperparameter-search-report"',
             'provider_search.locator("#hyperparameter-search-report").is_disabled()',
             '"#synthetic-search-source-experiment"',
+            "synthetic_source_options.nth(1).wait_for(",
+            'state="attached", timeout=30000',
             '"Choose a generated synthetic completed run"',
             '"#synthetic-hyperparameter-search-report"',
             'option_ids != [str(run["id"]) for run in source_runs]',

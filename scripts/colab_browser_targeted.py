@@ -2999,7 +2999,9 @@ def check_research_models(
                     )
                 return
 
-            synthetic_source_options.nth(1).wait_for(timeout=30000)
+            synthetic_source_options.nth(1).wait_for(
+                state="attached", timeout=30000
+            )
             experiments_response = page.request.get(f"{base_url}/api/experiments")
             if experiments_response.status != 200:
                 raise AssertionError("Could not verify the synthetic HPO source experiment")
