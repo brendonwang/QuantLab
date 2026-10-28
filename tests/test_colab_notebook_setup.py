@@ -15,6 +15,54 @@ NOTEBOOK = Path(__file__).resolve().parents[1] / "colab" / "00_setup.ipynb"
 
 
 class ColabNotebookSetupTests(unittest.TestCase):
+    def test_t061_synthetic_hpo_browser_gate_reuses_pinned_generated_outputs(self):
+        notebook = json.loads(NOTEBOOK.read_text(encoding="utf-8"))
+        cells = ["".join(cell.get("source", [])) for cell in notebook["cells"]]
+        optional_search = next(
+            cell
+            for cell in cells
+            if 'run_quantlab_with_training_inputs(\n        "search"' in cell
+        )
+        guidance = next(
+            cell for cell in cells if "## T061 synthetic HPO report import check" in cell
+        )
+        hpo_gate = next(
+            cell for cell in cells if '"t061-synthetic-hyperparameter-search"' in cell
+        )
+        backtest = next(
+            cell
+            for cell in cells
+            if "## Deterministic synthetic historical backtest release gate" in cell
+        )
+
+        self.assertGreater(cells.index(hpo_gate), cells.index(optional_search))
+        self.assertEqual(cells.index(guidance) + 1, cells.index(hpo_gate))
+        self.assertLess(cells.index(hpo_gate), cells.index(backtest))
+        compile(hpo_gate, "colab/00_setup.ipynb#t061-hpo", "exec")
+        for expected in (
+            '"scripts/colab_workflows.py", "search"',
+            '"--job-bundle", str(t061_job_path)',
+            '"--dataset-manifest", str(t061_manifest_path)',
+            '"--data-directory", str(t061_dataset_path)',
+            '"--run-directory", str(t061_output)',
+            '"--source-revision", SOURCE_REVISION',
+            '"--candidates", str(t061_candidates_path)',
+            '!= SOURCE_REVISION + "\\n"',
+            't061_job.get("dataset", {}).get("provider") != "synthetic"',
+            't061_manifest.get("provider") != "synthetic"',
+            '"quantlab-hyperparameter-search-synthetic-v1"',
+            '"synthetic_only_not_market_evidence"',
+            '"license_review" in t061_search_report',
+            '"verification_status": "unverified"',
+            '"t061-research-models-hpo-browser"',
+            '"--section", "research-models"',
+            '"--synthetic-model-comparison-directory"',
+            '"--synthetic-hyperparameter-search-report"',
+            'str(t061_search_report_path)',
+        ):
+            self.assertIn(expected, hpo_gate)
+        self.assertIn('run_verification_check(', hpo_gate)
+
     def test_t061_synthetic_model_comparison_vertical_is_pinned_and_allowlisted(self):
         notebook = json.loads(NOTEBOOK.read_text(encoding="utf-8"))
         cells = ["".join(cell.get("source", [])) for cell in notebook["cells"]]

@@ -2903,6 +2903,7 @@ def check_backtest_progress(page, state: dict[str, object]) -> None:
 def check_research_models(
     page, base_url: str, process, env: dict[str, str], log_path: Path, signal_date: str,
     comparison_directory: Path | None = None,
+    synthetic_search_report: Path | None = None,
 ):
     from datetime import date, timedelta
     from math import isclose, isfinite
@@ -2921,9 +2922,15 @@ def check_research_models(
         comparison_manifest = None
         comparison_report = None
         training_result_bytes = None
+        synthetic_search_payload = None
+        synthetic_search_path = None
+        imported_search_payload = None
+        synthetic_source_experiment_id = None
         source_revision = checked_out_source_revision()
 
-        def assert_hyperparameter_search_eligibility(synthetic_artifact_id=None):
+        def assert_hyperparameter_search_eligibility(
+            synthetic_artifact_id=None, expected_source_experiment_id=None
+        ):
             provider_search = section.get_by_role(
                 "region", name="Provider-backed hyperparameter search import"
             )
@@ -2993,10 +3000,6 @@ def check_research_models(
                 return
 
             synthetic_source_options.nth(1).wait_for(timeout=30000)
-            if synthetic_source_options.count() != 2:
-                raise AssertionError(
-                    "Synthetic HPO offered runs beyond the registered T061 training result"
-                )
             experiments_response = page.request.get(f"{base_url}/api/experiments")
             if experiments_response.status != 200:
                 raise AssertionError("Could not verify the synthetic HPO source experiment")
@@ -3006,11 +3009,38 @@ def check_research_models(
                 and run.get("data_status") == "synthetic_only_not_market_evidence"
                 and run.get("artifact_id") == synthetic_artifact_id
             ]
-            if len(source_experiments) != 1:
+            if not source_experiments or (
+                expected_source_experiment_id is None and len(source_experiments) != 1
+            ):
                 raise AssertionError("The T061 synthetic result did not register one source run")
-            source_option = synthetic_source_options.nth(1)
+            source_runs = [
+                run for run in source_experiments
+                if run.get("training_job_sha256") and run.get("artifact_id")
+            ]
+            if synthetic_source_options.first.inner_text() != (
+                "Choose a generated synthetic completed run"
+            ):
+                raise AssertionError("Synthetic HPO source placeholder changed unexpectedly")
+            option_ids = [
+                synthetic_source_options.nth(index).get_attribute("value")
+                for index in range(1, synthetic_source_options.count())
+            ]
+            if option_ids != [str(run["id"]) for run in source_runs]:
+                raise AssertionError("Synthetic HPO source options do not match registered runs")
+            source_run = next(
+                (
+                    run for run in source_runs
+                    if expected_source_experiment_id is None
+                    or run.get("id") == expected_source_experiment_id
+                ),
+                None,
+            )
+            if source_run is None:
+                raise AssertionError("The registered T061 training run is not an HPO source")
+            source_index = option_ids.index(str(source_run["id"])) + 1
+            source_option = synthetic_source_options.nth(source_index)
             source_id = source_option.get_attribute("value")
-            if source_id != str(source_experiments[0]["id"]):
+            if source_id != str(source_run["id"]):
                 raise AssertionError(
                     "Synthetic HPO source is not the registered T061 result run"
                 )
@@ -3028,12 +3058,71 @@ def check_research_models(
                 raise AssertionError(
                     "Synthetic HPO report input stayed enabled after clearing source"
                 )
+            return source_run
+
+        if synthetic_search_report is not None:
+            if comparison_directory is None:
+                raise ValueError(
+                    "synthetic HPO report import requires the matching training output directory"
+                )
+            if synthetic_search_report.is_symlink() or not synthetic_search_report.is_file():
+                raise ValueError("synthetic HPO report must be a regular file")
+            if synthetic_search_report.stat().st_size > 64 * 1024:
+                raise ValueError("synthetic HPO report must be nonempty and at most 64 KiB")
+            report_bytes = synthetic_search_report.read_bytes()
+            if not report_bytes or len(report_bytes) > 64 * 1024:
+                raise ValueError("synthetic HPO report must be nonempty and at most 64 KiB")
+            try:
+                synthetic_search_payload = json.loads(report_bytes)
+            except (UnicodeDecodeError, json.JSONDecodeError, RecursionError) as error:
+                raise ValueError("synthetic HPO report must be valid JSON") from error
+            if (
+                not isinstance(synthetic_search_payload, dict)
+                or synthetic_search_payload.get("format")
+                != "quantlab-hyperparameter-search-synthetic-v1"
+                or synthetic_search_payload.get("data_status")
+                != "synthetic_only_not_market_evidence"
+                or "license_review" in synthetic_search_payload
+            ):
+                raise ValueError("synthetic HPO report has invalid generated-only provenance")
+            candidates_path = comparison_directory / "hyperparameter-candidates.json"
+            if candidates_path.exists() or candidates_path.is_symlink():
+                if candidates_path.is_symlink() or not candidates_path.is_file():
+                    raise ValueError("synthetic HPO candidates must be a regular file")
+                if candidates_path.stat().st_size > 16 * 1024:
+                    raise ValueError("synthetic HPO candidates must be at most 16 KiB")
+                candidates_bytes = candidates_path.read_bytes()
+                try:
+                    candidates = json.loads(candidates_bytes)
+                except (UnicodeDecodeError, json.JSONDecodeError, RecursionError) as error:
+                    raise ValueError("synthetic HPO candidates must be valid JSON") from error
+                trials = synthetic_search_payload.get("trials")
+                if (
+                    len(candidates_bytes) > 16 * 1024
+                    or not isinstance(candidates, list)
+                    or not 1 <= len(candidates) <= 16
+                    or not isinstance(trials, list)
+                    or any(not isinstance(trial, dict) for trial in trials)
+                    or [trial.get("settings") for trial in trials] != candidates
+                ):
+                    raise ValueError("synthetic HPO candidates do not match the report trials")
+            synthetic_search_path = Path(temporary) / "synthetic-hyperparameter-search.json"
+            synthetic_search_path.write_bytes(report_bytes)
 
         if comparison_directory is None:
             bundle = synthetic_model_bundle(source_revision)
         else:
+            includes_search_report = (
+                synthetic_search_report is not None
+                and synthetic_search_report.absolute()
+                == (comparison_directory / "hyperparameter-search.json").absolute()
+            )
             bundle, comparison_manifest, training_result_bytes, comparison_report = (
-                load_synthetic_model_comparison(comparison_directory, source_revision)
+                load_synthetic_model_comparison(
+                    comparison_directory,
+                    source_revision,
+                    allow_hyperparameter_search=includes_search_report,
+                )
             )
         bundle_path.write_bytes(bundle)
         section.get_by_label("MODEL BUNDLE (.zip or .qmodel)").set_input_files(str(bundle_path))
@@ -3172,7 +3261,10 @@ def check_research_models(
                 raise AssertionError(
                     "Imported synthetic training result linkage is invalid."
                 )
-            assert_hyperparameter_search_eligibility(training_result_artifact_id)
+            synthetic_source_run = assert_hyperparameter_search_eligibility(
+                training_result_artifact_id
+            )
+            synthetic_source_experiment_id = synthetic_source_run["id"]
 
             def assert_training_result_visible():
                 result_entry = section.get_by_role(
@@ -3192,6 +3284,98 @@ def check_research_models(
                 ).wait_for(timeout=30000)
 
             assert_training_result_visible()
+
+            if synthetic_search_payload is not None:
+                expected_search_provenance = {
+                    "job_id": training_result_payload["job_id"],
+                    "training_job_sha256": synthetic_source_run["training_job_sha256"],
+                    "dataset_manifest_sha256": manifest_sha256,
+                    "input_files_sha256": manifest_files,
+                    "seed": training_result_payload["seed"],
+                    "source_revision": synthetic_source_run["code_revision"],
+                    "shared_core_version": synthetic_source_run["shared_core_version"],
+                }
+                if any(
+                    synthetic_search_payload.get(key) != value
+                    for key, value in expected_search_provenance.items()
+                ):
+                    raise AssertionError(
+                        "Synthetic HPO report does not match the registered training result"
+                    )
+
+                provider_history = section.get_by_role("region", name="Experiment history")
+                synthetic_history = section.get_by_role(
+                    "region", name="Generated synthetic diagnostics"
+                )
+                provider_count = provider_history.locator("article.bt-status").count()
+                synthetic_count = synthetic_history.locator("article.bt-status").count()
+                search_source = section.locator("#synthetic-search-source-experiment")
+                search_source.select_option(str(synthetic_source_run["id"]))
+                with page.expect_response(
+                    lambda response: response.url.endswith(
+                        f"/api/experiments/{synthetic_source_run['id']}"
+                        "/hyperparameter-search/import"
+                    )
+                    and response.request.method == "POST"
+                ) as imported_search:
+                    section.locator("#synthetic-hyperparameter-search-report").set_input_files(
+                        str(synthetic_search_path)
+                    )
+                if imported_search.value.status != 201:
+                    raise AssertionError(
+                        "Synthetic HPO report import failed: "
+                        f"HTTP {imported_search.value.status}"
+                    )
+                imported_search_payload = imported_search.value.json()
+                if (
+                    imported_search_payload.get("verification_status") != "unverified"
+                    or imported_search_payload.get("data_status")
+                    != "synthetic_only_not_market_evidence"
+                    or imported_search_payload.get("training_job_sha256")
+                    != synthetic_source_run["training_job_sha256"]
+                    or imported_search_payload.get("code_revision")
+                    != synthetic_source_run["code_revision"]
+                    or imported_search_payload.get("selected_validation_mse")
+                    != synthetic_search_payload.get("best_validation_mse")
+                    or imported_search_payload.get("model_settings")
+                    != synthetic_search_payload.get("best_settings")
+                ):
+                    raise AssertionError("Imported synthetic HPO result linkage is invalid")
+
+                def assert_synthetic_search_visible():
+                    page.wait_for_function(
+                        "(count) => document.querySelectorAll("
+                        "'#research-models [aria-label=\"Generated synthetic diagnostics\"] "
+                        "article.bt-status').length === count",
+                        synthetic_count + 1,
+                        timeout=30000,
+                    )
+                    search_card = synthetic_history.locator("article.bt-status").first
+                    search_card.get_by_text(
+                        "Generated synthetic diagnostic · not market evidence", exact=True
+                    ).wait_for(timeout=30000)
+                    if provider_history.locator("article.bt-status").count() != provider_count:
+                        raise AssertionError(
+                            "Synthetic HPO result appeared in provider-backed experiment history"
+                        )
+                    experiments_response = page.request.get(f"{base_url}/api/experiments")
+                    if experiments_response.status != 200:
+                        raise AssertionError("Could not verify persisted synthetic HPO status")
+                    persisted_search = next(
+                        (
+                            run for run in experiments_response.json()
+                            if run.get("id") == imported_search_payload.get("id")
+                        ),
+                        None,
+                    )
+                    if (
+                        persisted_search is None
+                        or persisted_search.get("data_status")
+                        != "synthetic_only_not_market_evidence"
+                    ):
+                        raise AssertionError("Synthetic HPO label did not persist after refresh")
+
+                assert_synthetic_search_visible()
 
             comparison_section = section.get_by_role(
                 "region", name="Model comparison reports"
@@ -3240,7 +3424,11 @@ def check_research_models(
         ).wait_for(timeout=30000)
         if training_result_artifact_id is not None:
             assert_training_result_visible()
-        assert_hyperparameter_search_eligibility(training_result_artifact_id)
+        assert_hyperparameter_search_eligibility(
+            training_result_artifact_id, synthetic_source_experiment_id
+        )
+        if imported_search_payload is not None:
+            assert_synthetic_search_visible()
         if comparison_artifact_id is not None:
             section.get_by_role("region", name="Model comparison reports").filter(
                 has_text=comparison_artifact_id
@@ -3285,6 +3473,11 @@ def check_research_models(
         ).wait_for(timeout=30000)
         if training_result_artifact_id is not None:
             assert_training_result_visible()
+        assert_hyperparameter_search_eligibility(
+            training_result_artifact_id, synthetic_source_experiment_id
+        )
+        if imported_search_payload is not None:
+            assert_synthetic_search_visible()
         if comparison_artifact_id is not None:
             section.get_by_role("region", name="Model comparison reports").filter(
                 has_text=comparison_artifact_id
@@ -3308,7 +3501,9 @@ def check_research_models(
     return process
 
 
-def load_synthetic_model_comparison(directory: Path, source_revision: str):
+def load_synthetic_model_comparison(
+    directory: Path, source_revision: str, *, allow_hyperparameter_search: bool = False
+):
     from colab_workflows import _validate_training_outputs
 
     if directory.is_symlink() or not directory.is_dir():
@@ -3317,7 +3512,15 @@ def load_synthetic_model_comparison(directory: Path, source_revision: str):
         "dataset", "dataset-manifest.json", "model-comparison.json", "model.qmodel",
         "source-revision.txt", "training-job.json", "training-result.json",
     }
-    if {entry.name for entry in directory.iterdir()} != expected_entries:
+    actual_entries = {entry.name for entry in directory.iterdir()}
+    hpo_layouts = (
+        {"hyperparameter-search.json"},
+        {"hyperparameter-search.json", "hyperparameter-candidates.json"},
+    )
+    if actual_entries != expected_entries and not (
+        allow_hyperparameter_search
+        and any(actual_entries == expected_entries | extras for extras in hpo_layouts)
+    ):
         raise ValueError("synthetic model comparison output has unexpected files")
     if any(path.is_symlink() for path in directory.rglob("*")):
         raise ValueError("synthetic model comparison output cannot contain symlinks")
@@ -3370,6 +3573,11 @@ def main() -> None:
         help="Import the generated synthetic training bundle and comparison report.",
     )
     parser.add_argument(
+        "--synthetic-hyperparameter-search-report",
+        type=Path,
+        help="Optionally import a generated-only HPO report for that synthetic training run.",
+    )
+    parser.add_argument(
         "--manifest",
         type=Path,
         help="Write one exact-source responsive acceptance entry after all checks pass.",
@@ -3377,6 +3585,16 @@ def main() -> None:
     args = parser.parse_args()
     if args.synthetic_model_comparison_directory and args.section != "research-models":
         parser.error("--synthetic-model-comparison-directory requires --section research-models")
+    if args.synthetic_hyperparameter_search_report:
+        if args.section != "research-models":
+            parser.error(
+                "--synthetic-hyperparameter-search-report requires --section research-models"
+            )
+        if args.synthetic_model_comparison_directory is None:
+            parser.error(
+                "--synthetic-hyperparameter-search-report requires "
+                "--synthetic-model-comparison-directory"
+            )
 
     if platform.system() not in {"Linux", "Darwin"}:
         raise SystemExit("This targeted browser check supports Linux/Colab and macOS.")
@@ -3573,6 +3791,7 @@ def main() -> None:
                                 page, base_url, process, env, uvicorn_log_path,
                                 model_signal_date or "",
                                 args.synthetic_model_comparison_directory,
+                                args.synthetic_hyperparameter_search_report,
                             )
                         if args.section == "overview":
                             check_dashboard_alerts(page)

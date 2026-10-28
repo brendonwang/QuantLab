@@ -9,7 +9,7 @@ import tempfile
 import unittest
 from datetime import date
 from pathlib import Path
-from types import SimpleNamespace
+from types import ModuleType, SimpleNamespace
 from unittest.mock import patch
 
 from quantlab_core import (
@@ -149,7 +149,11 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         source = TARGETED_SCRIPT.read_text(encoding="utf-8")
         flow = source.split("def check_research_models(", 1)[1].split("\ndef main(", 1)[0]
         for expected in (
-            "load_synthetic_model_comparison(comparison_directory, source_revision)",
+            "load_synthetic_model_comparison(",
+            "allow_hyperparameter_search=includes_search_report",
+            '"hyperparameter-search.json"',
+            '"hyperparameter-candidates.json"',
+            "hpo_layouts",
             'f"{base_url}/api/training-dataset-manifests"',
             '"/api/training-results/import"',
             '"/api/model-comparisons/import"',
@@ -171,7 +175,8 @@ class ColabBrowserSmokeTests(unittest.TestCase):
             "manifest.get(\"files\") != expected_hashes",
             "_validate_training_outputs(",
             "return model_bundle, manifest_bytes, result_bytes, comparison_bytes",
-            "def assert_hyperparameter_search_eligibility(synthetic_artifact_id=None):",
+            "def assert_hyperparameter_search_eligibility(",
+            "expected_source_experiment_id=None",
             '"region", name="Provider-backed hyperparameter search import"',
             '"region", name="Synthetic hyperparameter search import"',
             'page.request.get(f"{base_url}/api/training-results")',
@@ -183,7 +188,7 @@ class ColabBrowserSmokeTests(unittest.TestCase):
             '"#synthetic-search-source-experiment"',
             '"Choose a generated synthetic completed run"',
             '"#synthetic-hyperparameter-search-report"',
-            'synthetic_source_options.count() != 2',
+            'option_ids != [str(run["id"]) for run in source_runs]',
             'page.request.get(f"{base_url}/api/experiments")',
             'run.get("data_status") == "synthetic_only_not_market_evidence"',
             "synthetic_source.select_option(source_id)",
@@ -191,11 +196,78 @@ class ColabBrowserSmokeTests(unittest.TestCase):
             'synthetic_source.select_option("")',
             'synthetic_report.is_disabled()',
             'assert_hyperparameter_search_eligibility()',
-            "assert_hyperparameter_search_eligibility(training_result_artifact_id)",
+            "assert_hyperparameter_search_eligibility(",
             'training_result_payload.get("data_provider") != "synthetic"',
+            'synthetic_search_payload.get("format")',
+            'synthetic_search_payload.get("data_status")',
+            '"license_review" in synthetic_search_payload',
+            '"synthetic HPO candidates do not match the report trials"',
+            'synthetic_search_payload.get(key) != value',
+            '"/hyperparameter-search/import"',
+            'locator("#synthetic-hyperparameter-search-report").set_input_files',
+            '"Generated synthetic diagnostic · not market evidence"',
+            '"Synthetic HPO result appeared in provider-backed experiment history"',
+            "assert_synthetic_search_visible()",
+            "synthetic_source_experiment_id",
         ):
             self.assertIn(expected, flow)
-        self.assertNotIn("/hyperparameter-search/import", flow)
+        self.assertIn("--synthetic-hyperparameter-search-report", source)
+        self.assertIn("args.synthetic_hyperparameter_search_report", source)
+        self.assertIn("--synthetic-model-comparison-directory", source)
+
+    def test_synthetic_model_comparison_allows_only_selected_hpo_sidecars(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            output = Path(temporary) / "comparison"
+            dataset = output / "dataset"
+            dataset.mkdir(parents=True)
+            bars = b"bars"
+            eligibility = b"eligibility"
+            (dataset / "bars.parquet").write_bytes(bars)
+            (dataset / "eligibility.parquet").write_bytes(eligibility)
+            manifest = {
+                "files": {
+                    "bars.parquet": hashlib.sha256(bars).hexdigest(),
+                    "eligibility.parquet": hashlib.sha256(eligibility).hexdigest(),
+                }
+            }
+            (output / "dataset-manifest.json").write_text(json.dumps(manifest))
+            source_revision = "a" * 40
+            (output / "source-revision.txt").write_text(source_revision + "\n")
+            for name, content in (
+                ("training-job.json", b"{}"),
+                ("model.qmodel", b"model"),
+                ("training-result.json", b"{}"),
+                ("model-comparison.json", b"{}"),
+                ("hyperparameter-search.json", b"{}"),
+                ("hyperparameter-candidates.json", b"[]"),
+            ):
+                (output / name).write_bytes(content)
+
+            workflows = ModuleType("colab_workflows")
+            workflows._validate_training_outputs = lambda *args: None
+            with patch.dict("sys.modules", {"colab_workflows": workflows}):
+                loaded = TARGETED.load_synthetic_model_comparison(
+                    output, source_revision, allow_hyperparameter_search=True
+                )
+                self.assertEqual(loaded[0], b"model")
+                with self.assertRaisesRegex(ValueError, "unexpected files"):
+                    TARGETED.load_synthetic_model_comparison(output, source_revision)
+                (output / "hyperparameter-candidates.json").unlink()
+                TARGETED.load_synthetic_model_comparison(
+                    output, source_revision, allow_hyperparameter_search=True
+                )
+
+                (output / "unexpected.txt").write_text("extra")
+                with self.assertRaisesRegex(ValueError, "unexpected files"):
+                    TARGETED.load_synthetic_model_comparison(
+                        output, source_revision, allow_hyperparameter_search=True
+                    )
+                (output / "unexpected.txt").unlink()
+                (output / "training-result.json").unlink()
+                with self.assertRaisesRegex(ValueError, "unexpected files"):
+                    TARGETED.load_synthetic_model_comparison(
+                        output, source_revision, allow_hyperparameter_search=True
+                    )
 
     def test_model_bundle_output_option_and_receipt_fields(self):
         args = SMOKE.parse_args(["--model-backtest-bundle-archive", "/tmp/quantlab-evidence.zip"])

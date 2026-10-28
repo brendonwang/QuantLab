@@ -7,7 +7,7 @@ import time
 import unittest
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import replace
+from dataclasses import asdict, replace
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -68,9 +68,12 @@ from quantlab_core import (
     export_model_bundle,
     input_bars_sha256,
     load_model_bundle,
+    make_training_dataset_manifest,
     make_training_job_bundle,
     next_xnys_session,
     previous_xnys_session,
+    run_training_job,
+    synthetic_daily_bars,
     xnys_sessions,
 )
 from quantlab_core.training_job import ALPACA_RETRIEVAL
@@ -1214,6 +1217,103 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(imported.json()["artifact_id"], imported_bundle.json()["artifact_id"])
         self.assertEqual(
             imported.json()["dataset_manifest_sha256"], result["dataset_manifest_sha256"]
+        )
+
+    def test_generated_alpaca_fixture_trains_registers_and_imports_unverified(self):
+        directory = Path(self.temp_dir.name) / "alpaca-training-fixture"
+        directory.mkdir()
+        sessions = xnys_sessions(date(2022, 1, 3), date(2024, 12, 31))
+        fixture_sessions = sessions[:337]
+        bars = [
+            replace(
+                bar,
+                provider="Alpaca",
+                license="Alpaca historical bars feed=iex; adjustment=all; rights unverified",
+                adjusted_open=bar.open,
+                adjusted_high=bar.high,
+                adjusted_low=bar.low,
+                adjusted_close=bar.close,
+                adjusted_volume=bar.volume,
+                data_origin="provider_api",
+                corporate_actions_status="snapshot",
+            )
+            for bar in synthetic_daily_bars(("SPY", "AAA", "BBB"), fixture_sessions, seed=12)
+        ]
+        pl.DataFrame([asdict(bar) for bar in bars]).write_parquet(directory / "bars.parquet")
+        pl.DataFrame(
+            {
+                "session": fixture_sessions,
+                "symbols": [["AAA", "BBB"] for _ in fixture_sessions],
+            },
+            schema={"session": pl.Date, "symbols": pl.List(pl.String)},
+        ).write_parquet(directory / "eligibility.parquet")
+        # Affirmative rights fields and Alpaca-shaped provenance below are test fixtures only.
+        manifest = make_training_dataset_manifest(
+            directory,
+            provider="Alpaca",
+            provider_plan="fixture-only test attestation",
+            eligibility_source="deterministic generated integration-test fixture",
+            terms_url="https://files.alpaca.markets/disclosures/library/TermsAndConditions.pdf",
+            reviewed_on=date.today(),
+            source_retention_allowed=True,
+            derived_artifacts_allowed=True,
+            cloud_processing_allowed=True,
+            feed="iex",
+        )
+        job = load_model_bundle(
+            _valid_model_bundle(hashlib.sha256(manifest).hexdigest(), provider="alpaca")
+        )[1]["training_job"]
+        job["dataset"].update(
+            development_start=sessions[0].isoformat(),
+            development_end=sessions[337].isoformat(),
+            holdout_start=sessions[338].isoformat(),
+            holdout_end=sessions[370].isoformat(),
+        )
+        job["split"].update(
+            train_start=sessions[205].isoformat(),
+            train_end=sessions[270].isoformat(),
+            validation_start=sessions[282].isoformat(),
+            validation_end=sessions[330].isoformat(),
+        )
+        job_bundle = make_training_job_bundle(job)
+        bundle, result_bytes = run_training_job(
+            job_bundle, manifest, directory, source_revision="d" * 40
+        )
+
+        registered_manifest = self.client.post(
+            "/api/training-dataset-manifests", json=json.loads(manifest)
+        )
+        self.assertEqual(registered_manifest.status_code, 201, registered_manifest.text)
+        self.assertEqual(
+            json.loads(manifest)["format"], "quantlab-training-dataset-v3"
+        )
+        self.assertEqual(
+            registered_manifest.json()["sha256"],
+            json.loads(result_bytes)["dataset_manifest_sha256"],
+        )
+        registered_job = self.client.post(
+            "/api/training-jobs/register", json=json.loads(job_bundle)
+        )
+        self.assertEqual(registered_job.status_code, 201, registered_job.text)
+        self.assertEqual(
+            registered_job.json()["sha256"], hashlib.sha256(job_bundle).hexdigest()
+        )
+        self.assertEqual(registered_job.json()["verification_status"], "unverified")
+
+        imported_bundle = self.client.post(
+            "/api/models/import",
+            content=bundle,
+            headers={"Content-Type": "application/octet-stream"},
+        )
+        self.assertEqual(imported_bundle.status_code, 201, imported_bundle.text)
+        imported_result = self.client.post(
+            "/api/training-results/import", json=json.loads(result_bytes)
+        )
+        self.assertEqual(imported_result.status_code, 201, imported_result.text)
+        self.assertEqual(imported_result.json()["data_provider"], "alpaca")
+        self.assertEqual(imported_result.json()["verification_status"], "unverified")
+        self.assertEqual(
+            imported_result.json()["artifact_id"], imported_bundle.json()["artifact_id"]
         )
 
     def test_training_result_import_records_revision_from_hashed_model_bundle(self):
