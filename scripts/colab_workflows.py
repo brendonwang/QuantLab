@@ -394,18 +394,28 @@ def _validate_search(
     training_job_sha256: str,
 ) -> None:
     manifest = json.loads(manifest_bytes)
+    synthetic = job["dataset"]["provider"].casefold() == "synthetic"
     expected = {
-        "format": "quantlab-hyperparameter-search-v1",
+        "format": (
+            "quantlab-hyperparameter-search-synthetic-v1"
+            if synthetic
+            else "quantlab-hyperparameter-search-v1"
+        ),
         "job_id": job["job_id"],
         "training_job_sha256": training_job_sha256,
         "dataset_manifest_sha256": hashlib.sha256(manifest_bytes).hexdigest(),
         "input_files_sha256": manifest["files"],
-        "license_review": manifest["license_review"],
         "seed": job["seed"],
         "source_revision": source_revision,
         "shared_core_version": version("quantlab-core"),
         "verification_status": "unverified",
     }
+    if synthetic:
+        expected["data_status"] = "synthetic_only_not_market_evidence"
+        if "license_review" in report:
+            raise ValueError("Synthetic search reports cannot include provider rights review.")
+    else:
+        expected["license_review"] = manifest["license_review"]
     if any(report.get(key) != value for key, value in expected.items()):
         raise ValueError("Search report provenance/status is invalid.")
     trials = report.get("trials")

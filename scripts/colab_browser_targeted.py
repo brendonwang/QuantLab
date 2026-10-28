@@ -2923,42 +2923,110 @@ def check_research_models(
         training_result_bytes = None
         source_revision = checked_out_source_revision()
 
-        def assert_hyperparameter_search_import_blocked():
-            search_section = section.get_by_role(
-                "region", name="Hyperparameter search import"
+        def assert_hyperparameter_search_eligibility(synthetic_artifact_id=None):
+            provider_search = section.get_by_role(
+                "region", name="Provider-backed hyperparameter search import"
             )
-            search_section.get_by_text(
-                "Synthetic smoke runs cannot import HPO reports.", exact=False
-            ).wait_for(timeout=30000)
+            synthetic_search = section.get_by_role(
+                "region", name="Synthetic hyperparameter search import"
+            )
             results_response = page.request.get(f"{base_url}/api/training-results")
             if results_response.status != 200:
                 raise AssertionError(
                     "Could not verify Research / Models training-result eligibility"
                 )
             training_results = results_response.json()
-            if not isinstance(training_results, list) or any(
+            if not isinstance(training_results, list):
+                raise AssertionError("Research / Models training results are invalid")
+            if any(
                 result.get("data_provider") in {"tiingo", "alpaca"}
                 for result in training_results
             ):
                 raise AssertionError(
                     "Synthetic T061 data unexpectedly includes a provider-backed training result"
                 )
-            source_runs = search_section.locator(
-                "#search-source-experiment option"
+            synthetic_results = [
+                result
+                for result in training_results
+                if result.get("data_provider") == "synthetic"
+            ]
+            expected_synthetic_results = (
+                [] if synthetic_artifact_id is None else [synthetic_artifact_id]
             )
+            synthetic_artifact_ids = [
+                result.get("artifact_id") for result in synthetic_results
+            ]
+            if synthetic_artifact_ids != expected_synthetic_results:
+                raise AssertionError(
+                    "Synthetic HPO must be scoped to the registered T061 training result"
+                )
+
+            source_runs = provider_search.locator("#search-source-experiment option")
             if (
                 source_runs.count() != 1
                 or source_runs.first.inner_text()
                 != "Choose a provider-backed completed run"
             ):
                 raise AssertionError(
-                    "Synthetic T061 data exposed an eligible HPO source run"
+                    "Provider-backed HPO became available without a provider training result"
                 )
-            if not search_section.locator(
-                "#hyperparameter-search-report"
-            ).is_disabled():
+            if not provider_search.locator("#hyperparameter-search-report").is_disabled():
                 raise AssertionError(
                     "HPO report input is enabled without a provider-backed training result"
+                )
+
+            synthetic_source = synthetic_search.locator("#synthetic-search-source-experiment")
+            synthetic_source_options = synthetic_source.locator("option")
+            synthetic_report = synthetic_search.locator(
+                "#synthetic-hyperparameter-search-report"
+            )
+            if synthetic_artifact_id is None:
+                if (
+                    synthetic_source_options.count() != 1
+                    or synthetic_source_options.first.inner_text()
+                    != "Choose a generated synthetic completed run"
+                    or not synthetic_report.is_disabled()
+                ):
+                    raise AssertionError(
+                        "Synthetic HPO must remain unavailable before the synthetic result import"
+                    )
+                return
+
+            synthetic_source_options.nth(1).wait_for(timeout=30000)
+            if synthetic_source_options.count() != 2:
+                raise AssertionError(
+                    "Synthetic HPO offered runs beyond the registered T061 training result"
+                )
+            experiments_response = page.request.get(f"{base_url}/api/experiments")
+            if experiments_response.status != 200:
+                raise AssertionError("Could not verify the synthetic HPO source experiment")
+            source_experiments = [
+                run for run in experiments_response.json()
+                if run.get("status") == "completed"
+                and run.get("data_status") == "synthetic_only_not_market_evidence"
+                and run.get("artifact_id") == synthetic_artifact_id
+            ]
+            if len(source_experiments) != 1:
+                raise AssertionError("The T061 synthetic result did not register one source run")
+            source_option = synthetic_source_options.nth(1)
+            source_id = source_option.get_attribute("value")
+            if source_id != str(source_experiments[0]["id"]):
+                raise AssertionError(
+                    "Synthetic HPO source is not the registered T061 result run"
+                )
+            if not synthetic_report.is_disabled():
+                raise AssertionError(
+                    "Synthetic HPO report input is enabled before source selection"
+                )
+            synthetic_source.select_option(source_id)
+            if synthetic_report.is_disabled():
+                raise AssertionError(
+                    "Selecting the registered synthetic run did not enable HPO input"
+                )
+            synthetic_source.select_option("")
+            if not synthetic_report.is_disabled():
+                raise AssertionError(
+                    "Synthetic HPO report input stayed enabled after clearing source"
                 )
 
         if comparison_directory is None:
@@ -2990,7 +3058,7 @@ def check_research_models(
         )
         registry.get_by_role("button", name="Activate explicitly").click()
         section.get_by_role("region", name="Active models").filter(has_text=artifact_id).wait_for()
-        assert_hyperparameter_search_import_blocked()
+        assert_hyperparameter_search_eligibility()
         inference = section.get_by_role("region", name="Local model inference")
         inference.get_by_label("REGISTERED MODEL").select_option(artifact_id)
         inference.get_by_label("SIGNAL SESSION (XNYS)").fill(signal_date)
@@ -3104,7 +3172,7 @@ def check_research_models(
                 raise AssertionError(
                     "Imported synthetic training result linkage is invalid."
                 )
-            assert_hyperparameter_search_import_blocked()
+            assert_hyperparameter_search_eligibility(training_result_artifact_id)
 
             def assert_training_result_visible():
                 result_entry = section.get_by_role(
@@ -3172,7 +3240,7 @@ def check_research_models(
         ).wait_for(timeout=30000)
         if training_result_artifact_id is not None:
             assert_training_result_visible()
-        assert_hyperparameter_search_import_blocked()
+        assert_hyperparameter_search_eligibility(training_result_artifact_id)
         if comparison_artifact_id is not None:
             section.get_by_role("region", name="Model comparison reports").filter(
                 has_text=comparison_artifact_id

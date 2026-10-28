@@ -268,8 +268,9 @@ def run_hyperparameter_search(
     candidates: Any,
 ) -> bytes:
     """Search declared development partitions; validation scores remain unverified."""
-    if load_training_job_bundle(job_bundle)["dataset"]["provider"] not in ("tiingo", "alpaca"):
-        raise ValueError("hyperparameter search requires reviewed provider source data")
+    provider = load_training_job_bundle(job_bundle)["dataset"]["provider"].casefold()
+    if provider not in ("tiingo", "alpaca", "synthetic"):
+        raise ValueError("hyperparameter search requires provider-backed or generated data")
     job, manifest, bars, eligible_by_session = _load_training_inputs(
         job_bundle, dataset_manifest, dataset_directory
     )
@@ -282,20 +283,26 @@ def run_hyperparameter_search(
         candidates,
         seed=job["seed"],
     )
-    return _canonical_json(
-        {
-            "format": "quantlab-hyperparameter-search-v1",
-            "job_id": job["job_id"],
-            "dataset_manifest_sha256": hashlib.sha256(dataset_manifest).hexdigest(),
-            "input_files_sha256": manifest["files"],
-            "license_review": manifest["license_review"],
-            "seed": job["seed"],
-            "best_settings": result.best_settings,
-            "best_validation_mse": result.best_validation_mse,
-            "trials": [asdict(trial) for trial in result.trials],
-            "verification_status": "unverified",
-        }
-    )
+    report = {
+        "format": (
+            "quantlab-hyperparameter-search-synthetic-v1"
+            if provider == "synthetic"
+            else "quantlab-hyperparameter-search-v1"
+        ),
+        "job_id": job["job_id"],
+        "dataset_manifest_sha256": hashlib.sha256(dataset_manifest).hexdigest(),
+        "input_files_sha256": manifest["files"],
+        "seed": job["seed"],
+        "best_settings": result.best_settings,
+        "best_validation_mse": result.best_validation_mse,
+        "trials": [asdict(trial) for trial in result.trials],
+        "verification_status": "unverified",
+    }
+    if provider == "synthetic":
+        report["data_status"] = "synthetic_only_not_market_evidence"
+    else:
+        report["license_review"] = manifest["license_review"]
+    return _canonical_json(report)
 
 
 def _training_validation_partitions(

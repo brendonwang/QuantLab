@@ -5358,6 +5358,19 @@ class ApiTest(unittest.TestCase):
             selected,
             result["validation_mse"],
         )
+        synthetic_on_provider = dict(
+            matching,
+            format="quantlab-hyperparameter-search-synthetic-v1",
+            data_status="synthetic_only_not_market_evidence",
+        )
+        synthetic_on_provider.pop("license_review")
+        self.assertEqual(
+            self.client.post(
+                f"/api/experiments/{source['id']}/hyperparameter-search/import",
+                json=synthetic_on_provider,
+            ).status_code,
+            422,
+        )
 
         def import_search(_):
             return self.client.post(
@@ -5450,6 +5463,64 @@ class ApiTest(unittest.TestCase):
             json=invalid_selection,
         )
         self.assertEqual(rejected.status_code, 422)
+
+    def test_synthetic_hyperparameter_search_import_is_rights_free_and_manifest_bound(self):
+        manifest, bundle, result = self._training_result_fixture(
+            source_revision="c" * 40, provider="synthetic"
+        )
+        malformed_manifest = dict(
+            manifest, license_review=self._dataset_manifest()["license_review"]
+        )
+        self.assertEqual(
+            self.client.post(
+                "/api/training-dataset-manifests", json=malformed_manifest
+            ).status_code,
+            422,
+        )
+        imported_bundle = self.client.post(
+            "/api/models/import",
+            content=bundle,
+            headers={"Content-Type": "application/octet-stream"},
+        )
+        self.assertEqual(imported_bundle.status_code, 201, imported_bundle.text)
+        imported_result = self.client.post("/api/training-results/import", json=result)
+        self.assertEqual(imported_result.status_code, 201, imported_result.text)
+        source = self.client.get("/api/experiments").json()[0]
+        job = load_model_bundle(bundle)[1]["training_job"]
+        search_settings = {"alpha": 0.75}
+        report = {
+            "format": "quantlab-hyperparameter-search-synthetic-v1",
+            "data_status": "synthetic_only_not_market_evidence",
+            "job_id": job["job_id"],
+            "training_job_sha256": source["training_job_sha256"],
+            "dataset_manifest_sha256": result["dataset_manifest_sha256"],
+            "input_files_sha256": manifest["files"],
+            "seed": job["seed"],
+            "source_revision": source["code_revision"],
+            "shared_core_version": source["shared_core_version"],
+            "best_settings": search_settings,
+            "best_validation_mse": 0.001,
+            "trials": [{"settings": search_settings, "validation_mse": 0.001}],
+            "verification_status": "unverified",
+        }
+        url = f"/api/experiments/{source['id']}/hyperparameter-search/import"
+        imported = self.client.post(url, json=report)
+        self.assertEqual(imported.status_code, 201, imported.text)
+        self.assertEqual(imported.json()["data_status"], "synthetic_only_not_market_evidence")
+        self.assertIsNone(imported.json()["artifact_id"])
+        listed = self.client.get("/api/experiments").json()
+        synthetic_search = next(run for run in listed if run["id"] == imported.json()["id"])
+        self.assertEqual(synthetic_search["data_status"], "synthetic_only_not_market_evidence")
+
+        forged_rights = dict(report, license_review=self._dataset_manifest()["license_review"])
+        self.assertEqual(self.client.post(url, json=forged_rights).status_code, 422)
+        invalid_hashes = dict(
+            report,
+            input_files_sha256={**manifest["files"], "bars.parquet": "0" * 64},
+        )
+        self.assertEqual(self.client.post(url, json=invalid_hashes).status_code, 422)
+        invalid_job = dict(report, training_job_sha256="e" * 64)
+        self.assertEqual(self.client.post(url, json=invalid_job).status_code, 422)
 
     def test_experiment_response_rejects_impossible_persisted_status(self):
         row = SimpleNamespace(

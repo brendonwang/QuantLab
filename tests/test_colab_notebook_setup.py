@@ -234,6 +234,9 @@ class ColabNotebookSetupTests(unittest.TestCase):
             for cell in cells
             if '"search"' in cell and "run_quantlab_with_training_inputs" in cell
         )
+        search_guidance = next(
+            cell for cell in cells if "Optional bounded hyperparameter search" in cell
+        )
         backtest = next(cell for cell in cells if '"synthetic-backtest"' in cell)
 
         command_cells = (
@@ -247,6 +250,8 @@ class ColabNotebookSetupTests(unittest.TestCase):
         self.assertIn('"scripts/colab_workflows.py"', helper)
         self.assertIn('"--job-bundle"', helper)
         self.assertIn('"--dataset-manifest"', helper)
+        self.assertIn("synthetic_only_not_market_evidence", search_guidance)
+        self.assertIn("with no rights fields", search_guidance)
         self.assertIn('"--python"', backtest)
         self.assertIn('"3.12.10"', backtest)
         self.assertIn('"--project"', backtest)

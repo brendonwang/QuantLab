@@ -387,7 +387,7 @@ class ColabWorkflowValidationTests(unittest.TestCase):
         manifest_bytes = json.dumps(manifest, sort_keys=True).encode()
         candidates = [{"alpha": 0.5}]
         candidate_bytes = json.dumps(candidates).encode()
-        job = {"job_id": "run-1", "seed": 9}
+        job = {"job_id": "run-1", "seed": 9, "dataset": {"provider": "tiingo"}}
         source_revision = "c" * 40
         job_sha256 = "d" * 64
         report = {
@@ -420,6 +420,62 @@ class ColabWorkflowValidationTests(unittest.TestCase):
                 report,
                 candidates,
                 candidate_bytes,
+                job,
+                manifest_bytes,
+                source_revision,
+                job_sha256,
+            )
+
+    def test_synthetic_search_output_has_no_provider_rights_review(self):
+        manifest = {
+            "format": "quantlab-synthetic-training-dataset-v1",
+            "provider": "synthetic",
+            "eligibility_source": "all non-benchmark generated symbols per session",
+            "generator": {
+                "name": "quantlab_core.synthetic_daily_bars",
+                "seed": 7,
+                "symbols": ["SPY", "TEST"],
+                "sessions": ["2024-01-02", "2024-01-03"],
+                "eligibility_policy": "all_non_benchmark_symbols_each_session",
+            },
+            "files": {"bars.parquet": "b" * 64, "eligibility.parquet": "c" * 64},
+        }
+        manifest_bytes = json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode()
+        candidates = [{"alpha": 0.5}]
+        candidates_bytes = json.dumps(candidates).encode()
+        job = {"job_id": "run-1", "seed": 9, "dataset": {"provider": "synthetic"}}
+        source_revision = "c" * 40
+        job_sha256 = "d" * 64
+        report = {
+            "format": "quantlab-hyperparameter-search-synthetic-v1",
+            "data_status": "synthetic_only_not_market_evidence",
+            "job_id": "run-1",
+            "training_job_sha256": job_sha256,
+            "dataset_manifest_sha256": hashlib.sha256(manifest_bytes).hexdigest(),
+            "input_files_sha256": manifest["files"],
+            "seed": 9,
+            "source_revision": source_revision,
+            "shared_core_version": WORKFLOWS.version("quantlab-core"),
+            "verification_status": "unverified",
+            "trials": [{"settings": candidates[0]}],
+            "best_settings": candidates[0],
+            "best_validation_mse": 0.5,
+        }
+        WORKFLOWS._validate_search(
+            report,
+            candidates,
+            candidates_bytes,
+            job,
+            manifest_bytes,
+            source_revision,
+            job_sha256,
+        )
+        report["license_review"] = {}
+        with self.assertRaisesRegex(ValueError, "cannot include provider rights review"):
+            WORKFLOWS._validate_search(
+                report,
+                candidates,
+                candidates_bytes,
                 job,
                 manifest_bytes,
                 source_revision,

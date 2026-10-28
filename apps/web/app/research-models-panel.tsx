@@ -103,6 +103,7 @@ export default function ResearchModelsPanel() {
   const [busy, setBusy] = useState(false);
   const [datasetManifest, setDatasetManifest] = useState<File | null>(null);
   const [searchExperimentId, setSearchExperimentId] = useState("");
+  const [syntheticSearchExperimentId, setSyntheticSearchExperimentId] = useState("");
   const [inferenceArtifactId, setInferenceArtifactId] = useState("");
   const [inferenceDate, setInferenceDate] = useState("");
   const [inferenceSymbols, setInferenceSymbols] = useState("");
@@ -147,6 +148,11 @@ export default function ResearchModelsPanel() {
       .filter(result => result.data_provider === "tiingo" || result.data_provider === "alpaca")
       .map(result => result.artifact_id),
   );
+  const syntheticHpoSourceArtifacts = new Set(
+    trainingResults
+      .filter(result => result.data_provider === "synthetic")
+      .map(result => result.artifact_id),
+  );
 
   async function importBundle(event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0];
@@ -172,15 +178,15 @@ export default function ResearchModelsPanel() {
     finally { setBusy(false); }
   }
 
-  async function importHyperparameterSearch(event: ChangeEvent<HTMLInputElement>) {
+  async function importHyperparameterSearch(event: ChangeEvent<HTMLInputElement>, sourceId: string) {
     const file = event.target.files?.[0];
     event.target.value = "";
     if (!file) return;
     setError("");
-    if (!searchExperimentId) { setError("Choose the registered training run that produced this search report."); return; }
+    if (!sourceId) { setError("Choose the registered training run that produced this search report."); return; }
     if (file.size === 0 || file.size > 64 * 1024) { setError("Search reports must be nonempty and no larger than 64 KiB."); return; }
     setBusy(true);
-    try { await api.importHyperparameterSearch(Number(searchExperimentId), await file.arrayBuffer()); await refresh(); }
+    try { await api.importHyperparameterSearch(Number(sourceId), await file.arrayBuffer()); await refresh(); }
     catch (err) { setError(err instanceof Error ? err.message : "Could not import hyperparameter search report."); }
     finally { setBusy(false); }
   }
@@ -240,6 +246,10 @@ export default function ResearchModelsPanel() {
     setInferenceError("");
   }
 
+  const providerExperiments = experiments.filter(run => run.data_status !== "synthetic_only_not_market_evidence");
+  const syntheticExperiments = experiments.filter(run => run.data_status === "synthetic_only_not_market_evidence");
+  const experimentCard = (run: Experiment) => <article className="bt-status" key={run.id}><strong>{run.data_status === "synthetic_only_not_market_evidence" ? "Generated synthetic diagnostic · not market evidence" : `Experiment #${run.id} · ${run.status} · Unverified`}</strong><span>{run.model} · {run.target} · created {new Date(run.created_at).toLocaleString()}</span><span>Train {run.train_start} – {run.train_end} · validation {run.validation_start} – {run.validation_end} · seed {run.seed}</span><span>Code revision: <code>{run.code_revision}</code> · shared core {run.shared_core_version}</span><span>Artifact ID: <code>{run.artifact_id ?? "Unavailable"}</code></span><span>Selected validation MSE: {run.selected_validation_mse ?? "Unavailable"}{run.failure_code ? ` · failure ${run.failure_code}` : ""}</span><details><summary>Model settings and trials</summary><pre>{show({ model_settings: run.model_settings, trials: run.trials })}</pre></details></article>;
+
   return <section id="research-models" className="research-models-section" aria-labelledby="research-models-title">
     <SectionHeading index="08" title="Research / Models" titleId="research-models-title" aside={<button type="button" className="bt-refresh" onClick={() => void refresh()}>Refresh</button>} />
     <p className="market-help">Experiments and imported model artifacts are unverified for provenance. Bundle integrity validation confirms file contents match the bundle digest; it does not verify who produced them or how.</p>
@@ -250,7 +260,8 @@ export default function ResearchModelsPanel() {
     <section className="bt-results bt-form" aria-label="Training result import"><h3>Import Colab training result</h3><p className="market-help">Import the matching <code>.qmodel</code> first. Result hashes and settings are checked against that bundle and a registered manifest; this does not prove Colab execution or metric truth.</p><label htmlFor="training-result">TRAINING RESULT JSON</label><input id="training-result" type="file" accept=".json,application/json" onChange={importTrainingResult} disabled={busy} />
       {trainingResults.length ? trainingResults.map(result => <article className="bt-status" key={result.artifact_id}><strong>Experiment · unverified</strong><span>{result.model_type} · {result.target} · job {result.job_id}</span><span>Artifact: <code>{result.artifact_id}</code></span><span>Train {result.train_start}–{result.train_end} · validation {result.validation_start}–{result.validation_end} · {result.train_rows}/{result.validation_rows} rows</span><span>Validation MSE: {result.validation_mse} · seed {result.seed} · quantlab-core {result.shared_core_version}</span><span>Code revision: <code>{result.source_revision ?? "not recorded"}</code> · source provenance unverified</span><span>Dataset manifest: <code>{result.dataset_manifest_sha256}</code></span><span>{manifestProviderLabel(result.data_provider)}</span><span>Imported {new Date(result.imported_at).toLocaleString()} · provenance unverified</span></article>) : <p className="state empty">No imported training results.</p>}
     </section>
-    <section className="bt-results bt-form" aria-label="Hyperparameter search import"><h3>Import Colab hyperparameter search</h3><p className="market-help">Search trials are unverified diagnostics. Select the matching provider-backed training run; the API checks job, manifest, input hashes, rights attestation, exact source SHA, shared-core version, seed, settings, and the selected best trial. Rights attestations remain unverified. Synthetic smoke runs cannot import HPO reports. A model artifact is linked only when its settings and validation metric match that trial.</p><label htmlFor="search-source-experiment">SOURCE TRAINING RUN</label><select id="search-source-experiment" value={searchExperimentId} onChange={event => setSearchExperimentId(event.target.value)} disabled={busy}><option value="">Choose a provider-backed completed run</option>{experiments.filter(run => run.status === "completed" && run.training_job_sha256 && run.artifact_id && hpoSourceArtifacts.has(run.artifact_id)).map(run => <option key={run.id} value={run.id}>Experiment #{run.id} · {run.model} · {run.train_start}–{run.validation_end}</option>)}</select><label htmlFor="hyperparameter-search-report">HYPERPARAMETER SEARCH JSON (up to 64 KiB)</label><input id="hyperparameter-search-report" type="file" accept=".json,application/json" onChange={importHyperparameterSearch} disabled={busy || !searchExperimentId} /></section>
+    <section className="bt-results bt-form" aria-label="Provider-backed hyperparameter search import"><h3>Import provider-backed Colab hyperparameter search</h3><p className="market-help">Search trials are unverified diagnostics. Select the matching provider-backed training run; the API checks job, manifest, input hashes, rights attestation, exact source SHA, shared-core version, seed, settings, and the selected best trial. Rights attestations remain unverified. A model artifact is linked only when its settings and validation metric match that trial.</p><label htmlFor="search-source-experiment">SOURCE TRAINING RUN</label><select id="search-source-experiment" value={searchExperimentId} onChange={event => setSearchExperimentId(event.target.value)} disabled={busy}><option value="">Choose a provider-backed completed run</option>{experiments.filter(run => run.status === "completed" && run.training_job_sha256 && run.artifact_id && run.data_status !== "synthetic_only_not_market_evidence" && hpoSourceArtifacts.has(run.artifact_id)).map(run => <option key={run.id} value={run.id}>Experiment #{run.id} · {run.model} · {run.train_start}–{run.validation_end}</option>)}</select><label htmlFor="hyperparameter-search-report">HYPERPARAMETER SEARCH JSON (up to 64 KiB)</label><input id="hyperparameter-search-report" type="file" accept=".json,application/json" onChange={event => void importHyperparameterSearch(event, searchExperimentId)} disabled={busy || !searchExperimentId} /></section>
+    <section className="bt-results bt-form" aria-label="Synthetic hyperparameter search import"><h3>Import generated synthetic search diagnostics</h3><p className="market-help">Generated-only search trials are unverified diagnostics labeled <code>synthetic_only_not_market_evidence</code>. The API checks the registered strict synthetic manifest, job and input hashes, source SHA, shared-core version, seed, settings, and selected best trial. This report has no provider rights attestation. A matching model artifact may be linked for traceability only.</p><label htmlFor="synthetic-search-source-experiment">SYNTHETIC SOURCE TRAINING RUN</label><select id="synthetic-search-source-experiment" value={syntheticSearchExperimentId} onChange={event => setSyntheticSearchExperimentId(event.target.value)} disabled={busy}><option value="">Choose a generated synthetic completed run</option>{experiments.filter(run => run.status === "completed" && run.training_job_sha256 && run.artifact_id && run.data_status === "synthetic_only_not_market_evidence" && syntheticHpoSourceArtifacts.has(run.artifact_id)).map(run => <option key={run.id} value={run.id}>Experiment #{run.id} · {run.model} · {run.train_start}–{run.validation_end}</option>)}</select><label htmlFor="synthetic-hyperparameter-search-report">SYNTHETIC SEARCH JSON (up to 64 KiB)</label><input id="synthetic-hyperparameter-search-report" type="file" accept=".json,application/json" onChange={event => void importHyperparameterSearch(event, syntheticSearchExperimentId)} disabled={busy || !syntheticSearchExperimentId} /></section>
     <section className="bt-results bt-form" aria-label="Model comparison reports">
       <h3>Import comparison report</h3>
       <p className="market-help"><strong>Unverified imported report.</strong> Diagnostics only: imported metrics are not independently verified and do not establish profitability, statistical significance, or model suitability. Reports cannot register or activate a model.</p>
@@ -307,6 +318,7 @@ export default function ResearchModelsPanel() {
       {inferenceError && <p className="bt-error" role="alert">{inferenceError}</p>}
       {inference && <div className="bt-status" role="status"><strong>Forecast only · provenance, eligibility, and freshness unverified</strong><span>Signal session {inference.signal_session} · {inference.model_type} {inference.model_version} · target {inference.target}</span><span>Artifact ID: <code>{inference.artifact_id}</code></span><span>Eligibility source: {inference.eligibility_source} · no orders created</span><div className="table-scroll"><table><thead><tr><th scope="col">SYMBOL</th><th scope="col">EXPECTED ABSOLUTE RETURN · 5 SESSIONS</th></tr></thead><tbody>{inference.predictions.map(row => <tr key={row.symbol}><td>{row.symbol}</td><td>{(row.expected_absolute_return_5d * 100).toFixed(3)}%</td></tr>)}</tbody></table></div></div>}
     </section>
-    <section className="bt-results" aria-label="Experiment history"><h3>Experiment history</h3>{loading ? <p className="state">Loading experiments…</p> : experiments.length ? experiments.map(run => <article className="bt-status" key={run.id}><strong>Experiment #{run.id} · {run.status} · Unverified</strong><span>{run.model} · {run.target} · created {new Date(run.created_at).toLocaleString()}</span><span>Train {run.train_start} – {run.train_end} · validation {run.validation_start} – {run.validation_end} · seed {run.seed}</span><span>Code revision: <code>{run.code_revision}</code> · shared core {run.shared_core_version}</span><span>Artifact ID: <code>{run.artifact_id ?? "Unavailable"}</code></span><span>Selected validation MSE: {run.selected_validation_mse ?? "Unavailable"}{run.failure_code ? ` · failure ${run.failure_code}` : ""}</span><details><summary>Model settings and trials</summary><pre>{show({ model_settings: run.model_settings, trials: run.trials })}</pre></details></article>) : <p className="state empty">No saved experiments.</p>}</section>
+    <section className="bt-results" aria-label="Experiment history"><h3>Experiment history</h3>{loading ? <p className="state">Loading experiments…</p> : providerExperiments.length ? providerExperiments.map(experimentCard) : <p className="state empty">No provider-backed experiments.</p>}</section>
+    <section className="bt-results" aria-label="Generated synthetic diagnostics"><h3>Generated synthetic diagnostics</h3><p className="market-help">These runs are labeled <code>synthetic_only_not_market_evidence</code> and are kept separate from provider-backed experiment history.</p>{loading ? <p className="state">Loading experiments…</p> : syntheticExperiments.length ? syntheticExperiments.map(experimentCard) : <p className="state empty">No generated synthetic diagnostics.</p>}</section>
   </section>;
 }

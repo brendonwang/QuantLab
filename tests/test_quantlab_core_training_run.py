@@ -441,10 +441,18 @@ class TrainingRunTests(unittest.TestCase):
             )
             self.assertEqual(comparison["input_files_sha256"], json.loads(manifest)["files"])
             self.assertEqual(comparison["report"]["verification_status"], "unverified")
+            search = json.loads(
+                run_hyperparameter_search(job_bundle, manifest, first_dir, [{"alpha": 1.0}])
+            )
+            self.assertEqual(search["format"], "quantlab-hyperparameter-search-synthetic-v1")
+            self.assertEqual(search["data_status"], "synthetic_only_not_market_evidence")
+            self.assertNotIn("license_review", search)
+            self.assertEqual(
+                search["dataset_manifest_sha256"], hashlib.sha256(manifest).hexdigest()
+            )
+            self.assertEqual(search["input_files_sha256"], json.loads(manifest)["files"])
             with self.assertRaisesRegex(ValueError, "provider-backed dataset review"):
                 _load_dataset_manifest(manifest, job)
-            with self.assertRaisesRegex(ValueError, "requires reviewed provider source data"):
-                run_hyperparameter_search(job_bundle, manifest, first_dir, [{"alpha": 1.0}])
 
     def test_synthetic_training_rejects_provider_bars_and_fake_generator_metadata(self):
         sessions = xnys_sessions(date(2022, 1, 3), date(2024, 12, 31))[:337]

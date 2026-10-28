@@ -943,10 +943,40 @@ class HyperparameterSearchImport(BaseModel):
         return self
 
 
+class SyntheticHyperparameterSearchImport(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    format: Literal["quantlab-hyperparameter-search-synthetic-v1"]
+    data_status: Literal["synthetic_only_not_market_evidence"]
+    job_id: str = Field(min_length=1, max_length=128, pattern=r"^[A-Za-z0-9._-]+$")
+    training_job_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    dataset_manifest_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    input_files_sha256: dict[str, str]
+    seed: int = Field(ge=0, le=2**32 - 1, strict=True)
+    source_revision: str = Field(pattern=r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
+    shared_core_version: str = Field(
+        pattern=r"^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$", max_length=32
+    )
+    best_settings: dict[str, Any]
+    best_validation_mse: float = Field(ge=0, allow_inf_nan=False, strict=True)
+    trials: list[ExperimentTrial] = Field(min_length=1, max_length=16)
+    verification_status: Literal["unverified"]
+
+    @model_validator(mode="after")
+    def validate_input_hashes(self):
+        if set(self.input_files_sha256) != {"bars.parquet", "eligibility.parquet"} or any(
+            not re.fullmatch(r"[0-9a-f]{64}", digest)
+            for digest in self.input_files_sha256.values()
+        ):
+            raise ValueError("input_files_sha256 must contain the two expected file digests")
+        return self
+
+
 class ExperimentOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     verification_status: Literal["unverified"] = "unverified"
+    data_status: Literal["synthetic_only_not_market_evidence"] | None = None
     id: int
     status: ExperimentStatus
     model: ExperimentModel
@@ -4956,9 +4986,14 @@ async def import_hyperparameter_search(
         return value
 
     try:
-        payload = HyperparameterSearchImport.model_validate(
-            json.loads(body, object_pairs_hook=reject_duplicate_keys)
+        parsed_report = json.loads(body, object_pairs_hook=reject_duplicate_keys)
+        payload_type = (
+            SyntheticHyperparameterSearchImport
+            if isinstance(parsed_report, dict)
+            and parsed_report.get("format") == "quantlab-hyperparameter-search-synthetic-v1"
+            else HyperparameterSearchImport
         )
+        payload = payload_type.model_validate(parsed_report)
     except (UnicodeDecodeError, json.JSONDecodeError, RecursionError, TypeError, ValueError):
         raise HTTPException(
             status_code=422, detail="invalid hyperparameter search report"
@@ -5003,16 +5038,15 @@ async def import_hyperparameter_search(
             status_code=500, detail="stored training job or manifest is invalid"
         ) from None
 
-    if (
+    is_synthetic = isinstance(payload, SyntheticHyperparameterSearchImport)
+    shared_mismatch = (
         source.status != "completed"
         or source.failure_code is not None
-        or job["dataset"]["provider"].casefold() == "synthetic"
         or payload.job_id != job["job_id"]
         or payload.training_job_sha256 != job_row.sha256
         or payload.seed != job["seed"]
         or payload.dataset_manifest_sha256 != job_row.dataset_manifest_sha256
         or payload.input_files_sha256 != manifest.get("files")
-        or payload.license_review.model_dump(mode="json") != manifest.get("license_review")
         or source.model != job["model"]["type"]
         or source.target != job["target"]["name"]
         or source.train_start.isoformat() != job["split"]["train_start"]
@@ -5022,7 +5056,14 @@ async def import_hyperparameter_search(
         or source.seed != job["seed"]
         or payload.source_revision != source.code_revision
         or payload.shared_core_version != source.shared_core_version
-    ):
+    )
+    provider_mismatch = (
+        job["dataset"]["provider"].casefold() != "synthetic"
+        if is_synthetic
+        else job["dataset"]["provider"].casefold() == "synthetic"
+        or payload.license_review.model_dump(mode="json") != manifest.get("license_review")
+    )
+    if shared_mismatch or provider_mismatch:
         raise HTTPException(
             status_code=422, detail="search report does not match the registered training job"
         )
@@ -5103,7 +5144,11 @@ async def import_hyperparameter_search(
                 and existing.shared_core_version == payload.shared_core_version
             ):
                 response.status_code = 200
-                return existing
+                result = ExperimentOut.model_validate(existing).model_dump()
+                result["data_status"] = (
+                    "synthetic_only_not_market_evidence" if is_synthetic else None
+                )
+                return result
 
         experiment = ExperimentRun(
             status="completed",
@@ -5127,7 +5172,9 @@ async def import_hyperparameter_search(
         session.add(experiment)
         session.commit()
         session.refresh(experiment)
-        return experiment
+        result = ExperimentOut.model_validate(experiment).model_dump()
+        result["data_status"] = "synthetic_only_not_market_evidence" if is_synthetic else None
+        return result
 
 
 @app.post("/api/training-dataset-manifests", status_code=201)
@@ -5423,9 +5470,49 @@ def list_training_results(
 def list_experiments(
     limit: int = Query(default=50, ge=1, le=100), session: Session = Depends(get_session)
 ):
-    return session.scalars(
-        select(ExperimentRun).order_by(ExperimentRun.id.desc()).limit(limit)
+    rows = session.execute(
+        select(
+            ExperimentRun,
+            TrainingJobBundle.job_json,
+            TrainingJobBundle.dataset_manifest_sha256,
+            TrainingDatasetManifest.manifest_json,
+        )
+        .outerjoin(TrainingJobBundle, TrainingJobBundle.sha256 == ExperimentRun.training_job_sha256)
+        .outerjoin(
+            TrainingDatasetManifest,
+            TrainingDatasetManifest.sha256 == TrainingJobBundle.dataset_manifest_sha256,
+        )
+        .order_by(ExperimentRun.id.desc())
+        .limit(limit)
     ).all()
+    results = []
+    for run, job_json, manifest_sha256, manifest_json in rows:
+        result = ExperimentOut.model_validate(run).model_dump()
+        if job_json is not None and manifest_json is not None:
+            try:
+                job = load_training_job_bundle(job_json.encode("utf-8"))
+                if (
+                    job["dataset"]["provider"].casefold() == "synthetic"
+                    and hashlib.sha256(make_training_job_bundle(job)).hexdigest()
+                    == run.training_job_sha256
+                    and job["dataset"]["manifest_sha256"] == manifest_sha256
+                ):
+                    _load_dataset_manifest(
+                        manifest_json.encode("utf-8"),
+                        {
+                            "dataset": {
+                                "manifest_sha256": manifest_sha256,
+                                "provider": job["dataset"]["provider"],
+                                "market_data": job["dataset"].get("market_data"),
+                            }
+                        },
+                        allow_synthetic=True,
+                    )
+                    result["data_status"] = "synthetic_only_not_market_evidence"
+            except (RecursionError, TypeError, ValueError):
+                pass
+        results.append(result)
+    return results
 
 
 @app.post("/api/backtests", status_code=202)

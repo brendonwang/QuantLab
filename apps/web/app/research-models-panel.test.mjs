@@ -53,8 +53,12 @@ test("hyperparameter search imports require a selected registered run and stay u
   assert.match(panel, /run\.status === "completed" && run\.training_job_sha256/);
   assert.match(panel, /result\.data_provider === "tiingo" \|\| result\.data_provider === "alpaca"/);
   assert.match(panel, /Choose the registered training run that produced this search report/);
-  assert.match(panel, /api\.importHyperparameterSearch\(Number\(searchExperimentId\)/);
+  assert.match(panel, /api\.importHyperparameterSearch\(Number\(sourceId\)/);
   assert.match(panel, /Search trials are unverified diagnostics/);
+  assert.match(panel, /Generated-only search trials are unverified diagnostics labeled <code>synthetic_only_not_market_evidence<\/code>/);
+  assert.match(panel, /no provider rights attestation/);
+  assert.match(panel, /aria-label="Generated synthetic diagnostics"/);
+  assert.match(panel, /run\.data_status === "synthetic_only_not_market_evidence"/);
   assert.match(client, /\/hyperparameter-search\/import/);
 });
 
