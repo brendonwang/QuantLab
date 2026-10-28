@@ -1,0 +1,42 @@
+{
+  "architecture": "arm64",
+  "check": "synthetic-local-paper-lifecycle",
+  "command": "env -u TIINGO_API_TOKEN -u ALPACA_PAPER_API_KEY -u ALPACA_PAPER_SECRET_KEY -u TIINGO_RIGHTS_REVIEW_JSON -u ALPACA_MARKET_DATA_RIGHTS_REVIEW_JSON ./.venv/bin/python scripts/verify_macos_arm64.py",
+  "data_status": "synthetic_only",
+  "external_orders": false,
+  "fixture": "QLARM64",
+  "format": "quantlab-macos-arm64-acceptance-v1",
+  "observed": {
+    "accepted_order": "arm64-accepted-next-session",
+    "cash_usd": 9890.0,
+    "data_session": "2024-01-03",
+    "eligible_session": "2024-01-03",
+    "equity_usd": 10010.0,
+    "position_mark_usd": 120.0,
+    "raw_open_fill_usd": 110.0,
+    "rejected_orders": [
+      "arm64-stop-before-restart",
+      "arm64-stop-after-restart"
+    ],
+    "signal_session": "2024-01-02"
+  },
+  "provider_credentials_present": false,
+  "runtime": {
+    "macos": "26.5.1",
+    "python": "3.12.9"
+  },
+  "source_sha": "b0a5edeb232ac139723cb739e21cc14090565631",
+  "status": "passed",
+  "subsystems_passed": [
+    "optimizer",
+    "model_load_and_inference",
+    "shared_core",
+    "SQLite",
+    "DuckDB_and_Parquet",
+    "stored_market_search",
+    "API_startup",
+    "persistence",
+    "shutdown"
+  ],
+  "timestamp_utc": "2026-10-28T23:01:00Z"
+}
