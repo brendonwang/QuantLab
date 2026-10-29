@@ -34,6 +34,7 @@ MANIFEST_FORMAT = "quantlab-t087-responsive-acceptance-v1"
 STATIC_COMPATIBILITY_PATHS = (
     "apps/web/",
     "apps/api/",
+    ":(exclude,glob)apps/api/tests/**",
     "packages/quantlab_core/",
     "pyproject.toml",
     "uv.lock",

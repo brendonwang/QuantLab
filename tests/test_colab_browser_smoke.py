@@ -929,6 +929,17 @@ class ColabBrowserSmokeTests(unittest.TestCase):
             app_file = repo / "apps" / "web" / "app.js"
             app_file.parent.mkdir(parents=True)
             app_file.write_text("base app\n", encoding="utf-8")
+            api_runtime_file = repo / "apps" / "api" / "app" / "main.py"
+            api_runtime_file.parent.mkdir(parents=True)
+            api_runtime_file.write_text("base api runtime\n", encoding="utf-8")
+            api_migration_file = repo / "apps" / "api" / "migrations" / "001_init.sql"
+            api_migration_file.parent.mkdir(parents=True)
+            api_migration_file.write_text("base migration\n", encoding="utf-8")
+            api_test_file = repo / "apps" / "api" / "tests" / "test_api.py"
+            api_test_file.parent.mkdir(parents=True)
+            api_test_file.write_text("base api test\n", encoding="utf-8")
+            lock_file = repo / "uv.lock"
+            lock_file.write_text("base dependencies\n", encoding="utf-8")
             docs_file = repo / "TASKS.md"
             docs_file.write_text("base docs\n", encoding="utf-8")
             git("add", "--all")
@@ -939,16 +950,28 @@ class ColabBrowserSmokeTests(unittest.TestCase):
             git("add", "TASKS.md")
             git("commit", "--quiet", "-m", "docs only")
             docs_sha = git("rev-parse", "HEAD")
+            api_test_file.write_text("updated api test\n", encoding="utf-8")
+            git("add", "apps/api/tests/test_api.py")
+            git("commit", "--quiet", "-m", "api test only")
+            api_test_sha = git("rev-parse", "HEAD")
 
             with patch.object(TARGETED, "ROOT", repo):
                 TARGETED.require_static_export_compatible(static_sha, docs_sha)
+                TARGETED.require_static_export_compatible(static_sha, api_test_sha)
 
-                app_file.write_text("changed app\n", encoding="utf-8")
-                git("add", "apps/web/app.js")
-                git("commit", "--quiet", "-m", "app change")
-                app_sha = git("rev-parse", "HEAD")
-                with self.assertRaisesRegex(SystemExit, "app-code changes"):
-                    TARGETED.require_static_export_compatible(static_sha, app_sha)
+                for path, relative_path in (
+                    (app_file, "apps/web/app.js"),
+                    (api_runtime_file, "apps/api/app/main.py"),
+                    (api_migration_file, "apps/api/migrations/001_init.sql"),
+                    (lock_file, "uv.lock"),
+                ):
+                    git("checkout", "--quiet", "--detach", static_sha)
+                    path.write_text("changed\n", encoding="utf-8")
+                    git("add", relative_path)
+                    git("commit", "--quiet", "-m", f"change {relative_path}")
+                    changed_sha = git("rev-parse", "HEAD")
+                    with self.assertRaisesRegex(SystemExit, "app-code changes"):
+                        TARGETED.require_static_export_compatible(static_sha, changed_sha)
 
     def test_targeted_manifest_writes_one_section_with_sha_and_responsive_metrics(self):
         source_sha = "a" * 40
