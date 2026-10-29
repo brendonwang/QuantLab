@@ -1,0 +1,30 @@
+{
+  "format": "quantlab-macos-model-portability-v1",
+  "status": "passed",
+  "checked_on": "2026-10-29",
+  "app_source_sha": "88f4ab40ec9db695decddba078e445b6270d23d4",
+  "bundle_source_sha": "88f4ab40ec9db695decddba078e445b6270d23d4",
+  "model_bundle_sha256": "7c56ff81efce59213ec87c44e71a3ecd5bc633bc777c111d58ba571f8d2d4053",
+  "colab_run_id": "20261029T230755Z-40796c48",
+  "colab_model_smoke_archive": "artifacts/colab/verification/t057-88f4ab40ec9db695decddba078e445b6270d23d4-20261029T230755Z-40796c48/quantlab-ridge-smoke-88f4ab40ec9db695decddba078e445b6270d23d4-7468c680d2ec.zip",
+  "colab_model_smoke_archive_sha256": "003c448b6abcd6931bef822f261ce9fcb48e46eff7190f1e1e8d7e822089da70",
+  "training_result_sha256": "64cbf10e060d6ba8fe3bce67ecf6143bfed32b7a8a2db84194a866ee551ca10d",
+  "synthetic_fixture_manifest_sha256": "d67f361b2790436088c0c778d5180d1129713d5e3a94c05f6f5e597db5cd6357",
+  "inference": {
+    "symbol": "QLSMOKE",
+    "signal_session": "2024-01-02",
+    "expected_absolute_return_5d": 0.001473771885,
+    "reference_parity_error": 0.0
+  },
+  "checks": {
+    "macos_arm64_model_import": "passed",
+    "explicit_registration_and_activation": "passed",
+    "forecast_only_inference": "passed",
+    "restart_stability": "passed",
+    "orders": 0,
+    "portfolio_targets": "absent"
+  },
+  "data_scope": "generated synthetic only; provider credentials unset; no performance claim",
+  "acceptance_log": "artifacts/macos/verification/t057-source-bound-model-88f4ab40ec9db695decddba078e445b6270d23d4-20261029T230755Z-40796c48/acceptance.txt",
+  "acceptance_log_sha256": "073d74deae89237896dc04ac4820493475ba47366638ae2f4f327e3133e9d361"
+}

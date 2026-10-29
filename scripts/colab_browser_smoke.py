@@ -307,6 +307,324 @@ def model_bundle_from_evidence_archive(path: str) -> bytes:
     return bundle
 
 
+def source_bound_model_evidence_from_archive(
+    path: str, expected_model_source_sha: str, expected_model_bundle_sha256: str
+) -> tuple[bytes, str, date, date]:
+    if not re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", expected_model_source_sha):
+        raise ValueError("expected model source SHA must be a full lowercase commit SHA")
+    if not re.fullmatch(r"[0-9a-f]{64}", expected_model_bundle_sha256):
+        raise ValueError("expected model bundle SHA-256 must be a full lowercase digest")
+    archive = Path(path)
+    if archive.is_symlink() or not archive.is_file():
+        raise ValueError("model evidence archive must be a regular non-symlink file")
+    with zipfile.ZipFile(archive) as evidence:
+        infos = evidence.infolist()
+        names = [info.filename for info in infos]
+        if len(names) != len(set(names)) or not {
+            "model.qmodel",
+            "smoke-result.json",
+        }.issubset(names):
+            raise ValueError("source-bound model archive is missing unique required members")
+        members = {info.filename: info for info in infos}
+        if members["model.qmodel"].file_size > 64 * 1024 * 1024:
+            raise ValueError("model bundle exceeds the smoke import size limit")
+        if members["smoke-result.json"].file_size > 1024 * 1024:
+            raise ValueError("model smoke result exceeds the archive size limit")
+        bundle = evidence.read(members["model.qmodel"])
+        smoke_result = json.loads(evidence.read(members["smoke-result.json"]))
+
+    if not isinstance(smoke_result, dict):
+        raise ValueError("source-bound model smoke result must be an object")
+    source_sha = smoke_result.get("source_sha")
+    bundle_sha = smoke_result.get("model_bundle_sha256")
+    fixture_sha = smoke_result.get("synthetic_fixture_manifest_sha256")
+    if (
+        smoke_result.get("format") != "quantlab-synthetic-model-smoke-v1"
+        or not isinstance(source_sha, str)
+        or not re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", source_sha)
+        or source_sha != expected_model_source_sha
+        or smoke_result.get("model_type") != "ridge"
+        or smoke_result.get("target") != "absolute_five_session_open_to_open_return"
+        or smoke_result.get("synthetic_only") is not True
+        or smoke_result.get("performance_claim") is not False
+        or not isinstance(bundle_sha, str)
+        or not re.fullmatch(r"[0-9a-f]{64}", bundle_sha)
+        or bundle_sha != expected_model_bundle_sha256
+        or not isinstance(fixture_sha, str)
+        or not re.fullmatch(r"[0-9a-f]{64}", fixture_sha)
+        or hashlib.sha256(bundle).hexdigest() != bundle_sha
+    ):
+        raise ValueError("source-bound model smoke result provenance or bundle hash is invalid")
+
+    with zipfile.ZipFile(io.BytesIO(bundle)) as model_archive:
+        model_infos = model_archive.infolist()
+        model_names = [info.filename for info in model_infos]
+        if (
+            len(model_names) != len(set(model_names))
+            or "manifest.json" not in model_names
+            or "training.json" not in model_names
+            or sum(info.file_size for info in model_infos) > 64 * 1024 * 1024
+        ):
+            raise ValueError("source-bound model bundle manifest is missing or duplicated")
+        model_files = set(model_names) - {"manifest.json"}
+        manifest = json.loads(model_archive.read("manifest.json"))
+        if not isinstance(manifest, dict):
+            raise ValueError("source-bound model bundle manifest must be an object")
+        checksums = manifest.get("checksums")
+        if not isinstance(checksums, dict) or set(checksums) != model_files:
+            raise ValueError("source-bound model bundle checksums do not cover its files")
+        for name, expected_sha in checksums.items():
+            if (
+                not isinstance(expected_sha, str)
+                or not re.fullmatch(r"[0-9a-f]{64}", expected_sha)
+                or hashlib.sha256(model_archive.read(name)).hexdigest() != expected_sha
+            ):
+                raise ValueError("source-bound model bundle checksum validation failed")
+        training = json.loads(model_archive.read("training.json"))
+        if not isinstance(training, dict) or not isinstance(
+            training.get("training_job"), dict
+        ):
+            raise ValueError("source-bound model training metadata is invalid")
+        dataset = training["training_job"].get("dataset")
+        if not isinstance(dataset, dict):
+            raise ValueError("source-bound model dataset metadata is invalid")
+
+    if (
+        manifest.get("format") != "quantlab-model-bundle-v1"
+        or manifest.get("model_type") != "ridge"
+        or manifest.get("target") != "absolute_five_session_open_to_open_return"
+        or manifest.get("source_revision") != source_sha
+        or dataset.get("provider") != "synthetic"
+        or dataset.get("manifest_sha256") != fixture_sha
+    ):
+        raise ValueError("source-bound model bundle provenance does not match its smoke result")
+    try:
+        holdout_start = date.fromisoformat(dataset["holdout_start"])
+        holdout_end = date.fromisoformat(dataset["holdout_end"])
+    except (KeyError, TypeError, ValueError) as error:
+        raise ValueError("source-bound model holdout dates are invalid") from error
+    if holdout_start > holdout_end:
+        raise ValueError("source-bound model holdout dates are invalid")
+    return bundle, source_sha, holdout_start, holdout_end
+
+
+def run_registered_ridge_backtest(
+    page,
+    *,
+    source_revision: str,
+    model_evidence: tuple[bytes, str, date, date],
+    process,
+    env: dict[str, str],
+    log_path: Path,
+):
+    from quantlab_core import next_xnys_session
+
+    model_bundle, model_source_sha, holdout_start, holdout_end = model_evidence
+    if not holdout_end < SMOKE_BACKTEST_START <= SMOKE_BACKTEST_END <= SMOKE_HOLDOUT_END:
+        raise ValueError("registered Ridge smoke dates must run after the model holdout")
+    page.goto(BASE_URL, wait_until="domcontentloaded", timeout=30000)
+    page.get_by_text("Connected", exact=True).wait_for(timeout=30000)
+    demo_response = page.request.post(
+        f"{BASE_URL}/api/market-data/demo",
+        params={
+            "symbol": "QLSMOKE",
+            "start": "2019-10-01",
+            "end": SMOKE_BACKTEST_END.isoformat(),
+        },
+        timeout=30000,
+    )
+    if demo_response.status != 200 or demo_response.json().get("provider") != "synthetic":
+        raise RuntimeError("Could not create the synthetic Ridge backtest inputs.")
+    demo_strategy = demo_response.json()["strategy"]
+
+    page.get_by_role("link", name="Research / Models").click()
+    wait_for_main_heading(page, "Research / Models")
+    with tempfile.TemporaryDirectory(prefix="quantlab-model-bundle-") as temporary:
+        model_path = Path(temporary) / "synthetic-smoke.qmodel"
+        model_path.write_bytes(model_bundle)
+        page.locator("#model-bundle").set_input_files(str(model_path))
+        page.get_by_text(
+            "Content integrity validated · provenance unverified", exact=True
+        ).wait_for(timeout=30000)
+        imported_model = page.locator('[aria-label="Model bundle import"]')
+        model_id = imported_model.locator("code").inner_text()
+        if model_id != hashlib.sha256(model_bundle).hexdigest():
+            raise RuntimeError("Synthetic model import returned an invalid ID.")
+        with page.expect_response(
+            lambda response: (
+                response.url.endswith(f"/api/models/{model_id}/register")
+                and response.request.method == "POST"
+            ),
+            timeout=30000,
+        ) as registration_response:
+            imported_model.get_by_role("button", name="Register this artifact").click()
+        if registration_response.value.status != 201:
+            raise RuntimeError(
+                "Synthetic model registration failed: "
+                f"HTTP {registration_response.value.status}."
+            )
+        expected_bundle_version = registration_response.value.json()["bundle_version"]
+        registry_model = page.locator('[aria-label="Registered models"]').filter(
+            has_text=model_id
+        )
+        registry_model.get_by_role("button", name="Activate explicitly").click()
+        page.locator('[aria-label="Active models"]').filter(has_text=model_id).wait_for(
+            timeout=30000
+        )
+
+    strategy_config = dict(demo_strategy["config"])
+    strategy_config.update(
+        {
+            "threshold": -1.0,
+            "allocation_method": "mean_variance",
+            "risk_aversion": 1.0,
+            "turnover_penalty": 0.0,
+            "min_cash_weight": 0.25,
+            "symbol_max_weights": {"QLSMOKE": 0.1},
+        }
+    )
+    page.get_by_role("link", name="Strategies").click()
+    wait_for_main_heading(page, "Strategies")
+    page.get_by_label("NAME", exact=False).fill("Synthetic model optimized smoke")
+    page.get_by_label("DESCRIPTION", exact=False).fill(
+        "Generated inputs; not a performance claim."
+    )
+    page.locator("#strategy-config").fill(json.dumps(strategy_config, sort_keys=True))
+    page.locator("#strategy-model").select_option(model_id)
+    with page.expect_response(
+        lambda response: response.url.endswith("/api/strategies")
+        and response.request.method == "POST",
+        timeout=30000,
+    ) as strategy_response:
+        page.get_by_role("button", name="Create strategy").click()
+    if strategy_response.value.status != 201:
+        raise RuntimeError(
+            "UI model strategy selection failed: "
+            f"HTTP {strategy_response.value.status}."
+        )
+    strategy = strategy_response.value.json()
+    saved_config = strategy.get("config", {})
+    if (
+        strategy.get("name") != "Synthetic model optimized smoke"
+        or saved_config.get("model_artifact_id") != model_id
+        or saved_config.get("allocation_method") != "mean_variance"
+        or saved_config.get("symbol_max_weights") != {"QLSMOKE": 0.1}
+        or saved_config.get("min_cash_weight") != 0.25
+    ):
+        raise RuntimeError("UI model strategy selection did not persist the registered model.")
+
+    page.get_by_role("link", name="Backtesting").click()
+    wait_for_main_heading(page, "Backtesting")
+    page.locator("#bt-strategy").select_option(str(strategy["id"]))
+    date_inputs = page.locator('.bt-fields input[type="date"]')
+    date_inputs.nth(0).fill(SMOKE_BACKTEST_START.isoformat())
+    date_inputs.nth(1).fill(SMOKE_BACKTEST_END.isoformat())
+    with page.expect_response(
+        lambda response: response.url.endswith("/api/backtests")
+        and response.request.method == "POST",
+        timeout=30000,
+    ) as backtest_response:
+        page.get_by_role("button", name="Run backtest").click()
+    if backtest_response.value.status != 202:
+        raise RuntimeError(
+            "Model-backed backtest submission failed: "
+            f"HTTP {backtest_response.value.status}."
+        )
+    job_id = backtest_response.value.json()["id"]
+    payload = backtest_response.value.request.post_data_json
+    if (
+        not isinstance(payload, dict)
+        or payload.get("start") != SMOKE_BACKTEST_START.isoformat()
+        or payload.get("end") != SMOKE_BACKTEST_END.isoformat()
+        or date.fromisoformat(payload["start"]) <= holdout_end
+    ):
+        raise RuntimeError("Model-backed backtest did not start after its synthetic holdout.")
+    wait_for_completed_run(page, job_id)
+    export = page.request.get(f"{BASE_URL}/api/backtests/{job_id}/export", timeout=30000)
+    if export.status != 200:
+        raise RuntimeError(f"Model-backed backtest export failed: HTTP {export.status}.")
+    artifact = export.json()
+    manifest = artifact.get("manifest", {})
+    data_end = next_xnys_session(SMOKE_BACKTEST_END).isoformat()
+    bars = []
+    for symbol in ("QLSMOKE", "SPY"):
+        response = page.request.get(
+            f"{BASE_URL}/api/market-data/{symbol}",
+            params={"start": SMOKE_BACKTEST_START.isoformat(), "end": data_end},
+            timeout=30000,
+        )
+        if response.status != 200:
+            raise RuntimeError(f"Could not verify {symbol} backtest bars: HTTP {response.status}.")
+        bars.extend(response.json())
+    validate_model_backtest_artifact(
+        artifact,
+        source_revision=source_revision,
+        model_id=model_id,
+        expected_bundle_version=expected_bundle_version,
+        start=date.fromisoformat(payload["start"]),
+        end=date.fromisoformat(payload["end"]),
+        holdout_start=holdout_start,
+        holdout_end=holdout_end,
+        require_post_holdout=True,
+        eligible_symbols_by_session=saved_config.get("eligible_symbols_by_session", {}),
+        bars=bars,
+    )
+    result_response = page.request.get(
+        f"{BASE_URL}/api/backtests/{job_id}/result", timeout=30000
+    )
+    job_response = page.request.get(f"{BASE_URL}/api/backtests/{job_id}", timeout=30000)
+    if (
+        result_response.status != 200
+        or result_response.json() != artifact
+        or job_response.status != 200
+        or job_response.json().get("artifact_id") != artifact.get("run_id")
+    ):
+        raise RuntimeError("Persisted result, export, and completed job are not tied together.")
+
+    process = restart_smoke_api(process, env=env, log_path=log_path)
+    page.reload(wait_until="domcontentloaded", timeout=30000)
+    page.get_by_text("Connected", exact=True).wait_for(timeout=30000)
+    page.get_by_text(artifact["run_id"], exact=True).wait_for(timeout=30000)
+    restarted_result = page.request.get(
+        f"{BASE_URL}/api/backtests/{job_id}/result", timeout=30000
+    )
+    restarted_export = page.request.get(
+        f"{BASE_URL}/api/backtests/{job_id}/export", timeout=30000
+    )
+    restarted_job = page.request.get(f"{BASE_URL}/api/backtests/{job_id}", timeout=30000)
+    if (
+        restarted_result.status != 200
+        or restarted_result.json() != artifact
+        or restarted_export.status != 200
+        or restarted_export.json() != artifact
+        or restarted_job.status != 200
+        or restarted_job.json().get("status") != "completed"
+        or restarted_job.json().get("artifact_id") != artifact.get("run_id")
+    ):
+        raise RuntimeError(
+            "Model backtest result, export, and run ID did not persist across restart."
+        )
+    print(
+        json.dumps(
+            model_backtest_receipt(
+                source_revision,
+                model_id,
+                job_id,
+                artifact["run_id"],
+                manifest["input_bars_sha256"],
+                holdout_start,
+                holdout_end,
+                model_source_sha,
+            ),
+            sort_keys=True,
+            separators=(",", ":"),
+            allow_nan=False,
+        )
+    )
+    print("Registered Ridge post-holdout synthetic backtest persisted across API restart.")
+    return process
+
+
 def model_backtest_receipt(
     source_revision: str,
     bundle_sha256: str,
@@ -562,6 +880,13 @@ def validate_model_backtest_artifact(
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser()
     parser.add_argument("--model-backtest-bundle-archive")
+    parser.add_argument("--model-source-sha")
+    parser.add_argument("--model-bundle-sha256")
+    parser.add_argument(
+        "--registered-ridge-backtest-only",
+        action="store_true",
+        help="Run only the source-bound registered Ridge backtest acceptance path.",
+    )
     parser.add_argument("--base-url", help="Use an already running loopback QuantLab service.")
     parser.add_argument("--data-dir", help="Required disposable data directory for --base-url.")
     args = parser.parse_args(argv)
@@ -590,6 +915,27 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         if data_dir == temporary_root or temporary_root not in data_dir.parents:
             parser.error("--data-dir must be a child of the OS temporary directory")
         args.data_dir = str(data_dir)
+    if args.registered_ridge_backtest_only:
+        if not args.model_backtest_bundle_archive:
+            parser.error(
+                "--registered-ridge-backtest-only requires --model-backtest-bundle-archive"
+            )
+        if not args.model_source_sha or not re.fullmatch(
+            r"(?:[0-9a-f]{40}|[0-9a-f]{64})", args.model_source_sha
+        ):
+            parser.error(
+                "--registered-ridge-backtest-only requires a full lowercase --model-source-sha"
+            )
+        if not args.model_bundle_sha256 or not re.fullmatch(
+            r"[0-9a-f]{64}", args.model_bundle_sha256
+        ):
+            parser.error(
+                "--registered-ridge-backtest-only requires a full lowercase --model-bundle-sha256"
+            )
+        if args.base_url:
+            parser.error(
+                "--registered-ridge-backtest-only requires the restartable local smoke API"
+            )
     return args
 
 
@@ -625,6 +971,15 @@ def main() -> None:
     from quantlab_core import next_xnys_session
 
     source_revision = checked_out_source_revision()
+    model_evidence = (
+        source_bound_model_evidence_from_archive(
+            args.model_backtest_bundle_archive,
+            args.model_source_sha,
+            args.model_bundle_sha256,
+        )
+        if args.registered_ridge_backtest_only
+        else None
+    )
 
     from playwright.sync_api import expect, sync_playwright
 
@@ -695,6 +1050,16 @@ def main() -> None:
                     browser = playwright.chromium.launch(headless=True)
                     try:
                         page = browser.new_page()
+                        if args.registered_ridge_backtest_only:
+                            process = run_registered_ridge_backtest(
+                                page,
+                                source_revision=source_revision,
+                                model_evidence=model_evidence,
+                                process=process,
+                                env=env,
+                                log_path=log_path,
+                            )
+                            return
                         alpaca_snapshot_response = {
                             "status": "connected",
                             "snapshot": {

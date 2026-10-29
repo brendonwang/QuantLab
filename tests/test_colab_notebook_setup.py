@@ -299,6 +299,39 @@ class ColabNotebookSetupTests(unittest.TestCase):
             ),
         )
 
+    def test_t049_source_bound_ridge_backtest_cell_pins_distinct_model_and_app_shas(self):
+        notebook = json.loads(NOTEBOOK.read_text(encoding="utf-8"))
+        cells = ["".join(cell.get("source", [])) for cell in notebook["cells"]]
+        guidance = next(
+            i for i, cell in enumerate(cells)
+            if "## T049 focused source-bound Ridge backtest vertical" in cell
+        )
+        focused = next(
+            i for i, cell in enumerate(cells)
+            if '"t049-source-bound-ridge-backtest"' in cell
+        )
+        full_smoke = next(
+            i for i, cell in enumerate(cells)
+            if "## Full browser smoke release gate" in cell
+        )
+        self.assertEqual(focused, guidance + 1)
+        self.assertLess(focused, full_smoke)
+        source = cells[focused]
+        compile(source, "colab/00_setup.ipynb#t049-ridge-backtest", "exec")
+        for expected in (
+            't049_model_source_sha = "88f4ab40ec9db695decddba078e445b6270d23d4"',
+            't049_model_bundle_sha256 = "'
+            '7c56ff81efce59213ec87c44e71a3ecd5bc633bc777c111d58ba571f8d2d4053"',
+            't049_model_archive_sha256 = "'
+            '003c448b6abcd6931bef822f261ce9fcb48e46eff7190f1e1e8d7e822089da70"',
+            '"--registered-ridge-backtest-only"',
+            '"--model-source-sha", t049_model_source_sha',
+            '"--model-bundle-sha256", t049_model_bundle_sha256',
+            '"scripts/colab_browser_smoke.py"',
+        ):
+            self.assertIn(expected, source)
+        self.assertIn("SOURCE_REVISION == t049_model_source_sha", source)
+
     def test_locked_workspace_runs_core_workflows_outside_notebook_kernel(self):
         notebook = json.loads(NOTEBOOK.read_text(encoding="utf-8"))
         cells = notebook["cells"]

@@ -436,6 +436,169 @@ class ColabBrowserSmokeTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "non-symlink"):
                 SMOKE.model_bundle_from_evidence_archive(str(link_path))
 
+    def test_source_bound_ridge_archive_accepts_matching_provenance_and_rejects_tampering(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            archive_path = Path(temporary) / "source-bound-ridge.zip"
+            source_sha = "a" * 40
+            fixture_sha = "b" * 64
+
+            def write_archive(*, result_changes=None, corrupt_model_file=False):
+                model_files = {
+                    "training.json": json.dumps(
+                        {
+                            "training_job": {
+                                "dataset": {
+                                    "provider": "synthetic",
+                                    "manifest_sha256": fixture_sha,
+                                    "holdout_start": "2023-05-09",
+                                    "holdout_end": "2023-06-26",
+                                }
+                            }
+                        }
+                    ).encode(),
+                    "ridge.json": b'{"alpha":1.0}',
+                    "references.json": b'{"rows":[],"predictions":[]}',
+                }
+                manifest = {
+                    "format": "quantlab-model-bundle-v1",
+                    "model_type": "ridge",
+                    "target": "absolute_five_session_open_to_open_return",
+                    "source_revision": source_sha,
+                    "checksums": {
+                        name: hashlib.sha256(content).hexdigest()
+                        for name, content in model_files.items()
+                    },
+                }
+                model_bytes = io.BytesIO()
+                with SMOKE.zipfile.ZipFile(model_bytes, "w") as model_zip:
+                    model_zip.writestr("manifest.json", json.dumps(manifest))
+                    for name, content in model_files.items():
+                        model_zip.writestr(
+                            name,
+                            b'{"alpha":2.0}'
+                            if corrupt_model_file and name == "ridge.json"
+                            else content,
+                        )
+                bundle = model_bytes.getvalue()
+                result = {
+                    "format": "quantlab-synthetic-model-smoke-v1",
+                    "source_sha": source_sha,
+                    "model_bundle_sha256": hashlib.sha256(bundle).hexdigest(),
+                    "model_type": "ridge",
+                    "target": "absolute_five_session_open_to_open_return",
+                    "synthetic_fixture_manifest_sha256": fixture_sha,
+                    "synthetic_only": True,
+                    "performance_claim": False,
+                }
+                result.update(result_changes or {})
+                with SMOKE.zipfile.ZipFile(archive_path, "w") as evidence:
+                    evidence.writestr("model.qmodel", bundle)
+                    evidence.writestr("smoke-result.json", json.dumps(result))
+                return result["model_bundle_sha256"]
+
+            expected_bundle_sha256 = write_archive()
+            bundle, actual_source, holdout_start, holdout_end = (
+                SMOKE.source_bound_model_evidence_from_archive(
+                    str(archive_path), source_sha, expected_bundle_sha256
+                )
+            )
+            self.assertEqual(len(hashlib.sha256(bundle).hexdigest()), 64)
+            self.assertEqual(actual_source, source_sha)
+            self.assertEqual((holdout_start, holdout_end), (date(2023, 5, 9), date(2023, 6, 26)))
+            receipt = SMOKE.model_backtest_receipt(
+                "c" * 40,
+                expected_bundle_sha256,
+                17,
+                "run-id",
+                "d" * 64,
+                bundle_source_sha=actual_source,
+            )
+            self.assertEqual(receipt["source_sha"], "c" * 40)
+            self.assertEqual(receipt["bundle_source_sha"], source_sha)
+
+            for changes, corrupt, expected_error in (
+                ({"source_sha": "c" * 40}, False, "provenance or bundle hash"),
+                ({"model_bundle_sha256": "d" * 64}, False, "provenance or bundle hash"),
+                ({"synthetic_only": False}, False, "provenance or bundle hash"),
+                ({"performance_claim": True}, False, "provenance or bundle hash"),
+                ({}, True, "checksum validation failed"),
+            ):
+                with self.subTest(changes=changes, corrupt=corrupt):
+                    actual_bundle_sha256 = write_archive(
+                        result_changes=changes, corrupt_model_file=corrupt
+                    )
+                    with self.assertRaisesRegex(ValueError, expected_error):
+                        SMOKE.source_bound_model_evidence_from_archive(
+                            str(archive_path),
+                            source_sha,
+                            actual_bundle_sha256 if corrupt else expected_bundle_sha256,
+                        )
+            write_archive()
+            with self.assertRaisesRegex(ValueError, "provenance or bundle hash"):
+                SMOKE.source_bound_model_evidence_from_archive(
+                    str(archive_path), source_sha, "c" * 64
+                )
+            with self.assertRaisesRegex(ValueError, "expected model source SHA"):
+                SMOKE.source_bound_model_evidence_from_archive(
+                    str(archive_path), "not-a-full-sha", expected_bundle_sha256
+                )
+
+    def test_registered_ridge_mode_routes_separately_from_legacy_full_smoke(self):
+        model_source_sha = "a" * 40
+        model_bundle_sha256 = "b" * 64
+        focused = SMOKE.parse_args(
+            [
+                "--registered-ridge-backtest-only",
+                "--model-backtest-bundle-archive",
+                "/tmp/ridge-smoke.zip",
+                "--model-source-sha",
+                model_source_sha,
+                "--model-bundle-sha256",
+                model_bundle_sha256,
+            ]
+        )
+        self.assertTrue(focused.registered_ridge_backtest_only)
+        self.assertEqual(focused.model_source_sha, model_source_sha)
+        self.assertEqual(focused.model_bundle_sha256, model_bundle_sha256)
+        legacy = SMOKE.parse_args(
+            ["--model-backtest-bundle-archive", "/tmp/t061-evidence.zip"]
+        )
+        self.assertFalse(legacy.registered_ridge_backtest_only)
+        with self.assertRaises(SystemExit):
+            SMOKE.parse_args(["--registered-ridge-backtest-only"])
+        with self.assertRaises(SystemExit):
+            SMOKE.parse_args(
+                [
+                    "--registered-ridge-backtest-only",
+                    "--model-backtest-bundle-archive",
+                    "/tmp/ridge-smoke.zip",
+                    "--model-source-sha",
+                    model_source_sha,
+                ]
+            )
+        with tempfile.TemporaryDirectory() as temporary, self.assertRaises(SystemExit):
+            SMOKE.parse_args(
+                [
+                    "--registered-ridge-backtest-only",
+                    "--model-backtest-bundle-archive",
+                    "/tmp/ridge-smoke.zip",
+                    "--model-source-sha",
+                    model_source_sha,
+                    "--model-bundle-sha256",
+                    model_bundle_sha256,
+                    "--base-url",
+                    "http://127.0.0.1:9010",
+                    "--data-dir",
+                    str(Path(temporary) / "quantlab-disposable"),
+                ]
+            )
+        main = SCRIPT.read_text(encoding="utf-8").split("def main()", 1)[1]
+        focused_route = main.split("if args.registered_ridge_backtest_only:", 1)[1].split(
+            "alpaca_snapshot_response", 1
+        )[0]
+        self.assertIn("run_registered_ridge_backtest(", focused_route)
+        self.assertIn("return", focused_route)
+
     def test_model_backtest_smoke_checks_out_of_sample_persistence_and_schedule(self):
         source = SCRIPT.read_text(encoding="utf-8")
         self.assertIn("optimized_backtest_response.value.request.post_data_json", source)
