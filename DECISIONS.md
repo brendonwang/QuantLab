@@ -5,7 +5,7 @@
 **Status:** Accepted
 **Decision:** Source editing, refactoring, repository management, and ordinary lightweight inspection happen in the local Mac workspace. Google Colab is the execution environment for model training and tuning, large backtests, dataset preprocessing, expensive tests, Linux integration/browser tests, and compatible production builds. Use free Colab resources, using a GPU when it benefits the workload and CPU otherwise or when a GPU is unavailable. Persist source in the private `QuantLab` GitHub repository and artifacts outside temporary runtimes; do not provision paid infrastructure. macOS ARM64 CI and targeted local acceptance checks cover Apple Silicon compatibility. Production runs entirely on the Mac without an active Colab session; Colab remains an optional retraining/export workflow.
 
-**Reason:** This supersedes the original Colab-only development restriction while preserving Colab as the substantial-compute environment and keeping Mac production verification explicit.
+**Reason:** This supersedes the original Colab-only development restriction while preserving Colab as the substantial-compute environment and keeping Mac production verification explicit. It changes where code and compute run, not the original 92-task backlog or its quantitative, security, deployment, and product acceptance requirements; TASKS.md remains authoritative for their status.
 
 ## D-002 — Local production boundary
 
