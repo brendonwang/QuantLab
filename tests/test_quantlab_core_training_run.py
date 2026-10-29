@@ -13,8 +13,8 @@ from unittest.mock import patch
 
 import polars as pl
 from quantlab_core import (
-    AlpacaMarketDataProvider,
     FEATURE_COLUMNS,
+    AlpacaMarketDataProvider,
     load_model_bundle,
     make_synthetic_training_dataset_manifest,
     make_training_dataset_manifest,
