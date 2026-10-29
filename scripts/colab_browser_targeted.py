@@ -212,6 +212,8 @@ def check_populated_responsive_layout(
               const style = getComputedStyle(control);
               const table = control.closest('.table-scroll');
               const tableStyle = table && getComputedStyle(table);
+              const navigation = control.closest('.mobile-nav');
+              const navigationStyle = navigation && getComputedStyle(navigation);
               return {
                 left: controlRect.left,
                 right: controlRect.right,
@@ -221,6 +223,9 @@ def check_populated_responsive_layout(
                   control.getAttribute('aria-disabled') !== 'true',
                 scrollableTable: Boolean(table && table.scrollWidth > table.clientWidth &&
                   ['auto', 'scroll'].includes(tableStyle.overflowX)),
+                scrollableNavigation: Boolean(navigation &&
+                  navigation.scrollWidth > navigation.clientWidth &&
+                  ['auto', 'scroll'].includes(navigationStyle.overflowX)),
               };
             }),
             tables: Array.from(section?.querySelectorAll('table') ?? [])
@@ -260,7 +265,10 @@ def check_populated_responsive_layout(
     visible_controls = [control for control in metrics["controls"] if control["visible"]]
     if any(
         (control["left"] < 0 or control["right"] > width)
-        and not control.get("scrollableTable", False)
+        and not (
+            control.get("scrollableTable", False)
+            or control.get("scrollableNavigation", False)
+        )
         for control in visible_controls
     ):
         raise AssertionError(

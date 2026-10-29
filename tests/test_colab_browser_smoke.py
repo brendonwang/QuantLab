@@ -1242,6 +1242,36 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         TARGETED.check_populated_responsive_layout(page, "market-data", 320)
         self.assertIn("control.closest('.table-scroll')", page.expression)
 
+    def test_targeted_layout_allows_scrollable_mobile_navigation_control(self):
+        class Page:
+            def set_viewport_size(self, viewport):
+                pass
+
+            def evaluate(self, expression, section_id):
+                self.expression = expression
+                return {
+                    "viewport": 390,
+                    "documentWidth": 390,
+                    "bodyWidth": 390,
+                    "sectionVisible": True,
+                    "sectionLeft": 0,
+                    "sectionRight": 390,
+                    "controls": [
+                        {
+                            "left": 361,
+                            "right": 451,
+                            "visible": True,
+                            "enabled": True,
+                            "scrollableNavigation": True,
+                        }
+                    ],
+                    "tables": [],
+                }
+
+        page = Page()
+        TARGETED.check_populated_responsive_layout(page, "overview", 390)
+        self.assertIn("control.closest('.mobile-nav')", page.expression)
+
     def test_targeted_dashboard_check_covers_alerts_and_training_history(self):
         targeted = SCRIPT.parents[1] / "scripts" / "colab_browser_targeted.py"
         source = targeted.read_text(encoding="utf-8")
