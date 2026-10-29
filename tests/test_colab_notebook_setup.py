@@ -909,6 +909,24 @@ class ColabNotebookSetupTests(unittest.TestCase):
         self.assertIn("create_collision_before_publish", persist)
         self.assertIn("os.mkfifo(fifo)", persist)
 
+    def test_frontend_static_build_uses_checkout_bound_paths(self):
+        notebook = json.loads(NOTEBOOK.read_text(encoding="utf-8"))
+        build = next(
+            "".join(cell.get("source", []))
+            for cell in notebook["cells"]
+            if 'record_verification_check("frontend-static-build-and-export-validation")'
+            in "".join(cell.get("source", []))
+        )
+
+        self.assertIn('shutil.rmtree(DEST / "apps/web/out", ignore_errors=True)', build)
+        self.assertIn(
+            '(DEST / "apps/web/out/quantlab-source-revision.txt").write_text(', build
+        )
+        self.assertIn('str(DEST / "scripts/validate_static_export.py")', build)
+        self.assertIn('str(DEST / "apps/web/out")', build)
+        self.assertNotIn('shutil.rmtree("apps/web/out"', build)
+        self.assertNotIn('Path("apps/web/out")', build)
+
     def test_frontend_handoff_validates_and_downloads_deterministic_zip_by_default(self):
         notebook = json.loads(NOTEBOOK.read_text(encoding="utf-8"))
         handoff_index = next(
