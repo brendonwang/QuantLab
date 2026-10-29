@@ -3,6 +3,7 @@ import hashlib
 import importlib.util
 import io
 import json
+import stat
 import sys
 import tempfile
 import unittest
@@ -108,7 +109,76 @@ class ColabNotebookSetupTests(unittest.TestCase):
         )
         self.assertIn("path.is_symlink()", check)
         self.assertIn("SHA256SUMS.json", check)
+        self.assertIn('with zipfile.ZipFile(archive_path, "r") as archive:', check)
+        self.assertIn("archive.namelist() != expected_archive_members", check)
+        self.assertIn("archive.testzip() is not None", check)
+        self.assertIn("archived_manifest != manifest", check)
+        self.assertIn('archived_manifest.get("source_sha") != SOURCE_REVISION', check)
+        self.assertIn(
+            "hashlib.sha256(archive.read(name)).hexdigest() != expected_sha", check
+        )
+        self.assertLess(
+            check.index('with zipfile.ZipFile(archive_path, "r") as archive:'),
+            check.index('files.download(str(archive_path))'),
+        )
         self.assertIn("synthetic pipeline evidence only", instructions)
+
+        archive_block = check[check.index("allowed = {"):]
+        source_revision = "a" * 40
+        fixture_members = (
+            "model.qmodel", "training-result.json", "model-comparison.json",
+            "dataset-manifest.json", "training-job.json", "source-revision.txt",
+            "dataset/bars.parquet", "dataset/eligibility.parquet",
+        )
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            for case, tamper in (("valid", False), ("tampered", True)):
+                case_root = root / case
+                case_root.mkdir()
+                t061_output = case_root / f"quantlab-t061-{source_revision}"
+                for member in fixture_members:
+                    path = t061_output / member
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_bytes(f"synthetic:{member}".encode())
+                downloads = []
+                namespace = {
+                    "SOURCE_REVISION": source_revision,
+                    "t061_output": t061_output,
+                    "Path": Path,
+                    "hashlib": hashlib,
+                    "json": json,
+                    "stat": stat,
+                    "zipfile": zipfile,
+                    "files": SimpleNamespace(download=lambda path: downloads.append(path)),
+                }
+                executable = archive_block.replace(
+                    'Path("/content")', f"Path({str(case_root)!r})"
+                )
+                if tamper:
+                    model_path = t061_output / "model.qmodel"
+                    read_bytes = Path.read_bytes
+                    model_reads = 0
+
+                    def tamper_archive_member(path):
+                        nonlocal model_reads
+                        content = read_bytes(path)
+                        if path == model_path:
+                            model_reads += 1
+                            if model_reads == 2:
+                                return content + b"tampered"
+                        return content
+
+                    with patch.object(Path, "read_bytes", new=tamper_archive_member):
+                        with self.assertRaisesRegex(
+                            ValueError, "T061 archive digest mismatch: model.qmodel"
+                        ):
+                            exec(compile(executable, "<T061 archive cell>", "exec"), namespace)
+                    self.assertEqual(downloads, [])
+                else:
+                    exec(compile(executable, "<T061 archive cell>", "exec"), namespace)
+                    self.assertEqual(
+                        downloads, [str(case_root / f"quantlab-t061-{source_revision}.zip")]
+                    )
 
     def test_model_backtest_smoke_reuses_or_uploads_only_matching_t061_archive(self):
         notebook = json.loads(NOTEBOOK.read_text(encoding="utf-8"))
