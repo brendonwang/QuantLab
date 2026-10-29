@@ -37,6 +37,10 @@ def _symbol(value: str) -> str:
     return value.upper()
 
 
+def _alpaca_provenance_label(feed: str, adjustment: str) -> str:
+    return f"Alpaca historical bars feed={feed}; adjustment={adjustment}; rights unverified"
+
+
 def _validate_rights_review_json(value: str | None) -> str | None:
     if value is None:
         return None
@@ -451,9 +455,7 @@ class AlpacaMarketDataProvider:
         adjusted_bars = self._get_daily_bars(ticker, start, end, "all")
         if raw_bars.keys() != adjusted_bars.keys():
             raise ValueError("Alpaca raw and adjusted bars have different sessions")
-        license_text = (
-            f"Alpaca historical bars feed={self._feed}; adjustment=all; rights unverified"
-        )
+        license_text = _alpaca_provenance_label(self._feed, "all")
         bars = {}
         for session, raw in raw_bars.items():
             adjusted = adjusted_bars[session]
@@ -551,10 +553,7 @@ class AlpacaMarketDataProvider:
                         session,
                         *map(float, values),
                         provider="Alpaca",
-                        license=(
-                            f"Alpaca historical bars feed={self._feed}; "
-                            f"adjustment={adjustment}; rights unverified"
-                        ),
+                        license=_alpaca_provenance_label(self._feed, adjustment),
                         data_origin="provider_api",
                         corporate_actions_status="snapshot",
                     )

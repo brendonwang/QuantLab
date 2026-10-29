@@ -23,7 +23,12 @@ from .calendar import is_xnys_session, xnys_sessions
 from .features import FEATURE_COLUMNS, build_point_in_time_features
 from .labels import five_session_forward_return
 from .lightgbm_regression import LightGBMRegressor
-from .market_data import AlpacaMarketDataProvider, DailyOHLCV, _symbol
+from .market_data import (
+    AlpacaMarketDataProvider,
+    DailyOHLCV,
+    _alpaca_provenance_label,
+    _symbol,
+)
 from .model_bundle import export_model_bundle, validate_source_revision
 from .model_evaluation import compare_walk_forward_predictions
 from .model_search import bounded_hyperparameter_search
@@ -504,7 +509,7 @@ def _load_training_inputs(
         raise ValueError("every bar must identify the reviewed provider and license")
     if manifest["provider"].casefold() == "alpaca":
         feed = manifest["market_data"]["feed"]
-        expected_license = f"Alpaca historical bars feed={feed}; adjustment=all; rights unverified"
+        expected_license = _alpaca_provenance_label(feed, "all")
         if any(
             bar.data_origin != "provider_api"
             or bar.license != expected_license

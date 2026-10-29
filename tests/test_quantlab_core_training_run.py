@@ -9,9 +9,11 @@ from dataclasses import asdict, replace
 from datetime import date
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import polars as pl
 from quantlab_core import (
+    AlpacaMarketDataProvider,
     FEATURE_COLUMNS,
     load_model_bundle,
     make_synthetic_training_dataset_manifest,
@@ -185,6 +187,25 @@ class TrainingRunTests(unittest.TestCase):
     def test_alpaca_training_uses_all_adjusted_bars_and_never_falls_back_to_raw(self):
         sessions = xnys_sessions(date(2022, 1, 3), date(2024, 12, 31))[:337]
         raw_bars = synthetic_daily_bars(("SPY", "AAA", "BBB"), sessions, seed=12)
+        sample = replace(
+            raw_bars[0],
+            provider="Alpaca",
+            license="fixture",
+            data_origin="provider_api",
+            corporate_actions_status="snapshot",
+        )
+        adapter = AlpacaMarketDataProvider("fixture-key", "fixture-secret")
+        with (
+            patch.object(
+                adapter,
+                "_get_daily_bars",
+                side_effect=[{sample.session: sample}, {sample.session: sample}],
+            ),
+            patch.object(adapter, "_get_corporate_actions", return_value={}),
+        ):
+            adapter_license = adapter.get_daily(
+                sample.symbol, sample.session, sample.session
+            )[0].license
         split_session = sessions[208]
         bars = []
         for bar in raw_bars:
@@ -200,7 +221,7 @@ class TrainingRunTests(unittest.TestCase):
                     close=bar.close * raw_price_factor,
                     volume=bar.volume * raw_volume_factor,
                     provider="Alpaca",
-                    license="Alpaca historical bars feed=iex; adjustment=all; rights unverified",
+                    license=adapter_license,
                     adjusted_open=bar.open * 0.5,
                     adjusted_high=bar.high * 0.5,
                     adjusted_low=bar.low * 0.5,
