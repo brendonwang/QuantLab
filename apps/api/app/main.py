@@ -5682,7 +5682,7 @@ def list_backtests(
                 "created_at": job.created_at,
                 "started_at": job.started_at,
                 "finished_at": job.finished_at,
-                "error": job.error,
+                "error": _backtest_error_message(job.error),
                 "artifact_id": job.artifact_id,
                 "strategy_id": parameters.get("strategy_id"),
                 "strategy_version": parameters.get("strategy_version"),
@@ -5708,6 +5708,17 @@ def _backtest_progress_fields(job: BacktestJob) -> dict[str, int | None]:
     return {"completed_sessions": completed, "total_sessions": total}
 
 
+def _backtest_error_message(error: object) -> str | None:
+    if error is None:
+        return None
+    if type(error) is str and error in (
+        "backtest failed; check data and strategy configuration",
+        "interrupted by restart",
+    ):
+        return error
+    return "backtest failed; check data and strategy configuration"
+
+
 @app.get("/api/backtests/{job_id}")
 def get_backtest(job_id: int, session: Session = Depends(get_session)):
     job = session.get(BacktestJob, job_id)
@@ -5719,7 +5730,7 @@ def get_backtest(job_id: int, session: Session = Depends(get_session)):
         "created_at": job.created_at,
         "started_at": job.started_at,
         "finished_at": job.finished_at,
-        "error": job.error,
+        "error": _backtest_error_message(job.error),
         "artifact_id": job.artifact_id,
         "phase": job.phase,
         **_backtest_progress_fields(job),

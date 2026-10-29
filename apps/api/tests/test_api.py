@@ -5240,6 +5240,44 @@ class ApiTest(unittest.TestCase):
             self.assertEqual(unavailable.json(), {"detail": "backtest result is unavailable"})
             self.assertNotIn("/Users/private", unavailable.text)
 
+    def test_backtest_responses_sanitize_persisted_errors(self):
+        engine = _engines[str((Path(self.temp_dir.name) / "quantlab.db").resolve())]
+        private_error = "token=private-token path=/private/quantlab/data traceback"
+        errors = (
+            private_error,
+            123,
+            "backtest failed; check data and strategy configuration",
+            "interrupted by restart",
+            None,
+        )
+        with Session(engine) as session:
+            jobs = [
+                BacktestJob(
+                    status="failed",
+                    snapshot={},
+                    created_at=datetime.now(timezone.utc),
+                    error=error,
+                )
+                for error in errors
+            ]
+            session.add_all(jobs)
+            session.commit()
+            job_ids = [job.id for job in jobs]
+
+        expected_errors = (
+            "backtest failed; check data and strategy configuration",
+            "backtest failed; check data and strategy configuration",
+            *errors[2:],
+        )
+        history = {job["id"]: job for job in self.client.get("/api/backtests").json()}
+        for job_id, expected_error in zip(job_ids, expected_errors):
+            self.assertEqual(history[job_id]["error"], expected_error)
+            self.assertEqual(
+                self.client.get(f"/api/backtests/{job_id}").json()["error"],
+                expected_error,
+            )
+        self.assertNotIn(private_error, str(history))
+
     def test_backtest_progress_metadata_is_sanitized(self):
         engine = _engines[str((Path(self.temp_dir.name) / "quantlab.db").resolve())]
         valid_unknown_total = BacktestJob(
