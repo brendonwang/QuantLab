@@ -39,10 +39,21 @@ test("imported training-result history labels the manifest provider as unverifie
   const panel = readFileSync(new URL("./research-models-panel.tsx", import.meta.url), "utf8");
 
   assert.match(panel, /\{manifestProviderLabel\(result\.data_provider\)\}/);
-  assert.equal(manifestProviderLabel("synthetic"), "Manifest provider: synthetic · unverified");
+  assert.equal(manifestProviderLabel("synthetic"), "Declared generated synthetic · not market evidence · unverified");
   for (const provider of [null, undefined, "unknown", "unsupported"]) {
     assert.equal(manifestProviderLabel(provider), "Manifest provider: unknown · unverified");
   }
+});
+
+test("registered and active models retain their linked manifest provider label", () => {
+  const panel = readFileSync(new URL("./research-models-panel.tsx", import.meta.url), "utf8");
+
+  assert.match(panel, /const trainingResultProviders = new Map\([\s\S]*trainingResults\.map\(result => \[result\.artifact_id, result\.data_provider\]\)/);
+  assert.equal(manifestProviderLabel("synthetic"), "Declared generated synthetic · not market evidence · unverified");
+  assert.match(panel, /manifestProviderLabel\(trainingResultProviders\.get\(model\.artifact_id\)\)/);
+  assert.equal(manifestProviderLabel("alpaca"), "Manifest provider: alpaca · unverified");
+  assert.equal(manifestProviderLabel("tiingo"), "Manifest provider: tiingo · unverified");
+  assert.equal(manifestProviderLabel(undefined), "Manifest provider: unknown · unverified");
 });
 
 test("hyperparameter search imports require a selected registered run and stay unverified", () => {
