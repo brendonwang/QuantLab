@@ -2306,7 +2306,7 @@ def _backtest_worker(stop: Event) -> None:
                 artifact_id, status, error = (
                     None,
                     "failed",
-                    "backtest failed; check data and strategy configuration",
+                    _backtest_failure_code(exception),
                 )
             while True:
                 persisted = False
@@ -5711,11 +5711,37 @@ def _backtest_progress_fields(job: BacktestJob) -> dict[str, int | None]:
 def _backtest_error_message(error: object) -> str | None:
     if error is None:
         return None
+    actionable_errors = {
+        "backtest_missing_eligibility_session": (
+            "Add point-in-time eligibility snapshots for the run and required lookback "
+            "sessions, then retry."
+        ),
+        "backtest_eligible_symbol_bars_missing": (
+            "Update OHLCV for all eligible symbols across the run and required lookback "
+            "sessions, then retry."
+        ),
+        "backtest_spy_bars_missing": (
+            "Update SPY benchmark OHLCV across the run and required lookback "
+            "sessions, then retry."
+        ),
+    }
+    if type(error) is str and error in actionable_errors:
+        return actionable_errors[error]
     if type(error) is str and error in (
         "backtest failed; check data and strategy configuration",
         "interrupted by restart",
     ):
         return error
+    return "backtest failed; check data and strategy configuration"
+
+
+def _backtest_failure_code(exception: Exception) -> str:
+    if isinstance(exception, ValueError):
+        return {
+            "missing eligibility session": "backtest_missing_eligibility_session",
+            "eligible symbol bars missing": "backtest_eligible_symbol_bars_missing",
+            "SPY bars missing": "backtest_spy_bars_missing",
+        }.get(str(exception), "backtest failed; check data and strategy configuration")
     return "backtest failed; check data and strategy configuration"
 
 

@@ -690,7 +690,12 @@ class ColabNotebookSetupTests(unittest.TestCase):
             'AlpacaMarketDataProvider("fixture-key", "fixture-secret", feed="iex")',
             "ingest_daily(",
             "rights_review_json=None",
-            'gate_response.status != 503',
+            'section.get_by_role("button", name="Download / update").click()',
+            'with page.expect_response(',
+            'gated_response.status != 503',
+            'gate_error = section.get_by_role("alert")',
+            '"provider review must permit persistent market-data retention"',
+            'observations["gated_ingestion_status"] = gated_response.status',
             'gated_job_response.status != 404',
             'name in os.environ for name in FORBIDDEN_ENV',
             'bar.rights_review_json is not None',
@@ -709,6 +714,7 @@ class ColabNotebookSetupTests(unittest.TestCase):
             "api_rows != expected_rows",
         ):
             self.assertIn(expected, source)
+        self.assertNotIn("gate_response", source)
 
     def test_alpaca_training_inference_vertical_is_pinned_and_fixture_only(self):
         notebook = json.loads(NOTEBOOK.read_text(encoding="utf-8"))

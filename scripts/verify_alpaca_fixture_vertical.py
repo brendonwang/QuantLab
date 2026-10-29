@@ -358,20 +358,32 @@ def main() -> None:
                                 f"HTTP {market_data_response.status}"
                             )
                         observations["market_data"] = market_data_response.json()
-                        gate_response = page.request.post(
-                            f"{base_url}/api/market-data/SPY/ingest",
-                            params={
-                                "start": START.isoformat(),
-                                "end": END.isoformat(),
-                                "provider": "alpaca",
-                            },
-                        )
-                        if gate_response.status != 503:
+                        with page.expect_response(
+                            lambda response: urlsplit(response.url).path
+                            == "/api/market-data/SPY/ingest"
+                            and response.request.method == "POST"
+                        ) as gated_response_info:
+                            section.get_by_role("button", name="Download / update").click()
+                        gated_response = gated_response_info.value
+                        if gated_response.status != 503:
                             raise AssertionError(
-                                "Gated Alpaca ingestion did not fail closed: "
-                                f"HTTP {gate_response.status}"
+                                "The Market Data page's Alpaca ingestion did not fail closed: "
+                                f"HTTP {gated_response.status}"
                             )
-                        observations["gated_ingestion"] = gate_response.status
+                        observations["gated_ingestion_status"] = gated_response.status
+                        gate_error = section.get_by_role("alert")
+                        gate_error.wait_for(timeout=15000)
+                        gate_message = gate_error.inner_text()
+                        if (
+                            "provider review must permit persistent market-data retention"
+                            not in gate_message
+                        ):
+                            raise AssertionError(
+                                "The Market Data page did not render the Alpaca rights-review gate:"
+                                " "
+                                f"{gate_message}"
+                            )
+                        observations["gated_ingestion_message"] = gate_message
                         gated_job_response = page.request.get(
                             f"{base_url}/api/market-data/ingestions/1"
                         )
@@ -393,8 +405,16 @@ def main() -> None:
                 if server_thread.is_alive():
                     raise RuntimeError("QuantLab API did not shut down cleanly.")
 
-            if observations.get("gated_ingestion") != 503:
-                raise AssertionError("The rights-gated Alpaca endpoint was not rejected.")
+            if observations.get("gated_ingestion_status") != 503:
+                raise AssertionError(
+                    "The Market Data page's rights-gated request was not rejected with HTTP 503."
+                )
+            if "provider review must permit persistent market-data retention" not in str(
+                observations.get("gated_ingestion_message", "")
+            ):
+                raise AssertionError(
+                    "The Market Data page did not render the rights-review gate."
+                )
             if observations.get("gated_ingestion_job") != 404:
                 raise AssertionError("Rights-gated Alpaca ingestion created a durable job.")
             if target_writes:
@@ -534,7 +554,7 @@ def main() -> None:
 
     print(
         "ALPACA_FIXTURE_VERTICAL=PASS "
-        f"SOURCE_SHA={revision} GATED_INGESTION=503 "
+        f"SOURCE_SHA={revision} GATED_INGESTION={observations['gated_ingestion_status']} "
         f"BAR_FIXTURE_CALLS={len(fixture_calls)} DUCKDB_ROWS=3 PARQUET_ROWS=3"
     )
 

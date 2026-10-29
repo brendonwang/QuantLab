@@ -5240,6 +5240,44 @@ class ApiTest(unittest.TestCase):
             self.assertEqual(unavailable.json(), {"detail": "backtest result is unavailable"})
             self.assertNotIn("/Users/private", unavailable.text)
 
+    def test_backtest_failure_codes_are_exact_and_user_safe(self):
+        cases = (
+            (
+                "missing eligibility session",
+                "backtest_missing_eligibility_session",
+                "Add point-in-time eligibility snapshots for the run and required lookback "
+                "sessions, then retry.",
+            ),
+            (
+                "eligible symbol bars missing",
+                "backtest_eligible_symbol_bars_missing",
+                "Update OHLCV for all eligible symbols across the run and required lookback "
+                "sessions, then retry.",
+            ),
+            (
+                "SPY bars missing",
+                "backtest_spy_bars_missing",
+                "Update SPY benchmark OHLCV across the run and required lookback "
+                "sessions, then retry.",
+            ),
+        )
+        generic_error = "backtest failed; check data and strategy configuration"
+        for internal_message, error_code, public_message in cases:
+            with self.subTest(internal_message=internal_message):
+                self.assertEqual(
+                    main._backtest_failure_code(ValueError(internal_message)), error_code
+                )
+                self.assertEqual(main._backtest_error_message(error_code), public_message)
+                self.assertEqual(
+                    main._backtest_failure_code(ValueError(f"{internal_message}: token=private")),
+                    generic_error,
+                )
+
+        private_error = "token=private-token path=/private/quantlab/data traceback"
+        self.assertEqual(main._backtest_failure_code(RuntimeError(private_error)), generic_error)
+        self.assertEqual(main._backtest_failure_code(ValueError(private_error)), generic_error)
+        self.assertEqual(main._backtest_error_message(private_error), generic_error)
+
     def test_backtest_responses_sanitize_persisted_errors(self):
         engine = _engines[str((Path(self.temp_dir.name) / "quantlab.db").resolve())]
         private_error = "token=private-token path=/private/quantlab/data traceback"
@@ -5248,6 +5286,9 @@ class ApiTest(unittest.TestCase):
             123,
             "backtest failed; check data and strategy configuration",
             "interrupted by restart",
+            "backtest_missing_eligibility_session",
+            "backtest_eligible_symbol_bars_missing",
+            "backtest_spy_bars_missing",
             None,
         )
         with Session(engine) as session:
@@ -5267,7 +5308,21 @@ class ApiTest(unittest.TestCase):
         expected_errors = (
             "backtest failed; check data and strategy configuration",
             "backtest failed; check data and strategy configuration",
-            *errors[2:],
+            "backtest failed; check data and strategy configuration",
+            "interrupted by restart",
+            (
+                "Add point-in-time eligibility snapshots for the run and required lookback "
+                "sessions, then retry."
+            ),
+            (
+                "Update OHLCV for all eligible symbols across the run and required lookback "
+                "sessions, then retry."
+            ),
+            (
+                "Update SPY benchmark OHLCV across the run and required lookback "
+                "sessions, then retry."
+            ),
+            None,
         )
         history = {job["id"]: job for job in self.client.get("/api/backtests").json()}
         for job_id, expected_error in zip(job_ids, expected_errors):
