@@ -16,6 +16,19 @@ NOTEBOOK = Path(__file__).resolve().parents[1] / "colab" / "00_setup.ipynb"
 
 
 class ColabNotebookSetupTests(unittest.TestCase):
+    def test_verification_archive_export_uses_unique_no_overwrite_name(self):
+        notebook = json.loads(NOTEBOOK.read_text(encoding="utf-8"))
+        export = next(
+            "".join(cell.get("source", []))
+            for cell in notebook["cells"]
+            if "COLAB_EVIDENCE_ARCHIVE=" in "".join(cell.get("source", []))
+        )
+
+        self.assertIn("import uuid", export)
+        self.assertIn("{uuid.uuid4().hex[:8]}", export)
+        self.assertIn('with zipfile.ZipFile(archive_path, "x"', export)
+        self.assertIn("if archive_path.exists() or archive_path.is_symlink():", export)
+
     def test_t061_synthetic_hpo_browser_gate_reuses_pinned_generated_outputs(self):
         notebook = json.loads(NOTEBOOK.read_text(encoding="utf-8"))
         cells = ["".join(cell.get("source", [])) for cell in notebook["cells"]]
@@ -1172,6 +1185,55 @@ class ColabNotebookSetupTests(unittest.TestCase):
         )
         self.assertIn('"source-revision.txt"', workflow_source)
         self.assertIn("write_text(source_revision +", workflow_source)
+
+    def test_t061_lightgbm_hpo_import_vertical_is_generated_only_and_appended(self):
+        notebook = json.loads(NOTEBOOK.read_text(encoding="utf-8"))
+        cells = notebook["cells"]
+        sources = ["".join(cell.get("source", [])) for cell in cells]
+        instructions = next(
+            source
+            for source in sources
+            if "## Generated-only LightGBM HPO training and import vertical" in source
+        )
+        workflow = next(
+            source
+            for source in sources
+            if '"t061-lightgbm-training-export"' in source
+        )
+
+        self.assertEqual(sources.index(instructions), len(sources) - 2)
+        self.assertEqual(sources.index(workflow), len(sources) - 1)
+        compile(workflow, "colab/00_setup.ipynb#t061-lightgbm", "exec")
+        self.assertIn("from quantlab_core.lightgbm_regression import (", workflow)
+        for expected in (
+            "t061_output / \"dataset-manifest.json\"",
+            "t061_output / \"training-job.json\"",
+            "shutil.copytree(t061_lightgbm_source_dataset, t061_lightgbm_dataset)",
+            't061_lightgbm_manifest.get("provider") != "synthetic"',
+            '"license_review" in t061_lightgbm_manifest',
+            '"scripts/colab_workflows.py", "train"',
+            '"scripts/colab_workflows.py", "search"',
+            '"--source-revision", SOURCE_REVISION',
+            "make_training_job_bundle(t061_lightgbm_job)",
+            '"dataset_manifest_sha256"',
+            '"input_files_sha256"',
+            '"seed": t061_lightgbm_job["seed"]',
+            '"model_bundle_sha256"',
+            '"synthetic_only_not_market_evidence"',
+            'normalize_hyperparameter_candidates(\n        t061_lightgbm_candidates, "lightgbm"',
+            'set(settings)\n        != {"learning_rate", "num_leaves", "num_boost_round"}',
+            '"t061-lightgbm-research-models-hpo-browser"',
+            '"scripts/colab_browser_targeted.py"',
+            '"--section", "research-models"',
+            '"--synthetic-hyperparameter-search-report"',
+            "any(not isinstance(trial, dict) for trial in t061_lightgbm_report_trials)",
+            '"training-result.json"',
+            '"model.qmodel"',
+            'files.download(str(t061_lightgbm_archive_path))',
+        ):
+            self.assertIn(expected, workflow)
+        self.assertIn("same immutable synthetic snapshot", instructions)
+        self.assertIn("makes no performance claim", instructions)
 
 
 if __name__ == "__main__":
