@@ -888,6 +888,79 @@ class ApiTest(unittest.TestCase):
         )
         self.assertIn("Backtest job progress persistence failed with RuntimeError", logs.output[0])
 
+    def test_backtest_worker_persists_initial_simulation_progress(self):
+        main._worker_stop.set()
+        main._worker.join()
+
+        class StopAfterIdle:
+            waits = 0
+
+            def is_set(self):
+                return self.waits >= 2
+
+            def wait(self, _timeout):
+                self.waits += 1
+
+        job = SimpleNamespace(
+            id=1,
+            status="queued",
+            phase="queued",
+            started_at=None,
+            finished_at=None,
+            artifact_id=None,
+            error=None,
+            completed_sessions=0,
+            total_sessions=None,
+            created_at=datetime.now(timezone.utc),
+            snapshot={"parameters": {}},
+        )
+
+        class ProgressSession:
+            scalar_calls = 0
+            committed_states = []
+
+            def __init__(self, _engine):
+                pass
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                return None
+
+            def scalar(self, _query):
+                type(self).scalar_calls += 1
+                if type(self).scalar_calls % 2 == 1 and job.status == "queued":
+                    return job
+                return None
+
+            def get(self, _model, _job_id):
+                return job
+
+            def commit(self):
+                type(self).committed_states.append(
+                    (job.phase, job.completed_sessions, job.total_sessions)
+                )
+
+        progress_at_completion = []
+
+        def run_backtest(_snapshot, _settings, report_progress):
+            report_progress("preparing", 0, None)
+            report_progress("simulating", 0, None)
+            report_progress("simulating", 0, 20)
+            progress_at_completion.append(ProgressSession.committed_states[-1])
+            return "a" * 64
+
+        with (
+            patch("app.main.Settings.from_env", return_value=object()),
+            patch("app.main._ensure_database", return_value=object()),
+            patch("app.main.Session", ProgressSession),
+            patch("app.main._execute_backtest", side_effect=run_backtest),
+        ):
+            _backtest_worker(StopAfterIdle())
+
+        self.assertEqual(progress_at_completion, [("simulating", 0, 20)])
+
     @staticmethod
     def _dataset_manifest():
         return {

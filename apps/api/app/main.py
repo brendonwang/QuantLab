@@ -2288,7 +2288,8 @@ def _backtest_worker(stop: Event) -> None:
                             type(exception).__name__,
                         )
                         return
-                    last_persisted = completed
+                    if phase == "simulating":
+                        last_persisted = completed
 
                 artifact_id = _execute_backtest(snapshot, settings, report_progress)
                 status, error = "completed", None
