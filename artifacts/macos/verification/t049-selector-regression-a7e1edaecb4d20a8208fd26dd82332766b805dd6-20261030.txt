@@ -1,0 +1,10 @@
+check=T049 registered-model backtest selector regression
+date_utc=2026-10-30
+source_sha=a7e1edaecb4d20a8208fd26dd82332766b805dd6
+platform=macOS ARM64
+command=./.venv/bin/python -m pytest -q tests/test_colab_browser_smoke.py::ColabBrowserSmokeTests::test_registered_model_backtest_acceptance_reconciles_provenance_ledger_and_costs
+result=passed
+pytest=1 passed; 8 deprecation warnings
+scope=The Strategies locator is scoped to the Main navigation landmark to avoid matching the separate page call-to-action.
+not_full_acceptance=true
+pending=Exact-SHA Colab T049 browser execution; full browser release smoke and other release gates.
