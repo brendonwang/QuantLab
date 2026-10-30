@@ -1,0 +1,36 @@
+{
+  "backtest": {
+    "end": "2024-02-02",
+    "holdout_end": "2023-06-26",
+    "input_bars_sha256": "6fb51e0d8af60ca0d64ecaeaf137dc3905616d3d4af04853157b2113c907bfce",
+    "job_id": 1,
+    "orders": 0,
+    "run_id": "003dbc709f5fd324b4c831912d97c8b901226f939f33cd247cf1a87ec60c7c3f",
+    "start": "2024-01-02"
+  },
+  "checks": {
+    "macos_chrome_ui": "pending",
+    "macos_ridge_import_register_activate_inference_restart": "passed",
+    "registered_model_backtest_engine_api_test": "passed",
+    "source_bound_api_model_backtest_and_restart_persistence": "passed"
+  },
+  "data_scope": "generated synthetic data; no external data provider or broker credentials; no performance claim",
+  "evidence_sha256": {
+    "api-acceptance.log": "5cee529b585044c94edde0fff2c43088ba9e4c72a9fe35da1298b0d46822f166",
+    "backtest-result.json": "7dba1bc278d217ade76ca3ce535b89c4e8e793a51304fa0c4127b98307384195",
+    "model-portability.log": "027bcd370cb60a728a55dd439abb77781d3f0a3871dafe7de3356a1ce1a7e6f2",
+    "registered-model-backtest-test.log": "6130f47d1f4649411b129467ef8896d2082845b33da3495e8647c052b1759bf8",
+    "run_t049_api_acceptance.py": "ed1059b71099ad7463ee9d05cb32e31367ccbbdb9ea7a81ab86dfc91329a4fe8",
+    "t049-api-acceptance.json": "98fb7b74f166ca996a92a9cf59cb993b171fe094573be64002121b438c59f9fe"
+  },
+  "format": "quantlab-macos-t049-focused-acceptance-v2",
+  "model": {
+    "bundle_sha256": "7c56ff81efce59213ec87c44e71a3ecd5bc633bc777c111d58ba571f8d2d4053",
+    "bundle_source_sha": "88f4ab40ec9db695decddba078e445b6270d23d4",
+    "performance_claim": false,
+    "synthetic_only": true
+  },
+  "platform": "macOS ARM64",
+  "scope": "Source-bound synthetic Ridge model import, explicit registration/activation, API strategy selection, post-holdout model backtest, artifact validation, and result/export persistence across API restart. This is API-level acceptance and does not cover the Chrome UI.",
+  "source_sha": "6342d83d303a02ad984ed01409fface1e3a1bb4a"
+}

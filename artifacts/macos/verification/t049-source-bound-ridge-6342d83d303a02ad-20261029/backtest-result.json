@@ -1,0 +1,593 @@
+{
+  "manifest": {
+    "code_revision": "6342d83d303a02ad984ed01409fface1e3a1bb4a",
+    "corporate_actions_statuses": [
+      "verified"
+    ],
+    "data_origins": [
+      "synthetic_generated"
+    ],
+    "events": [
+      {
+        "actual_cash_weight": 1.0,
+        "actual_weights": {},
+        "cash_weight": 0.9,
+        "execution_session": "2024-01-08",
+        "optimizer_diagnostics": {
+          "actual_sector_exposure": null,
+          "estimated_cost_fraction": 0.0,
+          "expected_return_5d": 0.00014265389263705153,
+          "expected_risk_5d": 0.00026224196773639793,
+          "sector_classifications": null,
+          "target_sector_exposure": null,
+          "turnover_fraction": 0.1
+        },
+        "signal_session": "2024-01-05",
+        "signals": [
+          {
+            "expected_absolute_return_5d": 0.0014265389263705152,
+            "expected_benchmark_return_5d": -0.0004672503989615606,
+            "expected_excess_return_5d": 0.0018937893253320758,
+            "symbol": "QLSMOKE"
+          }
+        ],
+        "weights": {
+          "QLSMOKE": 0.1
+        }
+      },
+      {
+        "actual_cash_weight": 0.8996703313245454,
+        "actual_weights": {
+          "QLSMOKE": 0.10032966867545447
+        },
+        "cash_weight": 0.9,
+        "execution_session": "2024-01-16",
+        "optimizer_diagnostics": {
+          "actual_sector_exposure": null,
+          "estimated_cost_fraction": 0.0,
+          "expected_return_5d": 0.00028705934051608933,
+          "expected_risk_5d": 0.00026299673228575687,
+          "sector_classifications": null,
+          "target_sector_exposure": null,
+          "turnover_fraction": 0.00032966867545446144
+        },
+        "signal_session": "2024-01-12",
+        "signals": [
+          {
+            "expected_absolute_return_5d": 0.0028705934051608934,
+            "expected_benchmark_return_5d": -0.00030214032567532634,
+            "expected_excess_return_5d": 0.0031727337308362197,
+            "symbol": "QLSMOKE"
+          }
+        ],
+        "weights": {
+          "QLSMOKE": 0.1
+        }
+      },
+      {
+        "actual_cash_weight": 0.900178281652997,
+        "actual_weights": {
+          "QLSMOKE": 0.09982171834700293
+        },
+        "cash_weight": 1.0,
+        "execution_session": "2024-01-22",
+        "optimizer_diagnostics": {
+          "actual_sector_exposure": null,
+          "estimated_cost_fraction": 0.0,
+          "expected_return_5d": 0.0,
+          "expected_risk_5d": 0.0,
+          "sector_classifications": null,
+          "target_sector_exposure": null,
+          "turnover_fraction": 0.09982171834700293
+        },
+        "signal_session": "2024-01-19",
+        "signals": [
+          {
+            "expected_absolute_return_5d": -0.001472575051435887,
+            "expected_benchmark_return_5d": 0.0009141512556947173,
+            "expected_excess_return_5d": -0.0023867263071306044,
+            "symbol": "QLSMOKE"
+          }
+        ],
+        "weights": {
+          "QLSMOKE": 0.0
+        }
+      },
+      {
+        "actual_cash_weight": 1.0,
+        "actual_weights": {},
+        "cash_weight": 0.9,
+        "execution_session": "2024-01-29",
+        "optimizer_diagnostics": {
+          "actual_sector_exposure": null,
+          "estimated_cost_fraction": 0.0,
+          "expected_return_5d": 0.0003588584201938534,
+          "expected_risk_5d": 0.0002690401114275084,
+          "sector_classifications": null,
+          "target_sector_exposure": null,
+          "turnover_fraction": 0.1
+        },
+        "signal_session": "2024-01-26",
+        "signals": [
+          {
+            "expected_absolute_return_5d": 0.0035885842019385337,
+            "expected_benchmark_return_5d": 0.0026116885950664415,
+            "expected_excess_return_5d": 0.0009768956068720923,
+            "symbol": "QLSMOKE"
+          }
+        ],
+        "weights": {
+          "QLSMOKE": 0.1
+        }
+      },
+      {
+        "actual_cash_weight": 0.9001528303763686,
+        "actual_weights": {
+          "QLSMOKE": 0.09984716962363133
+        },
+        "cash_weight": 0.9,
+        "execution_session": "2024-02-05",
+        "optimizer_diagnostics": {
+          "actual_sector_exposure": null,
+          "estimated_cost_fraction": 0.0,
+          "expected_return_5d": 0.0006623982674006704,
+          "expected_risk_5d": 0.00026944430369619154,
+          "sector_classifications": null,
+          "target_sector_exposure": null,
+          "turnover_fraction": 0.0001528303763686789
+        },
+        "signal_session": "2024-02-02",
+        "signals": [
+          {
+            "expected_absolute_return_5d": 0.006623982674006703,
+            "expected_benchmark_return_5d": 0.0025235629919118097,
+            "expected_excess_return_5d": 0.004100419682094894,
+            "symbol": "QLSMOKE"
+          }
+        ],
+        "weights": {
+          "QLSMOKE": 0.1
+        }
+      }
+    ],
+    "input_bars_sha256": "6fb51e0d8af60ca0d64ecaeaf137dc3905616d3d4af04853157b2113c907bfce",
+    "license_labels": [
+      "generated"
+    ],
+    "operator_rights_attestations": [],
+    "parameters": {
+      "allocation_method": "mean_variance",
+      "benchmark_forecast_model": "momentum_baseline",
+      "commission_bps": 0.0,
+      "initial_cash": 10000.0,
+      "max_weight": 0.2,
+      "min_cash_weight": 0.25,
+      "model_artifact_id": "7c56ff81efce59213ec87c44e71a3ecd5bc633bc777c111d58ba571f8d2d4053",
+      "model_bundle_version": "quantlab-ridge-synthetic-smoke",
+      "model_feature_columns": [
+        "momentum_5",
+        "momentum_20",
+        "momentum_60",
+        "short_term_reversal",
+        "volatility_20",
+        "atr_14",
+        "moving_average_distance_20",
+        "relative_volume_20",
+        "dollar_volume",
+        "market_relative_strength_20",
+        "spy_momentum_20",
+        "spy_momentum_60",
+        "spy_ma_200_distance",
+        "momentum_5_percentile_rank",
+        "momentum_20_percentile_rank",
+        "momentum_60_percentile_rank"
+      ],
+      "model_provenance_verified": false,
+      "model_registry_version": 1,
+      "model_target": "absolute_five_session_open_to_open_return",
+      "model_type": "ridge",
+      "participation_rate": 0.01,
+      "prediction_model": "registered",
+      "risk_aversion": 1.0,
+      "slippage_bps": 0.0,
+      "strategy_config_sha256": "a8b3e82870bc4f5d9e369f991328a2896d27cd19fdcd0f8d715768be6a6ac017",
+      "symbol_max_weights": {
+        "QLSMOKE": 0.1
+      },
+      "threshold": -1.0,
+      "turnover_penalty": 0.0
+    },
+    "provider_labels": [
+      "synthetic"
+    ],
+    "result_payload_sha256": "61f9180bd1a5e8e0b95b0e715fdfd1a84ee7721e09b6b995a9bb6b42cc4c9029",
+    "shared_core_version": "0.1.0"
+  },
+  "performance": {
+    "benchmark": {
+      "annualized_return": 0.10835538212281048,
+      "annualized_volatility": 0.029478838104803208,
+      "calmar_ratio": 18.569223018992957,
+      "exposure": 1.0,
+      "max_drawdown": -0.005835213568816666,
+      "profit_loss": 94.33813437662684,
+      "sharpe_ratio": 3.504674888584456,
+      "sortino_ratio": 6.2780720154817145,
+      "total_return": 0.009433813437662586,
+      "turnover": 0.0,
+      "win_rate": null
+    },
+    "benchmark_equity": [
+      {
+        "equity": 10000.0,
+        "session": "2024-01-02"
+      },
+      {
+        "equity": 9981.069270693655,
+        "session": "2024-01-03"
+      },
+      {
+        "equity": 10011.042925428703,
+        "session": "2024-01-04"
+      },
+      {
+        "equity": 10032.655508053447,
+        "session": "2024-01-05"
+      },
+      {
+        "equity": 10024.136679865593,
+        "session": "2024-01-08"
+      },
+      {
+        "equity": 10022.085850857404,
+        "session": "2024-01-09"
+      },
+      {
+        "equity": 10022.559119090065,
+        "session": "2024-01-10"
+      },
+      {
+        "equity": 10031.07794727792,
+        "session": "2024-01-11"
+      },
+      {
+        "equity": 10043.382921327044,
+        "session": "2024-01-12"
+      },
+      {
+        "equity": 10039.596775465776,
+        "session": "2024-01-16"
+      },
+      {
+        "equity": 10067.992869425294,
+        "session": "2024-01-17"
+      },
+      {
+        "equity": 10091.656281058227,
+        "session": "2024-01-18"
+      },
+      {
+        "equity": 10075.249648992727,
+        "session": "2024-01-19"
+      },
+      {
+        "equity": 10105.381059805331,
+        "session": "2024-01-22"
+      },
+      {
+        "equity": 10128.571203205604,
+        "session": "2024-01-23"
+      },
+      {
+        "equity": 10125.416081654546,
+        "session": "2024-01-24"
+      },
+      {
+        "equity": 10120.998911483064,
+        "session": "2024-01-25"
+      },
+      {
+        "equity": 10138.19432393633,
+        "session": "2024-01-26"
+      },
+      {
+        "equity": 10114.373156225844,
+        "session": "2024-01-29"
+      },
+      {
+        "equity": 10085.503794033664,
+        "session": "2024-01-30"
+      },
+      {
+        "equity": 10079.035794853997,
+        "session": "2024-01-31"
+      },
+      {
+        "equity": 10108.062913123727,
+        "session": "2024-02-01"
+      },
+      {
+        "equity": 10112.48008329521,
+        "session": "2024-02-02"
+      },
+      {
+        "equity": 10094.338134376627,
+        "session": "2024-02-05"
+      }
+    ],
+    "benchmark_relative_return": -0.009410157564947674,
+    "information_ratio": -3.472501866713938,
+    "strategy": {
+      "annualized_return": 0.0002592166088912773,
+      "annualized_volatility": 0.0016279788087375409,
+      "calmar_ratio": 0.3970419058081585,
+      "exposure": 0.062494023123200536,
+      "max_drawdown": -0.000652869647005283,
+      "profit_loss": 0.23655872714880388,
+      "sharpe_ratio": 0.15998406971260537,
+      "sortino_ratio": 0.24269352771682953,
+      "total_return": 2.3655872714911652e-05,
+      "turnover": 0.30030057475216915,
+      "win_rate": 1.0
+    },
+    "tracking_error": 0.029676958265494907
+  },
+  "result": {
+    "daily": [
+      {
+        "cash": 10000.0,
+        "equity": 10000.0,
+        "positions": {},
+        "session": "2024-01-02"
+      },
+      {
+        "cash": 10000.0,
+        "equity": 10000.0,
+        "positions": {},
+        "session": "2024-01-03"
+      },
+      {
+        "cash": 10000.0,
+        "equity": 10000.0,
+        "positions": {},
+        "session": "2024-01-04"
+      },
+      {
+        "cash": 10000.0,
+        "equity": 10000.0,
+        "positions": {},
+        "session": "2024-01-05"
+      },
+      {
+        "cash": 9000.0,
+        "equity": 10001.797026373119,
+        "positions": {
+          "QLSMOKE": 1.0039253481111143
+        },
+        "session": "2024-01-08"
+      },
+      {
+        "cash": 9000.0,
+        "equity": 10002.911383509521,
+        "positions": {
+          "QLSMOKE": 1.0039253481111143
+        },
+        "session": "2024-01-09"
+      },
+      {
+        "cash": 9000.0,
+        "equity": 10004.909194952263,
+        "positions": {
+          "QLSMOKE": 1.0039253481111143
+        },
+        "session": "2024-01-10"
+      },
+      {
+        "cash": 9000.0,
+        "equity": 10004.387153771246,
+        "positions": {
+          "QLSMOKE": 1.0039253481111143
+        },
+        "session": "2024-01-11"
+      },
+      {
+        "cash": 9000.0,
+        "equity": 10003.664327520606,
+        "positions": {
+          "QLSMOKE": 1.0039253481111143
+        },
+        "session": "2024-01-12"
+      },
+      {
+        "cash": 9003.297894768544,
+        "equity": 10002.203412690931,
+        "positions": {
+          "QLSMOKE": 1.000626595666934
+        },
+        "session": "2024-01-16"
+      },
+      {
+        "cash": 9003.297894768544,
+        "equity": 10001.9332435101,
+        "positions": {
+          "QLSMOKE": 1.000626595666934
+        },
+        "session": "2024-01-17"
+      },
+      {
+        "cash": 9003.297894768544,
+        "equity": 10000.31222842512,
+        "positions": {
+          "QLSMOKE": 1.000626595666934
+        },
+        "session": "2024-01-18"
+      },
+      {
+        "cash": 9003.297894768544,
+        "equity": 10001.683086861185,
+        "positions": {
+          "QLSMOKE": 1.000626595666934
+        },
+        "session": "2024-01-19"
+      },
+      {
+        "cash": 10001.683086861185,
+        "equity": 10001.683086861185,
+        "positions": {},
+        "session": "2024-01-22"
+      },
+      {
+        "cash": 10001.683086861185,
+        "equity": 10001.683086861185,
+        "positions": {},
+        "session": "2024-01-23"
+      },
+      {
+        "cash": 10001.683086861185,
+        "equity": 10001.683086861185,
+        "positions": {},
+        "session": "2024-01-24"
+      },
+      {
+        "cash": 10001.683086861185,
+        "equity": 10001.683086861185,
+        "positions": {},
+        "session": "2024-01-25"
+      },
+      {
+        "cash": 10001.683086861185,
+        "equity": 10001.683086861185,
+        "positions": {},
+        "session": "2024-01-26"
+      },
+      {
+        "cash": 9001.514778175067,
+        "equity": 10000.406990304025,
+        "positions": {
+          "QLSMOKE": 1.004800438708565
+        },
+        "session": "2024-01-29"
+      },
+      {
+        "cash": 9001.514778175067,
+        "equity": 10000.165838198736,
+        "positions": {
+          "QLSMOKE": 1.004800438708565
+        },
+        "session": "2024-01-30"
+      },
+      {
+        "cash": 9001.514778175067,
+        "equity": 9998.377293417834,
+        "positions": {
+          "QLSMOKE": 1.004800438708565
+        },
+        "session": "2024-01-31"
+      },
+      {
+        "cash": 9001.514778175067,
+        "equity": 9998.49786947048,
+        "positions": {
+          "QLSMOKE": 1.004800438708565
+        },
+        "session": "2024-02-01"
+      },
+      {
+        "cash": 9001.514778175067,
+        "equity": 9999.984974119769,
+        "positions": {
+          "QLSMOKE": 1.004800438708565
+        },
+        "session": "2024-02-02"
+      },
+      {
+        "cash": 8999.986476707792,
+        "equity": 10000.236558727149,
+        "positions": {
+          "QLSMOKE": 1.0063384295179398
+        },
+        "session": "2024-02-05"
+      }
+    ],
+    "final_ledger": {
+      "cash": 8999.986476707792,
+      "corporate_actions": [],
+      "fills": [
+        {
+          "cash_change": -999.9999999999999,
+          "fee": 0.0,
+          "fill": {
+            "fill_price": 996.09,
+            "filled_quantity": 1.0039253481111143,
+            "order_id": "backtest:2024-01-05:QLSMOKE",
+            "requested_quantity": 1.0039253481111143,
+            "session": "2024-01-08",
+            "side": "buy",
+            "symbol": "QLSMOKE",
+            "unfilled_quantity": 0.0
+          }
+        },
+        {
+          "cash_change": 3.2978947685448325,
+          "fee": 0.0,
+          "fill": {
+            "fill_price": 999.74,
+            "filled_quantity": 0.0032987524441803195,
+            "order_id": "backtest:2024-01-12:QLSMOKE",
+            "requested_quantity": 0.0032987524441803195,
+            "session": "2024-01-16",
+            "side": "sell",
+            "symbol": "QLSMOKE",
+            "unfilled_quantity": 0.0
+          }
+        },
+        {
+          "cash_change": 998.3851920926401,
+          "fee": 0.0,
+          "fill": {
+            "fill_price": 997.76,
+            "filled_quantity": 1.000626595666934,
+            "order_id": "backtest:2024-01-19:QLSMOKE",
+            "requested_quantity": 1.000626595666934,
+            "session": "2024-01-22",
+            "side": "sell",
+            "symbol": "QLSMOKE",
+            "unfilled_quantity": 0.0
+          }
+        },
+        {
+          "cash_change": -1000.1683086861184,
+          "fee": 0.0,
+          "fill": {
+            "fill_price": 995.39,
+            "filled_quantity": 1.004800438708565,
+            "order_id": "backtest:2024-01-26:QLSMOKE",
+            "requested_quantity": 1.004800438708565,
+            "session": "2024-01-29",
+            "side": "buy",
+            "symbol": "QLSMOKE",
+            "unfilled_quantity": 0.0
+          }
+        },
+        {
+          "cash_change": -1.5283014672758277,
+          "fee": 0.0,
+          "fill": {
+            "fill_price": 993.7,
+            "filled_quantity": 0.0015379908093748895,
+            "order_id": "backtest:2024-02-02:QLSMOKE",
+            "requested_quantity": 0.0015379908093748895,
+            "session": "2024-02-05",
+            "side": "buy",
+            "symbol": "QLSMOKE",
+            "unfilled_quantity": 0.0
+          }
+        }
+      ],
+      "positions": {
+        "QLSMOKE": 1.0063384295179398
+      }
+    }
+  },
+  "run_id": "003dbc709f5fd324b4c831912d97c8b901226f939f33cd247cf1a87ec60c7c3f"
+}

@@ -730,6 +730,7 @@ class ColabBrowserSmokeTests(unittest.TestCase):
                 "session": first_signal.isoformat(),
                 "open": 99.0,
                 "close": 99.0,
+                "adjusted_close": 100.0,
                 "volume": 1000,
             },
             {
@@ -737,6 +738,7 @@ class ColabBrowserSmokeTests(unittest.TestCase):
                 "session": first_execution.isoformat(),
                 "open": 100.0,
                 "close": 101.0,
+                "adjusted_close": 101.0,
                 "volume": 1000,
             },
             {
@@ -752,6 +754,7 @@ class ColabBrowserSmokeTests(unittest.TestCase):
             "manifest": {
                 "code_revision": source_revision,
                 "parameters": {
+                    "initial_cash": 100.0,
                     "prediction_model": "registered",
                     "model_artifact_id": model_id,
                     "model_type": "ridge",
@@ -772,7 +775,12 @@ class ColabBrowserSmokeTests(unittest.TestCase):
                     {
                         "signal_session": session.isoformat(),
                         "execution_session": next_xnys_session(session).isoformat(),
-                        "signals": [{"symbol": "QLSMOKE"}],
+                        "signals": [{
+                            "symbol": "QLSMOKE",
+                            "expected_absolute_return_5d": 0.01,
+                            "expected_benchmark_return_5d": 0.002,
+                            "expected_excess_return_5d": 0.008,
+                        }],
                     }
                     for session in rebalance_sessions
                 ],
@@ -818,6 +826,16 @@ class ColabBrowserSmokeTests(unittest.TestCase):
                 ],
             },
         }
+        source = SCRIPT.read_text(encoding="utf-8")
+        t049_flow = source.split("def run_registered_ridge_backtest(", 1)[1].split(
+            "def model_backtest_receipt(", 1
+        )[0]
+        self.assertIn(
+            'page.get_by_role("navigation", name="Main navigation").get_by_role(\n'
+            '        "link", name="Strategies"\n'
+            "    ).click()",
+            t049_flow,
+        )
         kwargs = {
             "source_revision": source_revision,
             "model_id": model_id,
@@ -830,6 +848,48 @@ class ColabBrowserSmokeTests(unittest.TestCase):
             "bars": bars,
         }
         SMOKE.validate_model_backtest_artifact(artifact, **kwargs)
+        forecast_fields = (
+            "expected_absolute_return_5d",
+            "expected_benchmark_return_5d",
+            "expected_excess_return_5d",
+        )
+        valid_signal = artifact["manifest"]["events"][0]["signals"][0]
+        for field in forecast_fields:
+            for invalid_kind, invalid_value in (
+                ("missing", None),
+                ("nan", float("nan")),
+                ("infinity", float("inf")),
+                ("boolean", True),
+            ):
+                corrupted = json.loads(json.dumps(artifact))
+                signal = dict(valid_signal)
+                if invalid_kind == "missing":
+                    signal.pop(field)
+                else:
+                    signal[field] = invalid_value
+                corrupted["manifest"]["events"][0]["signals"][0] = signal
+                with self.subTest(field=field, invalid_kind=invalid_kind):
+                    with self.assertRaisesRegex(
+                        RuntimeError, "forecast is missing or non-finite"
+                    ):
+                        SMOKE.validate_model_backtest_artifact(corrupted, **kwargs)
+
+        mismatched_benchmark = json.loads(json.dumps(artifact))
+        mismatched_benchmark["performance"]["benchmark_equity"][1]["equity"] = 102.0
+        with self.assertRaisesRegex(RuntimeError, "SPY adjusted-close bars"):
+            SMOKE.validate_model_backtest_artifact(mismatched_benchmark, **kwargs)
+        missing_spy_bar = [
+            row
+            for row in bars
+            if not (
+                row["symbol"] == "SPY"
+                and row["session"] == first_execution.isoformat()
+            )
+        ]
+        with self.assertRaisesRegex(RuntimeError, "SPY adjusted-close bars"):
+            SMOKE.validate_model_backtest_artifact(
+                artifact, **{**kwargs, "bars": missing_spy_bar}
+            )
         t061_kwargs = {
             **kwargs,
             "holdout_start": SMOKE.VERTICAL_MODEL_HOLDOUT_START,

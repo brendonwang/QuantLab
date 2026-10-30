@@ -483,7 +483,9 @@ def run_registered_ridge_backtest(
             "symbol_max_weights": {"QLSMOKE": 0.1},
         }
     )
-    page.get_by_role("link", name="Strategies").click()
+    page.get_by_role("navigation", name="Main navigation").get_by_role(
+        "link", name="Strategies"
+    ).click()
     wait_for_main_heading(page, "Strategies")
     page.get_by_label("NAME", exact=False).fill("Synthetic model optimized smoke")
     page.get_by_label("DESCRIPTION", exact=False).fill(
@@ -750,9 +752,11 @@ def validate_model_backtest_artifact(
             else None
         )
         signals = event.get("signals")
-        signal_symbols = (
-            [signal.get("symbol") for signal in signals] if isinstance(signals, list) else []
-        )
+        if not isinstance(signals, list) or any(
+            not isinstance(signal, dict) for signal in signals
+        ):
+            raise RuntimeError("Model backtest forecast rows are invalid.")
+        signal_symbols = [signal.get("symbol") for signal in signals]
         if (
             not isinstance(signal_session, str)
             or not isinstance(eligible_symbols, list)
@@ -768,6 +772,19 @@ def validate_model_backtest_artifact(
                 "Model backtest forecast rows do not cover the saved eligible universe "
                 "at every scheduled rebalance."
             )
+        forecast_fields = (
+            "expected_absolute_return_5d",
+            "expected_benchmark_return_5d",
+            "expected_excess_return_5d",
+        )
+        if any(
+            not isinstance(signal.get(field), (int, float))
+            or isinstance(signal.get(field), bool)
+            or not isfinite(signal[field])
+            for signal in signals
+            for field in forecast_fields
+        ):
+            raise RuntimeError("Model backtest forecast is missing or non-finite.")
     if any(
         event.get("execution_session")
         != next_xnys_session(date.fromisoformat(event["signal_session"])).isoformat()
@@ -816,6 +833,42 @@ def validate_model_backtest_artifact(
         )
     ):
         raise RuntimeError("Model backtest does not contain a finite, aligned SPY benchmark.")
+    initial_cash = parameters.get("initial_cash")
+    if (
+        not isinstance(initial_cash, (int, float))
+        or isinstance(initial_cash, bool)
+        or not isfinite(initial_cash)
+        or initial_cash <= 0
+    ):
+        raise RuntimeError("Model backtest initial cash is invalid for SPY benchmark checks.")
+    first_spy_bar = bars_by_key.get(("SPY", sessions[0]))
+    first_spy_close = first_spy_bar.get("adjusted_close") if first_spy_bar else None
+    if (
+        not isinstance(first_spy_close, (int, float))
+        or isinstance(first_spy_close, bool)
+        or not isfinite(first_spy_close)
+        or first_spy_close <= 0
+    ):
+        raise RuntimeError("Model backtest is missing a valid first-session SPY adjusted close.")
+    for point in benchmark_equity:
+        session = point["session"]
+        bar = bars_by_key.get(("SPY", session))
+        adjusted_close = bar.get("adjusted_close") if bar else None
+        if (
+            not isinstance(adjusted_close, (int, float))
+            or isinstance(adjusted_close, bool)
+            or not isfinite(adjusted_close)
+            or adjusted_close <= 0
+            or not isclose(
+                point["equity"],
+                initial_cash * adjusted_close / first_spy_close,
+                rel_tol=1e-9,
+                abs_tol=1e-6,
+            )
+        ):
+            raise RuntimeError(
+                "Model backtest benchmark curve does not match SPY adjusted-close bars."
+            )
     commission_bps = parameters.get("commission_bps")
     slippage_bps = parameters.get("slippage_bps")
     participation = parameters.get("participation_rate")
