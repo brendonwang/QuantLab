@@ -1204,7 +1204,25 @@ class ColabNotebookSetupTests(unittest.TestCase):
         self.assertEqual(sources.index(instructions), len(sources) - 2)
         self.assertEqual(sources.index(workflow), len(sources) - 1)
         compile(workflow, "colab/00_setup.ipynb#t061-lightgbm", "exec")
-        self.assertIn("from quantlab_core.lightgbm_regression import (", workflow)
+        child_programs = {}
+        for node in ast.walk(ast.parse(workflow)):
+            if isinstance(node, ast.Assign):
+                for target in node.targets:
+                    if isinstance(target, ast.Name) and target.id in {
+                        "t061_lightgbm_job_builder",
+                        "t061_lightgbm_bundle_reader",
+                        "t061_lightgbm_candidate_normalizer",
+                    }:
+                        child_programs[target.id] = ast.literal_eval(node.value)
+        self.assertEqual(len(child_programs), 3)
+        for name, program in child_programs.items():
+            compile(program, f"colab/00_setup.ipynb#{name}", "exec")
+        self.assertFalse(
+            any(
+                line.lstrip().startswith(("import quantlab_core", "from quantlab_core"))
+                for line in workflow.splitlines()
+            )
+        )
         for expected in (
             "t061_output / \"dataset-manifest.json\"",
             "t061_output / \"training-job.json\"",
@@ -1214,13 +1232,17 @@ class ColabNotebookSetupTests(unittest.TestCase):
             '"scripts/colab_workflows.py", "train"',
             '"scripts/colab_workflows.py", "search"',
             '"--source-revision", SOURCE_REVISION',
-            "make_training_job_bundle(t061_lightgbm_job)",
+            '"import quantlab_core as core; "',
+            '"import quantlab_core.lightgbm_regression as lightgbm; "',
+            '"--python", "3.12.10"',
+            "core.make_training_job_bundle(job)",
+            "core.load_model_bundle(pathlib.Path(sys.argv[1]).read_bytes())",
             '"dataset_manifest_sha256"',
             '"input_files_sha256"',
             '"seed": t061_lightgbm_job["seed"]',
             '"model_bundle_sha256"',
             '"synthetic_only_not_market_evidence"',
-            'normalize_hyperparameter_candidates(\n        t061_lightgbm_candidates, "lightgbm"',
+            "core.normalize_hyperparameter_candidates(candidates, 'lightgbm')",
             'set(settings)\n        != {"learning_rate", "num_leaves", "num_boost_round"}',
             '"t061-lightgbm-research-models-hpo-browser"',
             '"scripts/colab_browser_targeted.py"',
