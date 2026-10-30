@@ -50,6 +50,81 @@ class ModelSearchTests(unittest.TestCase):
             )
             self.assertEqual(model.call_args.kwargs["seed"], 0xFFFFFFFF)
 
+    def test_lightgbm_candidate_model_is_only_a_discriminator(self):
+        settings = {"learning_rate": 0.05, "num_leaves": 15, "num_boost_round": 5}
+        with patch("quantlab_core.model_search.LightGBMRegressor") as model:
+            model.return_value.predict.return_value = np.array([0.04])
+            result = bounded_hyperparameter_search(
+                self.train,
+                self.train_y,
+                self.validation,
+                self.validation_y,
+                [{"model": "lightgbm", **settings}],
+                model_type="lightgbm",
+            )
+
+        self.assertEqual(result.best_settings, settings)
+        self.assertEqual(result.trials[0].settings, settings)
+        self.assertNotIn("model", result.best_settings)
+        self.assertNotIn("model", result.trials[0].settings)
+
+    def test_partial_lightgbm_settings_fill_shared_defaults(self):
+        settings = {"learning_rate": 0.05, "num_leaves": 31, "num_boost_round": 100}
+        with patch("quantlab_core.model_search.LightGBMRegressor") as model:
+            model.return_value.predict.return_value = np.array([0.04])
+            result = bounded_hyperparameter_search(
+                self.train,
+                self.train_y,
+                self.validation,
+                self.validation_y,
+                [{"model": "lightgbm", "num_leaves": 31}],
+                model_type="lightgbm",
+            )
+
+        model.assert_called_once_with(**settings, seed=0)
+        self.assertEqual(result.best_settings, settings)
+        self.assertEqual(result.trials[0].settings, settings)
+
+    def test_direct_search_preserves_explicit_model_discriminators(self):
+        candidates = [
+            {"model": "lightgbm", "num_leaves": 31},
+            {"model": "ridge", "alpha": 0.5},
+        ]
+        lightgbm_settings = {
+            "model": "lightgbm",
+            "learning_rate": 0.05,
+            "num_leaves": 31,
+            "num_boost_round": 100,
+        }
+        with (
+            patch("quantlab_core.model_search.LightGBMRegressor") as lightgbm,
+            patch("quantlab_core.model_search.RidgeRegressor") as ridge,
+        ):
+            lightgbm.return_value.predict.return_value = np.array([0.04])
+            ridge.return_value.predict.return_value = np.array([0.03])
+            result = bounded_hyperparameter_search(
+                self.train,
+                self.train_y,
+                self.validation,
+                self.validation_y,
+                candidates,
+            )
+
+        self.assertEqual(result.trials[0].settings, lightgbm_settings)
+        self.assertEqual(result.trials[1].settings, candidates[1])
+        self.assertEqual(result.best_settings, lightgbm_settings)
+
+    def test_job_model_type_rejects_mismatched_candidate_discriminator(self):
+        with self.assertRaisesRegex(ValueError, "does not match registered model type"):
+            bounded_hyperparameter_search(
+                self.train,
+                self.train_y,
+                self.validation,
+                self.validation_y,
+                [{"model": "ridge", "learning_rate": 0.05}],
+                model_type="lightgbm",
+            )
+
     def test_validates_partitions_and_candidate_settings(self):
         with self.assertRaisesRegex(ValueError, "schema"):
             bounded_hyperparameter_search(

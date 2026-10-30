@@ -6,7 +6,12 @@ from dataclasses import dataclass
 import numpy as np
 import polars as pl
 
-from .lightgbm_regression import LightGBMRegressor
+from .lightgbm_regression import (
+    LIGHTGBM_DEFAULT_LEARNING_RATE,
+    LIGHTGBM_DEFAULT_NUM_BOOST_ROUND,
+    LIGHTGBM_DEFAULT_NUM_LEAVES,
+    LightGBMRegressor,
+)
 from .preprocessing import FeatureStandardizer
 from .ridge import RidgeRegressor
 
@@ -26,6 +31,50 @@ class HyperparameterSearchResult:
     trials: tuple[SearchTrial, ...]
 
 
+def normalize_hyperparameter_candidates(
+    candidates: Sequence[Mapping[str, int | float | str]],
+    model_type: str | None = None,
+) -> tuple[tuple[str, dict[str, int | float | str]], ...]:
+    """Return resolved model types with complete parameter-only settings maps."""
+    if model_type is not None and (
+        not isinstance(model_type, str) or model_type not in {"ridge", "lightgbm"}
+    ):
+        raise ValueError("model_type must be ridge or lightgbm")
+    if (
+        not isinstance(candidates, Sequence)
+        or isinstance(candidates, (str, bytes, bytearray))
+        or not candidates
+        or len(candidates) > MAX_SEARCH_CANDIDATES
+    ):
+        raise ValueError(f"candidates must contain 1 to {MAX_SEARCH_CANDIDATES} settings")
+
+    normalized = []
+    for candidate in candidates:
+        if not isinstance(candidate, Mapping):
+            raise ValueError("each candidate must be a settings object")
+        settings = dict(candidate)
+        has_model_discriminator = "model" in settings
+        candidate_model_type = settings.pop("model", None)
+        if has_model_discriminator and (
+            not isinstance(candidate_model_type, str)
+            or candidate_model_type not in {"ridge", "lightgbm"}
+        ):
+            raise ValueError("candidate model must be ridge or lightgbm")
+        if (
+            model_type is not None
+            and has_model_discriminator
+            and candidate_model_type != model_type
+        ):
+            raise ValueError("candidate model does not match registered model type")
+        selected_model_type = model_type or candidate_model_type or "ridge"
+        if selected_model_type == "lightgbm":
+            settings.setdefault("learning_rate", LIGHTGBM_DEFAULT_LEARNING_RATE)
+            settings.setdefault("num_leaves", LIGHTGBM_DEFAULT_NUM_LEAVES)
+            settings.setdefault("num_boost_round", LIGHTGBM_DEFAULT_NUM_BOOST_ROUND)
+        normalized.append((selected_model_type, settings))
+    return tuple(normalized)
+
+
 def bounded_hyperparameter_search(
     training_features: pl.DataFrame,
     training_targets: np.ndarray,
@@ -34,6 +83,7 @@ def bounded_hyperparameter_search(
     candidates: Sequence[Mapping[str, int | float | str]],
     *,
     seed: int = 0,
+    model_type: str | None = None,
 ) -> HyperparameterSearchResult:
     """Select by validation MSE; candidate order breaks exact ties deterministically."""
     if type(seed) is not int or not 0 <= seed <= 0xFFFFFFFF:
@@ -42,16 +92,15 @@ def bounded_hyperparameter_search(
     validation_x = FeatureStandardizer._values(validation_features)
     train_y = _targets(training_targets, len(training_x), "training")
     validation_y = _targets(validation_targets, len(validation_x), "validation")
-    if not candidates or len(candidates) > MAX_SEARCH_CANDIDATES:
-        raise ValueError(f"candidates must contain 1 to {MAX_SEARCH_CANDIDATES} settings")
+    normalized_candidates = normalize_hyperparameter_candidates(candidates, model_type)
 
     trials: list[SearchTrial] = []
-    for candidate in candidates:
-        settings = dict(candidate)
-        model_type = settings.pop("model", "ridge")
-        if model_type == "ridge" and set(settings) == {"alpha"}:
+    for candidate, (selected_model_type, settings) in zip(
+        candidates, normalized_candidates, strict=True
+    ):
+        if selected_model_type == "ridge" and set(settings) == {"alpha"}:
             model = RidgeRegressor(**settings)
-        elif model_type == "lightgbm" and set(settings) <= {
+        elif selected_model_type == "lightgbm" and set(settings) <= {
             "learning_rate",
             "num_leaves",
             "num_boost_round",
@@ -64,7 +113,12 @@ def bounded_hyperparameter_search(
         mse = float(np.mean((predictions - validation_y) ** 2))
         if not np.isfinite(mse):
             raise ValueError("validation MSE must be finite")
-        trials.append(SearchTrial(dict(candidate), mse))
+        trial_settings = (
+            {"model": selected_model_type, **settings}
+            if model_type is None and "model" in candidate
+            else settings
+        )
+        trials.append(SearchTrial(trial_settings, mse))
 
     winner = min(range(len(trials)), key=lambda index: (trials[index].validation_mse, index))
     return HyperparameterSearchResult(

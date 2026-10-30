@@ -36,6 +36,7 @@ from quantlab_core import (
     make_training_job_bundle,
     momentum_baseline_predictions,
     next_xnys_session,
+    normalize_hyperparameter_candidates,
     optimize_portfolio,
     run_historical_backtest,
     run_hyperparameter_search,
@@ -393,6 +394,14 @@ def _validate_search(
     source_revision: str,
     training_job_sha256: str,
 ) -> None:
+    if len(candidates_bytes) > 16 * 1024:
+        raise ValueError("Candidate settings file must be at most 16 KiB.")
+    normalized_candidates = [
+        settings
+        for _, settings in normalize_hyperparameter_candidates(
+            candidates, job["model"]["type"]
+        )
+    ]
     manifest = json.loads(manifest_bytes)
     synthetic = job["dataset"]["provider"].casefold() == "synthetic"
     expected = {
@@ -422,20 +431,18 @@ def _validate_search(
     if (
         not isinstance(trials, list)
         or any(not isinstance(trial, dict) for trial in trials)
-        or [trial.get("settings") for trial in trials] != candidates
+        or [trial.get("settings") for trial in trials] != normalized_candidates
     ):
         raise ValueError("Search report candidates do not match the uploaded settings.")
     best_mse = report.get("best_validation_mse")
     if (
-        not any(report.get("best_settings") == candidate for candidate in candidates)
+        report.get("best_settings") not in normalized_candidates
         or isinstance(best_mse, bool)
         or not isinstance(best_mse, (int, float))
         or not math.isfinite(best_mse)
         or best_mse < 0
     ):
         raise ValueError("Search report selection or validation metric is invalid.")
-    if len(candidates_bytes) > 16 * 1024:
-        raise ValueError("Candidate settings file must be at most 16 KiB.")
 
 
 def search(args: argparse.Namespace) -> dict[str, Any]:

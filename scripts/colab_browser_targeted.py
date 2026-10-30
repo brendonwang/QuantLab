@@ -3212,14 +3212,31 @@ def check_research_models(
                     candidates = json.loads(candidates_bytes)
                 except (UnicodeDecodeError, json.JSONDecodeError, RecursionError) as error:
                     raise ValueError("synthetic HPO candidates must be valid JSON") from error
+                job_path = comparison_directory / "training-job.json"
+                if job_path.is_symlink() or not job_path.is_file():
+                    raise ValueError("synthetic HPO training job must be a regular file")
+                try:
+                    from quantlab_core import (
+                        load_training_job_bundle,
+                        normalize_hyperparameter_candidates,
+                    )
+
+                    comparison_job = load_training_job_bundle(job_path.read_bytes())
+                except (OSError, UnicodeDecodeError, ValueError) as error:
+                    raise ValueError("synthetic HPO training job is invalid") from error
+                normalized_candidates = [
+                    settings
+                    for _, settings in normalize_hyperparameter_candidates(
+                        candidates, comparison_job["model"]["type"]
+                    )
+                ]
                 trials = synthetic_search_payload.get("trials")
                 if (
-                    len(candidates_bytes) > 16 * 1024
-                    or not isinstance(candidates, list)
-                    or not 1 <= len(candidates) <= 16
-                    or not isinstance(trials, list)
+                    not isinstance(trials, list)
                     or any(not isinstance(trial, dict) for trial in trials)
-                    or [trial.get("settings") for trial in trials] != candidates
+                    or [trial.get("settings") for trial in trials] != normalized_candidates
+                    or synthetic_search_payload.get("best_settings")
+                    not in normalized_candidates
                 ):
                     raise ValueError("synthetic HPO candidates do not match the report trials")
             synthetic_search_path = Path(temporary) / "synthetic-hyperparameter-search.json"
@@ -3674,6 +3691,31 @@ def load_synthetic_model_comparison(
     _validate_training_outputs(
         manifest_bytes, job, model_bundle, result_bytes, comparison_bytes, source_revision
     )
+    if "hyperparameter-candidates.json" in actual_entries:
+        from quantlab_core import normalize_hyperparameter_candidates
+
+        candidates_bytes = read_file("hyperparameter-candidates.json")
+        if len(candidates_bytes) > 16 * 1024:
+            raise ValueError("synthetic HPO candidates must be at most 16 KiB")
+        try:
+            candidates = json.loads(candidates_bytes)
+            search_report = json.loads(read_file("hyperparameter-search.json"))
+        except (UnicodeDecodeError, json.JSONDecodeError, RecursionError) as error:
+            raise ValueError("synthetic HPO candidates and report must be valid JSON") from error
+        normalized_candidates = [
+            settings
+            for _, settings in normalize_hyperparameter_candidates(
+                candidates, job["model"]["type"]
+            )
+        ]
+        trials = search_report.get("trials") if isinstance(search_report, dict) else None
+        if (
+            not isinstance(trials, list)
+            or any(not isinstance(trial, dict) for trial in trials)
+            or [trial.get("settings") for trial in trials] != normalized_candidates
+            or search_report.get("best_settings") not in normalized_candidates
+        ):
+            raise ValueError("synthetic HPO candidates do not match the report trials")
     return model_bundle, manifest_bytes, result_bytes, comparison_bytes
 
 

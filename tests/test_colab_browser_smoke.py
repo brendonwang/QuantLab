@@ -13,15 +13,18 @@ from types import ModuleType, SimpleNamespace
 from unittest.mock import patch
 
 from quantlab_core import (
+    FEATURE_COLUMNS,
     DailyOHLCV,
     ExpectedReturns,
     estimate_5d_covariance_with_inputs,
     input_bars_sha256,
+    make_training_job_bundle,
     next_xnys_session,
     synthetic_daily_bars,
     weekly_rebalance_sessions,
     xnys_sessions,
 )
+from quantlab_core.training_job import SYNTHETIC_RETRIEVAL
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "colab_browser_smoke.py"
 SPEC = importlib.util.spec_from_file_location("colab_browser_smoke", SCRIPT)
@@ -74,6 +77,56 @@ class FakeDatePage:
 
     def locator(self, selector):
         return FakeDateInput(self, selector)
+
+
+def _synthetic_ridge_job_bundle():
+    purge = xnys_sessions(date(2024, 6, 28), date(2024, 8, 31))
+    return make_training_job_bundle(
+        {
+            "format": "quantlab-training-job-v1",
+            "job_id": "browser-smoke-synthetic-ridge",
+            "strategy": {"name": "momentum_baseline", "market_symbol": "SPY"},
+            "features": list(FEATURE_COLUMNS),
+            "target": {
+                "name": "absolute_five_session_open_to_open_return",
+                "horizon_sessions": 5,
+                "entry": "next_open",
+                "exit": "open_after_five_sessions",
+            },
+            "dataset": {
+                "provider": "synthetic",
+                "manifest_sha256": "a" * 64,
+                "retrieval": SYNTHETIC_RETRIEVAL,
+                "development_start": "2024-01-02",
+                "development_end": "2024-12-31",
+                "holdout_start": "2025-01-10",
+                "holdout_end": "2025-06-30",
+            },
+            "split": {
+                "train_start": "2024-01-02",
+                "train_end": purge[0].isoformat(),
+                "validation_start": purge[12].isoformat(),
+                "validation_end": "2024-12-20",
+                "purge_sessions": 6,
+            },
+            "seed": 42,
+            "model": {"type": "ridge", "alpha": 1.0},
+            "output_schema": {
+                "format": "quantlab-training-result-v1",
+                "required": [
+                    "job_id",
+                    "model_type",
+                    "settings",
+                    "train_rows",
+                    "validation_rows",
+                    "validation_mse",
+                    "model_bundle_sha256",
+                    "dataset_manifest_sha256",
+                    "input_files_sha256",
+                ],
+            },
+        }
+    )
 
 
 class ColabBrowserSmokeTests(unittest.TestCase):
@@ -202,6 +255,7 @@ class ColabBrowserSmokeTests(unittest.TestCase):
             'training_result_payload.get("data_provider") != "synthetic"',
             'synthetic_search_payload.get("format")',
             'synthetic_search_payload.get("data_status")',
+            "normalize_hyperparameter_candidates(",
             '"license_review" in synthetic_search_payload',
             '"synthetic HPO candidates do not match the report trials"',
             'synthetic_search_payload.get(key) != value',
@@ -236,13 +290,19 @@ class ColabBrowserSmokeTests(unittest.TestCase):
             (output / "dataset-manifest.json").write_text(json.dumps(manifest))
             source_revision = "a" * 40
             (output / "source-revision.txt").write_text(source_revision + "\n")
+            candidate_settings = {"alpha": 0.5}
+            candidate_bytes = b'[{"model": "ridge", "alpha": 0.5}]'
+            search_report = {
+                "trials": [{"settings": candidate_settings}],
+                "best_settings": candidate_settings,
+            }
             for name, content in (
-                ("training-job.json", b"{}"),
+                ("training-job.json", _synthetic_ridge_job_bundle()),
                 ("model.qmodel", b"model"),
                 ("training-result.json", b"{}"),
                 ("model-comparison.json", b"{}"),
-                ("hyperparameter-search.json", b"{}"),
-                ("hyperparameter-candidates.json", b"[]"),
+                ("hyperparameter-search.json", json.dumps(search_report).encode()),
+                ("hyperparameter-candidates.json", candidate_bytes),
             ):
                 (output / name).write_bytes(content)
 
@@ -253,9 +313,24 @@ class ColabBrowserSmokeTests(unittest.TestCase):
                     output, source_revision, allow_hyperparameter_search=True
                 )
                 self.assertEqual(loaded[0], b"model")
+                candidates_path = output / "hyperparameter-candidates.json"
+                self.assertEqual(candidates_path.read_bytes(), candidate_bytes)
+                candidates_path.write_text('[{"model":"lightgbm","alpha":0.5}]')
+                with self.assertRaisesRegex(ValueError, "does not match registered model type"):
+                    TARGETED.load_synthetic_model_comparison(
+                        output, source_revision, allow_hyperparameter_search=True
+                    )
+                candidates_path.write_text('[{"model":[],"alpha":0.5}]')
+                with self.assertRaisesRegex(
+                    ValueError, "candidate model must be ridge or lightgbm"
+                ):
+                    TARGETED.load_synthetic_model_comparison(
+                        output, source_revision, allow_hyperparameter_search=True
+                    )
+                candidates_path.write_bytes(candidate_bytes)
                 with self.assertRaisesRegex(ValueError, "unexpected files"):
                     TARGETED.load_synthetic_model_comparison(output, source_revision)
-                (output / "hyperparameter-candidates.json").unlink()
+                candidates_path.unlink()
                 TARGETED.load_synthetic_model_comparison(
                     output, source_revision, allow_hyperparameter_search=True
                 )

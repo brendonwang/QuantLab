@@ -62,6 +62,7 @@ from quantlab_core import (
     BacktestArtifactStore,
     CovarianceEstimate,
     DailyOHLCV,
+    LightGBMRegressor,
     ParquetMarketDataStore,
     PreTradeRiskContext,
     RidgeRegressor,
@@ -98,13 +99,31 @@ def _valid_model_bundle(
     *,
     source_revision: str | None = None,
     provider: str = "tiingo",
+    model_type: str = "ridge",
 ) -> bytes:
     features = pl.DataFrame(
         [[float(row + column) for column in range(len(FEATURE_COLUMNS))] for row in range(12)],
         schema=FEATURE_COLUMNS,
         orient="row",
     )
-    model = RidgeRegressor(alpha=0.5).fit(features, np.full(features.height, 0.05))
+    model_settings = (
+        {"type": "ridge", "alpha": 0.5}
+        if model_type == "ridge"
+        else {
+            "type": "lightgbm",
+            "learning_rate": 0.05,
+            "num_leaves": 4,
+            "num_boost_round": 2,
+        }
+    )
+    if model_type == "ridge":
+        model = RidgeRegressor(alpha=0.5).fit(features, np.full(features.height, 0.05))
+    elif model_type == "lightgbm":
+        model = LightGBMRegressor(
+            learning_rate=0.05, num_leaves=4, num_boost_round=2, seed=42
+        ).fit(features, np.full(features.height, 0.05))
+    else:
+        raise ValueError("unsupported API test model type")
     purge = xnys_sessions(date(2024, 6, 28), date(2024, 7, 17))
     dataset = {
         "provider": provider,
@@ -148,7 +167,7 @@ def _valid_model_bundle(
                 "purge_sessions": 6,
             },
             "seed": 42,
-            "model": {"type": "ridge", "alpha": 0.5},
+            "model": model_settings,
             "output_schema": {
                 "format": "quantlab-training-result-v1",
                 "required": [
@@ -1115,7 +1134,11 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(duplicate.json()["sha256"], first.json()["sha256"])
 
     def _training_result_fixture(
-        self, source_revision: str | None = None, *, provider: str = "tiingo"
+        self,
+        source_revision: str | None = None,
+        *,
+        provider: str = "tiingo",
+        model_type: str = "ridge",
     ):
         manifest = (
             self._alpaca_dataset_manifest()
@@ -1126,7 +1149,10 @@ class ApiTest(unittest.TestCase):
         )
         registered = self.client.post("/api/training-dataset-manifests", json=manifest).json()
         bundle = _valid_model_bundle(
-            registered["sha256"], source_revision=source_revision, provider=provider
+            registered["sha256"],
+            source_revision=source_revision,
+            provider=provider,
+            model_type=model_type,
         )
         _, metadata = load_model_bundle(bundle)
         job = metadata["training_job"]
@@ -5762,6 +5788,77 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(self.client.post(url, json=invalid_hashes).status_code, 422)
         invalid_job = dict(report, training_job_sha256="e" * 64)
         self.assertEqual(self.client.post(url, json=invalid_job).status_code, 422)
+
+    def test_synthetic_lightgbm_search_import_uses_parameter_only_settings(self):
+        manifest, bundle, result = self._training_result_fixture(
+            source_revision="d" * 40,
+            provider="synthetic",
+            model_type="lightgbm",
+        )
+        imported_bundle = self.client.post(
+            "/api/models/import",
+            content=bundle,
+            headers={"Content-Type": "application/octet-stream"},
+        )
+        self.assertEqual(imported_bundle.status_code, 201, imported_bundle.text)
+        imported_result = self.client.post("/api/training-results/import", json=result)
+        self.assertEqual(imported_result.status_code, 201, imported_result.text)
+
+        source = self.client.get("/api/experiments").json()[0]
+        job = load_model_bundle(bundle)[1]["training_job"]
+        selected = {key: value for key, value in job["model"].items() if key != "type"}
+        self.assertEqual(
+            set(selected), {"learning_rate", "num_leaves", "num_boost_round"}
+        )
+        alternate = {**selected, "num_leaves": selected["num_leaves"] + 1}
+        report = {
+            "format": "quantlab-hyperparameter-search-synthetic-v1",
+            "data_status": "synthetic_only_not_market_evidence",
+            "job_id": job["job_id"],
+            "training_job_sha256": source["training_job_sha256"],
+            "dataset_manifest_sha256": result["dataset_manifest_sha256"],
+            "input_files_sha256": manifest["files"],
+            "seed": job["seed"],
+            "source_revision": source["code_revision"],
+            "shared_core_version": source["shared_core_version"],
+            "best_settings": selected,
+            "best_validation_mse": result["validation_mse"],
+            "trials": [
+                {"settings": selected, "validation_mse": result["validation_mse"]},
+                {"settings": alternate, "validation_mse": result["validation_mse"] + 0.01},
+            ],
+            "verification_status": "unverified",
+        }
+        url = f"/api/experiments/{source['id']}/hyperparameter-search/import"
+        imported = self.client.post(url, json=report)
+        self.assertEqual(imported.status_code, 201, imported.text)
+        self.assertEqual(imported.json()["model_settings"], selected)
+        self.assertEqual(
+            imported.json()["trials"],
+            [
+                {"settings": selected, "validation_mse": result["validation_mse"]},
+                {"settings": alternate, "validation_mse": result["validation_mse"] + 0.01},
+            ],
+        )
+        self.assertEqual(imported.json()["verification_status"], "unverified")
+        self.assertEqual(
+            imported.json()["data_status"], "synthetic_only_not_market_evidence"
+        )
+        self.assertEqual(
+            imported.json()["artifact_id"], imported_bundle.json()["artifact_id"]
+        )
+
+        discriminator_in_settings = {
+            **report,
+            "best_settings": {"model": "lightgbm", **selected},
+            "trials": [
+                {
+                    "settings": {"model": "lightgbm", **selected},
+                    "validation_mse": result["validation_mse"],
+                }
+            ],
+        }
+        self.assertEqual(self.client.post(url, json=discriminator_in_settings).status_code, 422)
 
     def test_experiment_response_rejects_impossible_persisted_status(self):
         row = SimpleNamespace(

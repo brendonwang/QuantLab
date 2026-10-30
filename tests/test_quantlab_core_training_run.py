@@ -11,6 +11,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import numpy as np
 import polars as pl
 from quantlab_core import (
     FEATURE_COLUMNS,
@@ -566,6 +567,31 @@ class TrainingRunTests(unittest.TestCase):
         self.assertEqual(result["input_files_sha256"], json.loads(self.manifest)["files"])
         self.assertEqual(result["license_review"], json.loads(self.manifest)["license_review"])
         self.assertEqual(len(result["trials"]), 1)
+
+    def test_hyperparameter_search_uses_job_model_and_normalizes_lightgbm_settings(self):
+        job = json.loads(_job(self.manifest))
+        job["model"] = {
+            "type": "lightgbm",
+            "learning_rate": 0.1,
+            "num_leaves": 15,
+            "num_boost_round": 5,
+        }
+        job_bundle = make_training_job_bundle(job)
+        settings = {"learning_rate": 0.05, "num_leaves": 31, "num_boost_round": 9}
+
+        with patch("quantlab_core.model_search.LightGBMRegressor") as model:
+            model.return_value.predict.side_effect = lambda features: np.zeros(features.height)
+            result = json.loads(
+                run_hyperparameter_search(
+                    job_bundle, self.manifest, self.directory, [settings]
+                )
+            )
+
+        model.assert_called_once_with(**settings, seed=42)
+        self.assertEqual(result["best_settings"], settings)
+        self.assertEqual(result["trials"][0]["settings"], settings)
+        self.assertNotIn("model", result["best_settings"])
+        self.assertNotIn("model", result["trials"][0]["settings"])
 
     def test_walk_forward_report_uses_five_unverified_development_folds(self):
         result = json.loads(

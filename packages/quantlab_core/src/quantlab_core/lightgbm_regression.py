@@ -9,15 +9,19 @@ import polars as pl
 from .features import FEATURE_COLUMNS
 from .preprocessing import FeatureStandardizer
 
+LIGHTGBM_DEFAULT_LEARNING_RATE = 0.05
+LIGHTGBM_DEFAULT_NUM_LEAVES = 15
+LIGHTGBM_DEFAULT_NUM_BOOST_ROUND = 100
+
 
 class LightGBMRegressor:
     """Fit LightGBM on an explicit partition and predict without refitting."""
 
     def __init__(
         self,
-        learning_rate: float = 0.05,
-        num_leaves: int = 15,
-        num_boost_round: int = 100,
+        learning_rate: float = LIGHTGBM_DEFAULT_LEARNING_RATE,
+        num_leaves: int = LIGHTGBM_DEFAULT_NUM_LEAVES,
+        num_boost_round: int = LIGHTGBM_DEFAULT_NUM_BOOST_ROUND,
         seed: int = 0,
     ) -> None:
         if isinstance(learning_rate, (bool, np.bool_)) or not isinstance(

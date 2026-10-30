@@ -287,6 +287,7 @@ def run_hyperparameter_search(
         validation["target"].to_numpy(),
         candidates,
         seed=job["seed"],
+        model_type=job["model"]["type"],
     )
     report = {
         "format": (

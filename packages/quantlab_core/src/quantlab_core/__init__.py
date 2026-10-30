@@ -54,6 +54,7 @@ from .model_search import (
     HyperparameterSearchResult,
     SearchTrial,
     bounded_hyperparameter_search,
+    normalize_hyperparameter_candidates,
 )
 from .model_store import ModelBundleStore
 from .optimizer import PortfolioConstraints, PortfolioTargets, optimize_portfolio
@@ -151,6 +152,7 @@ __all__ = [
     "HyperparameterSearchResult",
     "SearchTrial",
     "bounded_hyperparameter_search",
+    "normalize_hyperparameter_candidates",
     "export_model_bundle",
     "load_model_bundle",
     "MAX_MODEL_BUNDLE_BYTES",

@@ -385,9 +385,15 @@ class ColabWorkflowValidationTests(unittest.TestCase):
             "license_review": {"cloud_processing_allowed": True},
         }
         manifest_bytes = json.dumps(manifest, sort_keys=True).encode()
-        candidates = [{"alpha": 0.5}]
-        candidate_bytes = json.dumps(candidates).encode()
-        job = {"job_id": "run-1", "seed": 9, "dataset": {"provider": "tiingo"}}
+        candidate_bytes = b'[{"model": "ridge", "alpha": 0.5}]'
+        candidates = json.loads(candidate_bytes)
+        parameter_settings = {"alpha": 0.5}
+        job = {
+            "job_id": "run-1",
+            "seed": 9,
+            "model": {"type": "ridge"},
+            "dataset": {"provider": "tiingo"},
+        }
         source_revision = "c" * 40
         job_sha256 = "d" * 64
         report = {
@@ -401,8 +407,8 @@ class ColabWorkflowValidationTests(unittest.TestCase):
             "source_revision": source_revision,
             "shared_core_version": WORKFLOWS.version("quantlab-core"),
             "verification_status": "unverified",
-            "trials": [{"settings": candidates[0]}],
-            "best_settings": candidates[0],
+            "trials": [{"settings": parameter_settings}],
+            "best_settings": parameter_settings,
             "best_validation_mse": 0.5,
         }
         WORKFLOWS._validate_search(
@@ -414,6 +420,23 @@ class ColabWorkflowValidationTests(unittest.TestCase):
             source_revision,
             job_sha256,
         )
+        self.assertEqual(candidates, [{"model": "ridge", "alpha": 0.5}])
+
+        for candidate, expected_error in (
+            ({"model": "lightgbm", "alpha": 0.5}, "does not match registered model type"),
+            ({"model": [], "alpha": 0.5}, "candidate model must be ridge or lightgbm"),
+        ):
+            with self.subTest(candidate=candidate):
+                with self.assertRaisesRegex(ValueError, expected_error):
+                    WORKFLOWS._validate_search(
+                        report,
+                        [candidate],
+                        json.dumps([candidate]).encode(),
+                        job,
+                        manifest_bytes,
+                        source_revision,
+                        job_sha256,
+                    )
         report["license_review"] = {"cloud_processing_allowed": False}
         with self.assertRaisesRegex(ValueError, "provenance/status"):
             WORKFLOWS._validate_search(
@@ -443,7 +466,12 @@ class ColabWorkflowValidationTests(unittest.TestCase):
         manifest_bytes = json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode()
         candidates = [{"alpha": 0.5}]
         candidates_bytes = json.dumps(candidates).encode()
-        job = {"job_id": "run-1", "seed": 9, "dataset": {"provider": "synthetic"}}
+        job = {
+            "job_id": "run-1",
+            "seed": 9,
+            "model": {"type": "ridge"},
+            "dataset": {"provider": "synthetic"},
+        }
         source_revision = "c" * 40
         job_sha256 = "d" * 64
         report = {
