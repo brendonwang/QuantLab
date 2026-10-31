@@ -4229,6 +4229,18 @@ class ApiTest(unittest.TestCase):
     def test_queued_alpaca_ingestion_persists_provider_mapped_actions(self):
         api_key, secret_key = "alpaca-fixture-key", "alpaca-fixture-secret"
         session = date(2024, 1, 3)
+        dividend = {
+            "id": "00000000-0000-0000-0000-000000000021",
+            "process_date": "2024-01-04", "symbol": "SPY",
+            "cusip": "123456789", "rate": 0.3, "currency": "USD",
+            "special": False, "foreign": False, "ex_date": session.isoformat(),
+        }
+        reverse_split = {
+            "id": "00000000-0000-0000-0000-000000000022",
+            "process_date": "2024-01-04", "symbol": "SPY",
+            "old_cusip": "123456789", "new_cusip": "123456789",
+            "new_rate": 1, "old_rate": 4, "ex_date": session.isoformat(),
+        }
 
         class Response:
             def __init__(self, payload):
@@ -4260,18 +4272,8 @@ class ApiTest(unittest.TestCase):
             }),
             Response({
                 "corporate_actions": {
-                    "cash_dividends": [{
-                        "id": "00000000-0000-0000-0000-000000000021",
-                        "process_date": "2024-01-04", "symbol": "SPY",
-                        "cusip": "123456789", "rate": 0.3, "currency": "USD",
-                        "special": False, "foreign": False, "ex_date": session.isoformat(),
-                    }],
-                    "reverse_splits": [{
-                        "id": "00000000-0000-0000-0000-000000000022",
-                        "process_date": "2024-01-04", "symbol": "SPY",
-                        "old_cusip": "123456789", "new_cusip": "123456789",
-                        "new_rate": 1, "old_rate": 4, "ex_date": session.isoformat(),
-                    }],
+                    "cash_dividends": [dividend],
+                    "reverse_splits": [reverse_split],
                 },
                 "next_page_token": None,
             }),
@@ -4334,6 +4336,24 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(stored["split_factor"], 0.25)
         self.assertEqual(stored["corporate_actions_status"], "snapshot")
         self.assertEqual(stored["operator_rights_attestation"], json.loads(ALPACA_REVIEW))
+        expected_action_events = [
+            {
+                "event_id": action["id"],
+                "action_type": action_type,
+                "process_date": action["process_date"],
+                "effective_date": action["ex_date"],
+                "record_sha256": hashlib.sha256(
+                    json.dumps(
+                        action, sort_keys=True, separators=(",", ":"), allow_nan=False
+                    ).encode("utf-8")
+                ).hexdigest(),
+            }
+            for action_type, action in (
+                ("cash_dividends", dividend),
+                ("reverse_splits", reverse_split),
+            )
+        ]
+        self.assertEqual(stored["corporate_action_events"], expected_action_events)
         database = Settings(Path(self.temp_dir.name)).market_data_dir / "market.duckdb"
         with ParquetMarketDataStore(database) as store:
             persisted = store.get_daily("SPY", session, session)[0]
@@ -4341,9 +4361,25 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(persisted.dividend_cash, 0.3)
         self.assertEqual(persisted.split_factor, 0.25)
         self.assertEqual(persisted.corporate_actions_status, "snapshot")
+        self.assertEqual(
+            persisted.corporate_action_events,
+            tuple(
+                CorporateActionEvent(
+                    event["event_id"],
+                    event["action_type"],
+                    date.fromisoformat(event["process_date"]),
+                    date.fromisoformat(event["effective_date"]),
+                    event["record_sha256"],
+                )
+                for event in expected_action_events
+            ),
+        )
         self.assertEqual(parquet["dividend_cash"], 0.3)
         self.assertEqual(parquet["split_factor"], 0.25)
         self.assertEqual(parquet["corporate_actions_status"], "snapshot")
+        self.assertEqual(
+            json.loads(parquet["corporate_action_events"]), expected_action_events
+        )
         self.assertNotIn(api_key, response.text + completed.text + bars.text)
         self.assertNotIn(secret_key, response.text + completed.text + bars.text)
 
