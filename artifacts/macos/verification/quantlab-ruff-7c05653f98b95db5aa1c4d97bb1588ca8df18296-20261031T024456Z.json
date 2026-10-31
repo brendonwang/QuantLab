@@ -1,0 +1,16 @@
+{
+  "architecture": "arm64",
+  "check": "repo-ruff",
+  "command": [
+    ".venv/bin/ruff",
+    "check",
+    "."
+  ],
+  "elapsed_seconds": 0.0674,
+  "exit_code": 0,
+  "output": "All checks passed!",
+  "platform": "macOS-26.5.1-arm64-arm-64bit",
+  "source_sha": "7c05653f98b95db5aa1c4d97bb1588ca8df18296",
+  "started_utc": "2026-10-31T02:44:56.276854+00:00",
+  "status": "passed"
+}
