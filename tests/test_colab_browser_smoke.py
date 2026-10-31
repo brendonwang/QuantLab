@@ -901,9 +901,8 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         self.assertIn("not isfinite(forecast)", focused_flow)
         self.assertIn("forecast_before_restart = run_local_forecast()", focused_flow)
         self.assertIn("forecast_after_restart = run_local_forecast()", focused_flow)
-        self.assertIn(
-            "isclose(forecast_after_restart, forecast_before_restart", focused_flow
-        )
+        self.assertIn("if not isclose(", focused_flow)
+        self.assertIn("forecast_after_restart, forecast_before_restart", focused_flow)
 
     def test_model_backtest_smoke_checks_out_of_sample_persistence_and_schedule(self):
         source = SCRIPT.read_text(encoding="utf-8")
