@@ -686,7 +686,10 @@ class TrainingRunTests(unittest.TestCase):
             "training_job": training_job,
             "SOURCE_REVISION": source_revision,
         }
-        exec(compile(cell, "colab/00_setup.ipynb#training", "exec"), namespace)
+        with patch.object(
+            WORKFLOWS, "_require_clean_source_revision", return_value=source_revision
+        ):
+            exec(compile(cell, "colab/00_setup.ipynb#training", "exec"), namespace)
 
         run_directory = output_root / training_job["job_id"]
         self.assertEqual(
@@ -736,15 +739,18 @@ class TrainingRunTests(unittest.TestCase):
         job_path.write_bytes(job_bundle)
         manifest_path.write_bytes(self.manifest)
         candidates_path.write_bytes(candidates_bytes)
-        WORKFLOWS.train(
-            SimpleNamespace(
-                job_bundle=job_path,
-                dataset_manifest=manifest_path,
-                data_directory=self.directory,
-                output_root=output_root,
-                source_revision=source_revision,
+        with patch.object(
+            WORKFLOWS, "_require_clean_source_revision", return_value=source_revision
+        ):
+            WORKFLOWS.train(
+                SimpleNamespace(
+                    job_bundle=job_path,
+                    dataset_manifest=manifest_path,
+                    data_directory=self.directory,
+                    output_root=output_root,
+                    source_revision=source_revision,
+                )
             )
-        )
         cell = cell.replace("from google.colab import files\n", "")
         cell = cell.replace(
             "uploaded_candidates = files.upload()",
@@ -796,7 +802,10 @@ class TrainingRunTests(unittest.TestCase):
             "uploaded_candidates": None,
         }
 
-        exec(compile(cell, "colab/00_setup.ipynb#hpo", "exec"), namespace)
+        with patch.object(
+            WORKFLOWS, "_require_clean_source_revision", return_value=source_revision
+        ):
+            exec(compile(cell, "colab/00_setup.ipynb#hpo", "exec"), namespace)
 
         report_path = run_directory / "hyperparameter-search.json"
         report = json.loads(report_path.read_bytes())

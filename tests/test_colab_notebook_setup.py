@@ -527,6 +527,12 @@ class ColabNotebookSetupTests(unittest.TestCase):
         persist_evidence = next(
             cell for cell in cells if 'manifest.get("source_sha") != source_sha' in cell
         )
+        verification_export = next(
+            cell
+            for cell in cells
+            if 'quantlab-verification-evidence-{_VERIFICATION_RUN_ID}-' in cell
+            and 'archive.writestr("index.json", index)' in cell
+        )
         persist_evidence_instructions = next(
             cell for cell in cells if "## Persist Colab outputs" in cell
         )
@@ -616,6 +622,26 @@ class ColabNotebookSetupTests(unittest.TestCase):
         self.assertIn('archive.writestr(f"{source_sha}/{path.name}", content)', persist_evidence)
         self.assertNotIn("files.download", persist_evidence)
         self.assertIn("SHA256={archive_hash}", persist_evidence)
+        self.assertIn(
+            'f"t087-{source_sha}-{_VERIFICATION_RUN_ID}-*.json"',
+            verification_export,
+        )
+        self.assertIn(
+            "section_path.is_symlink() or not section_path.is_file()",
+            verification_export,
+        )
+        self.assertIn(
+            'section_manifest.get("source_sha") != source_sha', verification_export
+        )
+        self.assertIn(
+            "for path in (manifest_path, log_path, *section_manifest_paths):",
+            verification_export,
+        )
+        self.assertIn(
+            'records.append({"source_sha": source_sha, "file": path.name, "sha256": digest})',
+            verification_export,
+        )
+        compile(verification_export, "colab/00_setup.ipynb#verification-export", "exec")
         self.assertIn("before the runtime ends", persist_evidence_instructions)
         self.assertIn("Colab Files pane", persist_evidence_instructions)
         self.assertLess(cells.index(artifact_helper), cells.index(persist_evidence))
@@ -637,6 +663,16 @@ class ColabNotebookSetupTests(unittest.TestCase):
             targeted_browser,
         )
         self.assertIn("for section in sections:", targeted_browser)
+        self.assertIn(
+            'f"t087-{SOURCE_REVISION}-{_VERIFICATION_RUN_ID}-{section}.json"',
+            targeted_browser,
+        )
+        self.assertIn(
+            "if section_manifest.exists() or section_manifest.is_symlink():",
+            targeted_browser,
+        )
+        self.assertIn('"--manifest", str(section_manifest)', targeted_browser)
+        compile(targeted_browser, "colab/00_setup.ipynb#targeted-browser", "exec")
         self.assertIn(
             "unknown_sections = sorted(set(sections) - expected_sections)",
             targeted_browser,
