@@ -12,6 +12,7 @@ from app.backup import (
     MANIFEST,
     _data_root,
     _open_data_file,
+    _require_same_filesystem,
     _rename_noreplace,
     _snapshot_managed_entries,
     backup,
@@ -273,6 +274,10 @@ class BackupTests(unittest.TestCase):
                     backup(settings, archive)
 
             self.assertFalse(archive.exists())
+
+    def test_same_mount_accepts_overlay_device_difference(self):
+        with patch("app.backup._filesystem_identity", return_value=(48, "946")):
+            _require_same_filesystem((46, "946"), 1, "market-data/market.parquet")
 
     def test_backup_rejects_file_hard_linked_outside_data_dir(self):
         with tempfile.TemporaryDirectory() as temporary:

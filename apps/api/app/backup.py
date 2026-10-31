@@ -113,7 +113,13 @@ def _filesystem_identity(descriptor: int) -> tuple[int, str | None]:
 def _require_same_filesystem(
     root_identity: tuple[int, str | None], descriptor: int, name: str
 ) -> None:
-    if _filesystem_identity(descriptor) != root_identity:
+    identity = _filesystem_identity(descriptor)
+    same_filesystem = (
+        identity[1] == root_identity[1]
+        if identity[1] is not None and root_identity[1] is not None
+        else identity == root_identity
+    )
+    if not same_filesystem:
         raise RuntimeError(f"managed data crosses a mounted filesystem: {name}")
 
 
