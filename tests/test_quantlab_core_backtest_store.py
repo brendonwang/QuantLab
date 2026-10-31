@@ -350,7 +350,12 @@ class BacktestArtifactStoreTests(unittest.TestCase):
             self.assertNotEqual(first_id, second_id)
 
     def test_refuses_to_retain_backtest_when_rights_review_denies_derived_artifacts(self):
-        review = json.dumps({"provider": "Alpaca", "derived_artifacts_allowed": False})
+        review = json.dumps(
+            {"provider": "Alpaca", "derived_artifacts_allowed": False},
+            sort_keys=True,
+            separators=(",", ":"),
+            allow_nan=False,
+        )
         with tempfile.TemporaryDirectory() as temporary:
             store = BacktestArtifactStore(Path(temporary) / "store")
             with self.assertRaisesRegex(ValueError, "disallows retained derived artifacts"):
