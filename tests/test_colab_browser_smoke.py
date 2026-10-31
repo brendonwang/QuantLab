@@ -38,6 +38,35 @@ TARGETED = importlib.util.module_from_spec(TARGETED_SPEC)
 TARGETED_SPEC.loader.exec_module(TARGETED)
 
 
+def make_packaged_service_cli(root: Path, source_revision: str) -> tuple[Path, Path]:
+    app_root = root / "QuantLab"
+    service_cli = app_root / "scripts" / "quantlab"
+    service_cli.parent.mkdir(parents=True)
+    service_cli.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    service_cli.chmod(0o755)
+    static_dir = app_root / "apps" / "web" / "out"
+    static_dir.mkdir(parents=True)
+    (static_dir / "quantlab-source-revision.txt").write_text(
+        source_revision + "\n", encoding="ascii"
+    )
+    (static_dir / "index.html").write_text("packaged app", encoding="utf-8")
+    digest = hashlib.sha256()
+    for path in sorted(static_dir.rglob("*")):
+        if path.is_file():
+            digest.update(path.relative_to(static_dir).as_posix().encode() + b"\0")
+            digest.update(hashlib.sha256(path.read_bytes()).digest())
+    manifest = {
+        "format": "quantlab-macos-arm64-v1",
+        "source_commit": source_revision,
+        "static_export_sha256": digest.hexdigest(),
+        "uv_version": "0.11.14",
+    }
+    (app_root / "release-manifest.json").write_text(
+        json.dumps(manifest) + "\n", encoding="utf-8"
+    )
+    return service_cli, static_dir
+
+
 class FakeStatus:
     def __init__(self, texts):
         self.texts = iter(texts)
@@ -130,6 +159,30 @@ def _synthetic_ridge_job_bundle():
 
 
 class ColabBrowserSmokeTests(unittest.TestCase):
+    def test_checked_out_source_revision_requires_a_clean_checkout(self):
+        with patch.object(SMOKE.subprocess, "run") as run:
+            run.return_value = SimpleNamespace(stdout=" M tracked.py\n")
+            with self.assertRaisesRegex(ValueError, "clean source checkout"):
+                SMOKE.checked_out_source_revision()
+            run.assert_called_once_with(
+                ["git", "status", "--porcelain"],
+                cwd=SMOKE.ROOT,
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+
+            run.reset_mock()
+            run.side_effect = [
+                SimpleNamespace(stdout=""),
+                SimpleNamespace(stdout="a" * 40 + "\n"),
+            ]
+            self.assertEqual(SMOKE.checked_out_source_revision(), "a" * 40)
+            self.assertEqual(
+                [call.args[0] for call in run.call_args_list],
+                [["git", "status", "--porcelain"], ["git", "rev-parse", "HEAD"]],
+            )
+
     def test_targeted_browser_uses_installed_chrome_only_on_macos(self):
         with patch.object(TARGETED.platform, "system", return_value="Darwin"):
             self.assertEqual(TARGETED.browser_launch_options(), {"channel": "chrome"})
@@ -394,13 +447,64 @@ class ColabBrowserSmokeTests(unittest.TestCase):
                 with self.subTest(args=invalid), self.assertRaises(SystemExit):
                     SMOKE.parse_args(invalid)
 
-    def test_external_service_restart_hook_is_a_noop(self):
-        self.assertIsNone(
-            SMOKE.restart_smoke_api(None, env={}, log_path=Path("unused.log"))
-        )
+    def test_external_service_restart_remains_a_noop_without_focused_cli(self):
+        with patch.object(SMOKE.subprocess, "run") as run:
+            self.assertIsNone(
+                SMOKE.restart_smoke_api(None, env={}, log_path=Path("unused.log"))
+            )
+        run.assert_not_called()
         source = SCRIPT.read_text(encoding="utf-8")
         self.assertIn("if not external:\n                process = subprocess.Popen(", source)
         self.assertIn("if process is not None and process.poll() is None:", source)
+
+    def test_packaged_service_restart_uses_cli_with_disposable_data_dir_and_waits_for_health(
+        self,
+    ):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            log_path = root / "browser-smoke.log"
+            env = {
+                "QUANTLAB_DATA_DIR": str(root / "data"),
+                "QUANTLAB_STATIC_DIR": str(root / "checkout-export"),
+            }
+            service_cli_path, packaged_static_dir = make_packaged_service_cli(
+                root / "package", "a" * 40
+            )
+            service_cli = str(service_cli_path)
+            with (
+                patch.object(SMOKE, "BASE_URL", f"http://{SMOKE.HOST}:{SMOKE.PORT}"),
+                patch.object(SMOKE.subprocess, "run") as run,
+                patch.object(SMOKE, "urlopen") as urlopen,
+            ):
+                run.return_value.returncode = 0
+                urlopen.return_value.__enter__.return_value.status = 200
+                self.assertIsNone(
+                    SMOKE.restart_smoke_api(
+                        None,
+                        env=env,
+                        log_path=log_path,
+                        service_cli=service_cli,
+                    )
+                )
+
+            self.assertEqual(
+                [call.args[0] for call in run.call_args_list],
+                [[service_cli, "stop"], [service_cli, "start"]],
+            )
+            for call in run.call_args_list:
+                self.assertEqual(call.kwargs["cwd"], SMOKE.ROOT)
+                self.assertEqual(
+                    call.kwargs["env"]["QUANTLAB_DATA_DIR"], env["QUANTLAB_DATA_DIR"]
+                )
+                self.assertEqual(
+                    call.kwargs["env"]["QUANTLAB_STATIC_DIR"], str(packaged_static_dir)
+                )
+            urlopen.assert_called_once_with(
+                f"http://{SMOKE.HOST}:{SMOKE.PORT}/api/health", timeout=1
+            )
+            log = log_path.read_text(encoding="utf-8")
+            self.assertIn(f"$ {service_cli} stop\n", log)
+            self.assertIn(f"$ {service_cli} start\n", log)
 
     def test_external_service_requires_matching_revision_and_data_directory(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -651,28 +755,155 @@ class ColabBrowserSmokeTests(unittest.TestCase):
                     model_source_sha,
                 ]
             )
-        with tempfile.TemporaryDirectory() as temporary, self.assertRaises(SystemExit):
-            SMOKE.parse_args(
-                [
-                    "--registered-ridge-backtest-only",
-                    "--model-backtest-bundle-archive",
-                    "/tmp/ridge-smoke.zip",
-                    "--model-source-sha",
-                    model_source_sha,
-                    "--model-bundle-sha256",
-                    model_bundle_sha256,
-                    "--base-url",
-                    "http://127.0.0.1:9010",
-                    "--data-dir",
-                    str(Path(temporary) / "quantlab-disposable"),
-                ]
+        with tempfile.TemporaryDirectory() as temporary:
+            app_source_sha = "c" * 40
+            service_cli, _ = make_packaged_service_cli(Path(temporary), app_source_sha)
+            external_args = [
+                "--registered-ridge-backtest-only",
+                "--model-backtest-bundle-archive",
+                "/tmp/ridge-smoke.zip",
+                "--model-source-sha",
+                model_source_sha,
+                "--model-bundle-sha256",
+                model_bundle_sha256,
+                "--base-url",
+                f"http://{SMOKE.HOST}:{SMOKE.PORT}",
+                "--data-dir",
+                str(Path(temporary) / "quantlab-disposable"),
+            ]
+            with self.assertRaises(SystemExit):
+                SMOKE.parse_args(external_args, source_revision=app_source_sha)
+            packaged = SMOKE.parse_args(
+                external_args
+                + ["--service-cli", str(service_cli)],
+                source_revision=app_source_sha,
             )
+            self.assertTrue(packaged.registered_ridge_backtest_only)
+            self.assertEqual(packaged.service_cli, str(service_cli))
         main = SCRIPT.read_text(encoding="utf-8").split("def main()", 1)[1]
         focused_route = main.split("if args.registered_ridge_backtest_only:", 1)[1].split(
             "alpaca_snapshot_response", 1
         )[0]
         self.assertIn("run_registered_ridge_backtest(", focused_route)
         self.assertIn("return", focused_route)
+
+    def test_service_cli_requires_the_exact_regular_executable(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            app_source_sha = "d" * 40
+            valid_cli, _ = make_packaged_service_cli(root / "package", app_source_sha)
+            data_dir = root / "quantlab-disposable"
+            arguments = [
+                "--base-url",
+                f"http://{SMOKE.HOST}:{SMOKE.PORT}",
+                "--data-dir",
+                str(data_dir),
+                "--service-cli",
+            ]
+            wrong_cli = root / "quantlab"
+            wrong_cli.write_text("#!/bin/sh\n", encoding="utf-8")
+            wrong_cli.chmod(0o755)
+            with self.assertRaises(SystemExit):
+                SMOKE.parse_args(
+                    arguments + [str(wrong_cli)], source_revision=app_source_sha
+                )
+
+            symlink_cli = root / "quantlab-link"
+            symlink_cli.symlink_to(valid_cli)
+            with self.assertRaises(SystemExit):
+                SMOKE.parse_args(
+                    arguments + [str(symlink_cli)], source_revision=app_source_sha
+                )
+
+            with patch.object(SMOKE.os, "access", return_value=False):
+                with self.assertRaises(SystemExit):
+                    SMOKE.parse_args(
+                        arguments + [str(valid_cli)], source_revision=app_source_sha
+                    )
+            wrong_port = list(arguments)
+            wrong_port[1] = "http://127.0.0.1:9010"
+            with self.assertRaises(SystemExit):
+                SMOKE.parse_args(
+                    wrong_port + [str(valid_cli)], source_revision=app_source_sha
+                )
+
+    def test_service_cli_requires_valid_installed_manifest_matching_checkout_sha(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            app_source_sha = "e" * 40
+            service_cli, static_dir = make_packaged_service_cli(Path(temporary), app_source_sha)
+            arguments = [
+                "--base-url",
+                f"http://{SMOKE.HOST}:{SMOKE.PORT}",
+                "--data-dir",
+                str(Path(temporary) / "data"),
+                "--service-cli",
+                str(service_cli),
+            ]
+            parsed = SMOKE.parse_args(arguments, source_revision=app_source_sha)
+            self.assertEqual(parsed.service_cli, str(service_cli))
+
+            checkout_cli_args = list(arguments)
+            checkout_cli_args[-1] = str(SMOKE.ROOT / "scripts" / "quantlab")
+            with self.assertRaises(SystemExit):
+                SMOKE.parse_args(checkout_cli_args, source_revision=app_source_sha)
+
+            with self.assertRaises(SystemExit):
+                SMOKE.parse_args(arguments, source_revision="f" * 40)
+
+            (static_dir / "index.html").write_text("modified export", encoding="utf-8")
+            with self.assertRaises(SystemExit):
+                SMOKE.parse_args(arguments, source_revision=app_source_sha)
+
+    def test_service_cli_package_root_must_be_under_os_temporary_directory(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            service_cli, _ = make_packaged_service_cli(
+                Path(temporary) / "package", "a" * 40
+            )
+            with (
+                patch.object(
+                    SMOKE.tempfile,
+                    "gettempdir",
+                    return_value=str(Path(temporary) / "unrelated-temp-root"),
+                ),
+                self.assertRaisesRegex(ValueError, "under the OS temporary directory"),
+            ):
+                SMOKE.validate_packaged_service_cli(str(service_cli), "a" * 40)
+
+    def test_registered_ridge_forecast_matches_backtest_and_stays_stable_after_restart(self):
+        source = SCRIPT.read_text(encoding="utf-8")
+        focused_flow = source.split("def run_registered_ridge_backtest(", 1)[1].split(
+            "def model_backtest_receipt(", 1
+        )[0]
+        self.assertIn(
+            "from quantlab_core import next_xnys_session, weekly_rebalance_sessions",
+            focused_flow,
+        )
+        self.assertIn(
+            "inference.locator(\"#inference-date\").fill(first_rebalance_session.isoformat())",
+            focused_flow,
+        )
+        self.assertIn(
+            'event.get("signal_session") == first_rebalance_session.isoformat()',
+            focused_flow,
+        )
+        self.assertIn(
+            'backtest_signal.get("expected_absolute_return_5d")', focused_flow
+        )
+        self.assertIn("forecast_before_restart, backtest_forecast", focused_flow)
+        self.assertIn("page.locator('[aria-label=\"Local model inference\"]')", focused_flow)
+        self.assertIn('f"/api/models/{model_id}/predict"', focused_flow)
+        self.assertIn('"targets" in forecast_result', focused_flow)
+        self.assertIn('"weights" in forecast_result', focused_flow)
+        self.assertIn("not isinstance(predictions, list)", focused_flow)
+        self.assertIn("len(predictions) != 1", focused_flow)
+        self.assertIn('predictions[0].get("symbol") != "QLSMOKE"', focused_flow)
+        self.assertIn('forecast_result.get("orders_created") is not False', focused_flow)
+        self.assertIn("not isfinite(forecast)", focused_flow)
+        self.assertIn("forecast_before_restart = run_local_forecast()", focused_flow)
+        self.assertIn("forecast_after_restart = run_local_forecast()", focused_flow)
+        self.assertIn(
+            "isclose(forecast_after_restart, forecast_before_restart", focused_flow
+        )
 
     def test_model_backtest_smoke_checks_out_of_sample_persistence_and_schedule(self):
         source = SCRIPT.read_text(encoding="utf-8")

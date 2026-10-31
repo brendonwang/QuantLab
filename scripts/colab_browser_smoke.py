@@ -7,6 +7,7 @@ import json
 import os
 import platform
 import re
+import shlex
 import socket
 import subprocess
 import sys
@@ -82,39 +83,74 @@ def wait_for_completed_run(page, job_id: int) -> None:
     page.get_by_role("heading", name="Performance").wait_for(timeout=30000)
 
 
-def restart_smoke_api(process, *, env: dict[str, str], log_path: Path):
-    """Restart the isolated API against the same temporary data directory."""
-    if process is None:
+def restart_smoke_api(
+    process,
+    *,
+    env: dict[str, str],
+    log_path: Path,
+    service_cli: str | None = None,
+):
+    """Restart the isolated API or packaged service against the same data directory."""
+    if process is None and service_cli is None:
         return None
-    if process.poll() is None:
-        process.terminate()
-        try:
-            process.wait(timeout=10)
-        except subprocess.TimeoutExpired:
-            process.kill()
-            process.wait(timeout=5)
-    with log_path.open("ab") as log:
-        restarted = subprocess.Popen(
-            [
-                sys.executable,
-                "-m",
-                "uvicorn",
-                "app.main:app",
-                "--host",
-                HOST,
-                "--port",
-                str(PORT),
-            ],
-            cwd=ROOT,
-            env=env,
-            stdin=subprocess.DEVNULL,
-            stdout=log,
-            stderr=subprocess.STDOUT,
-        )
+    if process is None:
+        if not env.get("QUANTLAB_DATA_DIR"):
+            raise ValueError("packaged service restart requires QUANTLAB_DATA_DIR")
+        service_env = {
+            **env,
+            "QUANTLAB_STATIC_DIR": str(
+                Path(service_cli).resolve().parent.parent / "apps" / "web" / "out"
+            ),
+        }
+        restarted = None
+        for action in ("stop", "start"):
+            command = [service_cli, action]
+            with log_path.open("ab") as log:
+                log.write(f"$ {shlex.join(command)}\n".encode())
+                log.flush()
+                result = subprocess.run(
+                    command,
+                    cwd=ROOT,
+                    env=service_env,
+                    stdin=subprocess.DEVNULL,
+                    stdout=log,
+                    stderr=subprocess.STDOUT,
+                    check=False,
+                )
+            if result.returncode != 0:
+                raise RuntimeError(
+                    f"Packaged QuantLab {action} command failed; see {log_path}."
+                )
+    else:
+        if process.poll() is None:
+            process.terminate()
+            try:
+                process.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait(timeout=5)
+        with log_path.open("ab") as log:
+            restarted = subprocess.Popen(
+                [
+                    sys.executable,
+                    "-m",
+                    "uvicorn",
+                    "app.main:app",
+                    "--host",
+                    HOST,
+                    "--port",
+                    str(PORT),
+                ],
+                cwd=ROOT,
+                env=env,
+                stdin=subprocess.DEVNULL,
+                stdout=log,
+                stderr=subprocess.STDOUT,
+            )
     deadline = time.monotonic() + 60
     try:
         while time.monotonic() < deadline:
-            if restarted.poll() is not None:
+            if restarted is not None and restarted.poll() is not None:
                 raise RuntimeError(f"QuantLab API exited after restart; see {log_path}.")
             try:
                 with urlopen(f"{BASE_URL}/api/health", timeout=1) as response:
@@ -124,7 +160,7 @@ def restart_smoke_api(process, *, env: dict[str, str], log_path: Path):
                 time.sleep(0.25)
         raise RuntimeError(f"QuantLab API did not recover after restart; see {log_path}.")
     except Exception:
-        if restarted.poll() is None:
+        if restarted is not None and restarted.poll() is None:
             restarted.terminate()
             try:
                 restarted.wait(timeout=10)
@@ -269,6 +305,18 @@ def synthetic_model_bundle(source_revision: str) -> bytes:
 
 
 def checked_out_source_revision() -> str:
+    status = subprocess.run(
+        ["git", "status", "--porcelain"],
+        cwd=ROOT,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout
+    if status:
+        raise ValueError(
+            "Colab browser smoke requires a clean source checkout; "
+            "git status --porcelain reported changes"
+        )
     revision = subprocess.run(
         ["git", "rev-parse", "HEAD"],
         cwd=ROOT,
@@ -279,6 +327,40 @@ def checked_out_source_revision() -> str:
     if not re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", revision):
         raise ValueError("Colab browser smoke requires a full lowercase source SHA")
     return revision
+
+
+def validate_packaged_service_cli(path: str, source_revision: str) -> Path:
+    cli_path = Path(path).expanduser()
+    if cli_path.is_symlink() or not cli_path.is_file() or not os.access(cli_path, os.X_OK):
+        raise ValueError("--service-cli must be a regular executable at .../scripts/quantlab")
+    try:
+        resolved_cli_path = cli_path.resolve(strict=True)
+    except (OSError, RuntimeError) as error:
+        raise ValueError(
+            "--service-cli must be a regular executable at .../scripts/quantlab"
+        ) from error
+    if resolved_cli_path.name != "quantlab" or resolved_cli_path.parent.name != "scripts":
+        raise ValueError("--service-cli must be a packaged .../scripts/quantlab")
+
+    app_root = resolved_cli_path.parent.parent
+    temporary_root = Path(tempfile.gettempdir()).resolve()
+    if app_root == temporary_root or temporary_root not in app_root.parents:
+        raise ValueError("--service-cli packaged app root must be under the OS temporary directory")
+
+    scripts_dir = str(ROOT / "scripts")
+    if scripts_dir not in sys.path:
+        sys.path.insert(0, scripts_dir)
+    from validate_macos_release_manifest import validate_release_manifest
+
+    try:
+        manifest = validate_release_manifest(app_root, installed_app=True)
+    except (OSError, ValueError) as error:
+        raise ValueError(
+            f"--service-cli adjacent release manifest is invalid: {error}"
+        ) from error
+    if manifest["source_commit"] != source_revision:
+        raise ValueError("--service-cli release manifest source SHA does not match checkout SHA")
+    return resolved_cli_path
 
 
 def model_bundle_from_evidence_archive(path: str) -> bytes:
@@ -416,12 +498,16 @@ def run_registered_ridge_backtest(
     process,
     env: dict[str, str],
     log_path: Path,
+    service_cli: str | None = None,
 ):
-    from quantlab_core import next_xnys_session
+    from quantlab_core import next_xnys_session, weekly_rebalance_sessions
 
     model_bundle, model_source_sha, holdout_start, holdout_end = model_evidence
     if not holdout_end < SMOKE_BACKTEST_START <= SMOKE_BACKTEST_END <= SMOKE_HOLDOUT_END:
         raise ValueError("registered Ridge smoke dates must run after the model holdout")
+    first_rebalance_session = weekly_rebalance_sessions(
+        SMOKE_BACKTEST_START, SMOKE_BACKTEST_END
+    )[0]
     page.goto(BASE_URL, wait_until="domcontentloaded", timeout=30000)
     page.get_by_text("Connected", exact=True).wait_for(timeout=30000)
     demo_response = page.request.post(
@@ -471,6 +557,52 @@ def run_registered_ridge_backtest(
         page.locator('[aria-label="Active models"]').filter(has_text=model_id).wait_for(
             timeout=30000
         )
+
+    def run_local_forecast() -> float:
+        inference = page.locator('[aria-label="Local model inference"]')
+        inference.locator("#inference-model").select_option(model_id)
+        inference.locator("#inference-date").fill(first_rebalance_session.isoformat())
+        inference.locator("#inference-symbols").fill("QLSMOKE")
+        inference.locator("#eligibility-source").fill("synthetic browser smoke")
+        with page.expect_response(
+            lambda response: response_matches(
+                response, f"/api/models/{model_id}/predict", "POST"
+            ),
+            timeout=30000,
+        ) as inference_response:
+            inference.get_by_role("button", name="Run local forecast").click()
+        if inference_response.value.status != 200:
+            raise RuntimeError(
+                "Registered Ridge inference failed: "
+                f"HTTP {inference_response.value.status}."
+            )
+        forecast_result = inference_response.value.json()
+        if not isinstance(forecast_result, dict):
+            raise RuntimeError("Registered Ridge inference returned an invalid response.")
+        predictions = forecast_result.get("predictions")
+        if (
+            "targets" in forecast_result
+            or "weights" in forecast_result
+            or not isinstance(predictions, list)
+            or len(predictions) != 1
+            or not isinstance(predictions[0], dict)
+            or predictions[0].get("symbol") != "QLSMOKE"
+        ):
+            raise RuntimeError("Registered Ridge inference returned an invalid response.")
+        prediction = predictions[0]
+        forecast = prediction.get("expected_absolute_return_5d")
+        if (
+            forecast_result.get("artifact_id") != model_id
+            or forecast_result.get("forecast_only") is not True
+            or forecast_result.get("orders_created") is not False
+            or not isinstance(forecast, (int, float))
+            or isinstance(forecast, bool)
+            or not isfinite(forecast)
+        ):
+            raise RuntimeError("Registered Ridge inference returned an invalid forecast.")
+        return forecast
+
+    forecast_before_restart = run_local_forecast()
 
     strategy_config = dict(demo_strategy["config"])
     strategy_config.update(
@@ -571,6 +703,37 @@ def run_registered_ridge_backtest(
         eligible_symbols_by_session=saved_config.get("eligible_symbols_by_session", {}),
         bars=bars,
     )
+    backtest_event = next(
+        (
+            event
+            for event in manifest.get("events", [])
+            if isinstance(event, dict)
+            and event.get("signal_session") == first_rebalance_session.isoformat()
+        ),
+        None,
+    )
+    backtest_signal = next(
+        (
+            signal
+            for signal in backtest_event.get("signals", [])
+            if isinstance(signal, dict) and signal.get("symbol") == "QLSMOKE"
+        ),
+        None,
+    ) if backtest_event else None
+    backtest_forecast = (
+        backtest_signal.get("expected_absolute_return_5d") if backtest_signal else None
+    )
+    if (
+        not isinstance(backtest_forecast, (int, float))
+        or isinstance(backtest_forecast, bool)
+        or not isfinite(backtest_forecast)
+        or not isclose(
+            forecast_before_restart, backtest_forecast, rel_tol=1e-12, abs_tol=1e-12
+        )
+    ):
+        raise RuntimeError(
+            "Standalone Ridge forecast does not match the first model-backtest event."
+        )
     result_response = page.request.get(
         f"{BASE_URL}/api/backtests/{job_id}/result", timeout=30000
     )
@@ -583,7 +746,9 @@ def run_registered_ridge_backtest(
     ):
         raise RuntimeError("Persisted result, export, and completed job are not tied together.")
 
-    process = restart_smoke_api(process, env=env, log_path=log_path)
+    process = restart_smoke_api(
+        process, env=env, log_path=log_path, service_cli=service_cli
+    )
     page.reload(wait_until="domcontentloaded", timeout=30000)
     page.get_by_text("Connected", exact=True).wait_for(timeout=30000)
     page.get_by_text(artifact["run_id"], exact=True).wait_for(timeout=30000)
@@ -606,6 +771,16 @@ def run_registered_ridge_backtest(
         raise RuntimeError(
             "Model backtest result, export, and run ID did not persist across restart."
         )
+    page.get_by_role("link", name="Research / Models").click()
+    wait_for_main_heading(page, "Research / Models")
+    page.locator('[aria-label="Active models"]').filter(has_text=model_id).wait_for(
+        timeout=30000
+    )
+    forecast_after_restart = run_local_forecast()
+    if not isclose(
+        forecast_after_restart, forecast_before_restart, rel_tol=1e-12, abs_tol=1e-12
+    ):
+        raise RuntimeError("Registered Ridge forecast changed after API restart.")
     print(
         json.dumps(
             model_backtest_receipt(
@@ -930,7 +1105,9 @@ def validate_model_backtest_artifact(
             raise RuntimeError("Model backtest fill cash change does not reconcile.")
 
 
-def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+def parse_args(
+    argv: list[str] | None = None, *, source_revision: str | None = None
+) -> argparse.Namespace:
     parser = argparse.ArgumentParser()
     parser.add_argument("--model-backtest-bundle-archive")
     parser.add_argument("--model-source-sha")
@@ -942,6 +1119,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument("--base-url", help="Use an already running loopback QuantLab service.")
     parser.add_argument("--data-dir", help="Required disposable data directory for --base-url.")
+    parser.add_argument(
+        "--service-cli",
+        help="Packaged service CLI used to restart focused external acceptance.",
+    )
     args = parser.parse_args(argv)
     if bool(args.base_url) != bool(args.data_dir):
         parser.error("--base-url and --data-dir must be supplied together")
@@ -968,6 +1149,22 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         if data_dir == temporary_root or temporary_root not in data_dir.parents:
             parser.error("--data-dir must be a child of the OS temporary directory")
         args.data_dir = str(data_dir)
+    if args.service_cli is not None:
+        service_url = urlsplit(args.base_url) if args.base_url else None
+        if (
+            service_url is None
+            or service_url.hostname != HOST
+            or service_url.port != PORT
+        ):
+            parser.error(f"--service-cli requires --base-url http://{HOST}:{PORT}")
+        try:
+            args.service_cli = str(
+                validate_packaged_service_cli(
+                    args.service_cli, source_revision or checked_out_source_revision()
+                )
+            )
+        except ValueError as error:
+            parser.error(str(error))
     if args.registered_ridge_backtest_only:
         if not args.model_backtest_bundle_archive:
             parser.error(
@@ -985,9 +1182,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
             parser.error(
                 "--registered-ridge-backtest-only requires a full lowercase --model-bundle-sha256"
             )
-        if args.base_url:
+        if args.base_url and not args.service_cli:
             parser.error(
-                "--registered-ridge-backtest-only requires the restartable local smoke API"
+                "--registered-ridge-backtest-only with --base-url requires --service-cli"
             )
     return args
 
@@ -1010,7 +1207,8 @@ def validate_external_diagnostics(
 
 
 def main() -> None:
-    args = parse_args()
+    source_revision = checked_out_source_revision()
+    args = parse_args(source_revision=source_revision)
     external = args.base_url is not None
     global BASE_URL
     if external:
@@ -1023,7 +1221,6 @@ def main() -> None:
 
     from quantlab_core import next_xnys_session
 
-    source_revision = checked_out_source_revision()
     model_evidence = (
         source_bound_model_evidence_from_archive(
             args.model_backtest_bundle_archive,
@@ -1111,6 +1308,7 @@ def main() -> None:
                                 process=process,
                                 env=env,
                                 log_path=log_path,
+                                service_cli=args.service_cli,
                             )
                             return
                         alpaca_snapshot_response = {

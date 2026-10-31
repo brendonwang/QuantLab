@@ -12,6 +12,14 @@ case "$REQUIRE_STATIC_EXPORT" in
     exit 1
     ;;
 esac
+KEEP_TEST_ROOT=${QUANTLAB_KEEP_TEST_ROOT:-0}
+case "$KEEP_TEST_ROOT" in
+  0|1) ;;
+  *)
+    echo "QUANTLAB_KEEP_TEST_ROOT must be 0 or 1." >&2
+    exit 1
+    ;;
+esac
 if [ "$REQUIRE_STATIC_EXPORT" = 1 ] && [ -z "${QUANTLAB_STATIC_EXPORT:-}" ]; then
   echo "Set QUANTLAB_STATIC_EXPORT to the current Colab build before production acceptance." >&2
   exit 1
@@ -75,6 +83,10 @@ cleanup() {
   if [ "$exit_status" -ne 0 ]; then
     echo "Acceptance failed; preserving isolated files at $TEST_ROOT." >&2
     return "$exit_status"
+  fi
+  if [ "$KEEP_TEST_ROOT" = 1 ]; then
+    echo "Acceptance passed; preserving isolated files at $TEST_ROOT."
+    return 0
   fi
   rm -rf "$TEST_ROOT"
 }
