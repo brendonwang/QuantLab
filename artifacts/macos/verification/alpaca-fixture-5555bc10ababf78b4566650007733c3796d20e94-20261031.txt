@@ -1,0 +1,41 @@
+QuantLab macOS ARM64 fixture compatibility
+source_sha=5555bc10ababf78b4566650007733c3796d20e94
+platform=macOS-26.5.1-arm64-arm-64bit
+python=3.12.9
+
+check=focused-fixture-regressions
+command=/Users/paul.wang/workspace/brendon/trading/.venv/bin/python -m pytest -q apps/api/tests/test_api.py::ApiTest::test_alpaca_ingestion_missing_either_prerequisite_creates_no_job apps/api/tests/test_api.py::ApiTest::test_queued_alpaca_ingestion_requires_the_same_provider_feed_review apps/api/tests/test_api.py::ApiTest::test_queued_alpaca_ingestion_persists_provider_mapped_actions apps/api/tests/test_api.py::ApiTest::test_queued_alpaca_ingestion_reconciles_the_full_requested_range apps/api/tests/test_api.py::ApiTest::test_queued_alpaca_invalid_action_preserves_existing_snapshot tests/test_quantlab_core_market_data.py::MarketDataTests::test_alpaca_rejects_revised_or_unsupported_corporate_actions tests/test_quantlab_core_ingestion.py::test_invalid_alpaca_actions_preserve_existing_snapshot tests/test_quantlab_core_features.py::PointInTimeFeaturesTests::test_raw_features_reject_unverified_action_snapshot
+exit_code=0
+..............                                                           [100%]
+=============================== warnings summary ===============================
+.venv/lib/python3.12/site-packages/exchange_calendars/exchange_calendar.py:65
+  /Users/paul.wang/workspace/brendon/trading/.venv/lib/python3.12/site-packages/exchange_calendars/exchange_calendar.py:65: DeprecationWarning: The 'generic' unit for NumPy timedelta is deprecated, and will raise an error in the future. This includes implicit conversion of bare integers (e.g. `+ 1`). Please use a specific unit instead.
+    ONE_HOUR = pd.Timedelta("1h")
+
+apps/api/tests/test_api.py: 6 warnings
+tests/test_quantlab_core_ingestion.py: 2 warnings
+tests/test_quantlab_core_features.py: 5 warnings
+  /Users/paul.wang/workspace/brendon/trading/.venv/lib/python3.12/site-packages/exchange_calendars/utils/pandas_utils.py:60: DeprecationWarning: The 'generic' unit for NumPy timedelta is deprecated, and will raise an error in the future. This includes implicit conversion of bare integers (e.g. `+ 1`). Please use a specific unit instead.
+    delta = pd.Timedelta(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+14 passed, 14 warnings in 3.73s
+
+
+check=macos-arm64-runtime-compatibility
+command=/Users/paul.wang/workspace/brendon/trading/.venv/bin/python scripts/verify_macos_arm64.py
+exit_code=1
+
+Traceback (most recent call last):
+  File "/Users/paul.wang/workspace/brendon/trading/scripts/verify_macos_arm64.py", line 494, in <module>
+    main()
+  File "/Users/paul.wang/workspace/brendon/trading/scripts/verify_macos_arm64.py", line 167, in main
+    sock.bind(("127.0.0.1", 0))
+PermissionError: [Errno 1] Operation not permitted
+
+retry=macos-arm64-runtime-compatibility
+retry_reason=initial sandbox attempt could not bind loopback; rerun used scoped local acceptance permission
+retry_command=/Users/paul.wang/workspace/brendon/trading/.venv/bin/python scripts/verify_macos_arm64.py
+retry_exit_code=0
+retry_result=PASS local paper lifecycle fixture; optimizer/model load-inference/shared-core imports/SQLite/DuckDB-Parquet/stored-market search/API startup/persistence/shutdown
+retry_external_provider_or_broker_calls=none
