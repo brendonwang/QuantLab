@@ -47,6 +47,19 @@ test("backtest history requests time out and are aborted when the panel unmounts
   assert.match(apiClient, /listBacktests: \(status\?: BackgroundJobStatus, signal\?: AbortSignal\) => request<BacktestJob\[]>\([\s\S]*?\{ signal \}\)/);
 });
 
+test("completed-result requests time out and abort when the selection changes or panel unmounts", () => {
+  const source = readFileSync(new URL("./backtesting-panel.tsx", import.meta.url), "utf8");
+  const apiClient = readFileSync(new URL("./api-client.ts", import.meta.url), "utf8");
+  const resultEffect = source.slice(source.indexOf("  useEffect(() => {\n    let cancelled = false;\n    setArtifact(null);"), source.indexOf("  async function submit(event: FormEvent)"));
+
+  assert.match(resultEffect, /const controller = new AbortController\(\);[\s\S]*?setTimeout\(\(\) => controller\.abort\(\), 15000\)/);
+  assert.match(resultEffect, /api\.getBacktestResult\(job\.id, controller\.signal\)/);
+  assert.match(resultEffect, /Saved backtest results did not respond in time/);
+  assert.match(resultEffect, /finally\(\(\) => window\.clearTimeout\(timeout\)\)/);
+  assert.match(resultEffect, /return \(\) => \{ cancelled = true; window\.clearTimeout\(timeout\); controller\.abort\(\); \}/);
+  assert.match(apiClient, /getBacktestResult: \(id: number, signal\?: AbortSignal\) => request<BacktestArtifact>\([\s\S]*?\{ signal \}\)/);
+});
+
 test("a submitted job keeps history polling through a transient refresh failure", () => {
   const source = readFileSync(new URL("./backtesting-panel.tsx", import.meta.url), "utf8");
 

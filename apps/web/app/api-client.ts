@@ -162,7 +162,7 @@ export const api = {
     request<MarketDataIngestion>(`/api/market-data/ingestions/${id}`, { signal }),
   listBacktests: (status?: BackgroundJobStatus, signal?: AbortSignal) => request<BacktestJob[]>(`/api/backtests${status ? `?status=${status}` : ""}`, { signal }),
   submitBacktest: (payload: { strategy_id: number; start: string; end: string; initial_cash: number; participation_rate: number; commission_bps: number; slippage_bps: number }) => request<{ id: number; status: "queued" }>("/api/backtests", { method: "POST", body: JSON.stringify(payload) }),
-  getBacktestResult: (id: number) => request<BacktestArtifact>(`/api/backtests/${id}/result`),
+  getBacktestResult: (id: number, signal?: AbortSignal) => request<BacktestArtifact>(`/api/backtests/${id}/result`, { signal }),
   compareBacktests: (run_ids: number[]) => request<{ verification_status: "descriptive"; rows: { job_id: number; run_id: string; strategy_id: number | null; strategy_version: number | null; parameters: Record<string, unknown>; strategy: Record<string, number | null>; benchmark_relative_return: number | null; tracking_error: number | null; information_ratio: number | null }[] }>("/api/backtests/compare", { method: "POST", body: JSON.stringify({ run_ids }) }),
   listPaperTradingAccounts: () => request<PaperTradingAccount[]>("/api/paper-trading/accounts"),
   createPaperTradingAccount: (initial_cash_usd: number) => request<PaperTradingAccount>("/api/paper-trading/accounts", { method: "POST", body: JSON.stringify({ initial_cash_usd }) }),

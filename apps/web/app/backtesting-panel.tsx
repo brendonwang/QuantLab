@@ -132,7 +132,28 @@ export default function BacktestingPanel({ strategies, strategiesLoaded, demoBac
     setSubmittedJobId(null);
     if (submitted.status === "completed") onCompleted();
   }, [jobs, onCompleted, submittedJobId]);
-  useEffect(() => { let cancelled = false; setArtifact(null); if (!job || job.status !== "completed") { updateArtifactError(null); return; } if (artifactErrorRef.current?.jobId !== job.id) updateArtifactError(null); api.getBacktestResult(job.id).then(value => { if (!cancelled) { setArtifact({ jobId: job.id, value }); updateArtifactError(null); } }).catch(e => { if (!cancelled) { const previousError = artifactErrorRef.current; updateArtifactError({ jobId: job.id, message: safeMessage(e instanceof Error ? e.message : ""), historyRetryUsed: previousError?.jobId === job.id ? previousError.historyRetryUsed : false }); } }); return () => { cancelled = true; }; }, [job?.id, job?.status, artifactRetry, updateArtifactError]);
+  useEffect(() => {
+    let cancelled = false;
+    setArtifact(null);
+    if (!job || job.status !== "completed") { updateArtifactError(null); return; }
+    if (artifactErrorRef.current?.jobId !== job.id) updateArtifactError(null);
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), 15000);
+    api.getBacktestResult(job.id, controller.signal)
+      .then(value => { if (!cancelled) { setArtifact({ jobId: job.id, value }); updateArtifactError(null); } })
+      .catch(e => {
+        if (!cancelled) {
+          const previousError = artifactErrorRef.current;
+          updateArtifactError({
+            jobId: job.id,
+            message: controller.signal.aborted ? "Saved backtest results did not respond in time. Try again." : safeMessage(e instanceof Error ? e.message : ""),
+            historyRetryUsed: previousError?.jobId === job.id ? previousError.historyRetryUsed : false,
+          });
+        }
+      })
+      .finally(() => window.clearTimeout(timeout));
+    return () => { cancelled = true; window.clearTimeout(timeout); controller.abort(); };
+  }, [job?.id, job?.status, artifactRetry, updateArtifactError]);
   async function submit(event: FormEvent) {
     event.preventDefault(); setOperationError(""); setBusy(true);
     try { const created = await api.submitBacktest({ strategy_id: Number(strategyId), start, end, initial_cash: Number(cash), participation_rate: Number(participation), commission_bps: Number(commission), slippage_bps: Number(slippage) }); setSubmittedJobId(created.id); selectedJobIdRef.current = created.id; selectedJobRevision.current += 1; setSelected(created.id); await refresh(); }

@@ -21,7 +21,8 @@ export default function Home() {
   const [demoBacktest, setDemoBacktest] = useState<{ strategyId: number; start: string; end: string } | null>(null);
   const [backtestRefreshKey, setBacktestRefreshKey] = useState(0);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
+  const [listError, setListError] = useState("");
+  const [operationError, setOperationError] = useState("");
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [configText, setConfigText] = useState("{}");
@@ -47,7 +48,7 @@ export default function Home() {
   const loadStrategies = useCallback(async () => {
     const requestId = ++strategyRequest.current;
     setLoading(true);
-    setError("");
+    setListError("");
     try {
       const rows = await api.listStrategies();
       if (requestId === strategyRequest.current) {
@@ -56,7 +57,7 @@ export default function Home() {
       }
     } catch (err) {
       if (requestId === strategyRequest.current) {
-        setError(err instanceof Error ? err.message : "Could not load strategies.");
+        setListError(err instanceof Error ? err.message : "Could not load strategies.");
       }
     } finally {
       if (requestId === strategyRequest.current) setLoading(false);
@@ -148,7 +149,7 @@ export default function Home() {
     if (modelArtifactId) config.model_artifact_id = modelArtifactId;
     else delete config.model_artifact_id;
     setSaving(true);
-    setError("");
+    setOperationError("");
     setFormError("");
     try {
       const payload = {
@@ -161,7 +162,7 @@ export default function Home() {
       resetStrategyForm();
       await loadStrategies();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not save strategy.");
+      setOperationError(err instanceof Error ? err.message : "Could not save strategy.");
     } finally {
       setSaving(false);
     }
@@ -170,12 +171,12 @@ export default function Home() {
   async function duplicateStrategy(strategy: Strategy) {
     if (actionBusy) return;
     setActionBusy(true);
-    setError("");
+    setOperationError("");
     try {
       await api.duplicateStrategy({ name: `${strategy.name.slice(0, 195)} copy`, description: strategy.description ?? undefined, config: strategy.config });
       await loadStrategies();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not duplicate strategy.");
+      setOperationError(err instanceof Error ? err.message : "Could not duplicate strategy.");
     } finally {
       setActionBusy(false);
     }
@@ -184,13 +185,13 @@ export default function Home() {
   async function archiveStrategy(strategy: Strategy) {
     if (actionBusy || !window.confirm(`Archive "${strategy.name}"? It will be removed from the active strategy list.`)) return;
     setActionBusy(true);
-    setError("");
+    setOperationError("");
     try {
       await api.archiveStrategy(strategy.id);
       if (editingId === strategy.id) resetStrategyForm();
       await loadStrategies();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not archive strategy.");
+      setOperationError(err instanceof Error ? err.message : "Could not archive strategy.");
     } finally {
       setActionBusy(false);
     }
@@ -223,12 +224,13 @@ export default function Home() {
           <BacktestOverview refreshKey={backtestRefreshKey} />
 
           <SectionHeading index="03" title="Strategies" id="strategies" aside={<span className="count">{loading ? "—" : String(strategies.length).padStart(2, "0")}</span>} />
-          {error && <div className="error-banner" role="alert"><span>{error}</span><button onClick={() => void loadStrategies()}>Retry</button></div>}
+          {listError && <div className="error-banner" role="alert"><span>{listError}</span><button onClick={() => void loadStrategies()}>Retry</button></div>}
+          {operationError && <div className="error-banner" role="alert"><span>{operationError}</span></div>}
 
           <div className="workspace-grid">
             <section className="list-panel" aria-label="Strategies list">
               <div className="panel-head"><span>YOUR STRATEGIES</span><span>NAME</span></div>
-              {loading ? <div className="state" role="status" aria-live="polite">Loading strategies…</div> : !strategiesLoaded && error ? <div className="state" role="status" aria-live="polite">Strategies could not be loaded. Retry to check for saved strategies.</div> : strategies.length === 0 ? <div className="state empty" role="status" aria-live="polite"><div className="empty-icon" aria-hidden="true">⌁</div><strong>No strategies yet</strong><span>Create a strategy to start organizing your research.</span></div> : <ul className="strategy-list">{strategies.map((strategy) => <li key={strategy.id}><div className="strategy-icon" aria-hidden="true">⌁</div><div className="strategy-copy"><strong>{strategy.name}</strong><span>{strategy.description || "No description"}</span></div><span className="strategy-id">v{strategy.version} · #{strategy.id}</span><div className="strategy-actions"><button type="button" aria-label={`Edit ${strategy.name}`} onClick={() => editStrategy(strategy)}>Edit</button><button type="button" aria-label={`Duplicate ${strategy.name}`} disabled={actionBusy} onClick={() => void duplicateStrategy(strategy)}>Duplicate</button><button type="button" aria-label={`Archive ${strategy.name}`} disabled={actionBusy} onClick={() => void archiveStrategy(strategy)}>Archive</button></div></li>)}</ul>}
+              {loading ? <div className="state" role="status" aria-live="polite">Loading strategies…</div> : !strategiesLoaded && listError ? <div className="state" role="status" aria-live="polite">Strategies could not be loaded. Retry to check for saved strategies.</div> : strategies.length === 0 ? <div className="state empty" role="status" aria-live="polite"><div className="empty-icon" aria-hidden="true">⌁</div><strong>No strategies yet</strong><span>Create a strategy to start organizing your research.</span></div> : <ul className="strategy-list">{strategies.map((strategy) => <li key={strategy.id}><div className="strategy-icon" aria-hidden="true">⌁</div><div className="strategy-copy"><strong>{strategy.name}</strong><span>{strategy.description || "No description"}</span></div><span className="strategy-id">v{strategy.version} · #{strategy.id}</span><div className="strategy-actions"><button type="button" aria-label={`Edit ${strategy.name}`} onClick={() => editStrategy(strategy)}>Edit</button><button type="button" aria-label={`Duplicate ${strategy.name}`} disabled={actionBusy} onClick={() => void duplicateStrategy(strategy)}>Duplicate</button><button type="button" aria-label={`Archive ${strategy.name}`} disabled={actionBusy} onClick={() => void archiveStrategy(strategy)}>Archive</button></div></li>)}</ul>}
             </section>
 
             <section className="form-panel">
@@ -269,7 +271,8 @@ export default function Home() {
             setStrategies(current => [...current.filter(item => item.id !== strategy.id), strategy]);
             setStrategiesLoaded(true);
             setLoading(false);
-            setError("");
+            setListError("");
+            setOperationError("");
             setDemoBacktest({ strategyId: strategy.id, start, end });
           }} />
           <BacktestingPanel strategies={strategies} strategiesLoaded={strategiesLoaded} demoBacktest={demoBacktest} onCompleted={() => setBacktestRefreshKey(value => value + 1)} />

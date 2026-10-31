@@ -415,6 +415,15 @@ class BacktestArtifactStore:
             raise ValueError("parameters must be a mapping")
         parameters = _run_parameters(parameters)
         bars = tuple(bars)
+        rights_reviews = sorted(
+            {bar.rights_review_json for bar in bars if bar.rights_review_json is not None}
+        )
+        parsed_reviews = [json.loads(review) for review in rights_reviews]
+        if any(
+            isinstance(review, dict) and review.get("derived_artifacts_allowed") is False
+            for review in parsed_reviews
+        ):
+            raise ValueError("data rights review disallows retained derived artifacts")
         fingerprint = input_bars_sha256(bars)
         expected_performance = analyze_backtest(
             result, (bar for bar in bars if bar.symbol == "SPY")
@@ -448,9 +457,6 @@ class BacktestArtifactStore:
         corporate_actions_statuses = sorted(
             {bar.corporate_actions_status for bar in bars}
         )
-        rights_reviews = sorted(
-            {bar.rights_review_json for bar in bars if bar.rights_review_json is not None}
-        )
         result_data = _result_data(result)
         performance_data = _performance_data(performance)
         manifest = {
@@ -464,8 +470,7 @@ class BacktestArtifactStore:
             "data_origins": data_origins,
             "corporate_actions_statuses": corporate_actions_statuses,
             "operator_rights_attestations": [
-                {"status": "unverified", "review": json.loads(review)}
-                for review in rights_reviews
+                {"status": "unverified", "review": review} for review in parsed_reviews
             ],
             "result_payload_sha256": hashlib.sha256(
                 _canonical({"result": result_data, "performance": performance_data})

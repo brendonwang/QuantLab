@@ -35,6 +35,7 @@ def bar(
     data_origin="unspecified",
     corporate_actions_status="unknown",
     corporate_action_events=(),
+    rights_review_json=None,
 ):
     return DailyOHLCV(
         symbol,
@@ -53,6 +54,7 @@ def bar(
         data_origin=data_origin,
         corporate_actions_status=corporate_actions_status,
         corporate_action_events=corporate_action_events,
+        rights_review_json=rights_review_json,
     )
 
 
@@ -346,6 +348,21 @@ class BacktestArtifactStoreTests(unittest.TestCase):
             second = store.read(second_id)["manifest"]
             self.assertNotEqual(first["input_bars_sha256"], second["input_bars_sha256"])
             self.assertNotEqual(first_id, second_id)
+
+    def test_refuses_to_retain_backtest_when_rights_review_denies_derived_artifacts(self):
+        review = json.dumps({"provider": "Alpaca", "derived_artifacts_allowed": False})
+        with tempfile.TemporaryDirectory() as temporary:
+            store = BacktestArtifactStore(Path(temporary) / "store")
+            with self.assertRaisesRegex(ValueError, "disallows retained derived artifacts"):
+                store.write(
+                    result(),
+                    performance(),
+                    code_revision=REVISION,
+                    parameters=PARAMETERS,
+                    events=(),
+                    bars=[bar(provider="Alpaca", rights_review_json=review)],
+                )
+            self.assertFalse(store.root.exists())
 
     def test_write_is_canonical_idempotent_and_never_persists_bars(self):
         with tempfile.TemporaryDirectory() as temporary:

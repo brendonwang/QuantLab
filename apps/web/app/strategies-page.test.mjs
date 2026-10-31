@@ -8,8 +8,22 @@ test("strategy list loading and empty states are announced to assistive technolo
 
   assert.ok(list);
   assert.match(list, /<div className="state" role="status" aria-live="polite">Loading strategies/);
-  assert.match(list, /!strategiesLoaded && error \? <div className="state" role="status" aria-live="polite">Strategies could not be loaded/);
+  assert.match(list, /!strategiesLoaded && listError \? <div className="state" role="status" aria-live="polite">Strategies could not be loaded/);
   assert.match(list, /<div className="state empty" role="status" aria-live="polite">/);
+});
+
+test("only strategy-list failures show the list retry action", () => {
+  const page = readFileSync(new URL("./page.tsx", import.meta.url), "utf8");
+  const listError = page.match(/\{listError && <div className="error-banner" role="alert">([\s\S]*?)<\/div>\}/)?.[1];
+  const operationError = page.match(/\{operationError && <div className="error-banner" role="alert">([\s\S]*?)<\/div>\}/)?.[1];
+
+  assert.ok(listError);
+  assert.match(listError, /<button onClick=\{\(\) => void loadStrategies\(\)\}>Retry<\/button>/);
+  assert.ok(operationError);
+  assert.doesNotMatch(operationError, /<button/);
+  assert.match(page, /setOperationError\(err instanceof Error \? err\.message : "Could not save strategy\."\)/);
+  assert.match(page, /setOperationError\(err instanceof Error \? err\.message : "Could not duplicate strategy\."\)/);
+  assert.match(page, /setOperationError\(err instanceof Error \? err\.message : "Could not archive strategy\."\)/);
 });
 
 test("decorative strategy glyphs are hidden from assistive technology", () => {
