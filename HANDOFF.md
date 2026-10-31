@@ -1,5 +1,16 @@
 # QuantLab implementation handoff
 
+## Current allocation and status — 2026-10-31
+
+- Current `HEAD`: `a5f849ec2104dc50a4fdf4e56ee95ffcdc78e97b`, a CI-configuration-only commit based on application source `bcbdb392d49530cad491608aaa8ef999a5e3de92`. The existing 92-task backlog remains in `TASKS.md`; D-043 in `DECISIONS.md` records local coding, free Colab compute, ARM64 compatibility checks, and Mac production.
+- Free Colab run `20261031T074620Z-90435b16` is pinned to exact application SHA `cc3b8f7d98e6ba9df39fc9d4965343568bb6793a`. Clean-runtime setup and the focused Python, frontend, API integration, typecheck, static build/export, targeted browser, and changed-file Ruff checks passed. The serial full Python suite with `pytest --durations=20` was still executing at the latest live check; leave the runtime untouched. Full Ruff, full browser smoke, and synthetic historical backtest have not yet completed in this run. Its focused evidence archive SHA-256 is `6a404862c05bc77123e9904a143cc7b0aff36800e994d3721cc5790a07c549ea` under `artifacts/colab/verification/cc3b8f7d98e6ba9df39fc9d4965343568bb6793a-20261031T074620Z-90435b16/`.
+- At application SHA `bcbdb392d49530cad491608aaa8ef999a5e3de92`, a focused test adds Alpaca corporate-action provenance assertions across the API, DuckDB, and Parquet; focused Colab verification and changed-file Ruff remain pending. The local macOS ARM64 source-tree compatibility slice passed at that exact SHA with a synthetic model bundle; this is not packaged static-export or browser acceptance. Its record SHA-256 is `254681de5c5a40ce9acc69048fcb55a3c859b8aa300ce20c49b85fac8556d0d2`.
+- Commit `a5f849ec2104dc50a4fdf4e56ee95ffcdc78e97b` narrows `.github/workflows/macos-arm64.yml` to locked dependency installation, local packaging/startup, and ARM64 model/database/API/paper compatibility checks. The job is manual-only, uses standard `macos-15`, has a 12-minute timeout, and requires a default-off confirmation that at least 13 included macOS Actions minutes are available. YAML syntax and `git diff --check` passed; the workflow was not dispatched. Actions execution remains pending and no paid infrastructure is authorized.
+- T021 remains open for provider entitlement, source/derived-data retention, Colab processing rights, and complete corporate-action coverage. Mocked Alpaca fixtures and rights-denial behavior do not prove those rights. T090 remains open until the pinned Colab gates, packaged Mac/browser acceptance, and ARM64 CI are verified at their exact SHAs. See `TASKS.md` for per-check records; skipped checks remain pending.
+
+---
+
+
 ## Current state
 
 - Current-source macOS ARM64 verification at `29151aba6d2081c0d16902832db150c9ca43a32a`: `.venv/bin/python scripts/verify_macos_arm64.py` passed optimizer, model load/inference, shared-core imports, SQLite integrity, DuckDB/Parquet, stored-market search, API health/static serving, persistence, and shutdown using temporary synthetic data. The focused T080 smoke-script suite passed 15 tests and frontend typecheck passed. This is not Colab/Linux, production-export, or full browser acceptance.
