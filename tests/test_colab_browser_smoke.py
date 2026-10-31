@@ -2301,6 +2301,16 @@ class ColabBrowserSmokeTests(unittest.TestCase):
             source,
         )
 
+    def test_synthetic_model_strategy_navigation_uses_primary_navigation(self):
+        source = SCRIPT.read_text(encoding="utf-8")
+
+        self.assertIn(
+            'page.get_by_role("navigation", name="Main navigation").get_by_role(\n'
+            '                                "link", name="Strategies"\n'
+            '                            ).click()',
+            source,
+        )
+
     def test_market_demo_date_fields_use_unique_aria_selectors(self):
         page = FakeDatePage()
 

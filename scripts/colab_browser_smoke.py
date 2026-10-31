@@ -1897,7 +1897,9 @@ def main() -> None:
                                     "symbol_max_weights": {"QLSMOKE": 0.1},
                                 }
                             )
-                            page.get_by_role("link", name="Strategies").click()
+                            page.get_by_role("navigation", name="Main navigation").get_by_role(
+                                "link", name="Strategies"
+                            ).click()
                             wait_for_main_heading(page, "Strategies")
                             page.locator("#strategies").get_by_role(
                                 "heading", name="Strategies", exact=True
