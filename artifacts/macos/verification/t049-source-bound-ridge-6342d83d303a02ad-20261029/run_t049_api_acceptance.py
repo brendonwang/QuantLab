@@ -23,7 +23,6 @@ sys.path.insert(0, str(ROOT / "packages" / "quantlab_core" / "src"))
 from scripts.colab_browser_smoke import (  # noqa: E402
     SMOKE_BACKTEST_END,
     SMOKE_BACKTEST_START,
-    model_backtest_receipt,
     source_bound_model_evidence_from_archive,
     validate_model_backtest_artifact,
 )
@@ -46,7 +45,9 @@ def request(base_url: str, path: str, *, method: str = "GET", payload=None, cont
         payload if isinstance(payload, bytes) else json.dumps(payload, sort_keys=True).encode()
     )
     headers = {"Content-Type": content_type} if content_type else {}
-    with urlopen(Request(base_url + path, data=body, headers=headers, method=method), timeout=30) as r:
+    with urlopen(
+        Request(base_url + path, data=body, headers=headers, method=method), timeout=30
+    ) as r:
         return json.load(r)
 
 
@@ -54,7 +55,12 @@ def main() -> None:
     actual_sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
     if actual_sha != SOURCE_SHA:
         raise RuntimeError(f"expected source SHA {SOURCE_SHA}, found {actual_sha}")
-    bundle, bundle_source_sha, holdout_start, holdout_end = source_bound_model_evidence_from_archive(
+    (
+        bundle,
+        bundle_source_sha,
+        holdout_start,
+        holdout_end,
+    ) = source_bound_model_evidence_from_archive(
         str(MODEL_ARCHIVE), MODEL_SOURCE_SHA, MODEL_BUNDLE_SHA256
     )
     bundle_sha = hashlib.sha256(bundle).hexdigest()
@@ -113,8 +119,12 @@ def main() -> None:
                 content_type="application/octet-stream",
             )
             assert imported["artifact_id"] == bundle_sha and imported["integrity_validated"] is True
-            registered = request(base_url, f"/api/models/{bundle_sha}/register", method="POST", payload=b"")
-            activated = request(base_url, f"/api/models/{bundle_sha}/activate", method="POST", payload=b"")
+            registered = request(
+                base_url, f"/api/models/{bundle_sha}/register", method="POST", payload=b""
+            )
+            activated = request(
+                base_url, f"/api/models/{bundle_sha}/activate", method="POST", payload=b""
+            )
             assert registered["artifact_id"] == activated["artifact_id"] == bundle_sha
             assert registered["registry_version"] == activated["registry_version"]
 
@@ -202,7 +212,9 @@ def main() -> None:
             )
             run_id = artifact["run_id"]
             result_path = OUTPUT / "backtest-result.json"
-            result_path.write_text(json.dumps(artifact, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+            result_path.write_text(
+                json.dumps(artifact, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+            )
 
             _stop(process)
             process = _start_api(port, env)
@@ -232,7 +244,9 @@ def main() -> None:
                 "performance_claim": False,
             }
             acceptance_path = OUTPUT / "t049-api-acceptance.json"
-            acceptance_path.write_text(json.dumps(record, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+            acceptance_path.write_text(
+                json.dumps(record, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+            )
             print(json.dumps(record, sort_keys=True, separators=(",", ":")))
             print(f"BACKTEST_RESULT={result_path}")
             print(f"ACCEPTANCE={acceptance_path}")
