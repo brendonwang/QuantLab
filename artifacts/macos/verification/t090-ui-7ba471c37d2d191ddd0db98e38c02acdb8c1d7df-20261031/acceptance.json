@@ -1,0 +1,94 @@
+{
+  "format": "quantlab-macos-browser-acceptance-v1",
+  "task": "T090",
+  "status": "focused_transactional_browser_slice_passed_release_pending",
+  "verified_at_utc": "2026-10-31T17:13:41Z",
+  "environment": {
+    "os": "macOS 26.5.1",
+    "architecture": "arm64",
+    "browser": "Google Chrome extension"
+  },
+  "tested_artifact": {
+    "application_source_sha": "7ba471c37d2d191ddd0db98e38c02acdb8c1d7df",
+    "static_export_source_sha": "7ba471c37d2d191ddd0db98e38c02acdb8c1d7df",
+    "package_sha256": "f345ac5995a51397a175a495a1a2ed4f8786ee9da79a03f03209dfd8ea4cb3d9",
+    "model_artifact_sha256": "12e2fb2ca542022f05681dfc70d43f19b3a2586aad220ba80893420f84ae8ae1",
+    "model": "Ridge regression",
+    "model_target": "absolute_five_session_open_to_open_return",
+    "model_bundle_version": "quantlab-ridge-synthetic-smoke",
+    "model_provenance": "unverified synthetic portability artifact"
+  },
+  "workflow": {
+    "data": {
+      "provider_label": "synthetic",
+      "license_label": "generated",
+      "origin": "synthetic_generated",
+      "symbol": "QLSMOKE",
+      "generated_demo_range": {
+        "start": "2019-10-01",
+        "end": "2024-02-02"
+      },
+      "input_bars_sha256": "6fb51e0d8af60ca0d64ecaeaf137dc3905616d3d4af04853157b2113c907bfce",
+      "data_rights_or_performance_claim": false
+    },
+    "model_import_register_activate": "passed in local UI",
+    "inference_before_restart": {
+      "session": "2024-01-02",
+      "symbol": "QLSMOKE",
+      "expected_absolute_return_5_sessions_displayed_percent": "0.061%",
+      "orders_created": false
+    },
+    "restart_and_browser_reload": "passed; API online and active model, strategy, and completed run remained visible",
+    "inference_after_restart": {
+      "session": "2024-01-02",
+      "symbol": "QLSMOKE",
+      "expected_absolute_return_5_sessions_displayed_percent": "0.061%",
+      "parity": "matches pre-restart UI result at displayed precision",
+      "orders_created": false
+    },
+    "strategy": {
+      "name": "Synthetic model optimized smoke",
+      "version": 2,
+      "allocation_method": "mean_variance",
+      "risk_aversion": 1.0,
+      "turnover_penalty": 0.0,
+      "min_cash_weight": 0.25,
+      "symbol_max_weights": {
+        "QLSMOKE": 0.1
+      }
+    },
+    "backtest": {
+      "job_id": 1,
+      "run_id": "abd4fee8af0b03f81427b62643ca3936ddd41857940d5bd99b0c89eb3dd19e39",
+      "status": "completed",
+      "code_revision": "7ba471c37d2d191ddd0db98e38c02acdb8c1d7df",
+      "shared_core_version": "0.1.0",
+      "period": {
+        "start": "2024-01-02",
+        "end": "2024-02-05",
+        "evaluation_sessions": 24
+      },
+      "model_artifact_sha256": "12e2fb2ca542022f05681dfc70d43f19b3a2586aad220ba80893420f84ae8ae1",
+      "input_bars_sha256": "6fb51e0d8af60ca0d64ecaeaf137dc3905616d3d4af04853157b2113c907bfce",
+      "result_payload_sha256": "287d930db6973b65a149844d6c1e6d7bdb3fef9adfcb5d338ad5739093ad639f",
+      "fills": 5,
+      "ending_equity_usd": 99984.34916415488,
+      "strategy_total_return": -0.00015650835845126831,
+      "synthetic_spy_benchmark_return": 0.009433813437662808,
+      "performance_claim": false
+    }
+  },
+  "colab_training": {
+    "source_sha": "7ba471c37d2d191ddd0db98e38c02acdb8c1d7df",
+    "run_id": "20261031T093300Z-42a38fed",
+    "execution": "free Colab CPU",
+    "model_export_sha256": "0a1ac6518381b61367d8b013bfbcda534903c2afe61cf84d9c124e5b93b75fc2",
+    "training_result_sha256": "3f26c0e2ea5ed6f327dadcc41652c8b818e52140ec2a07b7d8b634228a6f32b9",
+    "training_result_ui_import": "pending: the matching immutable dataset manifest was absent from the recovered evidence bundle"
+  },
+  "scope_limits": [
+    "This is generated synthetic data and a portability workflow; it is not market-performance evidence.",
+    "The full Playwright browser smoke remains pending because the local browser cache did not contain the Chromium revision requested by Playwright; the interactive Chrome workflow above was exercised manually.",
+    "The full release suite, full Ruff gate, large deterministic synthetic historical backtest, current-source macOS ARM64 CI, and final release acceptance remain separate gates."
+  ]
+}
