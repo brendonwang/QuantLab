@@ -1,4 +1,5 @@
 export type Strategy = { id: number; version: number; name: string; description: string | null; config: Record<string, unknown>; archived: boolean };
+export type CorporateActionEvent = { event_id: string; action_type: "cash_dividends" | "forward_splits" | "reverse_splits"; process_date: string; effective_date: string; record_sha256: string };
 export type DailyBar = {
   symbol: string; session: string; open: number; high: number; low: number; close: number;
   volume: number; provider: string; license: string;
@@ -7,6 +8,7 @@ export type DailyBar = {
   adjusted_high: number | null; adjusted_low: number | null; adjusted_close: number | null;
   adjusted_volume: number | null; dividend_cash: number; split_factor: number;
   corporate_actions_status: "unknown" | "snapshot" | "verified";
+  corporate_action_events: CorporateActionEvent[];
   operator_rights_attestation: RightsReview | null;
 };
 export type BackgroundJobStatus = "queued" | "running" | "completed" | "failed";

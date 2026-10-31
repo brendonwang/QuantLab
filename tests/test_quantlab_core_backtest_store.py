@@ -10,6 +10,7 @@ from quantlab_core import (
     FEATURE_COLUMNS,
     BacktestArtifactStore,
     BacktestPerformance,
+    CorporateActionEvent,
     DailyBacktestSnapshot,
     DailyOHLCV,
     EquityPoint,
@@ -21,6 +22,7 @@ from quantlab_core import (
     SimulatedOrderFill,
     SymbolSignal,
     analyze_backtest,
+    input_bars_sha256,
 )
 
 
@@ -32,6 +34,7 @@ def bar(
     session=date(2024, 4, 1),
     data_origin="unspecified",
     corporate_actions_status="unknown",
+    corporate_action_events=(),
 ):
     return DailyOHLCV(
         symbol,
@@ -49,6 +52,7 @@ def bar(
         license=license,
         data_origin=data_origin,
         corporate_actions_status=corporate_actions_status,
+        corporate_action_events=corporate_action_events,
     )
 
 
@@ -89,6 +93,29 @@ REVISION = "a" * 40
 
 
 class BacktestArtifactStoreTests(unittest.TestCase):
+    def test_corporate_action_events_change_fingerprint_deterministically(self):
+        actions = (
+            CorporateActionEvent(
+                "00000000-0000-0000-0000-000000000002",
+                "forward_splits",
+                date(2024, 3, 29),
+                date(2024, 4, 1),
+                "b" * 64,
+            ),
+            CorporateActionEvent(
+                "00000000-0000-0000-0000-000000000001",
+                "cash_dividends",
+                date(2024, 3, 29),
+                date(2024, 4, 1),
+                "a" * 64,
+            ),
+        )
+        first = bar(corporate_action_events=actions)
+        reordered = bar(corporate_action_events=tuple(reversed(actions)))
+        self.assertEqual(first.corporate_action_events, reordered.corporate_action_events)
+        self.assertEqual(input_bars_sha256([first]), input_bars_sha256([reordered]))
+        self.assertNotEqual(input_bars_sha256([first]), input_bars_sha256([bar()]))
+
     def test_read_and_idempotent_write_reject_symlinked_artifact(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

@@ -2427,6 +2427,16 @@ def _bar_payload(bar):
         "dividend_cash": bar.dividend_cash,
         "split_factor": bar.split_factor,
         "corporate_actions_status": bar.corporate_actions_status,
+        "corporate_action_events": [
+            {
+                "event_id": event.event_id,
+                "action_type": event.action_type,
+                "process_date": event.process_date.isoformat(),
+                "effective_date": event.effective_date.isoformat(),
+                "record_sha256": event.record_sha256,
+            }
+            for event in bar.corporate_action_events
+        ],
         "operator_rights_attestation": (
             json.loads(bar.rights_review_json) if bar.rights_review_json is not None else None
         ),

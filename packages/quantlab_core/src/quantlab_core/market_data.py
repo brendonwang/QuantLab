@@ -1,6 +1,7 @@
 """Small validated market-data contracts and deterministic fixtures."""
 
 import csv
+import hashlib
 import json
 from dataclasses import dataclass, replace
 from datetime import date, datetime
@@ -86,6 +87,37 @@ class Universe:
 
 
 @dataclass(frozen=True)
+class CorporateActionEvent:
+    event_id: str
+    action_type: str
+    process_date: date
+    effective_date: date
+    record_sha256: str
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.event_id, str):
+            raise ValueError("event_id must be a UUID")
+        try:
+            object.__setattr__(self, "event_id", str(UUID(self.event_id)))
+        except (ValueError, TypeError, AttributeError):
+            raise ValueError("event_id must be a UUID") from None
+        if not isinstance(self.action_type, str) or self.action_type not in {
+            "cash_dividends", "forward_splits", "reverse_splits"
+        }:
+            raise ValueError("unsupported corporate action type")
+        for name in ("process_date", "effective_date"):
+            value = getattr(self, name)
+            if not isinstance(value, date) or isinstance(value, datetime):
+                raise ValueError(f"{name} must be a date")
+        if (
+            not isinstance(self.record_sha256, str)
+            or len(self.record_sha256) != 64
+            or any(character not in "0123456789abcdef" for character in self.record_sha256)
+        ):
+            raise ValueError("record_sha256 must be a lowercase SHA-256 hex digest")
+
+
+@dataclass(frozen=True)
 class DailyOHLCV:
     symbol: str
     session: date
@@ -107,6 +139,7 @@ class DailyOHLCV:
     rights_review_json: str | None = None
     data_origin: str = "unspecified"
     corporate_actions_status: str = "unknown"
+    corporate_action_events: tuple[CorporateActionEvent, ...] = ()
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "symbol", _symbol(self.symbol))
@@ -149,6 +182,20 @@ class DailyOHLCV:
             self.corporate_actions_status not in {"unknown", "snapshot", "verified"}
         ):
             raise ValueError("corporate_actions_status must be unknown, snapshot, or verified")
+        if not isinstance(self.corporate_action_events, tuple) or any(
+            not isinstance(event, CorporateActionEvent) for event in self.corporate_action_events
+        ):
+            raise ValueError("corporate_action_events must contain CorporateActionEvent records")
+        if any(event.effective_date != self.session for event in self.corporate_action_events):
+            raise ValueError("corporate action events must match the bar session")
+        event_ids = [event.event_id for event in self.corporate_action_events]
+        if len(event_ids) != len(set(event_ids)):
+            raise ValueError("corporate action event ids must be unique per bar")
+        object.__setattr__(
+            self,
+            "corporate_action_events",
+            tuple(sorted(self.corporate_action_events, key=lambda event: event.event_id)),
+        )
 
 
 class FixtureMarketDataProvider:
@@ -363,15 +410,16 @@ class AlpacaMarketDataProvider:
     _ACTIONS_ENDPOINT = "https://data.alpaca.markets/v1/corporate-actions"
     requires_full_range_refresh = True
     _ACTION_FIELDS = {
-        "cash_dividends": ({"symbol", "cusip", "rate", "special", "foreign", "ex_date"},
+        "cash_dividends": ({"symbol", "cusip", "rate", "special", "foreign"},
                            {"currency", "isin", "sub_type", "record_date", "payable_date",
                             "due_bill_on_date", "due_bill_off_date"}),
-        "forward_splits": ({"symbol", "cusip", "new_rate", "old_rate", "ex_date"},
+        "forward_splits": ({"symbol", "cusip", "new_rate", "old_rate"},
                            {"currency", "isin", "record_date", "payable_date",
                             "due_bill_redemption_date"}),
-        "reverse_splits": ({"symbol", "old_cusip", "new_cusip", "new_rate", "old_rate",
-                            "ex_date"}, {"new_symbol", "currency", "isin", "record_date",
-                                         "payable_date"}),
+        "reverse_splits": (
+            {"symbol", "old_cusip", "new_cusip", "new_rate", "old_rate"},
+            {"new_symbol", "currency", "isin", "record_date", "payable_date"},
+        ),
         "unit_splits": ({"old_symbol", "old_cusip", "old_rate", "new_symbol", "new_cusip",
                          "new_rate", "alternate_symbol", "alternate_cusip", "alternate_rate",
                          "effective_date"}, {"payable_date", "currency", "isin", "old_isin",
@@ -469,11 +517,12 @@ class AlpacaMarketDataProvider:
                 license=license_text,
             )
         actions = self._get_corporate_actions(ticker, start, end)
-        for session, (dividend_cash, split_factor) in actions.items():
+        for session, (dividend_cash, split_factor, events) in actions.items():
             if session not in bars:
                 raise ValueError("Alpaca corporate action has no matching raw bar session")
             bars[session] = replace(
-                bars[session], dividend_cash=dividend_cash, split_factor=split_factor
+                bars[session], dividend_cash=dividend_cash, split_factor=split_factor,
+                corporate_action_events=events,
             )
         return tuple(sorted(bars.values(), key=lambda bar: bar.session))
 
@@ -570,7 +619,7 @@ class AlpacaMarketDataProvider:
 
     def _get_corporate_actions(
         self, ticker: str, start: date, end: date
-    ) -> dict[date, tuple[float, float]]:
+    ) -> dict[date, tuple[float, float, tuple[CorporateActionEvent, ...]]]:
         actions_endpoint = self._ACTIONS_ENDPOINT
         query = {
             "symbols": ticker,
@@ -583,6 +632,7 @@ class AlpacaMarketDataProvider:
         }
         revisions: dict[str, str] = {}
         by_session: dict[date, list[Decimal]] = {}
+        events_by_session: dict[date, list[CorporateActionEvent]] = {}
         page_token: str | None = None
         seen_tokens: set[str] = set()
         while True:
@@ -635,7 +685,9 @@ class AlpacaMarketDataProvider:
                         if not isinstance(event_id, str):
                             raise ValueError
                         event_id = str(UUID(event_id))
-                        fingerprint = json.dumps(record, sort_keys=True, separators=(",", ":"))
+                        fingerprint = json.dumps(
+                            record, sort_keys=True, separators=(",", ":"), allow_nan=False
+                        )
                         if event_id in revisions:
                             if revisions[event_id] != fingerprint:
                                 raise ValueError("revised duplicate")
@@ -684,9 +736,16 @@ class AlpacaMarketDataProvider:
                         if symbols and ticker not in symbols:
                             continue
                         if supported:
-                            if "ex_date" not in record:
-                                raise ValueError("supported action has no ex-date")
-                            effective = date.fromisoformat(record["ex_date"])
+                            event_dates = {
+                                record[field]
+                                for field in ("ex_date", "effective_date")
+                                if record.get(field) is not None
+                            }
+                            if len(event_dates) != 1:
+                                raise ValueError(
+                                    "supported action has no unambiguous effective date"
+                                )
+                            effective = date.fromisoformat(event_dates.pop())
                             if not start <= effective <= end:
                                 continue
                         else:
@@ -727,6 +786,15 @@ class AlpacaMarketDataProvider:
                         by_session.setdefault(effective, [Decimal(0), Decimal(1)])
                         by_session[effective][0] += cash
                         by_session[effective][1] *= factor
+                        events_by_session.setdefault(effective, []).append(
+                            CorporateActionEvent(
+                                event_id,
+                                action_type,
+                                date.fromisoformat(process_date),
+                                effective,
+                                hashlib.sha256(fingerprint.encode("utf-8")).hexdigest(),
+                            )
+                        )
             except (
                 KeyError,
                 TypeError,
@@ -744,5 +812,10 @@ class AlpacaMarketDataProvider:
             seen_tokens.add(next_token)
             page_token = next_token
         return {
-            session: (float(values[0]), float(values[1])) for session, values in by_session.items()
+            session: (
+                float(values[0]),
+                float(values[1]),
+                tuple(sorted(events_by_session[session], key=lambda event: event.event_id)),
+            )
+            for session, values in by_session.items()
         }

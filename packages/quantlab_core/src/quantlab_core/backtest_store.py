@@ -187,6 +187,19 @@ def _bar_data(bar: DailyOHLCV) -> dict[str, object]:
         value = getattr(bar, item.name)
         if item.name == "session":
             value = value.isoformat()
+        elif item.name == "corporate_action_events":
+            if not value:
+                continue
+            value = [
+                {
+                    "event_id": event.event_id,
+                    "action_type": event.action_type,
+                    "process_date": event.process_date.isoformat(),
+                    "effective_date": event.effective_date.isoformat(),
+                    "record_sha256": event.record_sha256,
+                }
+                for event in value
+            ]
         elif (
             item.name
             in {

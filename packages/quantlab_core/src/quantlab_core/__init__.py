@@ -35,6 +35,7 @@ from .ledger import CorporateActionEntry, LedgerEntry, PortfolioLedger
 from .lightgbm_regression import LightGBMRegressor
 from .market_data import (
     AlpacaMarketDataProvider,
+    CorporateActionEvent,
     CsvDailyMarketDataProvider,
     DailyOHLCV,
     FixtureMarketDataProvider,
@@ -94,6 +95,7 @@ from .transaction_costs import TransactionCostEstimate, TransactionCostModel
 
 __all__ = [
     "CsvDailyMarketDataProvider",
+    "CorporateActionEvent",
     "DailyOHLCV",
     "AlpacaMarketDataProvider",
     "DailyBacktestSnapshot",

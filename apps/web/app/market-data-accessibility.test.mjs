@@ -4,6 +4,7 @@ import test from "node:test";
 import { operatorRightsReviewCoverage } from "./market-data-provenance.mjs";
 
 const source = await readFile(new URL("./market-data-panel.tsx", import.meta.url), "utf8");
+const apiClient = await readFile(new URL("./api-client.ts", import.meta.url), "utf8");
 const styles = await readFile(new URL("./globals.css", import.meta.url), "utf8");
 
 test("Market Data controls stack on narrow phone screens", () => {
@@ -22,9 +23,18 @@ test("stored-symbol and corporate-action tables have identifying captions", () =
   assert.match(source, /<caption>Corporate actions reported in persisted daily bars<\/caption>/);
 });
 
+test("provider action provenance is typed and rendered as escaped event fields", () => {
+  assert.match(apiClient, /corporate_action_events: CorporateActionEvent\[\]/);
+  assert.match(apiClient, /record_sha256: string/);
+  assert.match(source, /bars\?\.flatMap\(\(bar\) => bar\.corporate_action_events\)/);
+  assert.match(source, /<caption>Persisted provider corporate-action event provenance<\/caption>/);
+  assert.match(source, /\{event\.event_id\}[\s\S]*?\{event\.record_sha256\}/);
+  assert.doesNotMatch(source, /dangerouslySetInnerHTML/);
+});
+
 test("Market Data reports action-coverage counts without treating attestation as proof", () => {
   assert.match(source, /quality\.corporate_actions_status_counts\.verified[\s\S]*?quality\.corporate_actions_status_counts\.snapshot[\s\S]*?quality\.corporate_actions_status_counts\.unknown/);
-  assert.match(source, /Verified is an operator attestation, not independent proof/);
+  assert.match(source, /“verified” is an operator attestation, not independent proof/);
   assert.match(source, /Raw action-sensitive calculations require verified coverage for the full interval/);
 });
 

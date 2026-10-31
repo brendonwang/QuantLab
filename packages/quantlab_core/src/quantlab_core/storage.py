@@ -1,5 +1,6 @@
 """Local Parquet persistence and DuckDB queries for daily bars."""
 
+import json
 import os
 import shutil
 import tempfile
@@ -9,7 +10,7 @@ from typing import Iterable
 
 import duckdb
 
-from .market_data import DailyOHLCV, _symbol
+from .market_data import CorporateActionEvent, DailyOHLCV, _symbol
 
 
 class ParquetMarketDataStore:
@@ -42,6 +43,7 @@ class ParquetMarketDataStore:
                     rights_review_json VARCHAR,
                     data_origin VARCHAR NOT NULL DEFAULT 'unspecified',
                     corporate_actions_status VARCHAR NOT NULL DEFAULT 'unknown',
+                    corporate_action_events VARCHAR NOT NULL DEFAULT '[]',
                     PRIMARY KEY (symbol, session)
                 )"""
             )
@@ -60,6 +62,7 @@ class ParquetMarketDataStore:
                 ("rights_review_json", "VARCHAR", ""),
                 ("data_origin", "VARCHAR", "DEFAULT 'unspecified'"),
                 ("corporate_actions_status", "VARCHAR", "DEFAULT 'unknown'"),
+                ("corporate_action_events", "VARCHAR", "DEFAULT '[]'"),
             ):
                 if name not in columns:
                     self._connection.execute(
@@ -93,6 +96,7 @@ class ParquetMarketDataStore:
                     "rights_review_json",
                     "data_origin",
                     "corporate_actions_status",
+                    "corporate_action_events",
                 )
                 defaults = {
                     "adjusted_open": "NULL",
@@ -105,6 +109,7 @@ class ParquetMarketDataStore:
                     "rights_review_json": "NULL",
                     "data_origin": "'unspecified'",
                     "corporate_actions_status": "'unknown'",
+                    "corporate_action_events": "'[]'",
                 }
                 select_fields = ", ".join(
                     field if field in snapshot_columns else defaults[field] for field in fields
@@ -190,6 +195,20 @@ class ParquetMarketDataStore:
                 b.rights_review_json,
                 b.data_origin,
                 b.corporate_actions_status,
+                json.dumps(
+                    [
+                        {
+                            "event_id": event.event_id,
+                            "action_type": event.action_type,
+                            "process_date": event.process_date.isoformat(),
+                            "effective_date": event.effective_date.isoformat(),
+                            "record_sha256": event.record_sha256,
+                        }
+                        for event in b.corporate_action_events
+                    ],
+                    sort_keys=True,
+                    separators=(",", ":"),
+                ),
             )
             for b in records
         ]
@@ -204,7 +223,7 @@ class ParquetMarketDataStore:
                 try:
                     self._connection.executemany(
                         "INSERT INTO incoming VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, "
-                        "?, ?, ?, ?, ?)",
+                        "?, ?, ?, ?, ?, ?)",
                         rows,
                     )
                     if replacement is None:
@@ -250,7 +269,8 @@ class ParquetMarketDataStore:
                            data_origin = CASE WHEN excluded.data_origin = 'unspecified'
                                               THEN daily_bars.data_origin
                                               ELSE excluded.data_origin END,
-                           corporate_actions_status = excluded.corporate_actions_status"""
+                           corporate_actions_status = excluded.corporate_actions_status,
+                           corporate_action_events = excluded.corporate_action_events"""
                     )
                 finally:
                     self._connection.execute("DROP TABLE incoming")
@@ -319,11 +339,26 @@ class ParquetMarketDataStore:
             """SELECT symbol, session, open, high, low, close, volume, provider, license,
                       adjusted_open, adjusted_high, adjusted_low, adjusted_close, adjusted_volume,
                       dividend_cash, split_factor, rights_review_json, data_origin,
-                      corporate_actions_status
+                      corporate_actions_status, corporate_action_events
                FROM daily_bars WHERE symbol = ? AND session BETWEEN ? AND ? ORDER BY session""",
             [ticker, start, end],
         ).fetchall()
-        return tuple(DailyOHLCV(*row) for row in rows)
+        return tuple(
+            DailyOHLCV(
+                *row[:-1],
+                corporate_action_events=tuple(
+                    CorporateActionEvent(
+                        event["event_id"],
+                        event["action_type"],
+                        date.fromisoformat(event["process_date"]),
+                        date.fromisoformat(event["effective_date"]),
+                        event["record_sha256"],
+                    )
+                    for event in json.loads(row[-1] or "[]")
+                ),
+            )
+            for row in rows
+        )
 
     def search_instruments(self, query: str) -> tuple[dict[str, object], ...]:
         ticker = _symbol(query)

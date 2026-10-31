@@ -60,6 +60,7 @@ from pydantic import ValidationError
 from quantlab_core import (
     FEATURE_COLUMNS,
     BacktestArtifactStore,
+    CorporateActionEvent,
     CovarianceEstimate,
     DailyOHLCV,
     LightGBMRegressor,
@@ -1338,7 +1339,16 @@ class ApiTest(unittest.TestCase):
             )
             for bar in synthetic_daily_bars(("SPY", "AAA", "BBB"), fixture_sessions, seed=12)
         ]
-        pl.DataFrame([asdict(bar) for bar in bars]).write_parquet(directory / "bars.parquet")
+        pl.DataFrame(
+            [
+                {
+                    name: value
+                    for name, value in asdict(bar).items()
+                    if name != "corporate_action_events"
+                }
+                for bar in bars
+            ]
+        ).write_parquet(directory / "bars.parquet")
         pl.DataFrame(
             {
                 "session": fixture_sessions,
@@ -3707,6 +3717,13 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(created.json()["config"], {})
 
     def test_market_data_read_round_trip_and_validation(self):
+        action = CorporateActionEvent(
+            "00000000-0000-0000-0000-000000000001",
+            "cash_dividends",
+            date(2024, 1, 1),
+            date(2024, 1, 2),
+            "a" * 64,
+        )
         bar = DailyOHLCV(
             "SPY",
             date(2024, 1, 2),
@@ -3725,6 +3742,7 @@ class ApiTest(unittest.TestCase):
             0.25,
             2,
             corporate_actions_status="snapshot",
+            corporate_action_events=(action,),
         )
         database = Path(self.temp_dir.name) / "market-data" / "market.duckdb"
         with ParquetMarketDataStore(database) as store:
@@ -3754,6 +3772,15 @@ class ApiTest(unittest.TestCase):
                     "dividend_cash": 0.25,
                     "split_factor": 2,
                     "corporate_actions_status": "snapshot",
+                    "corporate_action_events": [
+                        {
+                            "event_id": "00000000-0000-0000-0000-000000000001",
+                            "action_type": "cash_dividends",
+                            "process_date": "2024-01-01",
+                            "effective_date": "2024-01-02",
+                            "record_sha256": "a" * 64,
+                        }
+                    ],
                     "operator_rights_attestation": None,
                 }
             ],
@@ -4635,7 +4662,17 @@ class ApiTest(unittest.TestCase):
 
     def test_market_data_quality_reports_missing_sessions_and_snapshot_fingerprint(self):
         bars = (
-            DailyOHLCV("SPY", date(2024, 1, 2), 10, 12, 9, 11, 100, "Fixture", "local"),
+            DailyOHLCV(
+                "SPY", date(2024, 1, 2), 10, 12, 9, 11, 100, "Fixture", "local",
+                corporate_actions_status="snapshot",
+                corporate_action_events=(CorporateActionEvent(
+                    "00000000-0000-0000-0000-000000000001",
+                    "cash_dividends",
+                    date(2024, 1, 1),
+                    date(2024, 1, 2),
+                    "b" * 64,
+                ),),
+            ),
             DailyOHLCV("SPY", date(2024, 1, 4), 11, 13, 10, 12, 110, "Fixture", "local"),
         )
         database = Path(self.temp_dir.name) / "market-data" / "market.duckdb"
@@ -4654,6 +4691,14 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(report["duplicate_sessions"], [])
         self.assertEqual(report["unexpected_sessions"], [])
         self.assertEqual(report["snapshot_sha256"], input_bars_sha256(bars))
+        without_events = (
+            DailyOHLCV(
+                "SPY", date(2024, 1, 2), 10, 12, 9, 11, 100, "Fixture", "local",
+                corporate_actions_status="snapshot",
+            ),
+            bars[1],
+        )
+        self.assertNotEqual(report["snapshot_sha256"], input_bars_sha256(without_events))
 
         empty = self.client.get(
             "/api/market-data/QQQ/quality?start=2024-01-02&end=2024-01-04"

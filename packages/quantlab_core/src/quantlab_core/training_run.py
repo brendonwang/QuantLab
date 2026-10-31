@@ -43,7 +43,7 @@ _MANIFEST_FORMAT = "quantlab-training-dataset-v2"
 _ALPACA_MANIFEST_FORMAT = "quantlab-training-dataset-v3"
 _SYNTHETIC_MANIFEST_FORMAT = "quantlab-synthetic-training-dataset-v1"
 _SYNTHETIC_GENERATOR = "quantlab_core.synthetic_daily_bars"
-_BAR_FIELDS = {field.name for field in fields(DailyOHLCV)}
+_BAR_FIELDS = {field.name for field in fields(DailyOHLCV)} - {"corporate_action_events"}
 _BAR_METADATA_DEFAULTS = {
     "rights_review_json": None,
     "data_origin": "unspecified",
@@ -180,7 +180,12 @@ def make_synthetic_training_dataset_manifest(
         raise FileExistsError("synthetic training dataset files already exist")
 
     bars = synthetic_daily_bars(tickers, dates, seed)
-    bars_frame = pl.DataFrame([asdict(bar) for bar in bars])
+    bars_frame = pl.DataFrame(
+        [
+            {name: value for name, value in asdict(bar).items() if name in _BAR_FIELDS}
+            for bar in bars
+        ]
+    )
     eligible_symbols = [symbol for symbol in tickers if symbol != "SPY"]
     eligibility_frame = pl.DataFrame(
         {"session": dates, "symbols": [eligible_symbols for _ in dates]},

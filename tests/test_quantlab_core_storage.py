@@ -3,12 +3,19 @@ from unittest.mock import patch
 
 import duckdb
 import pytest
-from quantlab_core import DailyOHLCV, ParquetMarketDataStore
+from quantlab_core import CorporateActionEvent, DailyOHLCV, ParquetMarketDataStore
 
 
 def test_parquet_store_round_trips_metadata_and_rejects_provenance_conflicts(tmp_path):
     database = tmp_path / "market.duckdb"
     rights_review = '{"plan_tier":"Team","provider":"Tiingo"}'
+    action = CorporateActionEvent(
+        "00000000-0000-0000-0000-000000000001",
+        "cash_dividends",
+        date(2024, 1, 1),
+        date(2024, 1, 2),
+        "a" * 64,
+    )
     bar = DailyOHLCV(
         "spy",
         date(2024, 1, 2),
@@ -28,6 +35,7 @@ def test_parquet_store_round_trips_metadata_and_rejects_provenance_conflicts(tmp
         2,
         rights_review,
         corporate_actions_status="snapshot",
+        corporate_action_events=(action,),
     )
 
     with ParquetMarketDataStore(database) as store:
@@ -181,6 +189,7 @@ def test_migrates_legacy_database_and_parquet_snapshot(tmp_path):
         assert recovered.rights_review_json is None
         assert recovered.data_origin == "unspecified"
         assert recovered.corporate_actions_status == "unknown"
+        assert recovered.corporate_action_events == ()
 
 
 def test_parquet_store_rejects_duplicate_batch_keys(tmp_path):
@@ -293,6 +302,7 @@ def test_existing_catalog_refreshes_its_parquet_snapshot(tmp_path):
         migrated = store.get_daily("SPY", date(2024, 1, 2), date(2024, 1, 2))
         assert len(migrated) == 1
         assert migrated[0].corporate_actions_status == "unknown"
+        assert migrated[0].corporate_action_events == ()
     database.unlink()
     with ParquetMarketDataStore(database) as store:
         assert len(store.get_daily("SPY", date(2024, 1, 2), date(2024, 1, 2))) == 1

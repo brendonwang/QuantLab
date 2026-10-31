@@ -105,7 +105,16 @@ class TrainingRunTests(unittest.TestCase):
         bars = tuple(
             replace(bar, provider="tiingo", license="licensed test fixture") for bar in bars
         )
-        pl.DataFrame([asdict(bar) for bar in bars]).write_parquet(self.directory / "bars.parquet")
+        pl.DataFrame(
+            [
+                {
+                    name: value
+                    for name, value in asdict(bar).items()
+                    if name != "corporate_action_events"
+                }
+                for bar in bars
+            ]
+        ).write_parquet(self.directory / "bars.parquet")
         pl.DataFrame(
             {
                 "session": sessions,
@@ -233,7 +242,16 @@ class TrainingRunTests(unittest.TestCase):
                     corporate_actions_status="snapshot",
                 )
             )
-        pl.DataFrame([asdict(bar) for bar in bars]).write_parquet(self.directory / "bars.parquet")
+        pl.DataFrame(
+            [
+                {
+                    name: value
+                    for name, value in asdict(bar).items()
+                    if name != "corporate_action_events"
+                }
+                for bar in bars
+            ]
+        ).write_parquet(self.directory / "bars.parquet")
         manifest = make_training_dataset_manifest(
             self.directory,
             provider="Alpaca",
@@ -411,6 +429,10 @@ class TrainingRunTests(unittest.TestCase):
                 second_dir, symbols=("AAA", "SPY"), sessions=sessions, seed=17
             )
             self.assertEqual(manifest, repeated_manifest)
+            self.assertNotIn(
+                "corporate_action_events",
+                pl.read_parquet(first_dir / "bars.parquet").columns,
+            )
             for name in ("bars.parquet", "eligibility.parquet"):
                 self.assertEqual((first_dir / name).read_bytes(), (second_dir / name).read_bytes())
 
@@ -907,7 +929,21 @@ class TrainingRunTests(unittest.TestCase):
             for bar in synthetic_daily_bars(("SPY", "AAA", "BBB"), sessions[337:339], seed=13)
         )
         bars = pl.read_parquet(bars_path)
-        pl.concat([bars, pl.DataFrame([asdict(bar) for bar in extra])]).write_parquet(bars_path)
+        pl.concat(
+            [
+                bars,
+                pl.DataFrame(
+                    [
+                        {
+                            name: value
+                            for name, value in asdict(bar).items()
+                            if name != "corporate_action_events"
+                        }
+                        for bar in extra
+                    ]
+                ),
+            ]
+        ).write_parquet(bars_path)
         eligibility_path = self.directory / "eligibility.parquet"
         eligibility = pl.read_parquet(eligibility_path)
         pl.concat(

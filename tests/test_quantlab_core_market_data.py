@@ -1,3 +1,4 @@
+import hashlib
 import json
 import tempfile
 import unittest
@@ -8,6 +9,7 @@ from urllib.parse import parse_qs, urlparse
 
 from quantlab_core import (
     AlpacaMarketDataProvider,
+    CorporateActionEvent,
     CsvDailyMarketDataProvider,
     DailyOHLCV,
     FixtureMarketDataProvider,
@@ -66,6 +68,24 @@ class MarketDataTests(unittest.TestCase):
             values.update(kwargs)
             with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):
                 DailyOHLCV(**values)
+
+    def test_corporate_action_event_validates_and_normalizes_provenance(self):
+        event = CorporateActionEvent(
+            "00000000-0000-0000-0000-00000000000A",
+            "cash_dividends",
+            date(2024, 1, 2),
+            date(2024, 1, 3),
+            "a" * 64,
+        )
+        self.assertEqual(event.event_id, "00000000-0000-0000-0000-00000000000a")
+        for args in (
+            ("bad", "cash_dividends", date(2024, 1, 2), date(2024, 1, 3), "a" * 64),
+            (event.event_id, "stock_dividends", date(2024, 1, 2), date(2024, 1, 3), "a" * 64),
+            (event.event_id, "cash_dividends", datetime(2024, 1, 2), date(2024, 1, 3), "a" * 64),
+            (event.event_id, "cash_dividends", date(2024, 1, 2), date(2024, 1, 3), "g" * 64),
+        ):
+            with self.subTest(args=args), self.assertRaises(ValueError):
+                CorporateActionEvent(*args)
 
     def test_rights_review_must_be_a_small_canonical_json_object(self):
         review = '{"provider":"Tiingo","reviewed_on":"2026-10-17"}'
@@ -573,6 +593,35 @@ class MarketDataTests(unittest.TestCase):
         self.assertEqual(bars[0].corporate_actions_status, "snapshot")
         self.assertAlmostEqual(bars[0].dividend_cash, 0.3)
         self.assertAlmostEqual(bars[0].split_factor, 0.75)
+        self.assertEqual(
+            [(event.action_type, event.event_id) for event in bars[0].corporate_action_events],
+            [
+                ("cash_dividends", "00000000-0000-0000-0000-000000000001"),
+                ("cash_dividends", "00000000-0000-0000-0000-000000000002"),
+                ("forward_splits", "00000000-0000-0000-0000-000000000003"),
+                ("forward_splits", "00000000-0000-0000-0000-000000000007"),
+            ],
+        )
+        self.assertTrue(
+            all(event.process_date == date.today() for event in bars[0].corporate_action_events)
+        )
+        self.assertTrue(
+            all(
+                event.effective_date == bars[0].session
+                for event in bars[0].corporate_action_events
+            )
+        )
+        self.assertEqual(
+            bars[0].corporate_action_events[0].record_sha256,
+            hashlib.sha256(
+                json.dumps(actions[0], sort_keys=True, separators=(",", ":"), allow_nan=False)
+                .encode("utf-8")
+            ).hexdigest(),
+        )
+        self.assertEqual(
+            set(bars[0].corporate_action_events[0].__dict__),
+            {"event_id", "action_type", "process_date", "effective_date", "record_sha256"},
+        )
         action_requests = [call.args[0] for call in fetch.call_args_list[2:]]
         self.assertEqual(len(action_requests), 2)
         first_query = parse_qs(urlparse(action_requests[0].full_url).query)
@@ -619,7 +668,7 @@ class MarketDataTests(unittest.TestCase):
                         "symbol": "SPY", "old_cusip": "123456789",
                         "new_cusip": "123456789", "new_rate": 1, "old_rate": 4,
                         "process_date": process_date.isoformat(),
-                        "ex_date": session.isoformat(),
+                        "effective_date": session.isoformat(),
                     }]},
                     "next_page_token": None,
                 }),
@@ -630,6 +679,7 @@ class MarketDataTests(unittest.TestCase):
         self.assertEqual(bars[0].session, session)
         self.assertEqual(bars[0].split_factor, 0.25)
         self.assertEqual(bars[0].corporate_actions_status, "snapshot")
+        self.assertEqual(bars[0].corporate_action_events[0].action_type, "reverse_splits")
 
     def test_alpaca_rejects_malformed_corporate_action_symbols(self):
         class Response:
