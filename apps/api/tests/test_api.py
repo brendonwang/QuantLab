@@ -4579,6 +4579,34 @@ class ApiTest(unittest.TestCase):
         changed_review["terms_url"] = "https://example.invalid/terms"
         self.assertFalse(main._valid_alpaca_rights_review(changed_review))
 
+    def test_alpaca_ingestion_missing_either_prerequisite_creates_no_job(self):
+        cases = (
+            (
+                "rights review",
+                {
+                    "ALPACA_PAPER_API_KEY": "fixture-key",
+                    "ALPACA_PAPER_SECRET_KEY": "fixture-secret",
+                },
+            ),
+            ("credentials", {"ALPACA_MARKET_DATA_RIGHTS_REVIEW_JSON": ALPACA_REVIEW}),
+        )
+        engine = main._ensure_database(Settings(Path(self.temp_dir.name)))
+        for missing, env in cases:
+            with self.subTest(missing=missing):
+                with patch.dict(
+                    os.environ,
+                    {"QUANTLAB_DATA_DIR": self.temp_dir.name, **env},
+                    clear=True,
+                ):
+                    response = self.client.post(
+                        "/api/market-data/SPY/ingest?start=2024-01-02&end=2024-01-03"
+                        "&provider=alpaca"
+                    )
+                self.assertEqual(response.status_code, 503, response.text)
+                with Session(engine) as session:
+                    jobs = session.scalars(select(MarketDataIngestionJob)).all()
+                self.assertEqual(jobs, [])
+
     def test_alpaca_diagnostics_report_review_and_key_presence_without_secrets(self):
         api_key, secret_key = "alpaca-diagnostic-key", "alpaca-diagnostic-secret"
         with patch.dict(
