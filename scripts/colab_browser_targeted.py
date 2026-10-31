@@ -2009,6 +2009,7 @@ def mock_backtest_progress(page) -> dict[str, object]:
         "history_failures_after_result": 0,
         "history_successes_after_result": 0,
         "retry_before_history_success": False,
+        "export_requests": 0,
         "strategy": strategy,
         "submitted_snapshots": {},
     }
@@ -2078,6 +2079,20 @@ def mock_backtest_progress(page) -> dict[str, object]:
     def mock_backtests(route) -> None:
         path = route.request.url.split("?", 1)[0]
         snapshots = state["submitted_snapshots"]
+        if route.request.method == "GET" and path.endswith("/export"):
+            state["export_requests"] += 1
+            route.fulfill(
+                json={
+                    "run_id": "targeted-chart-accessibility",
+                    "result": {
+                        "daily": [
+                            {"session": "2024-01-02", "equity": 100000},
+                            {"session": "2024-01-03", "equity": 101250},
+                        ]
+                    },
+                }
+            )
+            return
         if route.request.method == "POST" and path.endswith("/api/backtests"):
             payload = route.request.post_data_json
             if payload["strategy_id"] != strategy["id"]:
@@ -2193,7 +2208,7 @@ def mock_backtest_progress(page) -> dict[str, object]:
         route.fulfill(json=rows)
 
     page.route("**/api/backtests**", mock_backtests)
-    page.route("**/api/backtests/1/result", mock_result)
+    page.route("**/api/backtests/*/result", mock_result)
     page.route("**/api/models", lambda route: route.fulfill(json=[]))
 
     def mock_strategies(route) -> None:
@@ -2738,6 +2753,13 @@ def restart_portfolio_api(page, base_url: str, process, env: dict[str, str], log
 
 def check_backtest_progress(page, state: dict[str, object]) -> None:
     section = page.get_by_role("region", name="Backtest jobs and results")
+    order_posts: list[str] = []
+    page.on(
+        "request",
+        lambda request: order_posts.append(request.url)
+        if request.method == "POST" and "/orders" in request.url
+        else None,
+    )
     status = page.get_by_role("status")
     job_status = page.locator(".bt-status")
     progress = page.get_by_role("progressbar", name="Simulation session progress")
@@ -2900,6 +2922,77 @@ def check_backtest_progress(page, state: dict[str, object]) -> None:
         raise AssertionError(
             f"Backtest history polling overlapped a delayed request: {history_fetches}"
         )
+
+    state["keep_polling_after_completion"] = False
+    run_selector = section.get_by_label("SELECT RUN")
+    result_request_baseline = state["result_requests"]
+    submission_baseline = len(state["submitted_snapshots"])
+    page.evaluate("window.__quantlabHoldNextBacktestResultUntilAbort = true")
+    run_selector.select_option("2")
+    job_status.locator("strong").filter(has_text="Run #2 · completed").wait_for(
+        timeout=10000
+    )
+    loading_result = section.get_by_text(
+        "Loading saved backtest results…", exact=True
+    )
+    loading_result.wait_for(timeout=10000)
+    page.wait_for_function(
+        "window.__quantlabBacktestResultResponsePending", timeout=10000
+    )
+    page.wait_for_function(
+        "window.__quantlabBacktestResultAbortObserved === true", timeout=20000
+    )
+    timeout_error = section.get_by_role("alert").filter(
+        has_text="Saved backtest results did not respond in time. Try again."
+    )
+    timeout_error.wait_for(timeout=10000)
+    loading_result.wait_for(state="detached", timeout=10000)
+    timeout_retry = timeout_error.get_by_role("button", name="Retry result", exact=True)
+    timeout_retry.wait_for(state="visible", timeout=10000)
+    if not timeout_retry.is_enabled():
+        raise AssertionError("The result retry must be enabled after its timeout")
+    if state["result_requests"] != result_request_baseline + 1:
+        raise AssertionError("The held result request was not issued exactly once")
+
+    with page.expect_response(
+        lambda response: response.url.endswith("/api/backtests/2/result")
+        and response.request.method == "GET"
+        and response.status == 200,
+        timeout=10000,
+    ) as timeout_recovery:
+        timeout_retry.click()
+        page.get_by_role("heading", name="Performance", exact=False).wait_for(
+            timeout=10000
+        )
+    if timeout_recovery.value.status != 200:
+        raise AssertionError("Retry did not recover the saved completed result")
+    export_link = section.get_by_role("link", name="Download JSON", exact=True)
+    export_payload = page.evaluate(
+        """async () => {
+          const link = document.querySelector(".bt-export");
+          const response = await fetch(link.href);
+          return {status: response.status, artifact: await response.json()};
+        }"""
+    )
+    if (
+        export_payload["status"] != 200
+        or export_payload["artifact"]["run_id"] != "targeted-chart-accessibility"
+        or export_payload["artifact"]["result"]["daily"][-1]["equity"] != 101250
+        or not export_link.is_visible()
+        or state["export_requests"] != 1
+        or order_posts
+    ):
+        raise AssertionError(
+            "Recovered result export failed or the flow submitted a paper order"
+        )
+    if (
+        state["result_requests"] != result_request_baseline + 2
+        or len(state["submitted_snapshots"]) != submission_baseline
+    ):
+        raise AssertionError(
+            "Timeout recovery issued another backtest submission or unexpected result request"
+        )
+
     equity = page.locator(".bt-chart").filter(
         has=page.get_by_role("heading", name="Equity and SPY benchmark", exact=True)
     )
@@ -3858,7 +3951,9 @@ def main() -> None:
                                     active: 0, maxActive: 0, total: 0
                                   };
                                   window.__quantlabHoldNextBacktestResult = false;
+                                  window.__quantlabHoldNextBacktestResultUntilAbort = false;
                                   window.__quantlabBacktestResultResponsePending = false;
+                                  window.__quantlabBacktestResultAbortObserved = false;
                                   window.__quantlabReleaseBacktestResult = null;
                                   const holdBacktestResult = response => {
                                     window.__quantlabBacktestResultResponsePending = true;
@@ -3870,6 +3965,25 @@ def main() -> None:
                                       };
                                     });
                                   };
+                                  const holdBacktestResultUntilAbort = signal => {
+                                    window.__quantlabBacktestResultResponsePending = true;
+                                    return new Promise((_, reject) => {
+                                      const onAbort = () => {
+                                        window.__quantlabBacktestResultResponsePending = false;
+                                        window.__quantlabBacktestResultAbortObserved = true;
+                                        reject(new DOMException(
+                                          "The operation was aborted.", "AbortError"
+                                        ));
+                                      };
+                                      if (!signal) {
+                                        reject(new Error("The result request has no abort signal."));
+                                      } else if (signal.aborted) {
+                                        onAbort();
+                                      } else {
+                                        signal.addEventListener("abort", onAbort, {once: true});
+                                      }
+                                    });
+                                  };
                                   window.fetch = (input, init = {}) => {
                                     const requestUrl =
                                       typeof input === "string" ? input : input.url;
@@ -3878,7 +3992,14 @@ def main() -> None:
                                     ).toUpperCase();
                                     const url = new URL(requestUrl, window.location.href);
                                     const result = method === "GET"
-                                      && url.pathname.endsWith("/api/backtests/1/result");
+                                      && url.pathname.includes("/api/backtests/")
+                                      && url.pathname.endsWith("/result");
+                                    if (result && window.__quantlabHoldNextBacktestResultUntilAbort) {
+                                      window.__quantlabHoldNextBacktestResultUntilAbort = false;
+                                      return nativeFetch(input, init).then(() =>
+                                        holdBacktestResultUntilAbort(init.signal)
+                                      );
+                                    }
                                     if (result && window.__quantlabHoldNextBacktestResult) {
                                       window.__quantlabHoldNextBacktestResult = false;
                                       return nativeFetch(input, init).then(holdBacktestResult);

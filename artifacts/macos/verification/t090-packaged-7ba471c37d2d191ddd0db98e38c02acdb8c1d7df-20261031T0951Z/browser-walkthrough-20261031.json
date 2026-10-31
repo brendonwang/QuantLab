@@ -1,0 +1,77 @@
+{
+  "api_health": "passed; local application displayed API online",
+  "browser": "Chrome extension",
+  "data_directory": "isolated temporary acceptance directory",
+  "format": 1,
+  "limitations": [
+    "Mac check used the desktop viewport; Mac mobile viewport was not checked.",
+    "This route walkthrough does not replace the full production browser workflow or ARM64 CI release gate."
+  ],
+  "model_bundle_sha256": "12e2fb2ca542022f05681dfc70d43f19b3a2586aad220ba80893420f84ae8ae1",
+  "navigation_checks": [
+    {
+      "heading": "Overview",
+      "section": "Overview",
+      "status": "passed",
+      "url_fragment": "/"
+    },
+    {
+      "heading": "Strategies",
+      "section": "Strategies",
+      "status": "passed",
+      "url_fragment": "#strategies"
+    },
+    {
+      "heading": "Market Data",
+      "section": "Market Data",
+      "status": "passed",
+      "url_fragment": "#market-data"
+    },
+    {
+      "heading": "Backtesting",
+      "section": "Backtesting",
+      "status": "passed",
+      "url_fragment": "#backtesting"
+    },
+    {
+      "heading": "Portfolio",
+      "section": "Portfolio",
+      "status": "passed",
+      "url_fragment": "#portfolio"
+    },
+    {
+      "heading": "Paper Trading",
+      "section": "Paper Trading",
+      "status": "passed",
+      "url_fragment": "#paper-trading"
+    },
+    {
+      "heading": "Research / Models",
+      "section": "Research / Models",
+      "status": "passed",
+      "url_fragment": "#research-models"
+    },
+    {
+      "heading": "Settings",
+      "section": "Settings",
+      "status": "passed",
+      "url_fragment": "#settings"
+    }
+  ],
+  "package_sha256": "f345ac5995a51397a175a495a1a2ed4f8786ee9da79a03f03209dfd8ea4cb3d9",
+  "recorded_at_utc": "2026-10-31T16:08:38.495766+00:00",
+  "runtime": {
+    "architecture": "arm64",
+    "macos_version": "26.5.1",
+    "os": "macOS",
+    "python": "3.12.10",
+    "uv_version": "0.11.14"
+  },
+  "side_effects": "navigation and read-only page/API loads only; no provider ingestion or broker order submitted",
+  "source_sha": "7ba471c37d2d191ddd0db98e38c02acdb8c1d7df",
+  "static_export_archive_sha256": "3e84cad335a338c7b9919a1d893c3cb9e39c8092264cc0e1a32b5bcadf00a381",
+  "static_export_source_sha": "7ba471c37d2d191ddd0db98e38c02acdb8c1d7df",
+  "status": "passed for desktop route navigation",
+  "task": "T041/T090",
+  "training_result_sha256": "3f26c0e2ea5ed6f327dadcc41652c8b818e52140ec2a07b7d8b634228a6f32b9"
+}

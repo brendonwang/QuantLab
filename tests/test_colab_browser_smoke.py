@@ -2037,14 +2037,39 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         )[0]
 
         self.assertIn("window.__quantlabHoldNextBacktestResult = true", check)
+        self.assertIn("window.__quantlabHoldNextBacktestResultUntilAbort = true", check)
         self.assertIn(
             '"window.__quantlabBacktestResultResponsePending", timeout=10000', check
         )
+        self.assertIn(
+            '"window.__quantlabBacktestResultAbortObserved === true", timeout=20000', check
+        )
         self.assertIn('window.__quantlabReleaseBacktestResult()', check)
         self.assertIn("window.__quantlabBacktestResultResponsePending = true", source)
+        self.assertIn('signal.addEventListener("abort", onAbort, {once: true})', source)
         self.assertIn('name="Retry result", exact=True', check)
         self.assertIn('has_text="Loading saved backtest results…"', check)
+        self.assertIn(
+            'has_text="Saved backtest results did not respond in time. Try again."', check
+        )
+        self.assertIn('loading_result.wait_for(state="detached", timeout=10000)', check)
         self.assertIn('state["result_requests"] != 3', check)
+        self.assertIn('state["result_requests"] != result_request_baseline + 2', check)
+        self.assertIn('len(state["submitted_snapshots"]) != submission_baseline', check)
+        self.assertIn('name="Download JSON", exact=True', check)
+        self.assertIn(
+            'export_payload["artifact"]["run_id"] != "targeted-chart-accessibility"',
+            check,
+        )
+        self.assertIn(
+            'export_payload["artifact"]["result"]["daily"][-1]["equity"] != 101250',
+            check,
+        )
+        self.assertIn('state["export_requests"] != 1', check)
+        self.assertIn('request.method == "POST" and "/orders" in request.url', check)
+        self.assertIn("or order_posts", check)
+        self.assertIn('path.endswith("/export")', source)
+        self.assertIn('page.route("**/api/backtests/*/result", mock_result)', source)
 
     def test_targeted_backtest_check_preserves_comparison_error_during_polling(self):
         targeted = SCRIPT.parents[1] / "scripts" / "colab_browser_targeted.py"
