@@ -1,0 +1,20 @@
+{
+  "run_id": "20261031T163802Z-fb49aab6",
+  "records": [
+    {
+      "source_sha": "37f318d6dc64b35c12a6a8aca30765d314f28b20",
+      "file": "quantlab-verification-37f318d6dc64b35c12a6a8aca30765d314f28b20-20261031T163802Z-fb49aab6.json",
+      "sha256": "9f382ab9601172e562be95e93fea415b933b283a7b2e1158ae823d6337608107"
+    },
+    {
+      "source_sha": "37f318d6dc64b35c12a6a8aca30765d314f28b20",
+      "file": "quantlab-verification-37f318d6dc64b35c12a6a8aca30765d314f28b20-20261031T163802Z-fb49aab6.log",
+      "sha256": "540c81c1b6c1deabe685d37d29e05f12fd148a0026ee5cbb180b8d1414df9ca8"
+    },
+    {
+      "source_sha": "37f318d6dc64b35c12a6a8aca30765d314f28b20",
+      "file": "t087-37f318d6dc64b35c12a6a8aca30765d314f28b20-20261031T163802Z-fb49aab6-backtesting.json",
+      "sha256": "542d3b835e7a0c81c816fad458d71cdd4156f8e3ec26c9fc4a2c64aec36d4d08"
+    }
+  ]
+}
