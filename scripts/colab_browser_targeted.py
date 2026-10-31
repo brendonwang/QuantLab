@@ -3976,7 +3976,9 @@ def main() -> None:
                                         ));
                                       };
                                       if (!signal) {
-                                        reject(new Error("The result request has no abort signal."));
+                                        reject(new Error(
+                                          "The result request has no abort signal."
+                                        ));
                                       } else if (signal.aborted) {
                                         onAbort();
                                       } else {
@@ -3994,7 +3996,10 @@ def main() -> None:
                                     const result = method === "GET"
                                       && url.pathname.includes("/api/backtests/")
                                       && url.pathname.endsWith("/result");
-                                    if (result && window.__quantlabHoldNextBacktestResultUntilAbort) {
+                                    if (
+                                      result
+                                      && window.__quantlabHoldNextBacktestResultUntilAbort
+                                    ) {
                                       window.__quantlabHoldNextBacktestResultUntilAbort = false;
                                       return nativeFetch(input, init).then(() =>
                                         holdBacktestResultUntilAbort(init.signal)
