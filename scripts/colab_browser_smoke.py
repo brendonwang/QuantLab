@@ -39,6 +39,18 @@ def response_matches(response, path: str, method: str) -> bool:
     return urlsplit(response.url).path == path and response.request.method == method
 
 
+def fail_first_backtest_result_read(route, result_reads: dict[str, int]) -> None:
+    result_reads["count"] += 1
+    if result_reads["count"] == 1:
+        route.fulfill(
+            status=503,
+            content_type="application/json",
+            body='{"detail":"Temporary result read failure."}',
+        )
+    else:
+        route.continue_()
+
+
 def wait_for_main_heading(page, expected: str) -> None:
     page.wait_for_function(
         "expected => document.querySelector('#main-content')?.textContent?.trim() === expected",
@@ -653,6 +665,20 @@ def run_registered_ridge_backtest(
     date_inputs = page.locator('.bt-fields input[type="date"]')
     date_inputs.nth(0).fill(SMOKE_BACKTEST_START.isoformat())
     date_inputs.nth(1).fill(SMOKE_BACKTEST_END.isoformat())
+    result_reads = {"count": 0}
+    result_route = "**/api/backtests/*/result"
+
+    def retry_result_read(route) -> None:
+        fail_first_backtest_result_read(route, result_reads)
+
+    page.route(result_route, retry_result_read)
+    backtest_submissions = []
+
+    def count_backtest_submission(request) -> None:
+        if request.method == "POST" and urlsplit(request.url).path == "/api/backtests":
+            backtest_submissions.append(request)
+
+    page.on("request", count_backtest_submission)
     with page.expect_response(
         lambda response: response.url.endswith("/api/backtests")
         and response.request.method == "POST",
@@ -673,7 +699,18 @@ def run_registered_ridge_backtest(
         or date.fromisoformat(payload["start"]) <= holdout_end
     ):
         raise RuntimeError("Model-backed backtest did not start after its synthetic holdout.")
-    wait_for_completed_run(page, job_id)
+    wait_for_completed_status(page, job_id)
+    backtest_section = page.get_by_role("region", name="Backtest jobs and results")
+    backtest_section.get_by_role("alert").filter(
+        has_text="Temporary result read failure."
+    ).wait_for(timeout=30000)
+    backtest_section.get_by_role("button", name="Refresh", exact=True).click()
+    backtest_section.get_by_role("heading", name="Performance").wait_for(timeout=30000)
+    if result_reads["count"] != 2 or len(backtest_submissions) != 1:
+        raise RuntimeError(
+            "The first result-read retry must recover the submitted job without resubmission."
+        )
+    page.unroute(result_route, retry_result_read)
     export = page.request.get(f"{BASE_URL}/api/backtests/{job_id}/export", timeout=30000)
     if export.status != 200:
         raise RuntimeError(f"Model-backed backtest export failed: HTTP {export.status}.")
@@ -738,11 +775,18 @@ def run_registered_ridge_backtest(
         f"{BASE_URL}/api/backtests/{job_id}/result", timeout=30000
     )
     job_response = page.request.get(f"{BASE_URL}/api/backtests/{job_id}", timeout=30000)
+    persisted_job = job_response.json()
     if (
         result_response.status != 200
         or result_response.json() != artifact
         or job_response.status != 200
-        or job_response.json().get("artifact_id") != artifact.get("run_id")
+        or persisted_job.get("id") != job_id
+        or persisted_job.get("status") != "completed"
+        or persisted_job.get("phase") != "completed"
+        or type(persisted_job.get("total_sessions")) is not int
+        or persisted_job["total_sessions"] < 1
+        or persisted_job.get("completed_sessions") != persisted_job.get("total_sessions")
+        or persisted_job.get("artifact_id") != artifact.get("run_id")
     ):
         raise RuntimeError("Persisted result, export, and completed job are not tied together.")
 
@@ -759,18 +803,22 @@ def run_registered_ridge_backtest(
         f"{BASE_URL}/api/backtests/{job_id}/export", timeout=30000
     )
     restarted_job = page.request.get(f"{BASE_URL}/api/backtests/{job_id}", timeout=30000)
+    restarted_job_data = restarted_job.json()
     if (
         restarted_result.status != 200
         or restarted_result.json() != artifact
         or restarted_export.status != 200
         or restarted_export.json() != artifact
         or restarted_job.status != 200
-        or restarted_job.json().get("status") != "completed"
-        or restarted_job.json().get("artifact_id") != artifact.get("run_id")
+        or restarted_job_data.get("id") != job_id
+        or restarted_job_data.get("status") != "completed"
+        or restarted_job_data.get("artifact_id") != artifact.get("run_id")
+        or len(backtest_submissions) != 1
     ):
         raise RuntimeError(
-            "Model backtest result, export, and run ID did not persist across restart."
+            "Model backtest job, result, export, and run ID did not persist across restart."
         )
+    page.off("request", count_backtest_submission)
     page.get_by_role("link", name="Research / Models").click()
     wait_for_main_heading(page, "Research / Models")
     page.locator('[aria-label="Active models"]').filter(has_text=model_id).wait_for(

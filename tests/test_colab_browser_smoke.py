@@ -1846,6 +1846,51 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         self.assertIn('result_requests["after_manual_refresh"] < 1', source)
         self.assertNotIn('result_requests["count"] != 2', source)
 
+    def test_registered_ridge_retry_uses_one_submission_and_persists_the_same_run(self):
+        class FakeRoute:
+            def __init__(self):
+                self.action = None
+
+            def fulfill(self, **kwargs):
+                self.action = ("fulfill", kwargs)
+
+            def continue_(self):
+                self.action = ("continue", None)
+
+        reads = {"count": 0}
+        first, second = FakeRoute(), FakeRoute()
+        SMOKE.fail_first_backtest_result_read(first, reads)
+        SMOKE.fail_first_backtest_result_read(second, reads)
+
+        self.assertEqual(first.action[0], "fulfill")
+        self.assertEqual(first.action[1]["status"], 503)
+        self.assertEqual(first.action[1]["content_type"], "application/json")
+        self.assertEqual(second.action, ("continue", None))
+        self.assertEqual(reads, {"count": 2})
+
+        source = SCRIPT.read_text(encoding="utf-8")
+        focused_flow = source.split("def run_registered_ridge_backtest(", 1)[1].split(
+            "def model_backtest_receipt(", 1
+        )[0]
+        route_start = focused_flow.index("page.route(result_route, retry_result_read)")
+        submission_click = focused_flow.index(
+            'page.get_by_role("button", name="Run backtest").click()'
+        )
+        self.assertLess(route_start, submission_click)
+        self.assertIn("page.route(result_route, retry_result_read)", focused_flow)
+        self.assertIn('result_route = "**/api/backtests/*/result"', focused_flow)
+        self.assertIn('result_reads["count"] != 2', focused_flow)
+        self.assertIn(
+            'backtest_section.get_by_role("button", name="Refresh", exact=True).click()',
+            focused_flow,
+        )
+        self.assertIn("len(backtest_submissions) != 1", focused_flow)
+        self.assertIn("persisted_job.get(\"completed_sessions\")", focused_flow)
+        self.assertIn("result_response.json() != artifact", focused_flow)
+        self.assertIn("restarted_result.json() != artifact", focused_flow)
+        self.assertIn("restarted_export.json() != artifact", focused_flow)
+        self.assertIn("restarted_job_data.get(\"id\") != job_id", focused_flow)
+
     def test_settings_retry_smoke_requires_the_intercepted_failure_alert(self):
         source = SCRIPT.read_text(encoding="utf-8")
 
