@@ -72,6 +72,21 @@ def _validate_revision(revision: str) -> str:
     return revision
 
 
+def _require_clean_source_revision(revision: str) -> str:
+    revision = _validate_revision(revision)
+    actual_revision = subprocess.run(
+        ["git", "rev-parse", "HEAD"], cwd=ROOT, check=True, capture_output=True, text=True
+    ).stdout.strip()
+    if actual_revision != revision:
+        raise ValueError("source revision does not match the checked-out HEAD")
+    status = subprocess.run(
+        ["git", "status", "--porcelain"], cwd=ROOT, check=True, capture_output=True, text=True
+    ).stdout.strip()
+    if status:
+        raise ValueError("source checkout has tracked or untracked changes")
+    return revision
+
+
 def _synthetic_liquidity_window(bars_by_key, symbols, signal_session):
     sessions = xnys_sessions(signal_session - timedelta(days=40), signal_session)[-20:]
     rows = []
@@ -249,8 +264,8 @@ def _publish_directory(stage: Path, destination: Path) -> None:
 
 
 def train(args: argparse.Namespace) -> dict[str, Any]:
+    source_revision = _require_clean_source_revision(args.source_revision)
     job_bundle, dataset_manifest, job = _inputs(args)
-    source_revision = _validate_revision(args.source_revision)
     output_root = args.output_root
     output_directory = output_root / job["job_id"]
     if output_directory.exists():
@@ -285,12 +300,7 @@ def train(args: argparse.Namespace) -> dict[str, Any]:
 
 def synthetic_model_comparison(args: argparse.Namespace) -> dict[str, Any]:
     """Train and compare a fixed-seed Ridge model on generated-only data."""
-    source_revision = _validate_revision(args.source_revision)
-    actual_revision = subprocess.run(
-        ["git", "rev-parse", "HEAD"], cwd=ROOT, check=True, capture_output=True, text=True
-    ).stdout.strip()
-    if actual_revision != source_revision:
-        raise ValueError("source revision does not match the checked-out HEAD")
+    source_revision = _require_clean_source_revision(args.source_revision)
     destination = args.output_directory
     if (
         not destination.is_absolute()
@@ -446,8 +456,8 @@ def _validate_search(
 
 
 def search(args: argparse.Namespace) -> dict[str, Any]:
+    source_revision = _require_clean_source_revision(args.source_revision)
     job_bundle, dataset_manifest, job = _inputs(args)
-    source_revision = _validate_revision(args.source_revision)
     run_directory = args.run_directory
     required_outputs = {
         "model.qmodel",

@@ -41,6 +41,58 @@ def _optimizer_fill_entry(quantity):
 
 
 class ColabWorkflowValidationTests(unittest.TestCase):
+    def test_source_revision_requires_matching_clean_checkout(self):
+        revision = "a" * 40
+
+        def result(command, stdout):
+            return subprocess.CompletedProcess(command, 0, stdout, "")
+
+        with patch.object(
+            WORKFLOWS.subprocess,
+            "run",
+            side_effect=[
+                result(["git", "rev-parse", "HEAD"], revision),
+                result(["git", "status", "--porcelain"], ""),
+            ],
+        ):
+            self.assertEqual(WORKFLOWS._require_clean_source_revision(revision), revision)
+
+        with patch.object(
+            WORKFLOWS.subprocess,
+            "run",
+            return_value=result(["git", "rev-parse", "HEAD"], "b" * 40),
+        ):
+            with self.assertRaisesRegex(ValueError, "does not match the checked-out HEAD"):
+                WORKFLOWS._require_clean_source_revision(revision)
+
+        with patch.object(
+            WORKFLOWS.subprocess,
+            "run",
+            side_effect=[
+                result(["git", "rev-parse", "HEAD"], revision),
+                result(["git", "status", "--porcelain"], " M scripts/file.py"),
+            ],
+        ):
+            with self.assertRaisesRegex(ValueError, "tracked or untracked changes"):
+                WORKFLOWS._require_clean_source_revision(revision)
+
+    def test_training_and_search_check_source_before_loading_inputs(self):
+        revision = "a" * 40
+        for workflow in (WORKFLOWS.train, WORKFLOWS.search):
+            with self.subTest(workflow=workflow.__name__):
+                with (
+                    patch.object(
+                        WORKFLOWS,
+                        "_require_clean_source_revision",
+                        side_effect=ValueError("stale checkout"),
+                    ) as check_revision,
+                    patch.object(WORKFLOWS, "_inputs") as load_inputs,
+                ):
+                    with self.assertRaisesRegex(ValueError, "stale checkout"):
+                        workflow(WORKFLOWS.argparse.Namespace(source_revision=revision))
+                check_revision.assert_called_once_with(revision)
+                load_inputs.assert_not_called()
+
     def test_indexed_synthetic_liquidity_window_matches_full_history(self):
         signal = date(2024, 3, 28)
         sessions = xnys_sessions(date(2023, 1, 3), signal)
@@ -225,9 +277,20 @@ class ColabWorkflowValidationTests(unittest.TestCase):
             ["git", "rev-parse", "HEAD"], cwd=WORKFLOWS.ROOT, check=True,
             capture_output=True, text=True,
         ).stdout.strip()
+        real_run = subprocess.run
+
+        def clean_worktree(command, *args, **kwargs):
+            if command == ["git", "status", "--porcelain"]:
+                return subprocess.CompletedProcess(command, 0, "", "")
+            return real_run(command, *args, **kwargs)
+
+        def run_synthetic(args):
+            with patch.object(WORKFLOWS.subprocess, "run", side_effect=clean_worktree):
+                return WORKFLOWS.synthetic_model_comparison(args)
+
         with tempfile.TemporaryDirectory() as temporary:
             output = Path(temporary) / "synthetic-run"
-            result = WORKFLOWS.synthetic_model_comparison(
+            result = run_synthetic(
                 WORKFLOWS.argparse.Namespace(output_directory=output, source_revision=revision)
             )
             self.assertEqual(
@@ -270,18 +333,20 @@ class ColabWorkflowValidationTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "hashes do not match"):
                     targeted.load_synthetic_model_comparison(output, revision)
             with self.assertRaises(FileExistsError):
-                WORKFLOWS.synthetic_model_comparison(
-                    WORKFLOWS.argparse.Namespace(output_directory=output, source_revision=revision)
+                run_synthetic(
+                    WORKFLOWS.argparse.Namespace(
+                        output_directory=output, source_revision=revision
+                    )
                 )
             with self.assertRaisesRegex(ValueError, "full Git SHA"):
-                WORKFLOWS.synthetic_model_comparison(
+                run_synthetic(
                     WORKFLOWS.argparse.Namespace(
                         output_directory=Path(temporary) / "bad", source_revision="bad"
                     )
                 )
             mismatch = ("0" if revision != "0" * len(revision) else "1") * len(revision)
             with self.assertRaisesRegex(ValueError, "does not match the checked-out HEAD"):
-                WORKFLOWS.synthetic_model_comparison(
+                run_synthetic(
                     WORKFLOWS.argparse.Namespace(
                         output_directory=Path(temporary) / "wrong-sha", source_revision=mismatch
                     )
@@ -291,13 +356,13 @@ class ColabWorkflowValidationTests(unittest.TestCase):
                 Path(temporary) / "bad name",
             ):
                 with self.assertRaisesRegex(ValueError, "output directory"):
-                    WORKFLOWS.synthetic_model_comparison(
+                    run_synthetic(
                         WORKFLOWS.argparse.Namespace(
                             output_directory=invalid_path, source_revision=revision
                         )
                     )
             with self.assertRaisesRegex(ValueError, "outside the source checkout"):
-                WORKFLOWS.synthetic_model_comparison(
+                run_synthetic(
                     WORKFLOWS.argparse.Namespace(
                         output_directory=WORKFLOWS.ROOT / "artifacts" / "inside-checkout",
                         source_revision=revision,
@@ -306,7 +371,7 @@ class ColabWorkflowValidationTests(unittest.TestCase):
             symlink_parent = Path(temporary) / "linked-parent"
             symlink_parent.symlink_to(temporary)
             with self.assertRaisesRegex(ValueError, "non-symlink directory"):
-                WORKFLOWS.synthetic_model_comparison(
+                run_synthetic(
                     WORKFLOWS.argparse.Namespace(
                         output_directory=symlink_parent / "run", source_revision=revision
                     )
