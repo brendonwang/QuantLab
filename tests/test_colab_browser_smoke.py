@@ -1885,6 +1885,8 @@ class ColabBrowserSmokeTests(unittest.TestCase):
             focused_flow,
         )
         self.assertIn("len(backtest_submissions) != 1", focused_flow)
+        self.assertIn('page.remove_listener("request", count_backtest_submission)', focused_flow)
+        self.assertNotIn('page.off("request", count_backtest_submission)', focused_flow)
         self.assertIn("persisted_job.get(\"completed_sessions\")", focused_flow)
         self.assertIn("result_response.json() != artifact", focused_flow)
         self.assertIn("restarted_result.json() != artifact", focused_flow)

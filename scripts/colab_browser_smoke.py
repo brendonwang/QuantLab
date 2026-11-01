@@ -818,7 +818,7 @@ def run_registered_ridge_backtest(
         raise RuntimeError(
             "Model backtest job, result, export, and run ID did not persist across restart."
         )
-    page.off("request", count_backtest_submission)
+    page.remove_listener("request", count_backtest_submission)
     page.get_by_role("link", name="Research / Models").click()
     wait_for_main_heading(page, "Research / Models")
     page.locator('[aria-label="Active models"]').filter(has_text=model_id).wait_for(
