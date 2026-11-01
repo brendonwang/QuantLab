@@ -29,6 +29,23 @@ FORBIDDEN_ENV = (
     "ALPACA_PAPER_SECRET_KEY",
     "ALPACA_MARKET_DATA_RIGHTS_REVIEW_JSON",
 )
+TEST_ONLY_RIGHTS_REVIEW = {
+    "provider": "Alpaca",
+    "plan_tier": "fixture-only; no rights claim",
+    "feed": "iex",
+    "terms_url": "https://example.invalid/fixture-only",
+    "reviewed_on": "2024-01-01",
+    "local_retention_allowed": False,
+    "derived_artifacts_allowed": False,
+    "cloud_processing_allowed": False,
+}
+TEST_ONLY_RIGHTS_REVIEW_JSON = json.dumps(
+    TEST_ONLY_RIGHTS_REVIEW,
+    sort_keys=True,
+    separators=(",", ":"),
+    ensure_ascii=True,
+    allow_nan=False,
+)
 
 
 class FixtureResponse:
@@ -234,10 +251,12 @@ def main() -> None:
                         "SPY",
                         START,
                         END,
-                        rights_review_json=None,
+                        rights_review_json=TEST_ONLY_RIGHTS_REVIEW_JSON,
                     )
-            if len(persisted) != 3 or any(bar.rights_review_json is not None for bar in persisted):
-                raise AssertionError("Fixture ingestion did not persist three unreviewed rows.")
+            if len(persisted) != 3 or any(
+                bar.rights_review_json != TEST_ONLY_RIGHTS_REVIEW_JSON for bar in persisted
+            ):
+                raise AssertionError("Fixture ingestion did not persist the test-only review.")
 
             observations: dict[str, object] = {}
             target_writes: list[str] = []
@@ -314,9 +333,27 @@ def main() -> None:
                             exact=True,
                         ).wait_for()
                         section.get_by_text(
-                            "Stored operator-review metadata: 0 of 3 returned bars have an "
-                            "attestation; 3 have none.",
+                            "Stored operator-review metadata: 3 of 3 returned bars have an "
+                            "attestation; 0 have none.",
                             exact=False,
+                        ).wait_for()
+                        review_group = section.get_by_role(
+                            "group", name="Provider rights attestations"
+                        )
+                        review_group.get_by_text(
+                            "Unverified operator attestation. This does not establish "
+                            "legal clearance.",
+                            exact=True,
+                        ).wait_for()
+                        review_group.get_by_text(
+                            "Alpaca · fixture-only; no rights claim · reviewed 2024-01-01",
+                            exact=False,
+                        ).wait_for()
+                        review_group.get_by_text(
+                            "https://example.invalid/fixture-only", exact=True
+                        ).wait_for()
+                        review_group.get_by_text(
+                            "local retention not permitted by operator review", exact=False
                         ).wait_for()
                         section.get_by_text(
                             "Corporate-action status is unverified for some or all rows.",
@@ -434,11 +471,14 @@ def main() -> None:
                 raise AssertionError(
                     "Ingestion did not replace the full three-session DuckDB and Parquet range."
                 )
-            if any(bar.rights_review_json is not None for bar in persisted) or (
+            if any(
+                bar.rights_review_json != TEST_ONLY_RIGHTS_REVIEW_JSON for bar in persisted
+            ) or (
                 "rights_review_json" not in parquet.columns
-                or parquet.get_column("rights_review_json").null_count() != parquet.height
+                or parquet.get_column("rights_review_json").to_list()
+                != [TEST_ONLY_RIGHTS_REVIEW_JSON] * parquet.height
             ):
-                raise AssertionError("Fixture rows unexpectedly contain rights-review metadata.")
+                raise AssertionError("Fixture-only review differs across DuckDB and Parquet.")
             expected_rows = [
                 (
                     day,
@@ -507,9 +547,10 @@ def main() -> None:
             ]
             api_bars = observations.get("market_data")
             if not isinstance(api_bars, list) or any(
-                bar.get("operator_rights_attestation") is not None for bar in api_bars
+                bar.get("operator_rights_attestation") != TEST_ONLY_RIGHTS_REVIEW
+                for bar in api_bars
             ):
-                raise AssertionError("API exposed fabricated rights-review metadata.")
+                raise AssertionError("API did not expose the test-only review for every bar.")
             api_rows = (
                 [
                     (

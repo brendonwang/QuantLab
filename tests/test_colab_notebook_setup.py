@@ -753,6 +753,37 @@ class ColabNotebookSetupTests(unittest.TestCase):
                 "ALPACA_MARKET_DATA_RIGHTS_REVIEW_JSON",
             ),
         )
+        test_only_review = next(
+            ast.literal_eval(node.value)
+            for node in tree.body
+            if isinstance(node, ast.Assign)
+            and any(
+                isinstance(target, ast.Name)
+                and target.id == "TEST_ONLY_RIGHTS_REVIEW"
+                for target in node.targets
+            )
+        )
+        self.assertEqual(test_only_review["provider"], "Alpaca")
+        self.assertIn("fixture-only", test_only_review["plan_tier"])
+        self.assertIn("no rights claim", test_only_review["plan_tier"])
+        self.assertIn("example.invalid", test_only_review["terms_url"])
+        self.assertEqual(
+            (
+                test_only_review["local_retention_allowed"],
+                test_only_review["derived_artifacts_allowed"],
+                test_only_review["cloud_processing_allowed"],
+            ),
+            (False, False, False),
+        )
+        runner_strings = {
+            node.value
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Constant) and isinstance(node.value, str)
+        }
+        self.assertIn(
+            "Unverified operator attestation. This does not establish legal clearance.",
+            runner_strings,
+        )
         source = runner.read_text(encoding="utf-8")
         for expected in (
             "store.put(stale_bars)",
@@ -771,7 +802,7 @@ class ColabNotebookSetupTests(unittest.TestCase):
             'query.get("data_quality") != ["complete"]',
             'AlpacaMarketDataProvider("fixture-key", "fixture-secret", feed="iex")',
             "ingest_daily(",
-            "rights_review_json=None",
+            "rights_review_json=TEST_ONLY_RIGHTS_REVIEW_JSON",
             'section.get_by_role("button", name="Download / update").click()',
             'with page.expect_response(',
             'gated_response.status != 503',
@@ -780,17 +811,21 @@ class ColabNotebookSetupTests(unittest.TestCase):
             'observations["gated_ingestion_status"] = gated_response.status',
             'gated_job_response.status != 404',
             'name in os.environ for name in FORBIDDEN_ENV',
-            'bar.rights_review_json is not None',
+            'bar.rights_review_json != TEST_ONLY_RIGHTS_REVIEW_JSON',
+            'bar.get("operator_rights_attestation") != TEST_ONLY_RIGHTS_REVIEW',
             'for part in ("order", "portfolio", "target")',
             'Browser did not render the mapped forward split.',
             '"Alpaca / Alpaca historical bars feed=iex; adjustment=all; "',
             '"rights unverified",\n                            exact=True,',
-            '"Stored operator-review metadata: 0 of 3 returned bars have an "\n'
-            '                            "attestation; 3 have none.",\n'
+            '"Stored operator-review metadata: 3 of 3 returned bars have an "\n'
+            '                            "attestation; 0 have none.",\n'
             '                            exact=False,',
+            '"Alpaca · fixture-only; no rights claim · reviewed 2024-01-01"',
+            '"https://example.invalid/fixture-only", exact=True',
             'if target_writes:',
             'daily.get_by_role("row").all()[1:]',
             "market_data_response = page.request.get(",
+            'parquet.get_column("rights_review_json").to_list()',
             "persisted_rows != expected_rows",
             "parquet_rows != expected_rows",
             "api_rows != expected_rows",
