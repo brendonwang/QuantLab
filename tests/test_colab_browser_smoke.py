@@ -1881,7 +1881,7 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         self.assertIn('result_route = "**/api/backtests/*/result"', focused_flow)
         self.assertIn('result_reads["count"] < 2', focused_flow)
         self.assertIn(
-            'backtest_section.get_by_role("button", name="Refresh", exact=True).click()',
+            'backtest_section.get_by_role("button", name="Retry result", exact=True).click()',
             focused_flow,
         )
         self.assertIn("len(backtest_submissions) != 1", focused_flow)

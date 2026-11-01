@@ -704,7 +704,7 @@ def run_registered_ridge_backtest(
     backtest_section.get_by_role("alert").filter(
         has_text="Temporary result read failure."
     ).wait_for(timeout=30000)
-    backtest_section.get_by_role("button", name="Refresh", exact=True).click()
+    backtest_section.get_by_role("button", name="Retry result", exact=True).click()
     backtest_section.get_by_role("heading", name="Performance").wait_for(timeout=30000)
     if result_reads["count"] < 2 or len(backtest_submissions) != 1:
         raise RuntimeError(
