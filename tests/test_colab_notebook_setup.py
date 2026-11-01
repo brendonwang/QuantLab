@@ -1293,6 +1293,44 @@ class ColabNotebookSetupTests(unittest.TestCase):
         self.assertIn("same immutable synthetic snapshot", instructions)
         self.assertIn("makes no performance claim", instructions)
 
+    def test_t048_backtest_job_lifecycle_gate_is_pinned_and_generated_only(self):
+        notebook = json.loads(NOTEBOOK.read_text(encoding="utf-8"))
+        cells = notebook["cells"]
+        guidance, check = cells[-2:]
+        instructions_source = "".join(guidance.get("source", []))
+        check_source = "".join(check.get("source", []))
+
+        self.assertEqual(guidance["cell_type"], "markdown")
+        self.assertEqual(guidance["id"], "t048-backtest-job-lifecycle-guidance")
+        self.assertEqual(check["cell_type"], "code")
+        self.assertEqual(check["id"], "t048-backtest-job-lifecycle")
+        compile(check_source, "colab/00_setup.ipynb#t048-backtest-job-lifecycle", "exec")
+        for expected in (
+            '["git", "-C", str(DEST), "rev-parse", "HEAD"]',
+            "if t048_clone_head != SOURCE_REVISION:",
+            "if t048_needs_static_build:",
+            '"t048-static-build"',
+            't048_static_revision.write_text(SOURCE_REVISION + "\\n"',
+            '"t048-static-export-validation"',
+            '"scripts" / "validate_static_export.py"',
+            '"t048-backtest-job-lifecycle"',
+            '"--project", str(DEST), "--python", "3.12.10"',
+            '"--with", "playwright==1.63.0", "python"',
+            '"scripts/colab_browser_smoke.py"',
+            '"--t048-backtest-job-lifecycle-only"',
+            "run_verification_check(",
+        ):
+            with self.subTest(expected=expected):
+                self.assertIn(expected, check_source)
+        for expected in (
+            "generated synthetic demo only",
+            "no provider data",
+            "no broker orders",
+            "makes no performance claim",
+        ):
+            with self.subTest(guidance=expected):
+                self.assertIn(expected, instructions_source)
+
 
 if __name__ == "__main__":
     unittest.main()

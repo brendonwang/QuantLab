@@ -779,12 +779,58 @@ class ColabBrowserSmokeTests(unittest.TestCase):
                 source_revision=app_source_sha,
             )
             self.assertTrue(packaged.registered_ridge_backtest_only)
-            self.assertEqual(packaged.service_cli, str(service_cli))
+            self.assertEqual(Path(packaged.service_cli), service_cli.resolve())
         main = SCRIPT.read_text(encoding="utf-8").split("def main()", 1)[1]
         focused_route = main.split("if args.registered_ridge_backtest_only:", 1)[1].split(
             "alpaca_snapshot_response", 1
         )[0]
         self.assertIn("run_registered_ridge_backtest(", focused_route)
+        self.assertIn("return", focused_route)
+
+    def test_t048_mode_requires_a_current_packaged_service_and_isolated_data(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            app_source_sha = "e" * 40
+            internal = SMOKE.parse_args(
+                ["--t048-backtest-job-lifecycle-only"],
+                source_revision=app_source_sha,
+            )
+            self.assertTrue(internal.t048_backtest_job_lifecycle_only)
+            self.assertIsNone(internal.base_url)
+            self.assertIsNone(internal.data_dir)
+            self.assertIsNone(internal.service_cli)
+
+            service_cli, _ = make_packaged_service_cli(Path(temporary) / "package", app_source_sha)
+            base_args = [
+                "--t048-backtest-job-lifecycle-only",
+                "--base-url",
+                f"http://{SMOKE.HOST}:{SMOKE.PORT}",
+                "--data-dir",
+                str(Path(temporary) / "quantlab-disposable"),
+            ]
+            with self.assertRaises(SystemExit):
+                SMOKE.parse_args(base_args, source_revision=app_source_sha)
+            packaged = SMOKE.parse_args(
+                base_args + ["--service-cli", str(service_cli)],
+                source_revision=app_source_sha,
+            )
+            self.assertTrue(packaged.t048_backtest_job_lifecycle_only)
+            self.assertEqual(Path(packaged.service_cli), service_cli.resolve())
+            with self.assertRaises(SystemExit):
+                SMOKE.parse_args(
+                    base_args
+                    + [
+                        "--service-cli",
+                        str(service_cli),
+                        "--registered-ridge-backtest-only",
+                    ],
+                    source_revision=app_source_sha,
+                )
+
+        main = SCRIPT.read_text(encoding="utf-8").split("def main()", 1)[1]
+        focused_route = main.split(
+            "if args.t048_backtest_job_lifecycle_only:", 1
+        )[1].split("if args.registered_ridge_backtest_only:", 1)[0]
+        self.assertIn("run_t048_backtest_job_lifecycle(", focused_route)
         self.assertIn("return", focused_route)
 
     def test_service_cli_requires_the_exact_regular_executable(self):
@@ -872,7 +918,7 @@ class ColabBrowserSmokeTests(unittest.TestCase):
     def test_registered_ridge_forecast_matches_backtest_and_stays_stable_after_restart(self):
         source = SCRIPT.read_text(encoding="utf-8")
         focused_flow = source.split("def run_registered_ridge_backtest(", 1)[1].split(
-            "def model_backtest_receipt(", 1
+            "def run_t048_backtest_job_lifecycle(", 1
         )[0]
         self.assertIn(
             "from quantlab_core import next_xnys_session, weekly_rebalance_sessions",
@@ -1133,7 +1179,7 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         }
         source = SCRIPT.read_text(encoding="utf-8")
         t049_flow = source.split("def run_registered_ridge_backtest(", 1)[1].split(
-            "def model_backtest_receipt(", 1
+            "def run_t048_backtest_job_lifecycle(", 1
         )[0]
         self.assertIn(
             'page.get_by_role("navigation", name="Main navigation").get_by_role(\n'
@@ -1870,7 +1916,7 @@ class ColabBrowserSmokeTests(unittest.TestCase):
 
         source = SCRIPT.read_text(encoding="utf-8")
         focused_flow = source.split("def run_registered_ridge_backtest(", 1)[1].split(
-            "def model_backtest_receipt(", 1
+            "def run_t048_backtest_job_lifecycle(", 1
         )[0]
         route_start = focused_flow.index("page.route(result_route, retry_result_read)")
         submission_click = focused_flow.index(
@@ -1892,6 +1938,42 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         self.assertIn("restarted_result.json() != artifact", focused_flow)
         self.assertIn("restarted_export.json() != artifact", focused_flow)
         self.assertIn("restarted_job_data.get(\"id\") != job_id", focused_flow)
+
+    def test_t048_browser_acceptance_covers_generated_job_lifecycle_and_hashes(self):
+        source = SCRIPT.read_text(encoding="utf-8")
+        focused_flow = source.split("def run_t048_backtest_job_lifecycle(", 1)[1].split(
+            "def model_backtest_receipt(", 1
+        )[0]
+
+        for required in (
+            'demo.json().get("provider") != "synthetic"',
+            'demo.json().get("license") != "generated"',
+            'completed_submission.get("status") != "queued"',
+            'job.get("status") in {"completed", "failed"}',
+            'completed_job.get("completed_sessions") != completed_job.get("total_sessions")',
+            'progress[aria-label="Simulation session progress"]',
+            'name="Retry result", exact=True',
+            'len(submissions) != 1',
+            'failed_submission.get("status") != "queued"',
+            'observe_job(failed_id, "failed")',
+            'failed_job.get("error") != T048_SAFE_FAILURE',
+            'history.get_by_text(f"Run #{failed_id} · failed", exact=True)',
+            'hashlib.sha256(result_bytes).hexdigest()',
+            'hashlib.sha256(export_bytes).hexdigest()',
+            'restart_smoke_api(',
+            'failed_detail.json().get("status") != "failed"',
+            'failed_detail.json().get("error") != T048_SAFE_FAILURE',
+            'completed_detail.json().get("status") != "completed"',
+            'hashlib.sha256(restarted_result.body()).hexdigest() != result_sha256',
+            'hashlib.sha256(restarted_export.body()).hexdigest() != export_sha256',
+            'history.get_by_role("alert").filter(has_text=T048_SAFE_FAILURE)',
+            '"restart_persistence": True',
+        ):
+            with self.subTest(required=required):
+                self.assertIn(required, focused_flow)
+
+        self.assertIn('"result_sha256": result_sha256', focused_flow)
+        self.assertIn('"export_sha256": export_sha256', focused_flow)
 
     def test_settings_retry_smoke_requires_the_intercepted_failure_alert(self):
         source = SCRIPT.read_text(encoding="utf-8")

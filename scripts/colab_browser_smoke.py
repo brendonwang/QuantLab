@@ -33,6 +33,14 @@ VERTICAL_MODEL_SOURCE_SHA = "1e355441ee2f9c2c32a79dcd1dc3709234bcccbf"
 VERTICAL_MODEL_BUNDLE_SHA256 = "41a1321b961eaf0134b9d0f56ca79949a7f0f656c067c4ce035e49c23a8df43f"
 VERTICAL_MODEL_HOLDOUT_START = date(2023, 5, 9)
 VERTICAL_MODEL_HOLDOUT_END = date(2023, 6, 26)
+T048_BACKTEST_START = date(2020, 1, 2)
+T048_BACKTEST_END = date(2023, 12, 29)
+T048_FAILED_BACKTEST_START = date(2016, 1, 4)
+T048_FAILED_BACKTEST_END = date(2016, 1, 8)
+T048_SAFE_FAILURE = (
+    "Add point-in-time eligibility snapshots for the run and required lookback sessions, "
+    "then retry."
+)
 
 
 def response_matches(response, path: str, method: str) -> bool:
@@ -850,6 +858,245 @@ def run_registered_ridge_backtest(
     return process
 
 
+def run_t048_backtest_job_lifecycle(
+    page,
+    *,
+    source_revision: str,
+    process,
+    env: dict[str, str],
+    log_path: Path,
+    service_cli: str | None,
+):
+    """Exercise T048 jobs against an exact-SHA service and generated data only."""
+    demo = page.request.post(
+        f"{BASE_URL}/api/market-data/demo",
+        params={
+            "symbol": "QLT048",
+            "start": T048_BACKTEST_START.isoformat(),
+            "end": T048_BACKTEST_END.isoformat(),
+        },
+        timeout=30000,
+    )
+    if (
+        demo.status != 200
+        or demo.json().get("provider") != "synthetic"
+        or demo.json().get("license") != "generated"
+    ):
+        raise RuntimeError("T048 requires generated-only market data.")
+    strategy = demo.json()["strategy"]
+    page.add_init_script(
+        """(() => {
+          window.__quantlabT048Progress = [];
+          const sample = () => {
+            const bar = document.querySelector(
+              'section[aria-label="Backtest jobs and results"] '
+              + 'progress[aria-label="Simulation session progress"]'
+            );
+            if (bar) window.__quantlabT048Progress.push({
+              completed: Number(bar.value), total: Number(bar.max)
+            });
+          };
+          new MutationObserver(sample).observe(document, {
+            subtree: true, childList: true, attributes: true
+          });
+          setInterval(sample, 100);
+        })();"""
+    )
+    page.goto(BASE_URL, wait_until="domcontentloaded", timeout=30000)
+    page.get_by_text("Connected", exact=True).wait_for(timeout=30000)
+    page.get_by_role("link", name="Backtesting").click()
+    wait_for_main_heading(page, "Backtesting")
+    page.locator("#bt-strategy").select_option(str(strategy["id"]))
+    dates = page.locator('.bt-fields input[type="date"]')
+
+    submissions = []
+
+    def count_submission(request) -> None:
+        if request.method == "POST" and urlsplit(request.url).path == "/api/backtests":
+            submissions.append(request)
+
+    page.on("request", count_submission)
+    result_reads = {"count": 0}
+
+    def fail_first_result(route) -> None:
+        fail_first_backtest_result_read(route, result_reads)
+
+    result_route = "**/api/backtests/*/result"
+    page.route(result_route, fail_first_result)
+
+    dates.nth(0).fill(T048_BACKTEST_START.isoformat())
+    dates.nth(1).fill(T048_BACKTEST_END.isoformat())
+    with page.expect_response(
+        lambda response: response_matches(response, "/api/backtests", "POST"),
+        timeout=30000,
+    ) as completed_response:
+        page.get_by_role("button", name="Run backtest").click()
+    completed_submission = completed_response.value.json()
+    if completed_response.value.status != 202 or completed_submission.get("status") != "queued":
+        raise RuntimeError("Generated backtest was not accepted as a queued job.")
+    completed_id = completed_submission["id"]
+
+    def observe_job(job_id: int, expected: str) -> tuple[dict, list[dict]]:
+        deadline = time.monotonic() + 180
+        observations = []
+        while time.monotonic() < deadline:
+            response = page.request.get(f"{BASE_URL}/api/backtests/{job_id}", timeout=10000)
+            if response.status != 200:
+                raise RuntimeError(f"T048 job {job_id} lookup failed: HTTP {response.status}.")
+            job = response.json()
+            completed = job.get("completed_sessions")
+            total = job.get("total_sessions")
+            if (
+                type(completed) is int
+                and type(total) is int
+                and total > 0
+                and 0 <= completed <= total
+            ):
+                observations.append({"completed": completed, "total": total})
+            if job.get("status") in {"completed", "failed"}:
+                if job["status"] != expected:
+                    raise RuntimeError(
+                        f"T048 job {job_id} ended {job['status']}; expected {expected}."
+                    )
+                return job, observations
+            page.wait_for_timeout(100)
+        raise RuntimeError(f"T048 job {job_id} did not reach {expected}.")
+
+    completed_job, progress = observe_job(completed_id, "completed")
+    wait_for_completed_status(page, completed_id)
+    if (
+        completed_job.get("phase") != "completed"
+        or type(completed_job.get("total_sessions")) is not int
+        or completed_job["total_sessions"] <= 0
+        or completed_job.get("completed_sessions") != completed_job.get("total_sessions")
+        or not progress
+    ):
+        raise RuntimeError("T048 completed job lacks measured session progress.")
+    result_error = page.get_by_role("region", name="Backtest jobs and results").get_by_role(
+        "alert"
+    ).filter(has_text="Temporary result read failure.")
+    result_error.wait_for(timeout=30000)
+    page.get_by_role("region", name="Backtest jobs and results").get_by_role(
+        "button", name="Retry result", exact=True
+    ).click()
+    page.get_by_role("heading", name="Performance").wait_for(timeout=30000)
+    if (
+        not any(
+            isinstance(sample.get("completed"), (int, float))
+            and isinstance(sample.get("total"), (int, float))
+            and 0 < sample["completed"] < sample["total"]
+            for sample in page.evaluate("window.__quantlabT048Progress")
+        )
+        or result_reads["count"] < 2
+        or len(submissions) != 1
+    ):
+        raise RuntimeError(
+            "T048 progress or result retry did not recover without resubmission."
+        )
+    page.unroute(result_route, fail_first_result)
+    result_response = page.request.get(
+        f"{BASE_URL}/api/backtests/{completed_id}/result", timeout=30000
+    )
+    export_response = page.request.get(
+        f"{BASE_URL}/api/backtests/{completed_id}/export", timeout=30000
+    )
+    if result_response.status != 200 or export_response.status != 200:
+        raise RuntimeError("T048 completed result or JSON export is unavailable.")
+    result_bytes, export_bytes = result_response.body(), export_response.body()
+    result_sha256 = hashlib.sha256(result_bytes).hexdigest()
+    export_sha256 = hashlib.sha256(export_bytes).hexdigest()
+    if result_sha256 != export_sha256:
+        raise RuntimeError("T048 JSON export SHA-256 does not match the stored result.")
+    artifact = result_response.json()
+    manifest = artifact.get("manifest", {})
+    if (
+        artifact.get("run_id") != completed_job.get("artifact_id")
+        or manifest.get("provider_labels") != ["synthetic"]
+        or manifest.get("license_labels") != ["generated"]
+        or manifest.get("data_origins") != ["synthetic_generated"]
+    ):
+        raise RuntimeError("T048 completed result is not tied to the generated-only job.")
+
+    dates.nth(0).fill(T048_FAILED_BACKTEST_START.isoformat())
+    dates.nth(1).fill(T048_FAILED_BACKTEST_END.isoformat())
+    with page.expect_response(
+        lambda response: response_matches(response, "/api/backtests", "POST"),
+        timeout=30000,
+    ) as failed_response:
+        page.get_by_role("button", name="Run backtest").click()
+    failed_submission = failed_response.value.json()
+    if failed_response.value.status != 202 or failed_submission.get("status") != "queued":
+        raise RuntimeError("Generated failure case was not accepted as a queued job.")
+    failed_id = failed_submission["id"]
+    failed_job, _ = observe_job(failed_id, "failed")
+    history = page.get_by_role("region", name="Backtest jobs and results")
+    history.get_by_text(f"Run #{failed_id} · failed", exact=True).wait_for(timeout=30000)
+    history.get_by_role("alert").filter(has_text=T048_SAFE_FAILURE).wait_for(timeout=30000)
+    if (
+        failed_job.get("phase") != "failed"
+        or failed_job.get("error") != T048_SAFE_FAILURE
+        or len(submissions) != 2
+    ):
+        raise RuntimeError("T048 failed job did not expose only its allowlisted error.")
+
+    process = restart_smoke_api(
+        process, env=env, log_path=log_path, service_cli=service_cli
+    )
+    page.reload(wait_until="domcontentloaded", timeout=30000)
+    page.get_by_text("Connected", exact=True).wait_for(timeout=30000)
+    failed_detail = page.request.get(f"{BASE_URL}/api/backtests/{failed_id}", timeout=30000)
+    completed_detail = page.request.get(
+        f"{BASE_URL}/api/backtests/{completed_id}", timeout=30000
+    )
+    restarted_result = page.request.get(
+        f"{BASE_URL}/api/backtests/{completed_id}/result", timeout=30000
+    )
+    restarted_export = page.request.get(
+        f"{BASE_URL}/api/backtests/{completed_id}/export", timeout=30000
+    )
+    if (
+        failed_detail.status != 200
+        or failed_detail.json().get("status") != "failed"
+        or failed_detail.json().get("error") != T048_SAFE_FAILURE
+        or completed_detail.status != 200
+        or completed_detail.json().get("status") != "completed"
+        or completed_detail.json().get("artifact_id") != artifact.get("run_id")
+        or restarted_result.status != 200
+        or restarted_export.status != 200
+        or hashlib.sha256(restarted_result.body()).hexdigest() != result_sha256
+        or hashlib.sha256(restarted_export.body()).hexdigest() != export_sha256
+        or len(submissions) != 2
+    ):
+        raise RuntimeError("T048 completed or failed job did not persist across restart.")
+    run_select = history.locator(".bt-job-select select")
+    run_select.wait_for(timeout=30000)
+    run_select.select_option(str(failed_id))
+    history.get_by_role("alert").filter(has_text=T048_SAFE_FAILURE).wait_for(timeout=30000)
+    run_select.select_option(str(completed_id))
+    history.get_by_role("heading", name="Performance").wait_for(timeout=30000)
+    page.remove_listener("request", count_submission)
+    print(
+        json.dumps(
+            {
+                "source_sha": source_revision,
+                "synthetic_only": True,
+                "completed_job_id": completed_id,
+                "failed_job_id": failed_id,
+                "completed_sessions": completed_job["completed_sessions"],
+                "total_sessions": completed_job["total_sessions"],
+                "safe_failure": T048_SAFE_FAILURE,
+                "result_sha256": result_sha256,
+                "export_sha256": export_sha256,
+                "restart_persistence": True,
+                "backtest_submissions": len(submissions),
+            },
+            sort_keys=True,
+            separators=(",", ":"),
+        )
+    )
+    return process
+
+
 def model_backtest_receipt(
     source_revision: str,
     bundle_sha256: str,
@@ -1165,6 +1412,11 @@ def parse_args(
         action="store_true",
         help="Run only the source-bound registered Ridge backtest acceptance path.",
     )
+    parser.add_argument(
+        "--t048-backtest-job-lifecycle-only",
+        action="store_true",
+        help="Run only generated-only Backtesting job acceptance.",
+    )
     parser.add_argument("--base-url", help="Use an already running loopback QuantLab service.")
     parser.add_argument("--data-dir", help="Required disposable data directory for --base-url.")
     parser.add_argument(
@@ -1174,6 +1426,8 @@ def parse_args(
     args = parser.parse_args(argv)
     if bool(args.base_url) != bool(args.data_dir):
         parser.error("--base-url and --data-dir must be supplied together")
+    if args.registered_ridge_backtest_only and args.t048_backtest_job_lifecycle_only:
+        parser.error("choose only one focused backtest acceptance mode")
     if args.base_url:
         parsed = urlsplit(args.base_url)
         try:
@@ -1234,6 +1488,10 @@ def parse_args(
             parser.error(
                 "--registered-ridge-backtest-only with --base-url requires --service-cli"
             )
+    if args.t048_backtest_job_lifecycle_only and args.base_url and not args.service_cli:
+        parser.error(
+            "--t048-backtest-job-lifecycle-only with --base-url requires --service-cli"
+        )
     return args
 
 
@@ -1348,6 +1606,16 @@ def main() -> None:
                     browser = playwright.chromium.launch(headless=True)
                     try:
                         page = browser.new_page()
+                        if args.t048_backtest_job_lifecycle_only:
+                            process = run_t048_backtest_job_lifecycle(
+                                page,
+                                source_revision=source_revision,
+                                process=process,
+                                env=env,
+                                log_path=log_path,
+                                service_cli=args.service_cli,
+                            )
+                            return
                         if args.registered_ridge_backtest_only:
                             process = run_registered_ridge_backtest(
                                 page,
