@@ -1,0 +1,22 @@
+{
+  "records": [
+    {
+      "file": "manifest.json",
+      "sha256": "6339c579fd90f10a5ee42fb38c9d4142ed83546a32288cdf518dc067e6cf63f1"
+    },
+    {
+      "file": "summary.md",
+      "sha256": "2d47d2a59a012283e55c8dd020205212573c5d84f9604dda36edf7334006d916"
+    },
+    {
+      "file": "colab-evidence.zip",
+      "sha256": "fba520d30a458f25e925c0f3a8f66d05e99646f67667e183cf61428e5e1e902f"
+    },
+    {
+      "file": "download-receipt.json",
+      "sha256": "10e2be9e40325c4568b529830a95d3d9ca34b29ffe4c5189d89c079e48f17a5c"
+    }
+  ],
+  "run_id": "20261102T205737Z-fa9ce2b8",
+  "source_sha": "aaa9cd191589d178ced28c73ef780acb687e9253"
+}

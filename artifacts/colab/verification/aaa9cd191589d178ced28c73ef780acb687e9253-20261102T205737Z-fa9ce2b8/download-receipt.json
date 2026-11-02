@@ -1,0 +1,12 @@
+{
+  "archive_file_count": 3,
+  "archive_integrity": "passed",
+  "archive_sha256": "fba520d30a458f25e925c0f3a8f66d05e99646f67667e183cf61428e5e1e902f",
+  "files": {
+    "aaa9cd191589d178ced28c73ef780acb687e9253/quantlab-verification-aaa9cd191589d178ced28c73ef780acb687e9253-20261102T205737Z-fa9ce2b8.json": "1b77b1eba4063948bc8aa8477b70d0baf183b32b1e2a32f864fbb1af99a96978",
+    "aaa9cd191589d178ced28c73ef780acb687e9253/quantlab-verification-aaa9cd191589d178ced28c73ef780acb687e9253-20261102T205737Z-fa9ce2b8.log": "104c0711c46f2b58e1e96e7e23305e8b6121cf7ed5524b1a476e4c158fada52d"
+  },
+  "local_archive": "colab-evidence.zip",
+  "run_id": "20261102T205737Z-fa9ce2b8",
+  "source_sha": "aaa9cd191589d178ced28c73ef780acb687e9253"
+}
