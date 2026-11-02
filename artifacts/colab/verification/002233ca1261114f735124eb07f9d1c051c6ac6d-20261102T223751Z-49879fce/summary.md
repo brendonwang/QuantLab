@@ -23,7 +23,7 @@ The targeted browser check verifies the Strategies heading and desktop/mobile na
 - Full browser smoke
 - Deterministic synthetic historical backtest
 - Setup in a separate clean Colab runtime
-- macOS ARM64 acceptance
+- macOS ARM64 acceptance (not run: the release verifier requires port 8765 to be free, but an existing QuantLab service is listening there; it was left running)
 
 ## Evidence integrity
 
