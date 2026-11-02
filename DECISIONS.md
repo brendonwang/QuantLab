@@ -565,3 +565,10 @@ Strategy backtests may pin a registered bundle by its exact SHA. Validate the re
 **Gate:** The synthetic Ridge path validates portability and inference, and the generated synthetic HPO path validates diagnostic import plumbing; neither substitutes for this provider-backed result-import workflow. T021's provider eligibility and rights reviews are not complete. The user lacks Tiingo access and identified Alpaca as a candidate, but that is not a rights attestation or authorization to process provider data. Do not fetch or upload provider data until the required reviews and an eligible snapshot exist. Continue T090 release gates and other independent backlog work while this vertical is gated; use no paid compute or runners without approval.
 
 **Reason:** This advances the next distinct training-and-import capability without treating synthetic fixtures or API access as evidence of provider rights, permitted cloud processing, or market performance.
+
+## D-075 — Continue with the durable backtest workflow
+
+**Status:** Accepted
+**Decision:** After the exact-SHA T061 synthetic comparison and LightGBM HPO workflow at `0b71e65c5478307f9fbbfb30058378e3dd191de2`, advance the independent T046/T047 backtest workflow while provider-backed training-result import remains rights-gated. T046's focused worker/submission API regression passed 9 tests in both free Colab Linux and macOS ARM64 at that SHA. Continue T047 with a real API/browser flow that submits and persists a synthetic completed run, verifies the matching result/export after reload and API restart, and records Colab and Mac results separately. A route/navigation check with fixture responses does not satisfy that acceptance. Use synthetic inputs only, preserve the 92-task backlog, and keep full release gates and packaged Mac acceptance pending until their exact-SHA evidence passes.
+
+**Reason:** The worker and UI workflow can progress independently of provider rights while preserving the local-only production execution requirement and the existing quantitative acceptance gates.

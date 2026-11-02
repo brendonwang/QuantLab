@@ -839,6 +839,94 @@ def check_dashboard_alerts(page) -> None:
         raise AssertionError("The failed backtest alert does not navigate to Backtesting")
 
 
+def check_dashboard_completed_backtest(page, base_url: str, fixture: tuple[int, dict]) -> None:
+    import math
+
+    job_id, artifact = fixture
+    response = page.request.get(f"{base_url}/api/backtests?status=completed")
+    if response.status != 200:
+        raise AssertionError(f"Persisted Dashboard jobs failed to load: HTTP {response.status}.")
+    job = next((item for item in response.json() if item.get("id") == job_id), None)
+    if job is None or job.get("artifact_id") != artifact.get("run_id"):
+        raise AssertionError("Dashboard fixture is not a persisted completed backtest.")
+
+    summary = page.get_by_role("region", name="Latest persisted backtest performance")
+    summary.get_by_role(
+        "status", name=f"Latest completed backtest · run {artifact['run_id'][:10]}"
+    ).wait_for(timeout=30000)
+    daily = artifact["result"]["daily"]
+    first_session, last_session = daily[0]["session"], daily[-1]["session"]
+    last_equity = daily[-1]["equity"]
+    rendered_summary = summary.get_by_role("status").first.inner_text()
+    rendered_equity = rendered_summary.split("Final persisted equity ", 1)[-1].split(
+        ". This is", 1
+    )[0]
+
+    def normalize_money(value: str) -> str:
+        return re.sub(r"[^0-9.-]", "", value)
+
+    if (
+        f"Persisted sessions: {first_session} to {last_session}." not in rendered_summary
+        or normalize_money(rendered_equity) != f"{last_equity:.2f}"
+    ):
+        raise AssertionError("Dashboard summary differs from the persisted run period or equity.")
+
+    summary.get_by_role("img", name="Portfolio and SPY benchmark equity over time").wait_for(
+        state="visible", timeout=10000
+    )
+    summary.get_by_text("SPY benchmark", exact=True).wait_for(timeout=10000)
+
+    def display(value, percent=False):
+        if value is None or not math.isfinite(value):
+            return "Unavailable"
+        return f"{value * 100:.2f}%" if percent else f"{value:.3f}"
+
+    strategy = artifact["performance"]["strategy"]
+    benchmark = artifact["performance"]["benchmark"]
+    expected = {
+        "Latest backtest equity": f"${last_equity:,.2f}",
+        "Run-period strategy return": display(strategy.get("total_return"), True),
+        "Annualized strategy return (CAGR; 252 sessions/year)": display(
+            strategy.get("annualized_return"), True
+        ),
+        "Run-period SPY benchmark return": display(benchmark.get("total_return"), True),
+        "Run-period return relative to SPY": display(
+            artifact["performance"].get("benchmark_relative_return"), True
+        ),
+        "Strategy annualized volatility (252 sessions/year)": display(
+            strategy.get("annualized_volatility"), True
+        ),
+        "Annualized strategy Sharpe ratio (252 sessions/year)": display(
+            strategy.get("sharpe_ratio")
+        ),
+        "Run-period strategy maximum drawdown": display(strategy.get("max_drawdown"), True),
+        "Run-period benchmark maximum drawdown": display(benchmark.get("max_drawdown"), True),
+    }
+    for label, value in expected.items():
+        row = summary.locator(".metrics-grid > div").filter(has_text=label)
+        actual = row.locator("dd").inner_text() if row.count() == 1 else "missing"
+        if (
+            row.count() != 1
+            or row.locator("dt").inner_text() != label
+            or (
+                normalize_money(actual) != normalize_money(value)
+                if label == "Latest backtest equity"
+                else actual != value
+            )
+        ):
+            raise AssertionError(f"Dashboard metric {label!r} was {actual!r}; expected {value!r}.")
+
+    attribution = page.get_by_role(
+        "heading", name="Strategy used"
+    ).locator("xpath=..").inner_text()
+    expected_attribution = (
+        f"Run #{job_id} used strategy #{job['strategy_id']}, "
+        f"version {job.get('strategy_version') or 'unknown'}."
+    )
+    if expected_attribution not in attribution:
+        raise AssertionError("Dashboard strategy attribution differs from the persisted job.")
+
+
 def mock_dashboard_paper_account_details(page) -> dict:
     account = {
         "id": "overview-delayed-account",
@@ -4026,12 +4114,16 @@ def main() -> None:
                             )
                         dashboard_paper_state = None
                         dashboard_active_model = None
+                        dashboard_backtest_fixture = None
                         if args.section == "overview":
                             mock_dashboard_alerts(page)
                             mock_dashboard_training_history(page)
                             dashboard_paper_state = mock_dashboard_paper_account_details(page)
                             dashboard_active_model = seed_dashboard_synthetic_active_model(
                                 page, base_url
+                            )
+                            dashboard_backtest_fixture = create_synthetic_portfolio_backtest(
+                                page, base_url, temporary_path / "data"
                             )
                         portfolio_fixture = (
                             create_synthetic_portfolio_backtest(
@@ -4102,6 +4194,10 @@ def main() -> None:
                             check_dashboard_training_history(page, dashboard_active_model)
                             assert dashboard_paper_state is not None
                             check_dashboard_paper_account_loading(page, dashboard_paper_state)
+                            assert dashboard_backtest_fixture is not None
+                            check_dashboard_completed_backtest(
+                                page, base_url, dashboard_backtest_fixture
+                            )
                         if args.section == "paper-trading":
                             check_paper_account_feedback_scope(page)
                             check_supervised_paper_lifecycle(

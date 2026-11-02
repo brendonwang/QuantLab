@@ -1871,6 +1871,50 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         self.assertIn('state["pending_details"].append(route)', source)
         self.assertIn('"Loading training records…"', source)
 
+    def test_targeted_dashboard_check_renders_a_persisted_completed_backtest(self):
+        source = TARGETED_SCRIPT.read_text(encoding="utf-8")
+        check = source.split("def check_dashboard_completed_backtest(", 1)[1].split(
+            "\ndef mock_dashboard_paper_account_details", 1
+        )[0]
+
+        self.assertIn(
+            'page.request.get(f"{base_url}/api/backtests?status=completed")', check
+        )
+        self.assertIn('item.get("id") == job_id', check)
+        self.assertIn('job.get("artifact_id") != artifact.get("run_id")', check)
+        self.assertIn('"Latest persisted backtest performance"', check)
+        self.assertIn('"Portfolio and SPY benchmark equity over time"', check)
+        self.assertIn('"Annualized strategy return (CAGR; 252 sessions/year)"', check)
+        self.assertIn('"Run-period return relative to SPY"', check)
+        self.assertIn("strategy_version", check)
+        self.assertIn("unknown", check)
+        self.assertIn(
+            "dashboard_backtest_fixture = create_synthetic_portfolio_backtest(", source
+        )
+        self.assertIn("check_dashboard_completed_backtest(", source)
+
+    def test_strategy_browser_smoke_covers_positive_ui_lifecycle(self):
+        source = SCRIPT.read_text(encoding="utf-8")
+        lifecycle = source.split("def exercise_strategy_ui_lifecycle(", 1)[1].split(
+            "\ndef wait_for_completed_status", 1
+        )[0]
+
+        for contract in (
+            'f"{BASE_URL}/api/strategies/{strategy_id}"',
+            'name=f"Edit {strategy_name}"',
+            'name="Save changes"',
+            'edited.get("version") != initial_version + 1',
+            'name=f"Duplicate {strategy_name}"',
+            'duplicate.get("config") != edited_config',
+            'name=f"Archive {strategy_name}"',
+            'state="detached"',
+            'any(row.get("id") == strategy_id for row in active_strategies)',
+        ):
+            self.assertIn(contract, lifecycle)
+        self.assertEqual(
+            source.count("strategy = exercise_strategy_ui_lifecycle(page, strategy)"), 2
+        )
+
     def test_demo_response_matches_path_with_query_string(self):
         response = SimpleNamespace(
             url="http://127.0.0.1:8765/api/market-data/demo?start=2019-10-01&end=2024-02-02",
