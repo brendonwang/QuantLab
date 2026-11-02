@@ -2171,10 +2171,10 @@ class ColabBrowserSmokeTests(unittest.TestCase):
             'state.update(phase="simulating", completed_sessions=None, total_sessions=None)',
             source,
         )
-        self.assertIn('page.route("**/api/backtests/1/result", mock_result)', source)
+        self.assertIn('page.route("**/api/backtests/*/result", mock_result)', source)
         self.assertLess(
             source.index('page.route("**/api/backtests**", mock_backtests)'),
-            source.index('page.route("**/api/backtests/1/result", mock_result)'),
+            source.index('page.route("**/api/backtests/*/result", mock_result)'),
         )
         self.assertIn(
             'equity.get_by_text("View Equity and SPY benchmark data", exact=True).click()',
