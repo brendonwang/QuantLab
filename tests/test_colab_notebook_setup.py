@@ -111,6 +111,9 @@ class ColabNotebookSetupTests(unittest.TestCase):
         )
         recorder = next(cell for cell in cells if "def run_verification_check" in cell)
         self.assertIn('"status": "pending"', recorder)
+        self.assertIn('if command[0] == "pnpm":', recorder)
+        self.assertIn('check_env["CI"] = "true"', recorder)
+        self.assertIn("env=check_env", recorder)
         for member in (
             "model.qmodel", "training-result.json", "model-comparison.json",
             "dataset-manifest.json", "training-job.json", "source-revision.txt",
@@ -461,7 +464,8 @@ class ColabNotebookSetupTests(unittest.TestCase):
             '"--prefix", "/content/nodeenv", "pnpm@11.1.2"',
             '[node, "--version"], check=True, capture_output=True',
             '[pnpm, "--version"], check=True, capture_output=True',
-            'subprocess.run([pnpm, "install", "--frozen-lockfile"], check=True)',
+            'pnpm_env["CI"] = "true"',
+            'subprocess.run([pnpm, "install", "--frozen-lockfile"], check=True, env=pnpm_env)',
         ):
             self.assertIn(requirement, setup)
         self.assertIn('!= "v22.14.0"', setup)
