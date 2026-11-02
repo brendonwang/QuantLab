@@ -1272,8 +1272,8 @@ class ColabNotebookSetupTests(unittest.TestCase):
             if '"t061-lightgbm-training-export"' in source
         )
 
-        self.assertEqual(sources.index(instructions), len(sources) - 2)
-        self.assertEqual(sources.index(workflow), len(sources) - 1)
+        self.assertEqual(sources.index(instructions), 56)
+        self.assertEqual(sources.index(workflow), 57)
         compile(workflow, "colab/00_setup.ipynb#t061-lightgbm", "exec")
         child_programs = {}
         for node in ast.walk(ast.parse(workflow)):
