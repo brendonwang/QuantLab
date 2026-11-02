@@ -839,11 +839,25 @@ def check_dashboard_alerts(page) -> None:
         raise AssertionError("The failed backtest alert does not navigate to Backtesting")
 
 
-def check_dashboard_completed_backtest(page, base_url: str, fixture: tuple[int, dict]) -> None:
+def check_dashboard_completed_backtest(
+    page, base_url: str, fixture: tuple[int, dict], network_events: list[str]
+) -> None:
     import math
 
     job_id, artifact = fixture
-    response = page.request.get(f"{base_url}/api/backtests?status=completed")
+    network_events.append(
+        f"APIRequestContext request GET {base_url}/api/backtests?status=completed"
+    )
+    try:
+        response = page.request.get(f"{base_url}/api/backtests?status=completed")
+    except Exception as error:
+        network_events.append(
+            f"APIRequestContext request failed: {type(error).__name__}: {error}"
+        )
+        raise
+    network_events.append(
+        f"APIRequestContext response GET {response.url} HTTP {response.status}"
+    )
     if response.status != 200:
         raise AssertionError(f"Persisted Dashboard jobs failed to load: HTTP {response.status}.")
     job = next((item for item in response.json() if item.get("id") == job_id), None)
@@ -4018,6 +4032,54 @@ def main() -> None:
                     )
                     try:
                         page = browser.new_page(viewport={"width": 1280, "height": 900})
+                        dashboard_backtest_network: list[str] = []
+                        dashboard_backtest_error_responses: list = []
+                        dashboard_backtest_result_path: str | None = None
+                        if args.section == "overview":
+                            def record_dashboard_backtest_event(
+                                event: str,
+                                request,
+                                *,
+                                status: int | None = None,
+                                failure=None,
+                                response=None,
+                            ) -> None:
+                                path = urlsplit(request.url).path
+                                if request.method != "GET" or not (
+                                    path == "/api/backtests"
+                                    or path == dashboard_backtest_result_path
+                                ):
+                                    return
+                                detail = f" HTTP {status}" if status is not None else ""
+                                if failure:
+                                    detail += f" failed: {failure}"
+                                dashboard_backtest_network.append(
+                                    f"{event} GET {request.url}{detail}"
+                                )
+                                if status is not None and status >= 400:
+                                    dashboard_backtest_error_responses.append(response)
+
+                            page.on(
+                                "request",
+                                lambda request: record_dashboard_backtest_event(
+                                    "request", request
+                                ),
+                            )
+                            page.on(
+                                "response",
+                                lambda response: record_dashboard_backtest_event(
+                                    "response",
+                                    response.request,
+                                    status=response.status,
+                                    response=response,
+                                ),
+                            )
+                            page.on(
+                                "requestfailed",
+                                lambda request: record_dashboard_backtest_event(
+                                    "requestfailed", request, failure=request.failure
+                                ),
+                            )
                         if args.section == "strategies":
                             hold_initial_strategy_list(page)
                             hold_initial_strategy_models(page)
@@ -4125,6 +4187,9 @@ def main() -> None:
                             dashboard_backtest_fixture = create_synthetic_portfolio_backtest(
                                 page, base_url, temporary_path / "data"
                             )
+                            dashboard_backtest_result_path = (
+                                f"/api/backtests/{dashboard_backtest_fixture[0]}/result"
+                            )
                         portfolio_fixture = (
                             create_synthetic_portfolio_backtest(
                                 page, base_url, temporary_path / "data"
@@ -4195,9 +4260,39 @@ def main() -> None:
                             assert dashboard_paper_state is not None
                             check_dashboard_paper_account_loading(page, dashboard_paper_state)
                             assert dashboard_backtest_fixture is not None
-                            check_dashboard_completed_backtest(
-                                page, base_url, dashboard_backtest_fixture
-                            )
+                            try:
+                                check_dashboard_completed_backtest(
+                                    page, base_url, dashboard_backtest_fixture,
+                                    dashboard_backtest_network,
+                                )
+                            except Exception as error:
+                                try:
+                                    dashboard_text = page.locator("#overview").inner_text(
+                                        timeout=2000
+                                    )
+                                except Exception as diagnostic_error:
+                                    dashboard_text = f"<unavailable: {diagnostic_error}>"
+                                network_text = "\n".join(dashboard_backtest_network)
+                                if not network_text:
+                                    network_text = "(none observed)"
+                                error_bodies = []
+                                for response in dashboard_backtest_error_responses:
+                                    try:
+                                        body = response.text()[:500]
+                                    except Exception as diagnostic_error:
+                                        body = f"<unavailable: {diagnostic_error}>"
+                                    error_bodies.append(
+                                        f"{response.url} HTTP {response.status}: {body}"
+                                    )
+                                if error_bodies:
+                                    network_text += "\nHTTP error response bodies:\n" + "\n".join(
+                                        error_bodies
+                                    )
+                                raise AssertionError(
+                                    f"{error}\n\nDashboard Overview rendered text:\n"
+                                    f"{dashboard_text}\n\nRelevant backtest API events:\n"
+                                    f"{network_text}"
+                                ) from error
                         if args.section == "paper-trading":
                             check_paper_account_feedback_scope(page)
                             check_supervised_paper_lifecycle(

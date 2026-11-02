@@ -1880,6 +1880,7 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         self.assertIn(
             'page.request.get(f"{base_url}/api/backtests?status=completed")', check
         )
+        self.assertIn("APIRequestContext response GET", check)
         self.assertIn('item.get("id") == job_id', check)
         self.assertIn('job.get("artifact_id") != artifact.get("run_id")', check)
         self.assertIn('"Latest persisted backtest performance"', check)
@@ -1888,6 +1889,15 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         self.assertIn('"Run-period return relative to SPY"', check)
         self.assertIn("strategy_version", check)
         self.assertIn("unknown", check)
+        self.assertIn('path == "/api/backtests"', source)
+        self.assertIn("path == dashboard_backtest_result_path", source)
+        self.assertIn('"requestfailed"', source)
+        self.assertIn("status=response.status", source)
+        self.assertIn("failure=request.failure", source)
+        self.assertIn("response.text()[:500]", source)
+        self.assertIn('page.locator("#overview").inner_text(', source)
+        self.assertIn("Dashboard Overview rendered text:", source)
+        self.assertIn("Relevant backtest API events:", source)
         self.assertIn(
             "dashboard_backtest_fixture = create_synthetic_portfolio_backtest(", source
         )
