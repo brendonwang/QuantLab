@@ -12,6 +12,22 @@ test("strategy list loading and empty states are announced to assistive technolo
   assert.match(list, /<div className="state empty" role="status" aria-live="polite">/);
 });
 
+test("successful strategy creation reports a failed refresh and keeps loaded rows", () => {
+  const page = readFileSync(new URL("./page.tsx", import.meta.url), "utf8");
+  const saveStrategy = page.match(/async function saveStrategy\(event: FormEvent<HTMLFormElement>\) \{([\s\S]*?)\n  \}/)?.[1];
+  const loadStrategies = page.match(/const loadStrategies = useCallback\(async \(\) => \{([\s\S]*?)\n  \}, \[\]\);/)?.[1];
+  const listFailure = loadStrategies?.match(/catch \(err\) \{([\s\S]*?)\n    \} finally/)?.[1];
+  const list = page.match(/<section className="list-panel" aria-label="Strategies list">([\s\S]*?)<\/section>/)?.[1];
+
+  assert.ok(saveStrategy);
+  assert.ok(listFailure);
+  assert.ok(list);
+  assert.match(saveStrategy, /if \(editingId === null\) await api\.createStrategy\(payload\);[\s\S]*?await loadStrategies\(\);/);
+  assert.match(listFailure, /setListError\(/);
+  assert.doesNotMatch(listFailure, /setStrategies\(/);
+  assert.match(list, /strategies\.length === 0 && listError \?[\s\S]*?: <ul className="strategy-list">\{strategies\.map/);
+});
+
 test("only strategy-list failures show the list retry action", () => {
   const page = readFileSync(new URL("./page.tsx", import.meta.url), "utf8");
   const listError = page.match(/\{listError && <div className="error-banner" role="alert">([\s\S]*?)<\/div>\}/)?.[1];
