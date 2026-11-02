@@ -865,13 +865,13 @@ def check_dashboard_completed_backtest(
         raise AssertionError("Dashboard fixture is not a persisted completed backtest.")
 
     summary = page.get_by_role("region", name="Latest persisted backtest performance")
-    summary.get_by_role(
-        "status", name=f"Latest completed backtest · run {artifact['run_id'][:10]}"
-    ).wait_for(timeout=30000)
+    expected_status = f"Latest completed backtest · run {artifact['run_id'][:10]}"
+    status = summary.get_by_role("status").filter(has_text=expected_status)
+    status.wait_for(state="visible", timeout=30000)
     daily = artifact["result"]["daily"]
     first_session, last_session = daily[0]["session"], daily[-1]["session"]
     last_equity = daily[-1]["equity"]
-    rendered_summary = summary.get_by_role("status").first.inner_text()
+    rendered_summary = status.inner_text()
     rendered_equity = rendered_summary.split("Final persisted equity ", 1)[-1].split(
         ". This is", 1
     )[0]

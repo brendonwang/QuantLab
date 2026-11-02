@@ -1899,6 +1899,9 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         self.assertIn("Dashboard Overview rendered text:", source)
         self.assertIn("Relevant backtest API events:", source)
         self.assertIn(
+            'summary.get_by_role("status").filter(has_text=expected_status)', check
+        )
+        self.assertIn(
             "dashboard_backtest_fixture = create_synthetic_portfolio_backtest(", source
         )
         self.assertIn("check_dashboard_completed_backtest(", source)
