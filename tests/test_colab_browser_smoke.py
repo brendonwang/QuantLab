@@ -1901,6 +1901,7 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         self.assertIn(
             'summary.get_by_role("status").filter(has_text=expected_status)', check
         )
+        self.assertIn('summary.locator(".equity-empty").inner_text()', check)
         self.assertIn(
             "dashboard_backtest_fixture = create_synthetic_portfolio_backtest(", source
         )

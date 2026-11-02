@@ -871,7 +871,7 @@ def check_dashboard_completed_backtest(
     daily = artifact["result"]["daily"]
     first_session, last_session = daily[0]["session"], daily[-1]["session"]
     last_equity = daily[-1]["equity"]
-    rendered_summary = status.inner_text()
+    rendered_summary = summary.locator(".equity-empty").inner_text()
     rendered_equity = rendered_summary.split("Final persisted equity ", 1)[-1].split(
         ". This is", 1
     )[0]
