@@ -572,3 +572,12 @@ Strategy backtests may pin a registered bundle by its exact SHA. Validate the re
 **Decision:** After the exact-SHA T061 synthetic comparison and LightGBM HPO workflow at `0b71e65c5478307f9fbbfb30058378e3dd191de2`, advance the independent T046/T047 backtest workflow while provider-backed training-result import remains rights-gated. T046's focused worker/submission API regression passed 9 tests in both free Colab Linux and macOS ARM64 at that SHA. Continue T047 with a real API/browser flow that submits and persists a synthetic completed run, verifies the matching result/export after reload and API restart, and records Colab and Mac results separately. A route/navigation check with fixture responses does not satisfy that acceptance. Use synthetic inputs only, preserve the 92-task backlog, and keep full release gates and packaged Mac acceptance pending until their exact-SHA evidence passes.
 
 **Reason:** The worker and UI workflow can progress independently of provider rights while preserving the local-only production execution requirement and the existing quantitative acceptance gates.
+
+## D-076 — Keep the Dashboard unchanged; correct persisted-summary browser assertions
+
+**Status:** Accepted
+**Decision:** The T042 timeout came from two harness defects, not a Dashboard rendering or API failure. The visible synthetic run label was exposed as live-region text rather than the `status` role's accessible name, and the harness then read only the `<strong>` heading while checking date/equity text rendered in a sibling span. Match text within the status role, then read the full `.equity-empty` summary panel; keep the Dashboard UI unchanged.
+
+**Evidence:** The final free-Colab exact-SHA run at `95bb06f8189b86e18e27bba59d8dfd2bc9727876` passed the backend change plan, focused regression, static build/export validation, and targeted Overview flow (`20261102T212911Z-c174e65b`). Earlier exact-SHA failures at `eddf740ac0c4d5ede80edb091a27d1b53a1e2376` and `d36ab0a410cf7752d334d8576f1971c45ab4230b` remain recorded as failed diagnostic attempts under T042. The final manifest/log/T087/archive hashes and local-transfer status are in the T042 summary file and task record.
+
+**Reason:** The rendered heading and persisted API result were already correct. The smallest fix was to make the acceptance harness query the live region's text and read the full persisted-summary panel, preserving exact date and equity checks without changing product behavior.
