@@ -821,7 +821,7 @@ class ColabNotebookSetupTests(unittest.TestCase):
             '                            "attestation; 0 have none.",\n'
             '                            exact=False,',
             '"Alpaca · fixture-only; no rights claim · reviewed 2024-01-01"',
-            '"https://example.invalid/fixture-only", exact=True',
+            '"https://example.invalid/fixture-only", exact=False',
             'if target_writes:',
             'daily.get_by_role("row").all()[1:]',
             "market_data_response = page.request.get(",

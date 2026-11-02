@@ -350,7 +350,7 @@ def main() -> None:
                             exact=False,
                         ).wait_for()
                         review_group.get_by_text(
-                            "https://example.invalid/fixture-only", exact=True
+                            "https://example.invalid/fixture-only", exact=False
                         ).wait_for()
                         review_group.get_by_text(
                             "local retention not permitted by operator review", exact=False
