@@ -2320,6 +2320,32 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         self.assertIn('option[value="{strategy_id}"]', targeted_source)
         self.assertIn("backtest_strategy.select_option(str(strategy_id))", targeted_source)
 
+    def test_targeted_strategy_create_refresh_failure_uses_mock_api_and_checks_rows(self):
+        source = TARGETED_SCRIPT.read_text(encoding="utf-8")
+        check = source.split(
+            "def check_strategy_create_refresh_failure(browser, base_url: str) -> None:", 1
+        )[1].split("\ndef check_strategy_membership_csv_import", 1)[0]
+        for expected in (
+            '"**/api/**"',
+            'page.route("**/api/strategies**", mock_strategies)',
+            'route.fulfill(status=201, json=strategy)',
+            'state["list_reads"] == 2',
+            'body="Synthetic strategy list refresh failed."',
+            '"Strategies could not be loaded. Retry to check for saved strategies."',
+            'error.get_by_role("button", name="Retry")',
+            'strategy_list.get_by_text(existing["name"], exact=True).wait_for',
+            'with page.expect_response(',
+            'page.close()',
+        ):
+            self.assertIn(expected, check)
+
+        dispatch = source.split(
+            'if args.section == "strategies":\n'
+            "                            check_strategy_list_race(page)",
+            1,
+        )[1].split('\n                        if args.section == "research-models":', 1)[0]
+        self.assertIn("check_strategy_create_refresh_failure(browser, base_url)", dispatch)
+
     def test_targeted_strategy_archive_check_cancels_confirmation_without_api_request(self):
         targeted = SCRIPT.parents[1] / "scripts" / "colab_browser_targeted.py"
         source = targeted.read_text(encoding="utf-8")

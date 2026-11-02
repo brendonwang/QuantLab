@@ -1698,6 +1698,111 @@ def check_strategy_list_race(page) -> None:
     strategy_list.get_by_text(strategy["name"], exact=True).wait_for(timeout=10000)
 
 
+def check_strategy_create_refresh_failure(browser, base_url: str) -> None:
+    existing = {
+        "id": 987650,
+        "version": 1,
+        "name": "Targeted existing strategy",
+        "description": "Synthetic browser fixture.",
+        "config": {},
+        "archived": False,
+    }
+    for initial_rows in ([], [existing]):
+        strategy = {
+            "id": 987651,
+            "version": 1,
+            "name": "Targeted create refresh failure",
+            "description": "Synthetic browser fixture.",
+            "config": {},
+            "archived": False,
+        }
+        state = {"list_reads": 0}
+        page = browser.new_page(viewport={"width": 1280, "height": 900})
+        page.route(
+            "**/api/**",
+            lambda route: route.fulfill(
+                status=503,
+                content_type="text/plain",
+                body="Unexpected mocked API request.",
+            ),
+        )
+        page.route(
+            "**/api/health", lambda route: route.fulfill(json={"status": "ok"})
+        )
+        page.route("**/api/models", lambda route: route.fulfill(json=[]))
+
+        def mock_strategies(route) -> None:
+            if route.request.method == "GET":
+                state["list_reads"] += 1
+                if state["list_reads"] == 1:
+                    route.fulfill(json=initial_rows)
+                elif state["list_reads"] == 2:
+                    route.fulfill(
+                        status=503,
+                        content_type="text/plain",
+                        body="Synthetic strategy list refresh failed.",
+                    )
+                else:
+                    route.fulfill(json=[*initial_rows, strategy])
+                return
+            if route.request.method == "POST":
+                if route.request.post_data_json.get("name") != strategy["name"]:
+                    raise AssertionError("Strategy creation sent an unexpected fixture")
+                route.fulfill(status=201, json=strategy)
+                return
+            raise AssertionError(f"Unexpected strategy API method: {route.request.method}")
+
+        page.route("**/api/strategies**", mock_strategies)
+        try:
+            page.goto(f"{base_url}/#strategies", wait_until="domcontentloaded")
+            strategy_list = page.get_by_role("region", name="Strategies list")
+            if initial_rows:
+                strategy_list.get_by_text(existing["name"], exact=True).wait_for(
+                    timeout=10000
+                )
+            else:
+                strategy_list.get_by_text("No strategies yet", exact=True).wait_for(
+                    timeout=10000
+                )
+
+            page.locator("#strategy-name").fill(strategy["name"])
+            with page.expect_response(
+                lambda response: response.url.endswith("/api/strategies")
+                and response.request.method == "POST",
+                timeout=10000,
+            ) as created:
+                page.get_by_role("button", name="Create strategy").click()
+            if created.value.status != 201:
+                raise AssertionError("Synthetic strategy creation did not succeed")
+
+            error = page.get_by_role("alert").filter(
+                has_text="Synthetic strategy list refresh failed."
+            )
+            error.wait_for(timeout=10000)
+            error.get_by_role("button", name="Retry").wait_for(timeout=10000)
+            if initial_rows:
+                strategy_list.get_by_text(existing["name"], exact=True).wait_for(
+                    timeout=10000
+                )
+            else:
+                strategy_list.get_by_text(
+                    "Strategies could not be loaded. Retry to check for saved strategies.",
+                    exact=True,
+                ).wait_for(timeout=10000)
+                with page.expect_response(
+                    lambda response: response.url.endswith("/api/strategies")
+                    and response.request.method == "GET"
+                    and response.status == 200,
+                    timeout=10000,
+                ):
+                    error.get_by_role("button", name="Retry").click()
+                strategy_list.get_by_text(strategy["name"], exact=True).wait_for(
+                    timeout=10000
+                )
+        finally:
+            page.close()
+
+
 def check_strategy_membership_csv_import(page) -> None:
     strategy = {
         "id": 987654,
@@ -4246,6 +4351,7 @@ def main() -> None:
                             check_strategy_model_error_retry(
                                 page, strategy_model_artifact, strategy_model_requests
                             )
+                            check_strategy_create_refresh_failure(browser, base_url)
                         if args.section == "research-models":
                             process = check_research_models(
                                 page, base_url, process, env, uvicorn_log_path,

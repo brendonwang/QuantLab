@@ -1,0 +1,26 @@
+{
+  "source_sha": "d0a3bc699c05a51e2fcb551494fc53685cff9cc9",
+  "date": "2026-11-02",
+  "status": "passed",
+  "command": "./.venv/bin/python scripts/verify_macos_arm64.py",
+  "platform": {
+    "system": "Darwin",
+    "machine": "arm64",
+    "python": "3.12.10"
+  },
+  "scope": [
+    "synthetic Ridge model fit/save/load/inference",
+    "portfolio optimizer and constraints",
+    "SQLite integrity",
+    "DuckDB/Parquet persistence",
+    "API startup and restart persistence",
+    "local simulated paper lifecycle",
+    "shutdown"
+  ],
+  "isolation": "Temporary directory and ephemeral localhost port; provider credentials removed from the child service environment.",
+  "existing_port_8765": "left untouched",
+  "stdout": [
+    "PASS: local paper lifecycle fixture=QLARM64 account=351796f2-2c3e-4c20-b303-3b26ef4437e5 rejected=arm64-stop-before-restart,arm64-stop-after-restart accepted=arm64-accepted-next-session signal=2024-01-02 eligible=2024-01-03 data=2024-01-03 raw_open_fill=110.000000 position_mark=120.000000 cash=9890.000000 equity=10010.000000",
+    "PASS: optimizer, model load/inference, shared core, SQLite, DuckDB/Parquet, stored-market search, API startup, persistence, and shutdown"
+  ]
+}
