@@ -30,6 +30,12 @@ test("operation and run-history errors remain visible independently", () => {
   assert.match(source, /\{refreshError && <p role="alert" className="bt-error">\{refreshError\}<\/p>\}/);
 });
 
+test("failed run-history loads do not appear as an empty history", () => {
+  const source = readFileSync(new URL("./backtesting-panel.tsx", import.meta.url), "utf8");
+
+  assert.match(source, /jobs\.length \? <label className="bt-job-select"[\s\S]*?: refreshError \? null : <p className="state empty">No saved backtests yet\./);
+});
+
 test("slow history requests do not overlap and invalidate every polling response", () => {
   const source = readFileSync(new URL("./backtesting-panel.tsx", import.meta.url), "utf8");
 
