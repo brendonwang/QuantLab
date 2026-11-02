@@ -2395,16 +2395,39 @@ def _backtest_worker(stop: Event) -> None:
             status, error, row_count = "completed", None, len(bars)
         except Exception:
             status, error, row_count = "failed", "market-data ingestion failed", None
-        with Session(engine) as session:
-            job = session.get(MarketDataIngestionJob, job_id)
-            if job is not None:
-                job.status, job.finished_at, job.error, job.row_count = (
-                    status,
-                    datetime.now(timezone.utc),
-                    error,
-                    row_count,
+        while True:
+            persisted = False
+            for attempt in range(3):
+                try:
+                    with Session(engine) as session:
+                        job = session.get(MarketDataIngestionJob, job_id)
+                        if job is not None:
+                            job.status, job.finished_at, job.error, job.row_count = (
+                                status,
+                                datetime.now(timezone.utc),
+                                error,
+                                row_count,
+                            )
+                            session.commit()
+                    persisted = True
+                    break
+                except Exception as exception:
+                    logger.warning(
+                        "Market-data ingestion finalization failed with %s",
+                        type(exception).__name__,
+                    )
+                    if attempt < 2:
+                        stop.wait(0.2)
+            if persisted:
+                break
+            if stop.is_set():
+                logger.error(
+                    "Market-data ingestion job %s terminal state remains unpersisted "
+                    "after shutdown retries",
+                    job_id,
                 )
-                session.commit()
+                return
+            stop.wait(0.2)
 
 
 def _bar_payload(bar):

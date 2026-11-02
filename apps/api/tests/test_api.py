@@ -962,6 +962,95 @@ class ApiTest(unittest.TestCase):
 
         self.assertEqual(progress_at_completion, [("simulating", 0, 20)])
 
+    def test_backtest_worker_retries_transient_ingestion_finalization_failure(self):
+        main._worker_stop.set()
+        main._worker.join()
+
+        class StopAfterIdle:
+            waits = 0
+
+            def is_set(self):
+                return self.waits >= 3
+
+            def wait(self, _timeout):
+                self.waits += 1
+
+        job = SimpleNamespace(
+            id=1,
+            status="queued",
+            symbol="SPY",
+            start=date(2024, 1, 2),
+            end=date(2024, 1, 3),
+            refresh_existing=False,
+            rights_review={"provider": "Tiingo"},
+            created_at=datetime.now(timezone.utc),
+            started_at=None,
+            finished_at=None,
+            error=None,
+            row_count=None,
+        )
+
+        class IngestionSession:
+            scalar_calls = 0
+            commits = 0
+            rollback_pending = False
+
+            def __init__(self, _engine):
+                pass
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                if type(self).rollback_pending:
+                    job.status, job.finished_at, job.error, job.row_count = (
+                        "running",
+                        None,
+                        None,
+                        None,
+                    )
+                    type(self).rollback_pending = False
+
+            def scalar(self, _query):
+                type(self).scalar_calls += 1
+                return job if type(self).scalar_calls == 2 and job.status == "queued" else None
+
+            def get(self, _model, _job_id):
+                return job
+
+            def commit(self):
+                type(self).commits += 1
+                if type(self).commits == 2:
+                    type(self).rollback_pending = True
+                    raise RuntimeError("temporary database failure")
+
+        class Store:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                return None
+
+        stop = StopAfterIdle()
+        settings = SimpleNamespace(market_data_dir=Path(self.temp_dir.name))
+        with (
+            patch("app.main.Settings.from_env", return_value=settings),
+            patch("app.main._ensure_database", return_value=object()),
+            patch("app.main.Session", IngestionSession),
+            patch("app.main._tiingo_rights_review_is_current", return_value=True),
+            patch("app.main.get_credential", return_value="fixture-token"),
+            patch("app.main.TiingoMarketDataProvider", return_value=object()),
+            patch("app.main.ParquetMarketDataStore", return_value=Store()),
+            patch("app.main.ingest_daily", return_value=(object(),)) as ingest,
+            self.assertLogs("app.main", level="WARNING") as logs,
+        ):
+            _backtest_worker(stop)
+
+        self.assertEqual(IngestionSession.commits, 3)
+        self.assertEqual(ingest.call_count, 1)
+        self.assertEqual((job.status, job.error, job.row_count), ("completed", None, 1))
+        self.assertIn("Market-data ingestion finalization failed with RuntimeError", logs.output[0])
+
     @staticmethod
     def _dataset_manifest():
         return {
