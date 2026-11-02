@@ -1,0 +1,149 @@
+{
+  "run_id": "20261102T223751Z-49879fce",
+  "source_sha": "002233ca1261114f735124eb07f9d1c051c6ac6d",
+  "runtime_policy": "free Colab only; no paid infrastructure",
+  "runtime_kind": "active-runtime",
+  "results": [
+    {
+      "check": "change-based-plan",
+      "source_sha": "002233ca1261114f735124eb07f9d1c051c6ac6d",
+      "command": [
+        "/content/quantlab-tools/uv-0.11.14/local/bin/uv",
+        "run",
+        "--python",
+        "3.12.10",
+        "python",
+        "scripts/colab_verification_plan.py",
+        "--base-sha",
+        "1fedf4fb651c1008ad1651fa48da411f3360a02f"
+      ],
+      "status": "passed",
+      "started_at_utc": "2026-11-02T22:38:36.088844+00:00",
+      "exit_code": 0,
+      "elapsed_seconds": 1.56,
+      "log_path": "/content/quantlab-verification-002233ca1261114f735124eb07f9d1c051c6ac6d-20261102T223751Z-49879fce.log",
+      "completed_at_utc": "2026-11-02T22:38:37.661595+00:00"
+    },
+    {
+      "check": "frontend-typecheck",
+      "source_sha": "002233ca1261114f735124eb07f9d1c051c6ac6d",
+      "command": [
+        "pnpm",
+        "web:typecheck"
+      ],
+      "status": "passed",
+      "started_at_utc": "2026-11-02T22:39:17.591816+00:00",
+      "exit_code": 0,
+      "elapsed_seconds": 15.71,
+      "log_path": "/content/quantlab-verification-002233ca1261114f735124eb07f9d1c051c6ac6d-20261102T223751Z-49879fce.log",
+      "completed_at_utc": "2026-11-02T22:39:33.312786+00:00"
+    },
+    {
+      "check": "strategy-page-node-tests",
+      "source_sha": "002233ca1261114f735124eb07f9d1c051c6ac6d",
+      "command": [
+        "node",
+        "--test",
+        "apps/web/app/strategies-page.test.mjs"
+      ],
+      "status": "passed",
+      "started_at_utc": "2026-11-02T22:40:42.409163+00:00",
+      "exit_code": 0,
+      "elapsed_seconds": 0.54,
+      "log_path": "/content/quantlab-verification-002233ca1261114f735124eb07f9d1c051c6ac6d-20261102T223751Z-49879fce.log",
+      "completed_at_utc": "2026-11-02T22:40:42.979284+00:00"
+    },
+    {
+      "check": "frontend-static-build",
+      "source_sha": "002233ca1261114f735124eb07f9d1c051c6ac6d",
+      "command": [
+        "pnpm",
+        "web:build"
+      ],
+      "status": "passed",
+      "started_at_utc": "2026-11-02T22:41:33.092306+00:00",
+      "exit_code": 0,
+      "elapsed_seconds": 40.13,
+      "log_path": "/content/quantlab-verification-002233ca1261114f735124eb07f9d1c051c6ac6d-20261102T223751Z-49879fce.log",
+      "completed_at_utc": "2026-11-02T22:42:13.234081+00:00"
+    },
+    {
+      "check": "frontend-static-export-validation",
+      "source_sha": "002233ca1261114f735124eb07f9d1c051c6ac6d",
+      "command": [
+        "/content/quantlab-tools/uv-0.11.14/local/bin/uv",
+        "run",
+        "--python",
+        "3.12.10",
+        "python",
+        "/content/QuantLab-002233c/scripts/validate_static_export.py",
+        "/content/QuantLab-002233c/apps/web/out"
+      ],
+      "status": "passed",
+      "started_at_utc": "2026-11-02T22:42:13.248437+00:00",
+      "exit_code": 0,
+      "elapsed_seconds": 0.1,
+      "log_path": "/content/quantlab-verification-002233ca1261114f735124eb07f9d1c051c6ac6d-20261102T223751Z-49879fce.log",
+      "completed_at_utc": "2026-11-02T22:42:13.357454+00:00"
+    },
+    {
+      "check": "targeted-browser-strategies",
+      "source_sha": "002233ca1261114f735124eb07f9d1c051c6ac6d",
+      "command": [
+        "/content/quantlab-tools/uv-0.11.14/local/bin/uv",
+        "run",
+        "--python",
+        "3.12.10",
+        "--with",
+        "playwright==1.63.0",
+        "python",
+        "scripts/colab_browser_targeted.py",
+        "--section",
+        "strategies",
+        "--manifest",
+        "/content/t087-002233ca1261114f735124eb07f9d1c051c6ac6d-20261102T223751Z-49879fce-strategies.json"
+      ],
+      "status": "passed",
+      "started_at_utc": "2026-11-02T22:43:37.379694+00:00",
+      "exit_code": 0,
+      "elapsed_seconds": 13.92,
+      "log_path": "/content/quantlab-verification-002233ca1261114f735124eb07f9d1c051c6ac6d-20261102T223751Z-49879fce.log",
+      "completed_at_utc": "2026-11-02T22:43:51.310288+00:00"
+    }
+  ],
+  "release_gates": [
+    {
+      "gate": "serial full Python suite with pytest --durations=20",
+      "status": "pending",
+      "source_sha": "002233ca1261114f735124eb07f9d1c051c6ac6d"
+    },
+    {
+      "gate": "Ruff",
+      "status": "pending",
+      "source_sha": "002233ca1261114f735124eb07f9d1c051c6ac6d"
+    },
+    {
+      "gate": "full browser smoke",
+      "status": "pending",
+      "source_sha": "002233ca1261114f735124eb07f9d1c051c6ac6d"
+    },
+    {
+      "gate": "deterministic synthetic historical backtest",
+      "status": "pending",
+      "source_sha": "002233ca1261114f735124eb07f9d1c051c6ac6d"
+    },
+    {
+      "gate": "setup in a separate clean Colab runtime",
+      "status": "pending",
+      "source_sha": "002233ca1261114f735124eb07f9d1c051c6ac6d"
+    },
+    {
+      "gate": "macOS ARM64 acceptance",
+      "status": "pending",
+      "source_sha": "002233ca1261114f735124eb07f9d1c051c6ac6d"
+    }
+  ],
+  "skipped_checks_status": "pending",
+  "log_path": "/content/quantlab-verification-002233ca1261114f735124eb07f9d1c051c6ac6d-20261102T223751Z-49879fce.log",
+  "manifest_path": "/content/quantlab-verification-002233ca1261114f735124eb07f9d1c051c6ac6d-20261102T223751Z-49879fce.json"
+}
