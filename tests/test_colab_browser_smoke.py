@@ -1915,6 +1915,9 @@ class ColabBrowserSmokeTests(unittest.TestCase):
 
         for contract in (
             'f"{BASE_URL}/api/strategies/{strategy_id}"',
+            'strategy_list.get_by_role("listitem").filter(',
+            'rf"v\\d+ · #{strategy_id}(?!\\d)"',
+            'strategy_row.wait_for(state="detached", timeout=30000)',
             'name=f"Edit {strategy_name}"',
             'name="Save changes"',
             'edited.get("version") != initial_version + 1',

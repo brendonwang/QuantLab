@@ -72,7 +72,10 @@ def exercise_strategy_ui_lifecycle(page, strategy: dict) -> dict:
     strategy_name = strategy["name"]
     initial_version = strategy["version"]
     strategy_list = page.get_by_role("region", name="Strategies list")
-    strategy_list.get_by_text(strategy_name, exact=True).wait_for(timeout=30000)
+    strategy_row = strategy_list.get_by_role("listitem").filter(
+        has_text=re.compile(rf"v\d+ · #{strategy_id}(?!\d)")
+    )
+    strategy_row.get_by_text(strategy_name, exact=True).wait_for(timeout=30000)
 
     persisted_response = page.request.get(f"{BASE_URL}/api/strategies/{strategy_id}", timeout=30000)
     persisted_created = persisted_response.json()
@@ -89,7 +92,7 @@ def exercise_strategy_ui_lifecycle(page, strategy: dict) -> dict:
     if not isinstance(eligibility_source, str):
         raise RuntimeError("Synthetic strategy is missing its eligibility source.")
     edited_config["eligibility_source"] = f"{eligibility_source} (browser smoke edit)"
-    strategy_list.get_by_role("button", name=f"Edit {strategy_name}").click()
+    strategy_row.get_by_role("button", name=f"Edit {strategy_name}").click()
     page.locator("#strategy-config").fill(json.dumps(edited_config, sort_keys=True))
     with page.expect_response(
         lambda response: response_matches(
@@ -116,7 +119,7 @@ def exercise_strategy_ui_lifecycle(page, strategy: dict) -> dict:
         lambda response: response_matches(response, "/api/strategies", "POST"),
         timeout=30000,
     ) as duplicate_response:
-        strategy_list.get_by_role("button", name=f"Duplicate {strategy_name}").click()
+        strategy_row.get_by_role("button", name=f"Duplicate {strategy_name}").click()
     duplicate = duplicate_response.value.json()
     if (
         duplicate_response.value.status != 201
@@ -137,13 +140,11 @@ def exercise_strategy_ui_lifecycle(page, strategy: dict) -> dict:
         ),
         timeout=30000,
     ) as archive_response:
-        strategy_list.get_by_role("button", name=f"Archive {strategy_name}").click()
+        strategy_row.get_by_role("button", name=f"Archive {strategy_name}").click()
     archived = archive_response.value.json()
     if archive_response.value.status != 200 or archived.get("archived") is not True:
         raise RuntimeError("Archiving the strategy did not persist.")
-    strategy_list.get_by_text(strategy_name, exact=True).wait_for(
-        state="detached", timeout=30000
-    )
+    strategy_row.wait_for(state="detached", timeout=30000)
     active_response = page.request.get(f"{BASE_URL}/api/strategies", timeout=30000)
     active_strategies = active_response.json()
     persisted_duplicate = next(
