@@ -13,6 +13,7 @@ test("Market Data controls stack on narrow phone screens", () => {
 
 test("Market Data help text wraps long tokens", () => {
   assert.match(styles, /\.market-data-section \.market-help\{overflow-wrap:anywhere\}/);
+  assert.match(source, /<div className="market-help" role="status">Quality report unavailable:/);
 });
 
 test("Market Data table headers declare their column scope", () => {
