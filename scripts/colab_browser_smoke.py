@@ -91,7 +91,7 @@ def exercise_strategy_ui_lifecycle(page, strategy: dict) -> dict:
     eligibility_source = edited_config.get("eligibility_source")
     if not isinstance(eligibility_source, str):
         raise RuntimeError("Synthetic strategy is missing its eligibility source.")
-    edited_config["eligibility_source"] = f"{eligibility_source} (browser smoke edit)"
+    edited_config["eligibility_source"] = f"{eligibility_source} browser smoke edit"
     strategy_row.get_by_role("button", name=f"Edit {strategy_name}").click()
     page.locator("#strategy-config").fill(json.dumps(edited_config, sort_keys=True))
     with page.expect_response(

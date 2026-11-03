@@ -1921,6 +1921,7 @@ class ColabBrowserSmokeTests(unittest.TestCase):
             'strategy_row.wait_for(state="detached", timeout=30000)',
             'name=f"Edit {strategy_name}"',
             'name="Save changes"',
+            'f"{eligibility_source} browser smoke edit"',
             'edited.get("version") != initial_version + 1',
             'name=f"Duplicate {strategy_name}"',
             'duplicate.get("config") != edited_config',
