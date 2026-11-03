@@ -2571,7 +2571,8 @@ def main() -> None:
                             if optimized_backtest_response.value.status != 202:
                                 raise RuntimeError(
                                     "Model-backed optimized backtest submission failed: "
-                                    f"HTTP {optimized_backtest_response.value.status}."
+                                    f"HTTP {optimized_backtest_response.value.status}: "
+                                    f"{optimized_backtest_response.value.text()[:500]}"
                                 )
                             optimized_job_id = optimized_backtest_response.value.json()["id"]
                             submitted_payload = (

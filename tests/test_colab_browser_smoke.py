@@ -953,6 +953,7 @@ class ColabBrowserSmokeTests(unittest.TestCase):
     def test_model_backtest_smoke_checks_out_of_sample_persistence_and_schedule(self):
         source = SCRIPT.read_text(encoding="utf-8")
         self.assertIn("optimized_backtest_response.value.request.post_data_json", source)
+        self.assertIn("optimized_backtest_response.value.text()[:500]", source)
         self.assertIn("SMOKE_BACKTEST_START.isoformat()", source)
         self.assertIn('optimized_manifest.get("code_revision") != source_revision', source)
         self.assertIn("optimized_result_response.json() != optimized_artifact", source)
