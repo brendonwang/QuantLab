@@ -737,10 +737,22 @@ class ColabNotebookSetupTests(unittest.TestCase):
         )
         self.assertIn("synthetic Alpaca response fixtures", instructions)
         self.assertIn("seeds a stale three-session DuckDB/Parquet snapshot", instructions)
-        self.assertIn("verifies corrected OHLCV/action values", instructions)
-        self.assertIn("proves no provider rights or action completeness", instructions)
         self.assertIn(
-            "rights review and provider credential environment values are absent", instructions
+            "queued API, worker, status polling, and persisted API/UI path", instructions
+        )
+        self.assertIn(
+            "Host provider credentials and review environment values must be absent.",
+            instructions,
+        )
+        self.assertIn(
+            "no-review request returns HTTP 503 without creating a job or reaching the provider",
+            instructions,
+        )
+        self.assertIn(
+            "fully mocks provider HTTP at `quantlab_core.market_data.urlopen`", instructions
+        )
+        self.assertIn(
+            "makes no provider-rights, action-completeness, or performance claim", instructions
         )
         self.assertIn('"playwright==1.63.0"', check)
         self.assertIn('"focused-alpaca-fixture-vertical"', check)
@@ -779,14 +791,14 @@ class ColabNotebookSetupTests(unittest.TestCase):
         self.assertEqual(test_only_review["provider"], "Alpaca")
         self.assertIn("fixture-only", test_only_review["plan_tier"])
         self.assertIn("no rights claim", test_only_review["plan_tier"])
-        self.assertIn("example.invalid", test_only_review["terms_url"])
+        self.assertIn("fixture.alpaca.markets", test_only_review["terms_url"])
         self.assertEqual(
             (
                 test_only_review["local_retention_allowed"],
                 test_only_review["derived_artifacts_allowed"],
                 test_only_review["cloud_processing_allowed"],
             ),
-            (False, False, False),
+            (True, False, False),
         )
         runner_strings = {
             node.value
@@ -813,9 +825,15 @@ class ColabNotebookSetupTests(unittest.TestCase):
             'query.get("end") != [f"{END.isoformat()}T23:59:59Z"]',
             'query.get("adjustment") != [expected_adjustment]',
             'query.get("data_quality") != ["complete"]',
-            'AlpacaMarketDataProvider("fixture-key", "fixture-secret", feed="iex")',
-            "ingest_daily(",
-            "rights_review_json=TEST_ONLY_RIGHTS_REVIEW_JSON",
+            'with patch("app.main.get_credential", side_effect=fixture_credential)',
+            '"quantlab_core.market_data.urlopen",',
+            'provider_patch.stop()',
+            '"ALPACA_MARKET_DATA_RIGHTS_REVIEW_JSON":',
+            'queued_response.status != 202',
+            'completed_response.json()["status"] != "completed"',
+            'quality["corporate_actions_status_counts"]',
+            'input_bars_sha256(persisted)',
+            '"record_sha256"',
             'section.get_by_role("button", name="Download / update").click()',
             'with page.expect_response(',
             'gated_response.status != 503',
@@ -823,27 +841,34 @@ class ColabNotebookSetupTests(unittest.TestCase):
             '"provider review must permit persistent market-data retention"',
             'observations["gated_ingestion_status"] = gated_response.status',
             'gated_job_response.status != 404',
+            '"The no-review request reached the provider fixture."',
             'name in os.environ for name in FORBIDDEN_ENV',
-            'bar.rights_review_json != TEST_ONLY_RIGHTS_REVIEW_JSON',
             'bar.get("operator_rights_attestation") != TEST_ONLY_RIGHTS_REVIEW',
             'for part in ("order", "portfolio", "target")',
-            'Browser did not render the mapped forward split.',
+            'Browser action-event rows or record hashes differ ',
             '"Alpaca / Alpaca historical bars feed=iex; adjustment=all; "',
-            '"rights unverified",\n                            exact=True,',
-            '"Stored operator-review metadata: 3 of 3 returned bars have an "\n'
-            '                            "attestation; 0 have none.",\n'
-            '                            exact=False,',
+            '"rights unverified"',
+            '"Stored operator-review metadata: 3 of 3 returned bars have an "',
+            '"attestation; 0 have none."',
             '"Alpaca · fixture-only; no rights claim · reviewed 2024-01-01"',
-            '"https://example.invalid/fixture-only", exact=False',
+            'TEST_ONLY_RIGHTS_REVIEW["terms_url"], exact=False',
+            '"local retention permitted by operator review"',
+            '"derived artifacts not permitted by operator review"',
+            '"cloud processing not permitted by operator review"',
             'if target_writes:',
             'daily.get_by_role("row").all()[1:]',
             "market_data_response = page.request.get(",
+            "quality_response = page.request.get(",
+            'bar.rights_review_json != TEST_ONLY_RIGHTS_REVIEW_JSON',
             'parquet.get_column("rights_review_json").to_list()',
             "persisted_rows != expected_rows",
             "parquet_rows != expected_rows",
             "api_rows != expected_rows",
+            "persisted_event_rows, parquet_event_rows, api_event_rows",
         ):
             self.assertIn(expected, source)
+        self.assertNotIn("AlpacaMarketDataProvider(\"fixture-key\"", source)
+        self.assertNotIn("ingest_daily(", source)
         self.assertNotIn("gate_response", source)
 
     def test_alpaca_training_inference_vertical_is_pinned_and_fixture_only(self):

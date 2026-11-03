@@ -30,3 +30,12 @@ test("settings shows background worker health and explains degraded service stat
   assert.match(source, /A background worker thread is unavailable\./);
   assert.match(source, /Worker status reports thread liveness only/);
 });
+
+test("Alpaca settings describe local raw, adjusted, and action snapshots without claims", () => {
+  const alpaca = source.match(/<h3>Alpaca historical data<\/h3>(.*?)<\/section>/s)?.[1];
+  assert.ok(alpaca, "Alpaca historical data section must exist");
+  assert.match(alpaca, /stores raw and all-adjusted bars plus a corporate-action snapshot locally/);
+  assert.match(alpaca, /Provider rights and action completeness remain unverified/);
+  assert.match(alpaca, /does not upload market data to Colab/);
+  assert.doesNotMatch(alpaca, /does not import corporate actions, adjusted history/);
+});
