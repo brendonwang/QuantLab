@@ -260,7 +260,6 @@ class ColabBrowserSmokeTests(unittest.TestCase):
             '"hyperparameter-search.json"',
             '"hyperparameter-candidates.json"',
             "hpo_layouts",
-            'f"{base_url}/api/training-dataset-manifests"',
             '"/api/training-results/import"',
             '"/api/model-comparisons/import"',
             'name="Training result import"',
@@ -324,6 +323,27 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         self.assertIn("--synthetic-hyperparameter-search-report", source)
         self.assertIn("args.synthetic_hyperparameter_search_report", source)
         self.assertIn("--synthetic-model-comparison-directory", source)
+
+    def test_targeted_manifest_registration_uses_the_ui(self):
+        source = TARGETED_SCRIPT.read_text(encoding="utf-8")
+        flow = source.split("def check_research_models(", 1)[1].split("\ndef main(", 1)[0]
+        registration_end = (
+            'with page.expect_response(\n'
+            '                lambda response: response.url.endswith("/api/training-results/import")'
+        )
+        registration = flow.split(
+            "manifest_sha256 = hashlib.sha256(comparison_manifest).hexdigest()", 1
+        )[1].split(registration_end, 1)[0]
+        for expected in (
+            '"/api/training-dataset-manifests"',
+            '"#training-result-manifest"',
+            'set_input_files(str(manifest_path))',
+            'name="Register matching manifest"',
+            'registered_manifest.value.status != 201',
+            'registered_manifest.value.json().get("sha256") != manifest_sha256',
+        ):
+            self.assertIn(expected, registration)
+        self.assertNotIn("page.request.post(", registration)
 
     def test_synthetic_model_comparison_allows_only_selected_hpo_sidecars(self):
         with tempfile.TemporaryDirectory() as temporary:

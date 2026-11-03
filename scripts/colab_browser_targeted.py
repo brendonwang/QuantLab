@@ -3655,16 +3655,6 @@ def check_research_models(
         ):
             manifest_sha256 = hashlib.sha256(comparison_manifest).hexdigest()
             manifest_files = json.loads(comparison_manifest).get("files")
-            registered_manifest = page.request.post(
-                f"{base_url}/api/training-dataset-manifests",
-                data=comparison_manifest,
-                headers={"Content-Type": "application/json"},
-            )
-            if (
-                registered_manifest.status != 201
-                or registered_manifest.json().get("sha256") != manifest_sha256
-            ):
-                raise AssertionError("Synthetic training manifest registration failed.")
             manifest_path = Path(temporary) / "dataset-manifest.json"
             training_result_path = Path(temporary) / "training-result.json"
             report_path = Path(temporary) / "model-comparison.json"
@@ -3675,6 +3665,27 @@ def check_research_models(
             training_result_section = section.get_by_role(
                 "region", name="Training result import"
             )
+            with page.expect_response(
+                lambda response: response.url.endswith(
+                    "/api/training-dataset-manifests"
+                )
+                and response.request.method == "POST"
+            ) as registered_manifest:
+                training_result_section.locator(
+                    "#training-result-manifest"
+                ).set_input_files(str(manifest_path))
+                training_result_section.get_by_role(
+                    "button", name="Register matching manifest"
+                ).click()
+            if (
+                registered_manifest.value.status != 201
+                or registered_manifest.value.json().get("sha256") != manifest_sha256
+            ):
+                raise AssertionError("Synthetic training manifest registration failed.")
+            training_result_section.get_by_text(
+                "Manifest registered · unverified · SHA-256", exact=False
+            ).filter(has_text=manifest_sha256).wait_for(timeout=30000)
+
             with page.expect_response(
                 lambda response: response.url.endswith("/api/training-results/import")
                 and response.request.method == "POST"
