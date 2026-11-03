@@ -1,0 +1,17 @@
+Synthetic .qmodel cross-SHA portability acceptance
+APP_SOURCE_SHA=da40b83b87f40c810bd3a12c1497d4c448a7a0b0
+BUNDLE_SOURCE_SHA=0b71e65c5478307f9fbbfb30058378e3dd191de2
+BUNDLE_SHA256=30e83b86d584d7641e3e54a1b40c1caf3ff3f240923cf44382784831f3d2805d
+PLATFORM=macOS-26.5.1-arm64-arm-64bit
+MACHINE=arm64
+COMMAND=./.venv/bin/python scripts/verify_macos_model_portability.py --model-bundle artifacts/colab/verification/t061-0b71e65c5478307f9fbbfb30058378e3dd191de2-20261102T192242Z-c566f60c/model.qmodel --source-sha da40b83b87f40c810bd3a12c1497d4c448a7a0b0
+STARTED_UTC=2026-11-03T01:18:13.583701+00:00
+FINISHED_UTC=2026-11-03T01:18:20.634557+00:00
+DURATION_SECONDS=7.050839
+LOOPBACK_PERMISSION=escalated for ephemeral 127.0.0.1 API only
+EXIT_CODE=0
+
+===== STDOUT =====
+PASS: synthetic Ridge import/register/activate and forecast-only inference APP_SOURCE_SHA=da40b83b87f40c810bd3a12c1497d4c448a7a0b0 BUNDLE_SOURCE_SHA=0b71e65c5478307f9fbbfb30058378e3dd191de2 MODEL_SHA256=30e83b86d584d7641e3e54a1b40c1caf3ff3f240923cf44382784831f3d2805d QLSMOKE_RETURN_5D=0.004265231819 REFERENCE_PARITY_ERROR=0 orders=0 targets=absent restart=stable
+
+===== STDERR =====
