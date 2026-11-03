@@ -591,6 +591,7 @@ class ColabNotebookSetupTests(unittest.TestCase):
             "Dependency manifests unchanged; reusing installed dependencies and Chromium.",
             advance,
         )
+        self.assertIn('"pnpm-workspace.yaml"', advance)
         self.assertIn('active_checkout = globals().get("DEST")', advance)
         self.assertIn('Path("/content").glob("QuantLab*")', advance)
         self.assertIn("if len(checkouts) != 1:", advance)
