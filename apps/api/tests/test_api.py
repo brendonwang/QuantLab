@@ -10,6 +10,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, replace
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
+from threading import Event, Thread
 from types import SimpleNamespace
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlparse
@@ -4730,6 +4731,84 @@ class ApiTest(unittest.TestCase):
         changed_review = json.loads(ALPACA_REVIEW)
         changed_review["terms_url"] = "https://example.invalid/terms"
         self.assertFalse(main._valid_alpaca_rights_review(changed_review))
+
+    def test_queued_alpaca_ingestion_fails_if_review_feed_changes_before_worker(self):
+        main._worker_stop.set()
+        main._worker.join()
+
+        review = json.loads(ALPACA_REVIEW)
+        changed_review = {**review, "feed": "sip"}
+        session = date(2024, 1, 2)
+        original = DailyOHLCV(
+            "SPY", session, 90, 92, 89, 91, 10, "Alpaca",
+            "Alpaca historical bars feed=iex; adjustment=all; rights unverified",
+            rights_review_json=json.dumps(
+                review, sort_keys=True, separators=(",", ":"), ensure_ascii=True, allow_nan=False
+            ),
+            data_origin="provider_api",
+            corporate_actions_status="snapshot",
+        )
+        database = Settings(Path(self.temp_dir.name)).market_data_dir / "market.duckdb"
+        with ParquetMarketDataStore(database) as store:
+            store.put((original,))
+        with ParquetMarketDataStore(database) as store:
+            original_bars = store.get_daily("SPY", session, session)
+        parquet = database.with_suffix(".parquet")
+        original_snapshot = parquet.read_bytes()
+
+        with patch.dict(
+            os.environ,
+            {
+                "QUANTLAB_DATA_DIR": self.temp_dir.name,
+                "ALPACA_PAPER_API_KEY": "alpaca-review-test-key",
+                "ALPACA_PAPER_SECRET_KEY": "alpaca-review-test-secret",
+                "ALPACA_MARKET_DATA_RIGHTS_REVIEW_JSON": json.dumps(review),
+            },
+            clear=True,
+        ):
+            queued = self.client.post(
+                f"/api/market-data/SPY/ingest?start={session}&end={session}"
+                "&provider=alpaca&refresh_existing=true"
+            )
+            self.assertEqual(queued.status_code, 202, queued.text)
+            payload = queued.json()
+            self.assertEqual(payload["status"], "queued")
+            self.assertEqual(payload["rights_review"], review)
+            os.environ["ALPACA_MARKET_DATA_RIGHTS_REVIEW_JSON"] = json.dumps(changed_review)
+
+            stop = Event()
+            worker = Thread(target=main._backtest_worker, args=(stop,), daemon=True)
+            with (
+                patch("app.main.AlpacaMarketDataProvider") as provider_type,
+                patch(
+                    "quantlab_core.market_data.urlopen",
+                    side_effect=AssertionError(
+                        "queued stale review must not fetch provider data"
+                    ),
+                ) as fetch,
+            ):
+                worker.start()
+                try:
+                    deadline = time.monotonic() + 5
+                    while time.monotonic() < deadline:
+                        status = self.client.get(
+                            f"/api/market-data/ingestions/{payload['id']}"
+                        )
+                        if status.json()["status"] in {"completed", "failed"}:
+                            break
+                        time.sleep(0.02)
+                finally:
+                    stop.set()
+                    worker.join(timeout=5)
+                self.assertFalse(worker.is_alive())
+                provider_type.assert_not_called()
+                fetch.assert_not_called()
+
+        self.assertEqual(status.json()["status"], "failed", status.text)
+        self.assertEqual(status.json()["error"], "market-data ingestion failed")
+        with ParquetMarketDataStore(database) as store:
+            self.assertEqual(store.get_daily("SPY", session, session), original_bars)
+        self.assertEqual(parquet.read_bytes(), original_snapshot)
 
     def test_alpaca_ingestion_missing_either_prerequisite_creates_no_job(self):
         cases = (
