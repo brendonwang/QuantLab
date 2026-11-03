@@ -2982,6 +2982,28 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         self.assertIn('quality_panel.get_by_text(', source)
         self.assertIn('response, "/api/market-data/search", "GET"', source)
         self.assertIn('"Search locally stored"', source)
+        restart_market_data = source.split(
+            "def check_synthetic_market_data_after_restart(", 1
+        )[1].split("\ndef synthetic_model_bundle(", 1)[0]
+        self.assertIn("bars_response.json() != expected_bars", restart_market_data)
+        self.assertIn('quality.get("snapshot_sha256") != expected_fingerprint', restart_market_data)
+        self.assertIn('page.goto(f"{BASE_URL}/#market-data"', restart_market_data)
+        self.assertIn('name="Retrieve history"', restart_market_data)
+        self.assertIn(
+            'quality_panel.get_by_text(fingerprint_label, exact=True)', restart_market_data
+        )
+        self.assertIn(
+            "check_synthetic_market_data_after_restart(page, market_bars, fingerprint)", source
+        )
+        after_final_restart = source.rsplit(
+            "process = restart_smoke_api(process, env=env, log_path=log_path)", 1
+        )[1]
+        self.assertLess(
+            after_final_restart.index("page.reload("),
+            after_final_restart.index(
+                "check_synthetic_market_data_after_restart(page, market_bars, fingerprint)"
+            ),
+        )
         self.assertIn(
             "Status describes corporate-action data completeness for this interval",
             panel_source,

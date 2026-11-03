@@ -283,6 +283,63 @@ def restart_smoke_api(
         raise
 
 
+def check_synthetic_market_data_after_restart(page, expected_bars, expected_fingerprint) -> None:
+    market_data_path = "/api/market-data/QLSMOKE"
+    market_data_range = {"start": "2019-10-01", "end": "2024-02-02"}
+    bars_response = page.request.get(
+        f"{BASE_URL}{market_data_path}", params=market_data_range, timeout=30000
+    )
+    if bars_response.status != 200 or bars_response.json() != expected_bars:
+        raise RuntimeError("Synthetic market-data bars did not persist across API restart.")
+    quality_response = page.request.get(
+        f"{BASE_URL}{market_data_path}/quality", params=market_data_range, timeout=30000
+    )
+    if quality_response.status != 200:
+        raise RuntimeError("Synthetic market-data quality did not persist across API restart.")
+    quality = quality_response.json()
+    if quality.get("snapshot_sha256") != expected_fingerprint:
+        raise RuntimeError("Synthetic market-data fingerprint changed across API restart.")
+
+    page.goto(f"{BASE_URL}/#market-data", wait_until="domcontentloaded", timeout=30000)
+    wait_for_main_heading(page, "Market Data")
+    market_panel = page.get_by_role("region", name="Market data lookup")
+    market_panel.get_by_label("Instrument symbol").fill("QLSMOKE")
+    fill_market_demo_date_range(page, market_data_range["start"], market_data_range["end"])
+    with page.expect_response(
+        lambda response: response_matches(response, market_data_path, "GET"), timeout=30000
+    ):
+        market_panel.get_by_role("button", name="Retrieve history").click()
+    market_panel.get_by_text("Synthetic / test data", exact=True).wait_for(timeout=30000)
+    quality_panel = page.locator("#market-data .market-reports")
+    fingerprint_label = (
+        "SHA-256 fingerprint of bars currently stored in the requested range: "
+        f"{expected_fingerprint}"
+    )
+    quality_panel.get_by_text(fingerprint_label, exact=True).wait_for(timeout=30000)
+    market_panel.get_by_text("View daily OHLCV records", exact=True).click()
+    rows = market_panel.get_by_role("table", name=re.compile("Persisted daily bars")).get_by_role(
+        "row"
+    )
+    if rows.count() < 2:
+        raise RuntimeError("Market Data did not render persisted OHLCV rows after API restart.")
+    cells = rows.nth(1).locator("td")
+    first_bar = expected_bars[0]
+    if (
+        cells.count() != 6
+        or cells.nth(0).inner_text().strip() != first_bar["session"]
+        or not all(
+            isclose(
+                float(cells.nth(index + 1).inner_text()),
+                float(first_bar[field]),
+                rel_tol=1e-12,
+            )
+            for index, field in enumerate(("open", "high", "low", "close"))
+        )
+        or int(cells.nth(5).inner_text()) != first_bar["volume"]
+    ):
+        raise RuntimeError("Market Data UI does not match the persisted OHLCV row after restart.")
+
+
 def synthetic_model_bundle(source_revision: str) -> bytes:
     if not re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", source_revision):
         raise ValueError("synthetic model smoke requires a full lowercase source SHA")
@@ -3387,6 +3444,8 @@ def main() -> None:
                                 "Paper Trading order and raw-open fill details did not persist "
                                 "accurately across API restart."
                             )
+
+                        check_synthetic_market_data_after_restart(page, market_bars, fingerprint)
 
                         paper_bars = [execution_bars[0], mark_bars[0]]
                         paper_bars_sha256 = hashlib.sha256(
