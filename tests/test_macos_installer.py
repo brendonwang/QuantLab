@@ -213,16 +213,24 @@ class MacOSInstallerTests(unittest.TestCase):
             source,
         )
 
+    def test_release_acceptance_uses_a_validated_isolated_test_port(self):
+        source = RELEASE_SCRIPT.read_text(encoding="utf-8")
+        self.assertIn('QUANTLAB_TEST_PORT=${QUANTLAB_TEST_PORT:-8765}', source)
+        self.assertIn('lsof -nP -iTCP:"$QUANTLAB_TEST_PORT" -sTCP:LISTEN', source)
+        self.assertIn('BASE_URL="http://127.0.0.1:$QUANTLAB_TEST_PORT"', source)
+        self.assertIn("QUANTLAB_DEV_FRONTEND_ORIGIN=$BASE_URL", source)
+        self.assertNotIn("http://127.0.0.1:8765", source)
+
     def test_release_acceptance_restores_api_state_into_a_fresh_data_root(self):
         source = RELEASE_SCRIPT.read_text(encoding="utf-8")
-        create_record = source.index("/api/strategies > \"$TEST_ROOT/created.json\"")
+        create_record = source.index('"$BASE_URL/api/strategies" > "$TEST_ROOT/created.json"')
         backup = source.index('"$APP/scripts/quantlab" backup "$BACKUP_ARCHIVE"')
         restore = source.index('"$APP/scripts/quantlab" restore "$BACKUP_ARCHIVE" "$RESTORED_DATA"')
         restored_start = source.index(
             'QUANTLAB_DATA_DIR="$RESTORED_DATA" "$APP/scripts/quantlab" start'
         )
         restored_api_check = source.index(
-            "/api/strategies > \"$TEST_ROOT/restored-strategies.json\""
+            '"$BASE_URL/api/strategies" > "$TEST_ROOT/restored-strategies.json"'
         )
 
         self.assertLess(create_record, backup)

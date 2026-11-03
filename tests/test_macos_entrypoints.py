@@ -62,6 +62,45 @@ class MacOSEntrypointTests(unittest.TestCase):
                     self.assertEqual(result.returncode, 17, result.stderr)
                     self.assertEqual(result.stdout.splitlines(), [f"<{arg}>" for arg in forwarded])
 
+    def test_quantlab_launcher_opens_the_selected_test_port(self):
+        with tempfile.TemporaryDirectory(prefix="QuantLab launcher port ") as directory:
+            root = Path(directory)
+            home = root / "home"
+            scripts = home / "Library/Application Support/QuantLab/app/scripts"
+            scripts.mkdir(parents=True)
+            (scripts / "quantlab").write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            (scripts / "quantlab").chmod(0o755)
+            bin_dir = root / "bin"
+            bin_dir.mkdir()
+            open_stub = bin_dir / "open"
+            open_stub.write_text(
+                '#!/bin/sh\nprintf \'%s\\n\' "$@" > "$OPEN_CAPTURE"\n',
+                encoding="utf-8",
+            )
+            open_stub.chmod(0o755)
+
+            for port in (None, "19011"):
+                with self.subTest(port=port):
+                    capture = root / "opened-url"
+                    environment = {
+                        "HOME": str(home),
+                        "PATH": str(bin_dir),
+                        "OPEN_CAPTURE": str(capture),
+                    }
+                    if port is not None:
+                        environment["QUANTLAB_TEST_PORT"] = port
+                    result = subprocess.run(
+                        ["/bin/sh", str(ROOT / "scripts/QuantLab.command")],
+                        capture_output=True,
+                        text=True,
+                        env=environment,
+                    )
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(
+                        capture.read_text(encoding="utf-8").strip(),
+                        f"http://127.0.0.1:{port or 8765}",
+                    )
+
 
 if __name__ == "__main__":
     unittest.main()

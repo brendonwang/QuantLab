@@ -20,6 +20,16 @@ HOST = "127.0.0.1"
 PORT = 8765
 
 
+def _configured_test_port() -> int:
+    value = os.environ.get("QUANTLAB_TEST_PORT", "8765")
+    if not value.isascii() or not value.isdecimal():
+        raise ValueError("QUANTLAB_TEST_PORT must be an integer between 1 and 65535")
+    port = int(value)
+    if not 1 <= port <= 65535:
+        raise ValueError("QUANTLAB_TEST_PORT must be an integer between 1 and 65535")
+    return port
+
+
 def _pid_path(settings: Settings) -> Path:
     return settings.config_dir / "service.pid"
 
@@ -270,6 +280,7 @@ def _stop(settings: Settings) -> bool:
 def main() -> None:
     import argparse
 
+    global PORT
     parser = argparse.ArgumentParser(description="Manage the local QuantLab API service")
     commands = parser.add_subparsers(dest="command", required=True)
     for name in ("start", "status", "backup-state", "stop"):
@@ -281,6 +292,10 @@ def main() -> None:
     restore_parser.add_argument("destination", type=Path)
     commands.add_parser("reset-data", help="remove all managed local data after confirmation")
     arguments = parser.parse_args()
+    try:
+        PORT = _configured_test_port()
+    except ValueError as error:
+        parser.error(str(error))
     command = arguments.command
     settings = Settings.from_env()
     try:

@@ -41,8 +41,24 @@ for tool in brew curl file git lsof python3 rsync tar uv; do
   fi
 done
 
-if lsof -nP -iTCP:8765 -sTCP:LISTEN >/dev/null 2>&1; then
-  echo "Port 8765 is already in use; refusing to start or stop any process." >&2
+QUANTLAB_TEST_PORT=${QUANTLAB_TEST_PORT:-8765}
+case "$QUANTLAB_TEST_PORT" in
+  ''|*[!0-9]*)
+    echo "QUANTLAB_TEST_PORT must be an integer between 1 and 65535." >&2
+    exit 1
+    ;;
+esac
+if ! QUANTLAB_TEST_PORT=$(python3 -c 'import sys; port = int(sys.argv[1]); print(port) if 1 <= port <= 65535 else sys.exit(1)' "$QUANTLAB_TEST_PORT" 2>/dev/null); then
+  echo "QUANTLAB_TEST_PORT must be an integer between 1 and 65535." >&2
+  exit 1
+fi
+export QUANTLAB_TEST_PORT
+BASE_URL="http://127.0.0.1:$QUANTLAB_TEST_PORT"
+QUANTLAB_DEV_FRONTEND_ORIGIN=$BASE_URL
+export QUANTLAB_DEV_FRONTEND_ORIGIN
+
+if lsof -nP -iTCP:"$QUANTLAB_TEST_PORT" -sTCP:LISTEN >/dev/null 2>&1; then
+  echo "Port $QUANTLAB_TEST_PORT is already in use; refusing to start or stop any process." >&2
   exit 1
 fi
 
@@ -187,7 +203,7 @@ fi
 
 "$APP/scripts/quantlab" start
 "$APP/scripts/quantlab" status | grep -Fx running
-curl --fail --silent --show-error http://127.0.0.1:8765/ > "$TEST_ROOT/index.html"
+curl --fail --silent --show-error "$BASE_URL/" > "$TEST_ROOT/index.html"
 if ! cmp -s "$STATIC_EXPORT/index.html" "$TEST_ROOT/index.html"; then
   echo "Installed app did not serve the supplied static export homepage." >&2
   exit 1
@@ -196,7 +212,7 @@ fi
 if [ "$REQUIRE_STATIC_EXPORT" = 1 ]; then
   run_packaged_model_check \
     --mode import \
-    --base-url http://127.0.0.1:8765 \
+    --base-url "$BASE_URL" \
     --data-dir "$QUANTLAB_DATA_DIR" \
     --receipt-file "$TEST_ROOT/model-acceptance.json"
 fi
@@ -204,10 +220,10 @@ fi
 curl --fail --silent --show-error \
   -H 'Content-Type: application/json' \
   --data '{"name":"release acceptance persistence"}' \
-  http://127.0.0.1:8765/api/strategies > "$TEST_ROOT/created.json"
+  "$BASE_URL/api/strategies" > "$TEST_ROOT/created.json"
 "$APP/scripts/quantlab" stop
 "$APP/scripts/quantlab" start
-curl --fail --silent --show-error http://127.0.0.1:8765/api/strategies > "$TEST_ROOT/strategies.json"
+curl --fail --silent --show-error "$BASE_URL/api/strategies" > "$TEST_ROOT/strategies.json"
 "$APP/.venv/bin/python" - "$TEST_ROOT/created.json" "$TEST_ROOT/strategies.json" <<'PY'
 import json
 import sys
@@ -219,7 +235,7 @@ PY
 if [ "$REQUIRE_STATIC_EXPORT" = 1 ]; then
   run_packaged_model_check \
     --mode restart \
-    --base-url http://127.0.0.1:8765 \
+    --base-url "$BASE_URL" \
     --data-dir "$QUANTLAB_DATA_DIR" \
     --receipt-file "$TEST_ROOT/model-acceptance.json"
 fi
@@ -235,7 +251,7 @@ test -f "$RESTORED_DATA/quantlab.db"
 test -d "$QUANTLAB_DATA_DIR"
 test -f "$QUANTLAB_DATA_DIR/quantlab.db"
 QUANTLAB_DATA_DIR="$RESTORED_DATA" "$APP/scripts/quantlab" start
-curl --fail --silent --show-error http://127.0.0.1:8765/api/strategies > "$TEST_ROOT/restored-strategies.json"
+curl --fail --silent --show-error "$BASE_URL/api/strategies" > "$TEST_ROOT/restored-strategies.json"
 test -d "$RESTORED_DATA"
 test -f "$RESTORED_DATA/quantlab.db"
 "$APP/.venv/bin/python" - "$TEST_ROOT/created.json" "$TEST_ROOT/restored-strategies.json" <<'PY'
@@ -257,7 +273,7 @@ fi
 
 "$TEST_HOME/Applications/QuantLab.command"
 "$APP/scripts/quantlab" status | grep -Fx running
-grep -Fx 'http://127.0.0.1:8765' "$QUANTLAB_OPEN_CAPTURE"
+grep -Fx "$BASE_URL" "$QUANTLAB_OPEN_CAPTURE"
 "$TEST_HOME/Applications/QuantLab Stop.command"
 if "$APP/scripts/quantlab" status >/dev/null 2>&1; then
   echo "QuantLab still reports running after the installed Stop launcher." >&2

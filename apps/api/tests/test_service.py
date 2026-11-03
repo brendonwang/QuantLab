@@ -17,6 +17,24 @@ from fastapi.testclient import TestClient
 
 
 class ServiceTests(unittest.TestCase):
+    def test_test_port_defaults_and_validates_overrides(self):
+        with patch.dict(os.environ, {}, clear=True):
+            self.assertEqual(service._configured_test_port(), 8765)
+        with patch.dict(os.environ, {"QUANTLAB_TEST_PORT": "9011"}, clear=True):
+            self.assertEqual(service._configured_test_port(), 9011)
+        for value in ("", "abc", "0", "65536", "+9011", " 9011"):
+            with self.subTest(value=value), patch.dict(
+                os.environ, {"QUANTLAB_TEST_PORT": value}, clear=True
+            ):
+                with self.assertRaisesRegex(ValueError, "QUANTLAB_TEST_PORT"):
+                    service._configured_test_port()
+
+    def test_health_probe_uses_configured_test_port(self):
+        with patch.object(service, "PORT", 9011), patch.object(service, "urlopen") as urlopen:
+            urlopen.return_value.__enter__.return_value.status = 200
+            self.assertTrue(service._healthy())
+        urlopen.assert_called_once_with("http://127.0.0.1:9011/api/health", timeout=1)
+
     def test_pid_read_propagates_permission_errors(self):
         with patch.object(service.os, "open", side_effect=PermissionError("denied")):
             with self.assertRaisesRegex(PermissionError, "denied"):
@@ -160,6 +178,31 @@ class ServiceTests(unittest.TestCase):
                 [],
                 0,
                 "/usr/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 8765 --reload\n",
+            ),
+        ):
+            self.assertFalse(service._owns_service(123))
+
+    def test_owns_service_matches_the_configured_test_port(self):
+        with patch.object(service, "PORT", 9011), patch.object(
+            service.subprocess,
+            "run",
+            return_value=service.subprocess.CompletedProcess(
+                [],
+                0,
+                "/Users/test/QuantLab/.venv/bin/python "
+                "-m uvicorn app.main:app --host 127.0.0.1 --port 9011\n",
+            ),
+        ):
+            self.assertTrue(service._owns_service(123))
+
+        with patch.object(service, "PORT", 9011), patch.object(
+            service.subprocess,
+            "run",
+            return_value=service.subprocess.CompletedProcess(
+                [],
+                0,
+                "/Users/test/QuantLab/.venv/bin/python "
+                "-m uvicorn app.main:app --host 127.0.0.1 --port 8765\n",
             ),
         ):
             self.assertFalse(service._owns_service(123))
@@ -453,10 +496,29 @@ class ServiceTests(unittest.TestCase):
             self.assertEqual(stdout.getvalue(), "")
             self.assertIn("no verifiable service PID", stderr.getvalue())
 
+    def test_cli_applies_the_validated_test_port_before_start(self):
+        settings = Settings(Path("/tmp/quantlab-test-data"))
+        observed_ports = []
+        with (
+            patch.dict(os.environ, {"QUANTLAB_TEST_PORT": "9011"}, clear=True),
+            patch.object(service, "PORT", 8765),
+            patch.object(service.sys, "argv", ["quantlab", "start"]),
+            patch.object(service.Settings, "from_env", return_value=settings),
+            patch.object(
+                service,
+                "start",
+                side_effect=lambda _: observed_ports.append(service.PORT) or True,
+            ),
+            redirect_stdout(io.StringIO()),
+        ):
+            service.main()
+        self.assertEqual(observed_ports, [9011])
+
     def test_start_allows_a_cold_import_to_become_healthy_after_30_seconds(self):
         with tempfile.TemporaryDirectory() as data_dir:
             settings = Settings(Path(data_dir))
             with (
+                patch.object(service, "PORT", 9011),
                 patch.object(service, "_healthy", side_effect=(False, False, True)),
                 patch.object(service.subprocess, "Popen") as popen,
                 patch.object(service.time, "monotonic", side_effect=(0, 44, 46)),
@@ -465,6 +527,19 @@ class ServiceTests(unittest.TestCase):
                 popen.return_value.pid = 123
                 popen.return_value.poll.return_value = None
                 self.assertTrue(service.start(settings))
+            self.assertEqual(
+                popen.call_args.args[0],
+                [
+                    service.sys.executable,
+                    "-m",
+                    "uvicorn",
+                    "app.main:app",
+                    "--host",
+                    "127.0.0.1",
+                    "--port",
+                    "9011",
+                ],
+            )
             self.assertEqual(service._pid(service._pid_path(settings)), 123)
 
     def test_start_reaps_child_after_readiness_timeout(self):
