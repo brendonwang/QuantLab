@@ -1,0 +1,12 @@
+QuantLab current-source macOS ARM64 compatibility acceptance
+result=PASS
+source_sha=89b7a2957ea26bf23be62b40ccdba82ce0da52ee
+tested_at_utc=2026-11-03T01:37:46Z
+platform=macOS 26.5.1 arm64
+command=./.venv/bin/python scripts/verify_macos_arm64.py
+duration_seconds=6.904
+tracked_worktree_clean=true
+
+Checks: optimizer and model inference; quantlab_core imports; SQLite; DuckDB/Parquet; stored-market search; API startup, persistence, and shutdown; generated local-paper lifecycle.
+Scope: generated-only fixture data; no provider calls or live data.
+Not covered: imported .qmodel bundle, static export, browser walkthrough, packaged app, full test/release gates.
