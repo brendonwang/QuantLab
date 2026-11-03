@@ -3726,9 +3726,9 @@ def check_research_models(
                 result_entry.get_by_text(training_result_artifact_id, exact=True).wait_for(
                     timeout=30000
                 )
-                result_entry.get_by_text(manifest_sha256, exact=True).wait_for(
-                    timeout=30000
-                )
+                result_entry.get_by_text(
+                    f"Dataset manifest: {manifest_sha256}", exact=True
+                ).wait_for(timeout=30000)
                 result_entry.get_by_text(
                     "source provenance unverified", exact=False
                 ).wait_for(timeout=30000)

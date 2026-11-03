@@ -269,6 +269,7 @@ class ColabBrowserSmokeTests(unittest.TestCase):
             '"verification_status") != "unverified"',
             '"dataset_manifest_sha256")',
             '"input_files_sha256")',
+            'f"Dataset manifest: {manifest_sha256}", exact=True',
             "assert_training_result_visible()",
             '"synthetic_only_not_market_evidence"',
             '"Generated synthetic report · diagnostics only · not market evidence"',
