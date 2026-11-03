@@ -167,7 +167,8 @@ def export_smoke(source_revision: str, output_directory: Path) -> dict[str, obje
         "synthetic_only": True,
         "performance_claim": False,
         "training_result_import": (
-            "not attempted; provider-backed import remains rights-gated"
+            "not attempted by exporter; synthetic import remains unverified; "
+            "provider-backed import remains rights-gated"
         ),
         "synthetic_fixture_manifest_sha256": job["dataset"]["manifest_sha256"],
         "training_result_sha256": hashlib.sha256(training_result).hexdigest(),
@@ -178,6 +179,7 @@ def export_smoke(source_revision: str, output_directory: Path) -> dict[str, obje
         stage.mkdir(mode=0o700)
         (stage / "model.qmodel").write_bytes(bundle)
         (stage / "training-result.json").write_bytes(training_result)
+        (stage / "dataset-manifest.json").write_bytes(dataset_manifest)
         (stage / "smoke-result.json").write_text(
             json.dumps(receipt, sort_keys=True, indent=2) + "\n", encoding="utf-8"
         )

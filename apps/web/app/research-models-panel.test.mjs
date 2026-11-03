@@ -45,6 +45,20 @@ test("imported training-result history labels the manifest provider as unverifie
   }
 });
 
+test("training-result import can register its selected manifest without a training job", () => {
+  const panel = readFileSync(new URL("./research-models-panel.tsx", import.meta.url), "utf8");
+  const section = panel.slice(panel.indexOf('aria-label="Training result import"'), panel.indexOf('aria-label="Provider-backed hyperparameter search import"'));
+
+  assert.match(panel, /async function registerTrainingResultManifest\(\)/);
+  assert.match(panel, /await api\.registerTrainingDatasetManifest\(manifest\)/);
+  assert.match(section, /<label htmlFor="training-result-manifest">MATCHING DATASET MANIFEST JSON<\/label>/);
+  assert.match(section, /MATCHING DATASET MANIFEST JSON/);
+  assert.match(section, /Register matching manifest/);
+  assert.match(section, /Manifest registered · unverified · SHA-256/);
+  assert.match(section, /Provider-backed rights attestations are required and remain unverified/);
+  assert.match(section, /register the dataset manifest from the same Colab run/);
+});
+
 test("registered and active models retain their linked manifest provider label", () => {
   const panel = readFileSync(new URL("./research-models-panel.tsx", import.meta.url), "utf8");
 

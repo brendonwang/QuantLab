@@ -295,14 +295,22 @@ class ColabNotebookSetupTests(unittest.TestCase):
         check = next(
             cell for cell in cells if '"focused-ridge-model-export"' in cell
         )
+        compile(check, "colab/00_setup.ipynb#ridge-model-portability-check", "exec")
         self.assertIn("exact checked-out SHA", milestone)
         self.assertIn(
             "runs the shared `quantlab_core.run_training_job` pipeline",
             milestone,
         )
+        self.assertIn('register the matching `dataset-manifest.json`', milestone)
+        self.assertIn("the result stays synthetic-only and unverified", milestone)
         self.assertIn('"scripts/export_synthetic_model_smoke.py"', check)
         self.assertIn('"--source-revision", SOURCE_REVISION', check)
         self.assertIn('"--output-directory", str(model_smoke_directory)', check)
+        self.assertIn('manifest_path = model_smoke_directory / "dataset-manifest.json"', check)
+        self.assertIn('manifest_sha256 != receipt.get("synthetic_fixture_manifest_sha256")', check)
+        self.assertIn('archive.write(manifest_path, "dataset-manifest.json")', check)
+        self.assertIn('"dataset-manifest.json": manifest_sha256', check)
+        self.assertIn("archive.namelist()) != expected_members", check)
         self.assertIn('archive.write(training_result_path, "training-result.json")', check)
         self.assertIn('receipt.get("training_result_sha256")', check)
         self.assertIn('files.download(str(model_smoke_archive))', check)

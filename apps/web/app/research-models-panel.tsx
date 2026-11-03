@@ -102,6 +102,8 @@ export default function ResearchModelsPanel() {
   const refreshId = useRef(0);
   const [busy, setBusy] = useState(false);
   const [datasetManifest, setDatasetManifest] = useState<File | null>(null);
+  const [trainingResultManifest, setTrainingResultManifest] = useState<File | null>(null);
+  const [registeredTrainingResultManifestSha, setRegisteredTrainingResultManifestSha] = useState("");
   const [searchExperimentId, setSearchExperimentId] = useState("");
   const [syntheticSearchExperimentId, setSyntheticSearchExperimentId] = useState("");
   const [inferenceArtifactId, setInferenceArtifactId] = useState("");
@@ -178,6 +180,20 @@ export default function ResearchModelsPanel() {
     setBusy(true);
     try { await api.importTrainingResult(await file.arrayBuffer()); await refresh(); }
     catch (err) { setError(err instanceof Error ? err.message : "Could not import training result."); }
+    finally { setBusy(false); }
+  }
+
+  async function registerTrainingResultManifest() {
+    setError("");
+    if (!trainingResultManifest) { setError("Select the dataset manifest from the same Colab training run."); return; }
+    if (trainingResultManifest.size === 0 || trainingResultManifest.size > 64 * 1024) { setError("Dataset manifests must be nonempty and no larger than 64 KiB."); return; }
+    setBusy(true);
+    try {
+      const manifest = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(await trainingResultManifest.arrayBuffer())) as TrainingDatasetManifest;
+      const registered = await api.registerTrainingDatasetManifest(manifest);
+      setRegisteredTrainingResultManifestSha(registered.sha256);
+    }
+    catch (err) { setError(err instanceof Error ? err.message : "Could not register dataset manifest."); }
     finally { setBusy(false); }
   }
 
@@ -260,7 +276,7 @@ export default function ResearchModelsPanel() {
     <section className="bt-results bt-form" aria-label="Model bundle import"><h3>Import model bundle</h3><label htmlFor="model-bundle">MODEL BUNDLE (.zip or .qmodel)</label><input id="model-bundle" type="file" accept=".zip,.qmodel,application/zip,application/octet-stream" onChange={importBundle} disabled={busy} />
       {imported && <div className="bt-status" role="status"><strong>Content integrity validated · provenance unverified</strong><span>Artifact ID: <code>{imported.artifact_id}</code></span><span>Type / version: {imported.model_type} / {imported.model_version}</span><span>Target: {imported.target}</span><span>Training job: {imported.training_job_id}</span><span>Validation MSE: {imported.validation_mse}</span><details><summary>Feature schema</summary><pre>{show(imported.feature_columns)}</pre></details><button type="button" className="market-button" disabled={busy || models.some(model => model.artifact_id === imported.artifact_id)} onClick={() => void act(() => api.registerModel(imported.artifact_id))}>Register this artifact</button></div>}
     </section>
-    <section className="bt-results bt-form" aria-label="Training result import"><h3>Import Colab training result</h3><p className="market-help">Import the matching <code>.qmodel</code> first. Result hashes and settings are checked against that bundle and a registered manifest; this does not prove Colab execution or metric truth.</p><label htmlFor="training-result">TRAINING RESULT JSON</label><input id="training-result" type="file" accept=".json,application/json" onChange={importTrainingResult} disabled={busy} />
+    <section className="bt-results bt-form" aria-label="Training result import"><h3>Import Colab training result</h3><p className="market-help">Import the matching <code>.qmodel</code> first, then register the dataset manifest from the same Colab run. Result hashes and settings are checked against that bundle and manifest; this does not prove Colab execution or metric truth. Provider-backed rights attestations are required and remain unverified.</p><label htmlFor="training-result-manifest">MATCHING DATASET MANIFEST JSON</label><input id="training-result-manifest" type="file" accept=".json,application/json" onChange={event => { setTrainingResultManifest(event.target.files?.[0] ?? null); setRegisteredTrainingResultManifestSha(""); }} disabled={busy} /><button type="button" className="market-button" onClick={() => void registerTrainingResultManifest()} disabled={busy || !trainingResultManifest}>Register matching manifest</button>{registeredTrainingResultManifestSha && <p className="bt-status" role="status">Manifest registered · unverified · SHA-256 <code>{registeredTrainingResultManifestSha}</code></p>}<label htmlFor="training-result">TRAINING RESULT JSON</label><input id="training-result" type="file" accept=".json,application/json" onChange={importTrainingResult} disabled={busy} />
       {trainingResults.length ? trainingResults.map(result => <article className="bt-status" key={result.artifact_id}><strong>Experiment · unverified</strong><span>{result.model_type} · {result.target} · job {result.job_id}</span><span>Artifact: <code>{result.artifact_id}</code></span><span>Train {result.train_start}–{result.train_end} · validation {result.validation_start}–{result.validation_end} · {result.train_rows}/{result.validation_rows} rows</span><span>Validation MSE: {result.validation_mse} · seed {result.seed} · quantlab-core {result.shared_core_version}</span><span>Code revision: <code>{result.source_revision ?? "not recorded"}</code> · source provenance unverified</span><span>Dataset manifest: <code>{result.dataset_manifest_sha256}</code></span><span>{manifestProviderLabel(result.data_provider)}</span><span>Imported {new Date(result.imported_at).toLocaleString()} · provenance unverified</span></article>) : <p className="state empty">No imported training results.</p>}
     </section>
     <section className="bt-results bt-form" aria-label="Provider-backed hyperparameter search import"><h3>Import provider-backed Colab hyperparameter search</h3><p className="market-help">Search trials are unverified diagnostics. Select the matching provider-backed training run; the API checks job, manifest, input hashes, rights attestation, exact source SHA, shared-core version, seed, settings, and the selected best trial. Rights attestations remain unverified. A model artifact is linked only when its settings and validation metric match that trial.</p><label htmlFor="search-source-experiment">SOURCE TRAINING RUN</label><select id="search-source-experiment" value={searchExperimentId} onChange={event => setSearchExperimentId(event.target.value)} disabled={busy}><option value="">Choose a provider-backed completed run</option>{experiments.filter(run => run.status === "completed" && run.training_job_sha256 && run.artifact_id && run.data_status !== "synthetic_only_not_market_evidence" && hpoSourceArtifacts.has(run.artifact_id)).map(run => <option key={run.id} value={run.id}>Experiment #{run.id} · {run.model} · {run.train_start}–{run.validation_end}</option>)}</select><label htmlFor="hyperparameter-search-report">HYPERPARAMETER SEARCH JSON (up to 64 KiB)</label><input id="hyperparameter-search-report" type="file" accept=".json,application/json" onChange={event => void importHyperparameterSearch(event, searchExperimentId)} disabled={busy || !searchExperimentId} /></section>

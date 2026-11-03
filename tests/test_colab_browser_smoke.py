@@ -1304,9 +1304,11 @@ class ColabBrowserSmokeTests(unittest.TestCase):
             exporter,
         )
         self.assertIn("run_training_job(", exporter)
+        self.assertIn('(stage / "dataset-manifest.json").write_bytes(dataset_manifest)', exporter)
         self.assertIn("metadata.get(\"source_revision\") != source_revision", exporter)
         self.assertIn("\"synthetic_only\": True", exporter)
         self.assertIn("\"performance_claim\": False", exporter)
+        self.assertIn("synthetic import remains unverified", exporter)
         self.assertIn("\"training_result_sha256\"", exporter)
 
     def test_targeted_backtest_mock_lists_jobs_before_any_submission(self):
