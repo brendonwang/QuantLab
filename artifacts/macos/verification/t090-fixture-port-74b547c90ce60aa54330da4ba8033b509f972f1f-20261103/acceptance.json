@@ -1,0 +1,49 @@
+{
+  "backup": {
+    "sha256": "ccef9a7de52abaa67711a268396513f0e482e4d3effdf4cec5adaae4e4203c9d",
+    "size_bytes": 6855
+  },
+  "checks": {
+    "api_health_and_fixture_homepage": "passed",
+    "backup_restore_persistence": "passed",
+    "clean_shutdown": "passed",
+    "launcher_opens_test_port": true,
+    "locked_arm64_dependency_install": "passed",
+    "repeat_package_build": "passed",
+    "sqlite_persistence_after_restart": "passed",
+    "staged_install_and_launchers": "passed",
+    "static_export_validation": "passed"
+  },
+  "limitations": [
+    "Fixture HTML was used instead of a matching Colab static export.",
+    "No model bundle or browser walkthrough was included; this is not production acceptance."
+  ],
+  "package": {
+    "repeat_sha256": "2979b71ba3ddaab00d787a6857abd7cb6ea5310dd30ea6edb46f78d0d9446d6e",
+    "reproducible": true,
+    "sha256": "2979b71ba3ddaab00d787a6857abd7cb6ea5310dd30ea6edb46f78d0d9446d6e",
+    "size_bytes": 21523012,
+    "uv_version": "0.11.14"
+  },
+  "platform": {
+    "architecture": "arm64",
+    "os": "macOS",
+    "version": "26.5.1"
+  },
+  "port": {
+    "default_8765_listener_preserved": true,
+    "test_port": 19011,
+    "test_port_released_after_shutdown": true
+  },
+  "result": "passed",
+  "schema": "quantlab-macos-release-acceptance-v1",
+  "scope": "fixture-html-staged-installer-smoke",
+  "source_sha": "74b547c90ce60aa54330da4ba8033b509f972f1f",
+  "static_export": {
+    "index_sha256": "db73bd7ca3a0ac8d7914272b9d66aba11a4fcb1aa9b4b080d0653d68aa9e3891",
+    "kind": "fixture-html",
+    "manifest_sha256": "607b64a41967a49d8313100050f75a76619f2a6e98dc1416eaa7de94cfccf484",
+    "tree_sha256": "4e8486f9fe20b6b57173d836396c78ff210cdc323b618b6729213fc416086c8b"
+  },
+  "tested_at_utc": "2026-11-03T01:36:06Z"
+}
