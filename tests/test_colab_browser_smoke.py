@@ -1957,6 +1957,38 @@ class ColabBrowserSmokeTests(unittest.TestCase):
             source.count("strategy = exercise_strategy_ui_lifecycle(page, strategy)"), 2
         )
 
+    def test_synthetic_demo_strategy_persists_after_restart_without_mutation(self):
+        source = SCRIPT.read_text(encoding="utf-8")
+        strategy_check = source.split(
+            "def check_synthetic_demo_strategy_after_restart(", 1
+        )[1].split("\ndef synthetic_model_bundle(", 1)[0]
+
+        self.assertIn('for key in ("id", "name", "version", "config")', source)
+        self.assertIn('f"{BASE_URL}/api/strategies/{strategy_id}"', strategy_check)
+        self.assertIn('f"{BASE_URL}/api/strategies"', strategy_check)
+        self.assertIn('strategy.get(key) for key in expected', strategy_check)
+        self.assertIn('page.goto(f"{BASE_URL}/#strategies"', strategy_check)
+        self.assertIn('name="Strategies list"', strategy_check)
+        self.assertIn('v{expected[\'version\']} · #{strategy_id}', strategy_check)
+        for forbidden in (
+            'request.post(',
+            'request.patch(',
+            'request.delete(',
+            '/api/backtests',
+            '/orders',
+            '/targets',
+        ):
+            self.assertNotIn(forbidden, strategy_check)
+
+        after_final_restart = source.rsplit(
+            "process = restart_smoke_api(process, env=env, log_path=log_path)", 1
+        )[1]
+        self.assertLess(
+            after_final_restart.index("check_synthetic_market_data_after_restart("),
+            after_final_restart.index("check_synthetic_demo_strategy_after_restart("),
+        )
+        self.assertIn("page, demo_strategy_snapshot", after_final_restart)
+
     def test_demo_response_matches_path_with_query_string(self):
         response = SimpleNamespace(
             url="http://127.0.0.1:8765/api/market-data/demo?start=2019-10-01&end=2024-02-02",

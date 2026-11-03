@@ -340,6 +340,42 @@ def check_synthetic_market_data_after_restart(page, expected_bars, expected_fing
         raise RuntimeError("Market Data UI does not match the persisted OHLCV row after restart.")
 
 
+def check_synthetic_demo_strategy_after_restart(page, expected_snapshot: str) -> None:
+    expected = json.loads(expected_snapshot)
+    strategy_id = expected["id"]
+    detail_response = page.request.get(f"{BASE_URL}/api/strategies/{strategy_id}", timeout=30000)
+    list_response = page.request.get(f"{BASE_URL}/api/strategies", timeout=30000)
+    if detail_response.status != 200 or list_response.status != 200:
+        raise RuntimeError("Synthetic demo strategy did not load after API restart.")
+
+    detail = detail_response.json()
+    strategies = list_response.json()
+    if not isinstance(strategies, list):
+        raise RuntimeError("Synthetic demo strategy list was invalid after API restart.")
+    listed = next(
+        (
+            strategy
+            for strategy in strategies
+            if isinstance(strategy, dict) and strategy.get("id") == strategy_id
+        ),
+        None,
+    )
+    if any(
+        not isinstance(strategy, dict)
+        or {key: strategy.get(key) for key in expected} != expected
+        for strategy in (detail, listed)
+    ):
+        raise RuntimeError("Synthetic demo strategy identity or config changed after API restart.")
+
+    page.goto(f"{BASE_URL}/#strategies", wait_until="domcontentloaded", timeout=30000)
+    wait_for_main_heading(page, "Strategies")
+    strategy_list = page.get_by_role("region", name="Strategies list")
+    strategy_row = strategy_list.get_by_role("listitem").filter(
+        has_text=re.compile(rf"v{expected['version']} · #{strategy_id}(?!\d)")
+    )
+    strategy_row.get_by_text(expected["name"], exact=True).wait_for(timeout=30000)
+
+
 def synthetic_model_bundle(source_revision: str) -> bytes:
     if not re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", source_revision):
         raise ValueError("synthetic model smoke requires a full lowercase source SHA")
@@ -1986,6 +2022,14 @@ def main() -> None:
                                 f"Synthetic demo failed: HTTP {demo_response.value.status}."
                             )
                         demo_strategy = demo_response.value.json()["strategy"]
+                        demo_strategy_snapshot = json.dumps(
+                            {
+                                key: demo_strategy[key]
+                                for key in ("id", "name", "version", "config")
+                            },
+                            sort_keys=True,
+                            separators=(",", ":"),
+                        )
                         page.get_by_text(
                             re.compile(
                                 r"Generated \d+ synthetic bars\. This is not real market history\."
@@ -3446,6 +3490,9 @@ def main() -> None:
                             )
 
                         check_synthetic_market_data_after_restart(page, market_bars, fingerprint)
+                        check_synthetic_demo_strategy_after_restart(
+                            page, demo_strategy_snapshot
+                        )
 
                         paper_bars = [execution_bars[0], mark_bars[0]]
                         paper_bars_sha256 = hashlib.sha256(
