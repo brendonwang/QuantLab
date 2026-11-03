@@ -1,0 +1,9 @@
+source_sha=f8df3255555893c129beb29a6302876972fd2eef
+platform=macOS 26.5.1 arm64
+python=3.12.10
+command=./.venv/bin/python scripts/verify_macos_arm64.py
+elapsed_seconds=12.1
+result=PASS
+stdout:
+PASS: local paper lifecycle fixture=QLARM64 account=6ac96771-768e-45bb-9589-e649548f405b rejected=arm64-stop-before-restart,arm64-stop-after-restart accepted=arm64-accepted-next-session signal=2024-01-02 eligible=2024-01-03 data=2024-01-03 raw_open_fill=110.000000 position_mark=120.000000 cash=9890.000000 equity=10010.000000
+PASS: optimizer, model load/inference, shared core, SQLite, DuckDB/Parquet, stored-market search, API startup, persistence, and shutdown
