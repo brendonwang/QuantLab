@@ -1,0 +1,14 @@
+QuantLab focused frontend verification
+result=PASS
+source_sha=76601176e324c3871a3e417b0885888a6759ee36
+tested_at_utc=2026-11-03T01:41:31Z
+platform=macOS 26.5.1 arm64
+tracked_worktree_clean=true
+
+Command: pnpm web:typecheck
+Result: PASS.
+
+Command: node --experimental-strip-types --test apps/web/app/backtesting-progress.test.mjs apps/web/app/market-data-accessibility.test.mjs apps/web/app/strategies-page.test.mjs
+Result: 26 passed, 0 failed, 68.159ms.
+
+This covers focused regressions for Backtesting, Market Data accessibility/responsive controls, and Strategies. The current-SHA Colab static build/export and targeted browser/responsive runs remain pending; this does not pass T047 or T087 browser acceptance.
