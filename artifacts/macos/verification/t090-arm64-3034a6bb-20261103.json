@@ -1,0 +1,19 @@
+{
+  "check": "scripts/verify_macos_arm64.py",
+  "command": "./.venv/bin/python scripts/verify_macos_arm64.py",
+  "data": "temporary synthetic fixture only",
+  "duration_seconds": 9.7,
+  "external_orders": 0,
+  "log_path": "artifacts/macos/verification/t090-arm64-3034a6bb-20261103.txt",
+  "log_sha256": "18fb8600c201ed27826a3a65342d4b98443e96a9c0deb368861f5ce34e9f3c0f",
+  "model_bundle": null,
+  "platform": {
+    "architecture": "arm64",
+    "macos": "26.5.1",
+    "python": "3.12.10",
+    "system": "Darwin"
+  },
+  "sha_binding": "local git rev-parse HEAD was 3034a6bb9dc2f7856f6e08999a4ca4dae8b41d07 when the command ran",
+  "source_sha": "3034a6bb9dc2f7856f6e08999a4ca4dae8b41d07",
+  "status": "passed"
+}
