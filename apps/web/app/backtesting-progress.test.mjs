@@ -92,10 +92,12 @@ test("a successful history poll retries a failed result read once for the unchan
   assert.doesNotMatch(refreshCatch, /setArtifactRetry/);
 });
 
-test("equity chart aligns both series to shared session dates", () => {
+test("equity chart and accessible table align both series to sorted session dates", () => {
   const source = readFileSync(new URL("./backtesting-panel.tsx", import.meta.url), "utf8");
 
   assert.match(source, /const sessions = \[\.\.\.new Set\(\[\.\.\.portfolio, \.\.\.benchmark\]\.map\(point => point\.session\)\)\]\.sort\(\);/);
   assert.match(source, /const xBySession = new Map\(sessions\.map\(\(session, index\) => \[/);
   assert.match(source, /x: xBySession\.get\(point\.session\) \?\? 350/);
+  assert.match(source, /const tableRows = sessions\.map\(session => \{\s*const values = bySession\.get\(session\);[\s\S]*?return \[session,/);
+  assert.match(source, /ChartDataTable label="Equity and SPY benchmark"[^\n]*rows=\{tableRows\}/);
 });
