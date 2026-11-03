@@ -2273,6 +2273,7 @@ def mock_backtest_progress(page) -> dict[str, object]:
                     "strategy": {},
                     "benchmark": {},
                     "benchmark_equity": [
+                        {"session": "2023-12-29", "equity": 99500},
                         {"session": "2024-01-02", "equity": 100500},
                         {"session": "2024-01-03", "equity": 100500},
                     ],
@@ -3208,6 +3209,11 @@ def check_backtest_progress(page, state: dict[str, object]) -> None:
     equity_table.get_by_role("columnheader", name="Session").wait_for()
     equity_table.get_by_role("columnheader", name="Portfolio equity (USD)").wait_for()
     equity_table.get_by_role("columnheader", name="SPY benchmark equity (USD)").wait_for()
+    equity_sessions = equity_table.locator("tbody tr th[scope='row']").all_inner_texts()
+    if equity_sessions != ["2023-12-29", "2024-01-02", "2024-01-03"]:
+        raise AssertionError(
+            f"Equity data table sessions are not chronological: {equity_sessions}"
+        )
     equity_row = equity_table.get_by_role("row").filter(has_text="2024-01-02")
     equity_values = equity_row.inner_text()
     if "$100000.00" not in equity_values or "$100500.00" not in equity_values:

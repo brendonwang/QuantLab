@@ -2186,7 +2186,16 @@ class ColabBrowserSmokeTests(unittest.TestCase):
             source,
         )
         self.assertIn('"SPY benchmark equity (USD)"', source)
+        self.assertIn('{"session": "2023-12-29", "equity": 99500}', source)
         self.assertIn('"2024-01-02", "equity": 100500', source)
+        self.assertIn(
+            'equity_table.locator("tbody tr th[scope=\'row\']").all_inner_texts()',
+            source,
+        )
+        self.assertIn(
+            'equity_sessions != ["2023-12-29", "2024-01-02", "2024-01-03"]',
+            source,
+        )
         self.assertIn('"$100500.00" not in equity_values', source)
         self.assertRegex(
             source,
