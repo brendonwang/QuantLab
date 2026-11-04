@@ -34,6 +34,7 @@ from quantlab_core import (
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE_SHA = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})\Z")
+MAX_TRAINING_ARTIFACT_BYTES = 64 * 1024
 
 
 def _request(
@@ -120,6 +121,13 @@ def _check_forecast(forecast: dict, artifact_id: str, expected_value: float) -> 
 def _require_checkout_source_sha(source_sha: str, checkout_sha: str) -> None:
     if source_sha != checkout_sha:
         raise ValueError("--source-sha does not match checked-out HEAD")
+
+
+def _require_training_result_source_sha(bundle_source_sha: str, app_source_sha: str) -> None:
+    if bundle_source_sha != app_source_sha:
+        raise ValueError(
+            "training-result import requires the bundle source SHA to match the app"
+        )
 
 
 def _synthetic_ridge_bundle_source_sha(metadata: dict) -> str:
@@ -264,6 +272,104 @@ def _import_activate(base_url: str, bundle: bytes, bundle_sha: str) -> None:
     assert activated["artifact_id"] == bundle_sha
 
 
+def _unique_json_object(pairs):
+    value = {}
+    for key, item in pairs:
+        if key in value:
+            raise ValueError("duplicate JSON key")
+        value[key] = item
+    return value
+
+
+def _reject_json_constant(value: str):
+    raise ValueError(f"invalid JSON constant: {value}")
+
+
+def _read_json_object(path: Path, label: str) -> tuple[bytes, dict]:
+    if path.is_symlink() or not path.is_file():
+        raise ValueError(f"{label} must be a regular non-symlink file")
+    if not 0 < path.stat().st_size <= MAX_TRAINING_ARTIFACT_BYTES:
+        raise ValueError(f"{label} must be nonempty and at most 64 KiB")
+    data = path.read_bytes()
+    if not 0 < len(data) <= MAX_TRAINING_ARTIFACT_BYTES:
+        raise ValueError(f"{label} must be nonempty and at most 64 KiB")
+    try:
+        value = json.loads(
+            data,
+            object_pairs_hook=_unique_json_object,
+            parse_constant=_reject_json_constant,
+        )
+    except (UnicodeDecodeError, json.JSONDecodeError, RecursionError, ValueError):
+        raise ValueError(f"{label} must be valid JSON without duplicate keys") from None
+    if not isinstance(value, dict):
+        raise ValueError(f"{label} must contain a JSON object")
+    return data, value
+
+
+def _read_matching_training_artifacts(
+    training_result_path: Path,
+    dataset_manifest_path: Path,
+    bundle_sha: str,
+    metadata: dict,
+) -> tuple[bytes, bytes, str]:
+    training_result_bytes, training_result = _read_json_object(
+        training_result_path, "training result"
+    )
+    dataset_manifest_bytes, manifest = _read_json_object(
+        dataset_manifest_path, "dataset manifest"
+    )
+    if manifest.get("provider") != "synthetic":
+        raise ValueError("dataset manifest must be synthetic")
+    try:
+        canonical_manifest = (
+            json.dumps(manifest, sort_keys=True, separators=(",", ":"), allow_nan=False) + "\n"
+        ).encode("utf-8")
+    except (TypeError, ValueError):
+        raise ValueError("dataset manifest is invalid") from None
+    manifest_sha = hashlib.sha256(canonical_manifest).hexdigest()
+    job = metadata["training_job"]
+    if manifest_sha != job["dataset"]["manifest_sha256"]:
+        raise ValueError("dataset manifest does not match the model bundle")
+    if (
+        training_result.get("model_bundle_sha256") != bundle_sha
+        or training_result.get("dataset_manifest_sha256") != manifest_sha
+        or training_result.get("input_files_sha256") != manifest.get("files")
+    ):
+        raise ValueError("training result does not match the model bundle and dataset manifest")
+    return training_result_bytes, dataset_manifest_bytes, manifest_sha
+
+
+def _import_training_result(
+    base_url: str,
+    dataset_manifest: bytes,
+    training_result: bytes,
+    bundle_sha: str,
+    manifest_sha: str,
+) -> dict:
+    registered = _request(
+        base_url, "/api/training-dataset-manifests", body=dataset_manifest
+    )
+    assert registered["sha256"] == manifest_sha
+    assert registered["verification_status"] == "unverified"
+    imported = _request(
+        base_url, "/api/training-results/import", body=training_result
+    )
+    assert imported["artifact_id"] == bundle_sha
+    assert imported["dataset_manifest_sha256"] == manifest_sha
+    assert imported["data_provider"] == "synthetic"
+    assert imported["verification_status"] == "unverified"
+    return imported
+
+
+def _check_training_result_persisted(base_url: str, expected: dict) -> None:
+    records = _request(base_url, "/api/training-results")
+    assert isinstance(records, list)
+    matching = [
+        record for record in records if record.get("artifact_id") == expected["artifact_id"]
+    ]
+    assert len(matching) == 1 and matching[0] == expected
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--model-bundle", type=Path, required=True)
@@ -274,17 +380,23 @@ def main() -> None:
     parser.add_argument("--data-dir", type=Path)
     parser.add_argument("--base-url")
     parser.add_argument("--receipt-file", type=Path)
+    parser.add_argument("--training-result", type=Path)
+    parser.add_argument("--dataset-manifest", type=Path)
     parser.add_argument(
         "--packaged-app",
         action="store_true",
         help="verify the source SHA from this installed package's release manifest",
     )
     args = parser.parse_args()
+    if (args.training_result is None) != (args.dataset_manifest is None):
+        parser.error("--training-result and --dataset-manifest must be supplied together")
     if not SOURCE_SHA.fullmatch(args.source_sha):
         parser.error("--source-sha must be a full lowercase Git SHA")
     if args.mode == "full":
         if args.data_dir or args.base_url or args.receipt_file:
             parser.error("--data-dir, --base-url, and --receipt-file require a non-full mode")
+    elif args.training_result is not None:
+        parser.error("--training-result and --dataset-manifest require --mode full")
     elif args.data_dir is None:
         parser.error(f"--mode {args.mode} requires --data-dir")
     elif args.mode in {"import", "restart"}:
@@ -341,6 +453,15 @@ def main() -> None:
     signal_session = date(2024, 1, 2)
     market_symbol = job["strategy"]["market_symbol"]
     bundle_sha = hashlib.sha256(bundle).hexdigest()
+    training_result_bytes = dataset_manifest_bytes = None
+    manifest_sha = None
+    if args.training_result is not None:
+        _require_training_result_source_sha(bundle_source_sha, checkout_sha)
+        training_result_bytes, dataset_manifest_bytes, manifest_sha = (
+            _read_matching_training_artifacts(
+                args.training_result, args.dataset_manifest, bundle_sha, metadata
+            )
+        )
     bars = _market_bars(signal_session, market_symbol)
     reference_value = _reference_value(model, bars, signal_session, market_symbol)
 
@@ -407,6 +528,15 @@ def main() -> None:
         try:
             _wait_ready(process, base_url)
             _import_activate(base_url, bundle, bundle_sha)
+            imported_training_result = None
+            if training_result_bytes is not None:
+                imported_training_result = _import_training_result(
+                    base_url,
+                    dataset_manifest_bytes,
+                    training_result_bytes,
+                    bundle_sha,
+                    manifest_sha,
+                )
             first_value = _check_forecast(
                 _forecast(base_url, bundle_sha), bundle_sha, reference_value
             )
@@ -416,6 +546,8 @@ def main() -> None:
             process = _start_api(port, env)
             _wait_ready(process, base_url)
             _check_registered_model(base_url, bundle_sha)
+            if imported_training_result is not None:
+                _check_training_result_persisted(base_url, imported_training_result)
             second_value = _check_forecast(
                 _forecast(base_url, bundle_sha), bundle_sha, reference_value
             )
@@ -425,13 +557,20 @@ def main() -> None:
             _stop(process)
 
     # The API has no forecast persistence endpoint/table; repeat inference after restart instead.
+    training_result_status = ""
+    if training_result_bytes is not None:
+        training_result_status = (
+            f" TRAINING_RESULT_FILE_SHA256={hashlib.sha256(training_result_bytes).hexdigest()}"
+            f" DATASET_MANIFEST_SHA256={manifest_sha}"
+            " training_result_persisted_after_restart=true"
+        )
     print(
         "PASS: synthetic Ridge import/register/activate and forecast-only inference "
         f"APP_SOURCE_SHA={checkout_sha} BUNDLE_SOURCE_SHA={bundle_source_sha} "
         f"MODEL_SHA256={bundle_sha} "
         f"QLSMOKE_RETURN_5D={first_value:.12f} "
         f"REFERENCE_PARITY_ERROR={abs(first_value - reference_value):.12g} "
-        "orders=0 targets=absent restart=stable"
+        f"orders=0 targets=absent restart=stable{training_result_status}"
     )
 
 

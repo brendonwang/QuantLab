@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import json
 from pathlib import Path
@@ -42,6 +43,12 @@ def test_model_portability_separates_app_and_bundle_source_revisions() -> None:
 
     with pytest.raises(ValueError, match="checked-out HEAD"):
         MODULE._require_checkout_source_sha(bundle_source_sha, app_source_sha)
+
+
+def test_training_result_import_requires_bundle_source_to_match_app() -> None:
+    MODULE._require_training_result_source_sha("a" * 40, "a" * 40)
+    with pytest.raises(ValueError, match="match the app"):
+        MODULE._require_training_result_source_sha("b" * 40, "a" * 40)
 
 
 @pytest.mark.parametrize("source_revision", [None, "abc", "A" * 40])
@@ -132,3 +139,111 @@ def test_synthetic_market_seed_refuses_a_symlinked_market_data_directory(tmp_pat
 
     with pytest.raises(ValueError, match="real market-data directory"):
         MODULE._seed_market_data(data_dir, ())
+
+
+def test_matching_training_artifacts_import_and_persist_after_restart(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    manifest = {
+        "provider": "synthetic",
+        "files": {"bars.parquet": "a" * 64, "eligibility.parquet": "b" * 64},
+    }
+    manifest_bytes = (
+        json.dumps(manifest, sort_keys=True, separators=(",", ":")) + "\n"
+    ).encode()
+    manifest_sha = hashlib.sha256(manifest_bytes).hexdigest()
+    bundle_sha = "c" * 64
+    result = {
+        "model_bundle_sha256": bundle_sha,
+        "dataset_manifest_sha256": manifest_sha,
+        "input_files_sha256": manifest["files"],
+    }
+    result_bytes = json.dumps(result).encode()
+    result_path = tmp_path / "training-result.json"
+    manifest_path = tmp_path / "dataset-manifest.json"
+    result_path.write_bytes(result_bytes)
+    manifest_path.write_bytes(manifest_bytes)
+
+    loaded_result, loaded_manifest, loaded_sha = MODULE._read_matching_training_artifacts(
+        result_path,
+        manifest_path,
+        bundle_sha,
+        {"training_job": {"dataset": {"manifest_sha256": manifest_sha}}},
+    )
+    assert (loaded_result, loaded_manifest, loaded_sha) == (
+        result_bytes,
+        manifest_bytes,
+        manifest_sha,
+    )
+
+    expected = {
+        "artifact_id": bundle_sha,
+        "dataset_manifest_sha256": manifest_sha,
+        "data_provider": "synthetic",
+        "verification_status": "unverified",
+        "imported_at": "2026-11-03T12:00:00Z",
+    }
+    calls = []
+
+    def request(_base_url, path, *, body=None, content_type="application/json"):
+        calls.append((path, body, content_type))
+        if path == "/api/training-dataset-manifests":
+            return {"sha256": manifest_sha, "verification_status": "unverified"}
+        if path == "/api/training-results/import":
+            return expected
+        if path == "/api/training-results":
+            return [expected]
+        raise AssertionError(f"unexpected API path: {path}")
+
+    monkeypatch.setattr(MODULE, "_request", request)
+    imported = MODULE._import_training_result(
+        "http://127.0.0.1:8765", loaded_manifest, loaded_result, bundle_sha, manifest_sha
+    )
+    MODULE._check_training_result_persisted("http://127.0.0.1:8765", imported)
+    assert calls == [
+        ("/api/training-dataset-manifests", manifest_bytes, "application/json"),
+        ("/api/training-results/import", result_bytes, "application/json"),
+        ("/api/training-results", None, "application/json"),
+    ]
+
+
+def test_training_result_verifier_rejects_mismatched_bundle_and_manifest(
+    tmp_path: Path,
+) -> None:
+    manifest = {
+        "provider": "synthetic",
+        "files": {"bars.parquet": "a" * 64, "eligibility.parquet": "b" * 64},
+    }
+    manifest_bytes = (
+        json.dumps(manifest, sort_keys=True, separators=(",", ":")) + "\n"
+    ).encode()
+    manifest_sha = hashlib.sha256(manifest_bytes).hexdigest()
+    result_path = tmp_path / "training-result.json"
+    manifest_path = tmp_path / "dataset-manifest.json"
+    result_path.write_text(
+        json.dumps(
+            {
+                "model_bundle_sha256": "d" * 64,
+                "dataset_manifest_sha256": "e" * 64,
+                "input_files_sha256": manifest["files"],
+            }
+        ),
+        encoding="utf-8",
+    )
+    manifest_path.write_bytes(manifest_bytes)
+
+    with pytest.raises(ValueError, match="does not match the model bundle"):
+        MODULE._read_matching_training_artifacts(
+            result_path,
+            manifest_path,
+            "c" * 64,
+            {"training_job": {"dataset": {"manifest_sha256": manifest_sha}}},
+        )
+
+
+def test_training_artifact_json_rejects_deep_nesting_as_invalid(tmp_path: Path) -> None:
+    path = tmp_path / "training-result.json"
+    path.write_bytes(b'{"nested":' + b"[" * 10_000 + b"0" + b"]" * 10_000 + b"}")
+
+    with pytest.raises(ValueError, match="must be valid JSON"):
+        MODULE._read_json_object(path, "training result")
