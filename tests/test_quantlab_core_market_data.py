@@ -15,7 +15,9 @@ from quantlab_core import (
     FixtureMarketDataProvider,
     Instrument,
     TiingoMarketDataProvider,
+    TransactionCostModel,
     Universe,
+    run_historical_backtest,
 )
 
 
@@ -632,6 +634,42 @@ class MarketDataTests(unittest.TestCase):
         self.assertNotIn("types", first_query)
         self.assertEqual(second_query["page_token"], ["actions-page-2"])
         self.assertNotIn("secret", action_requests[0].full_url)
+
+    def test_alpaca_incomplete_action_snapshot_is_blocked_from_backtest(self):
+        class Response:
+            def __init__(self, payload):
+                self.payload = payload
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                pass
+
+            def read(self):
+                return json.dumps(self.payload).encode()
+
+        bar_page = {
+            "bars": [{"t": "2024-01-03T05:00:00Z", "o": 100, "h": 102,
+                      "l": 99, "c": 101, "v": 10}],
+            "next_page_token": None,
+        }
+        incomplete_actions = {
+            "corporate_actions": {"cash_dividends": []},
+            "next_page_token": None,
+        }
+        with patch(
+            "quantlab_core.market_data.urlopen",
+            side_effect=[Response(bar_page), Response(bar_page), Response(incomplete_actions)],
+        ):
+            bars = AlpacaMarketDataProvider("fixture-key", "fixture-secret").get_daily(
+                "SPY", date(2024, 1, 3), date(2024, 1, 3)
+            )
+
+        self.assertEqual(bars[0].corporate_actions_status, "snapshot")
+        self.assertEqual(bars[0].corporate_action_events, ())
+        with self.assertRaisesRegex(ValueError, "corporate actions must be verified"):
+            run_historical_backtest(bars, [], 1000, TransactionCostModel(0, 0))
 
     def test_alpaca_maps_reverse_split_using_raw_bar_session(self):
         class Response:
