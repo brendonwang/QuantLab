@@ -1,0 +1,85 @@
+{
+  "schema_version": 1,
+  "source_sha": "7dc7161c0c1d7f7b602efc6cf8c939d81bd8bc5d",
+  "date_utc": "2026-11-05",
+  "platform": {
+    "os": "macOS 26.5.1",
+    "architecture": "arm64",
+    "browser": "Chrome extension"
+  },
+  "colab_run": {
+    "id": "20261105T193758Z-1fd6f91b",
+    "evidence_zip_sha256": "bd73336a89ad0fdaf9031830ca78cbd4a185a6ac9855936539c87d3dc70309ea",
+    "manifest_sha256": "e3d9f0d642665bb82d1ed85798a6aeacb7e59adc50f49ddbd41e9592c03735bd",
+    "run_log_sha256": "87e8ea3950fc2a69618924001e405d5bd04b6fe672e638b75be5b6cb746049b7",
+    "planned_checks": "10/10 passed",
+    "clean_runtime_release_gate": "passed",
+    "release_gates_pending_at_run_close": 5
+  },
+  "static_export": {
+    "receipt_path": "artifacts/colab/verification/7dc7161c0c1d7f7b602efc6cf8c939d81bd8bc5d-20261105T193758Z-1fd6f91b/static-export-handoff/quantlab-static-export-20261105T194129Z-6731aeab.json",
+    "receipt_sha256": "f6b742efe569210d7b604c6dd685974758db7f2db3a38c424807c0bc619525f3",
+    "source_revision": "7dc7161c0c1d7f7b602efc6cf8c939d81bd8bc5d",
+    "file_count": 19,
+    "receipt_content_fingerprint_sha256": "967f501de78ed9d12a5d5855ea34648aaf11ac08cae8c33b3fde8581d13d3c96",
+    "inner_archive_sha256": "ef611b8434baefe38a1e6a7c271051f44dad998c2b4e2ab861166f40ef43836b",
+    "downloaded_handoff_zip_sha256": "77c84aacee9b405a69db7ba7dce92d011e42d693db54d0d58b01fe995d47079b"
+  },
+  "macos_package": {
+    "status": "passed",
+    "acceptance_script": "scripts/verify_macos_release.sh",
+    "package_sha256": "7cedd5511bb6fa17a7c9330de3149476ee6a2615027722460d1e1676b2020989",
+    "repeat_package_sha256": "7cedd5511bb6fa17a7c9330de3149476ee6a2615027722460d1e1676b2020989",
+    "repeat_build_byte_identical": true,
+    "installed_test_app": "/var/folders/4_/98m6j3hs3zb_bby23_77b7f80000gn/T/quantlab-release.k8rOFp/home/Library/Application Support/QuantLab/app",
+    "release_manifest_sha256": "f2276552c45f539dc36cdb9cf5e2420a90cae33756e3f5603cb96fab38a658f5",
+    "release_manifest_source_commit": "7dc7161c0c1d7f7b602efc6cf8c939d81bd8bc5d",
+    "packaged_tree_fingerprint_sha256": "f099007c0eaec5065576f5c6f0c6eb838418158a41f0c1cf199f98914f7bd3c8",
+    "uv_version": "0.11.14",
+    "checks_passed": [
+      "offline dependency installation",
+      "static page and API serving",
+      "SQLite strategy persistence across restart",
+      "backup and restore",
+      "launcher startup and shutdown"
+    ]
+  },
+  "visible_chrome_chart_check": {
+    "status": "passed",
+    "url": "http://127.0.0.1:8765/#backtesting",
+    "data_label": "generated synthetic demo data",
+    "backtest_run_id": "5970ec04966aedeb069b7a011de3f7289db283fc41b0cfee3682df405058a6d0",
+    "sessions": 1007,
+    "equity_benchmark_hover": {
+      "status": "passed",
+      "date": "2021-01-29",
+      "portfolio_usd": 100322.18,
+      "spy_usd": 95589.70
+    },
+    "drawdown_hover": {
+      "status": "passed",
+      "date": "2022-05-19",
+      "drawdown": "-1.15%"
+    }
+  },
+  "t048_progress_assertion": {
+    "status": "failed",
+    "progress_samples": [],
+    "result_reads": 4,
+    "submissions": 1,
+    "retry_log_path": "artifacts/macos/verification/t047-t048-packaged-7dc7161c0c1d7f7b602efc6cf8c939d81bd8bc5d-20261105T201122Z/browser-smoke-clean-data-retry.log",
+    "retry_log_sha256": "8b2d13656ce62666411287a8f7c268316b169c845f10f6438931e5ecf2b5322e"
+  },
+  "full_macos_arm64_release_gate": "pending",
+  "other_release_gates_pending": [
+    "full Python suite with pytest --durations=20",
+    "full Ruff",
+    "full browser smoke",
+    "deterministic synthetic historical backtest"
+  ],
+  "notes": [
+    "The Colab receipt content fingerprint and macOS packaged-tree fingerprint use different documented algorithms; both bind content derived from the same verified 19-file export and exact source revision.",
+    "The generated synthetic chart check is UI portability evidence only and makes no market-performance claim.",
+    "The package acceptance console output and a browser screenshot were not archived; package digests, embedded manifest, Colab receipt, and the failed browser retry log are retained or recorded here."
+  ]
+}
