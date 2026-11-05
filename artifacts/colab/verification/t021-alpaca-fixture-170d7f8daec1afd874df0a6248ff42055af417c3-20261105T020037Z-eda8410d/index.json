@@ -1,0 +1,84 @@
+{
+  "built_from_sha": "a95cca33facfa6fb827a9ce4ad47f2ba5be4f24b",
+  "frontend_inputs_unchanged_since_build": true,
+  "records": [
+    {
+      "file": "404.html",
+      "sha256": "ec5d0014fd5dd0c9fca90f697385bcf51068a6629eb165812b05f145b02f3d63"
+    },
+    {
+      "file": "_next/static/HEapCDYAgpp27KiIhOmyC/_buildManifest.js",
+      "sha256": "6630a1c9bdff1fb860b4b344945c202c42fd1e7ea361d47a6b4885075e0563c9"
+    },
+    {
+      "file": "_next/static/HEapCDYAgpp27KiIhOmyC/_ssgManifest.js",
+      "sha256": "678f6ce2cb80b1fe72fc67e7412be6e2ab6ada083111b64f7c40d35e3cba5e00"
+    },
+    {
+      "file": "_next/static/chunks/181ffb36-32633609c302cfe6.js",
+      "sha256": "415c77b266ac38623ba44c153e5816e27ee89864d493faabd800e9ddf9ccdcdb"
+    },
+    {
+      "file": "_next/static/chunks/468-08cb758b079f6488.js",
+      "sha256": "0597d5df1f7390ed787f85320bc9e9bf43447699428354a12d210b8537baadec"
+    },
+    {
+      "file": "_next/static/chunks/app/_not-found/page-ca20e7074e444b4d.js",
+      "sha256": "7931ab4d16f38f2bdbe43021510356e2d6cb6e1be93766d87c7746332c7c3d19"
+    },
+    {
+      "file": "_next/static/chunks/app/layout-fe2743cacc31be9c.js",
+      "sha256": "2b5d14672ba4d26bdbbe8012b68fd62b7f62e701f8cdfc72151967701e147762"
+    },
+    {
+      "file": "_next/static/chunks/app/page-4b556ee350e16bcc.js",
+      "sha256": "8d97cd397c767760267f2cf29dc09ae58134f1d980c55b919c43bc18a42130aa"
+    },
+    {
+      "file": "_next/static/chunks/framework-749218e87bd8d527.js",
+      "sha256": "03f64ec364e50c9c3f0a98f9ece57137ac20c1336499c968c077c70adad1707b"
+    },
+    {
+      "file": "_next/static/chunks/main-1b794025d8b74854.js",
+      "sha256": "a2001a6d39893e08e812fd9ddd74d0e0fd25c02f690a6bbcbebec9a00d4b3079"
+    },
+    {
+      "file": "_next/static/chunks/main-app-4b10f6949540f41f.js",
+      "sha256": "0cb7ff74b4c8b522de20389c5c2344840e49bfe26384b06fc5d2bc772d7939bb"
+    },
+    {
+      "file": "_next/static/chunks/pages/_app-851ad50f0c8a47b2.js",
+      "sha256": "3f4d24fb0c590f6792392eb518267a107970f51de649b2aa086456ec012b351d"
+    },
+    {
+      "file": "_next/static/chunks/pages/_error-51c6d04b1e828063.js",
+      "sha256": "c2dab70f1bca5f2c4e62ed28f257fecd57bdff484cdc2206a74c2e3db01073df"
+    },
+    {
+      "file": "_next/static/chunks/polyfills-42372ed130431b0a.js",
+      "sha256": "0973c1d64c88adc8e3c950410cb58b288f72118d5965b78049438deb8f2f9683"
+    },
+    {
+      "file": "_next/static/chunks/webpack-b2642468376fd604.js",
+      "sha256": "d70398d7b8453e831bf12ebc5ba5fc944356fdb2299a8700f6df2a6ab663215a"
+    },
+    {
+      "file": "_next/static/css/b4a20afd4d936c8b.css",
+      "sha256": "b1e0daf458c7225e68726cfed54413932c0d59e2c212105dbdbb087f60bf9443"
+    },
+    {
+      "file": "index.html",
+      "sha256": "7faca21e99445e103738dbe6be04eec294f437847db6f9d3fd1ed403f02e54cd"
+    },
+    {
+      "file": "index.txt",
+      "sha256": "de3914b0085c7d8edc5e813e5a33eb0f9a029101dd9c99c4c11a7dcb2673d696"
+    },
+    {
+      "file": "quantlab-source-revision.txt",
+      "sha256": "11c38db3463ac920ebb1e2c6a7c2e0bc7f12f076331b2d96a3c123c3c417e5b7"
+    }
+  ],
+  "run_id": "20261105T020037Z-eda8410d",
+  "source_sha": "170d7f8daec1afd874df0a6248ff42055af417c3"
+}
