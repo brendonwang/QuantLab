@@ -101,3 +101,16 @@ test("equity chart and accessible table align both series to sorted session date
   assert.match(source, /const tableRows = sessions\.map\(session => \{\s*const values = bySession\.get\(session\);[\s\S]*?return \[session,/);
   assert.match(source, /ChartDataTable label="Equity and SPY benchmark"[^\n]*rows=\{tableRows\}/);
 });
+
+test("dense charts select the nearest session and retain the full data tables", () => {
+  const source = readFileSync(new URL("./backtesting-panel.tsx", import.meta.url), "utf8");
+
+  assert.match(source, /function nearestSessionIndex[\s\S]*?getScreenCTM\(\)[\s\S]*?Math\.round\(\(x - 12\) \* \(count - 1\) \/ 676\)/);
+  assert.equal((source.match(/onPointerMove=\{event => setHoverIndex\(nearestSessionIndex/g) ?? []).length, 2);
+  assert.equal((source.match(/onPointerLeave=\{\(\) => setHoverIndex\(null\)\}/g) ?? []).length, 2);
+  assert.equal((source.match(/className="chart-hit-area"/g) ?? []).length, 2);
+  assert.equal((source.match(/className="chart-hover-label"/g) ?? []).length, 2);
+  assert.doesNotMatch(source, /chart-points/);
+  assert.match(source, /ChartDataTable label="Equity and SPY benchmark"[^\n]*rows=\{tableRows\}/);
+  assert.match(source, /ChartDataTable label=\{label\}[^\n]*rows=\{values\.map/);
+});

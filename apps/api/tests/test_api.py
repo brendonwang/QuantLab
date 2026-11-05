@@ -5136,6 +5136,94 @@ class ApiTest(unittest.TestCase):
         self.assertNotIn("/private/quantlab/data", "\n".join(captured_logs.output))
         self.assertEqual(status["artifact_id"], None)
 
+    def test_backtest_submission_completes_and_persists_result_after_api_restart(self):
+        start, end = date(2024, 4, 1), date(2024, 4, 11)
+        feature_sessions = (
+            *xnys_sessions(
+                previous_xnys_session(start) - timedelta(days=365), start - timedelta(days=1)
+            )[-200:],
+            *xnys_sessions(start, end),
+        )
+        all_sessions = xnys_sessions(min(feature_sessions), next_xnys_session(end))
+        bars = tuple(
+            replace(
+                bar,
+                adjusted_open=bar.open,
+                adjusted_high=bar.high,
+                adjusted_low=bar.low,
+                adjusted_close=bar.close,
+                adjusted_volume=bar.volume,
+            )
+            for bar in synthetic_daily_bars(("AAA", "SPY"), all_sessions, seed=12)
+        )
+        with ParquetMarketDataStore(
+            Settings(Path(self.temp_dir.name)).market_data_dir / "market.duckdb"
+        ) as store:
+            store.put(bars)
+
+        strategy = self.client.post(
+            "/api/strategies",
+            json={
+                "name": "Synthetic persisted backtest",
+                "config": {
+                    "eligibility_source": "synthetic fixture",
+                    "eligible_symbols_by_session": {
+                        session.isoformat(): ["AAA"] for session in feature_sessions
+                    },
+                    "threshold": -1,
+                },
+            },
+        ).json()
+        response = self.client.post(
+            "/api/backtests",
+            json={
+                "strategy_id": strategy["id"],
+                "start": start.isoformat(),
+                "end": end.isoformat(),
+                "initial_cash": 10_000,
+                "participation_rate": 0.01,
+                "commission_bps": 0,
+                "slippage_bps": 0,
+            },
+        )
+        self.assertEqual(response.status_code, 202, response.text)
+        job_id = response.json()["id"]
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            status_response = self.client.get(f"/api/backtests/{job_id}")
+            self.assertEqual(status_response.status_code, 200, status_response.text)
+            status = status_response.json()
+            if status["status"] in {"completed", "failed"}:
+                break
+            time.sleep(0.02)
+
+        self.assertEqual(status["status"], "completed", status)
+        self.assertEqual(status["phase"], "completed")
+        artifact_id = status["artifact_id"]
+        self.assertRegex(artifact_id, r"^[0-9a-f]{64}$")
+        result = self.client.get(f"/api/backtests/{job_id}/result")
+        export = self.client.get(f"/api/backtests/{job_id}/export")
+        self.assertEqual(result.status_code, 200, result.text)
+        self.assertEqual(export.status_code, 200, export.text)
+        saved_artifact = result.json()
+        self.assertEqual(saved_artifact["run_id"], artifact_id)
+        self.assertTrue(saved_artifact["result"]["daily"])
+        self.assertEqual(export.json(), saved_artifact)
+
+        self.client.__exit__(None, None, None)
+        self.client = TestClient(app, client=("127.0.0.1", 12345))
+        self.client.__enter__()
+        restarted_status = self.client.get(f"/api/backtests/{job_id}")
+        self.assertEqual(restarted_status.status_code, 200, restarted_status.text)
+        self.assertEqual(restarted_status.json()["status"], "completed")
+        self.assertEqual(restarted_status.json()["artifact_id"], artifact_id)
+        self.assertEqual(
+            self.client.get(f"/api/backtests/{job_id}/result").json(), saved_artifact
+        )
+        self.assertEqual(
+            self.client.get(f"/api/backtests/{job_id}/export").json(), saved_artifact
+        )
+
     def test_backtest_api_rejects_incomplete_corporate_action_snapshot(self):
         start, end = date(2024, 4, 1), date(2024, 4, 11)
         feature_sessions = (

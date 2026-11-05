@@ -15,7 +15,18 @@ function ChartDataTable({ label, headers, rows }: { label: string; headers: stri
   return <details><summary>View {label} data</summary><div className="table-scroll"><table><caption>{label} plotted values</caption><thead><tr>{headers.map(header => <th key={header} scope="col">{header}</th>)}</tr></thead><tbody>{rows.map((row, index) => <tr key={index}>{row.map((value, cell) => cell === 0 ? <th key={cell} scope="row">{value}</th> : <td key={cell}>{value}</td>)}</tr>)}</tbody></table></div></details>;
 }
 
+function nearestSessionIndex(svg: SVGSVGElement, clientX: number, clientY: number, count: number) {
+  const matrix = svg.getScreenCTM();
+  if (!matrix || count === 0) return null;
+  const pointer = svg.createSVGPoint();
+  pointer.x = clientX;
+  pointer.y = clientY;
+  const x = pointer.matrixTransform(matrix.inverse()).x;
+  return Math.max(0, Math.min(count - 1, Math.round((x - 12) * (count - 1) / 676)));
+}
+
 function LineChart({ values, label, color }: { values: { session: string; value: number }[]; label: string; color: string }) {
+  const [hoverIndex, setHoverIndex] = useState<number | null>(null);
   if (!values.length) return <div className="chart-empty">No persisted observations.</div>;
   const amounts = values.map(point => point.value), min = Math.min(...amounts), max = Math.max(...amounts), span = max - min || 1;
   const samples = values.map((point, index) => ({
@@ -24,9 +35,11 @@ function LineChart({ values, label, color }: { values: { session: string; value:
     y: 164 - (point.value - min) / span * 145,
   }));
   const points = samples.map(point => `${point.x},${point.y}`).join(" ");
-  return <><svg className="backtest-chart" viewBox="0 0 700 180" role="img" aria-label={label}><line x1="12" y1="164" x2="688" y2="164" className="chart-grid"/><polyline points={points} fill="none" stroke={color} strokeWidth="2" vectorEffect="non-scaling-stroke"/><g className="chart-points">{samples.map(point => <circle key={point.session} cx={point.x} cy={point.y} r="7"><title>{point.session}: {(point.value * 100).toFixed(2)}%</title></circle>)}</g><text x="12" y="12" className="chart-label">{(max * 100).toLocaleString(undefined,{maximumFractionDigits:2})}%</text><text x="12" y="178" className="chart-label">{(min * 100).toLocaleString(undefined,{maximumFractionDigits:2})}%</text></svg><ChartDataTable label={label} headers={["Session", "Drawdown"]} rows={values.map(point => [point.session, `${(point.value * 100).toFixed(2)}%`])} /></>;
+  const hovered = hoverIndex === null ? undefined : samples[hoverIndex];
+  return <><svg className="backtest-chart" viewBox="0 0 700 180" role="img" aria-label={label} onPointerMove={event => setHoverIndex(nearestSessionIndex(event.currentTarget, event.clientX, event.clientY, samples.length))} onPointerLeave={() => setHoverIndex(null)}><line x1="12" y1="164" x2="688" y2="164" className="chart-grid"/><polyline points={points} fill="none" stroke={color} strokeWidth="2" vectorEffect="non-scaling-stroke"/><rect className="chart-hit-area" x="12" y="19" width="676" height="145" fill="transparent" pointerEvents="all"/>{hovered && <g className="chart-hover" aria-hidden="true" pointerEvents="none"><line x1={hovered.x} y1="19" x2={hovered.x} y2="164" className="chart-hover-guide"/><circle cx={hovered.x} cy={hovered.y} r="4" className="chart-hover-point" fill={color}/><text x="350" y="27" textAnchor="middle" className="chart-hover-label"><tspan>{hovered.session}</tspan><tspan x="350" dy="12">Drawdown: {(hovered.value * 100).toFixed(2)}%</tspan></text></g>}<text x="12" y="12" className="chart-label">{(max * 100).toLocaleString(undefined,{maximumFractionDigits:2})}%</text><text x="12" y="178" className="chart-label">{(min * 100).toLocaleString(undefined,{maximumFractionDigits:2})}%</text></svg><ChartDataTable label={label} headers={["Session", "Drawdown"]} rows={values.map(point => [point.session, `${(point.value * 100).toFixed(2)}%`])} /></>;
 }
 export function EquityChart({ portfolio, benchmark }: { portfolio: { session: string; equity: number }[]; benchmark: { session: string; equity: number }[] }) {
+  const [hoverIndex, setHoverIndex] = useState<number | null>(null);
   if (!portfolio.length) return <div className="chart-empty">No persisted portfolio observations.</div>;
   const values = [...portfolio, ...benchmark].map(point => point.equity), min = Math.min(...values), max = Math.max(...values), span = max - min || 1;
   const sessions = [...new Set([...portfolio, ...benchmark].map(point => point.session))].sort();
@@ -41,6 +54,8 @@ export function EquityChart({ portfolio, benchmark }: { portfolio: { session: st
   }));
   const portfolioPoints = coordinates(portfolio), benchmarkPoints = coordinates(benchmark);
   const line = (series: { x: number; y: number }[]) => series.map(point => `${point.x},${point.y}`).join(" ");
+  const portfolioBySession = new Map(portfolioPoints.map(point => [point.session, point]));
+  const benchmarkBySession = new Map(benchmarkPoints.map(point => [point.session, point]));
   const bySession = new Map<string, { portfolio?: number; benchmark?: number }>();
   for (const point of portfolio) bySession.set(point.session, { ...bySession.get(point.session), portfolio: point.equity });
   for (const point of benchmark) bySession.set(point.session, { ...bySession.get(point.session), benchmark: point.equity });
@@ -48,7 +63,12 @@ export function EquityChart({ portfolio, benchmark }: { portfolio: { session: st
     const values = bySession.get(session);
     return [session, values?.portfolio === undefined ? "—" : `$${values.portfolio.toFixed(2)}`, values?.benchmark === undefined ? "—" : `$${values.benchmark.toFixed(2)}`];
   });
-  return <><svg className="backtest-chart" viewBox="0 0 700 180" role="img" aria-label={benchmarkPoints.length ? "Portfolio and SPY benchmark equity over time" : "Portfolio equity over time"}><line x1="12" y1="164" x2="688" y2="164" className="chart-grid"/><polyline points={line(portfolioPoints)} fill="none" stroke="#9bd5b1" strokeWidth="2" vectorEffect="non-scaling-stroke"/>{benchmarkPoints.length > 0 && <polyline points={line(benchmarkPoints)} fill="none" stroke="#91a5d8" strokeWidth="2" vectorEffect="non-scaling-stroke"/>}<g className="chart-points">{portfolioPoints.map(point => <circle key={`portfolio-${point.session}`} cx={point.x} cy={point.y} r="7"><title>Portfolio · {point.session}: ${point.equity.toFixed(2)}</title></circle>)}{benchmarkPoints.map(point => <circle key={`benchmark-${point.session}`} cx={point.x} cy={point.y} r="7"><title>SPY · {point.session}: ${point.equity.toFixed(2)}</title></circle>)}</g><text x="12" y="12" className="chart-label">${max.toLocaleString(undefined,{maximumFractionDigits:2})}</text><text x="12" y="178" className="chart-label">${min.toLocaleString(undefined,{maximumFractionDigits:2})}</text></svg><ChartDataTable label="Equity and SPY benchmark" headers={["Session", "Portfolio equity (USD)", "SPY benchmark equity (USD)"]} rows={tableRows} /></>;
+  const hoveredSession = hoverIndex === null ? undefined : sessions[hoverIndex];
+  const hoveredX = hoveredSession === undefined ? undefined : xBySession.get(hoveredSession);
+  const hoveredValues = hoveredSession === undefined ? undefined : bySession.get(hoveredSession);
+  const hoveredPortfolio = hoveredSession === undefined ? undefined : portfolioBySession.get(hoveredSession);
+  const hoveredBenchmark = hoveredSession === undefined ? undefined : benchmarkBySession.get(hoveredSession);
+  return <><svg className="backtest-chart" viewBox="0 0 700 180" role="img" aria-label={benchmarkPoints.length ? "Portfolio and SPY benchmark equity over time" : "Portfolio equity over time"} onPointerMove={event => setHoverIndex(nearestSessionIndex(event.currentTarget, event.clientX, event.clientY, sessions.length))} onPointerLeave={() => setHoverIndex(null)}><line x1="12" y1="164" x2="688" y2="164" className="chart-grid"/><polyline points={line(portfolioPoints)} fill="none" stroke="#9bd5b1" strokeWidth="2" vectorEffect="non-scaling-stroke"/>{benchmarkPoints.length > 0 && <polyline points={line(benchmarkPoints)} fill="none" stroke="#91a5d8" strokeWidth="2" vectorEffect="non-scaling-stroke"/>}<rect className="chart-hit-area" x="12" y="19" width="676" height="145" fill="transparent" pointerEvents="all"/>{hoveredSession !== undefined && hoveredX !== undefined && <g className="chart-hover" aria-hidden="true" pointerEvents="none"><line x1={hoveredX} y1="19" x2={hoveredX} y2="164" className="chart-hover-guide"/>{hoveredPortfolio && <circle cx={hoveredPortfolio.x} cy={hoveredPortfolio.y} r="4" className="chart-hover-point" fill="#9bd5b1"/>}{hoveredBenchmark && <circle cx={hoveredBenchmark.x} cy={hoveredBenchmark.y} r="4" className="chart-hover-point" fill="#91a5d8"/>}<text x="350" y="27" textAnchor="middle" className="chart-hover-label"><tspan>{hoveredSession}</tspan><tspan x="350" dy="12">Portfolio: {hoveredValues?.portfolio === undefined ? "—" : `$${hoveredValues.portfolio.toFixed(2)}`} · SPY: {hoveredValues?.benchmark === undefined ? "—" : `$${hoveredValues.benchmark.toFixed(2)}`}</tspan></text></g>}<text x="12" y="12" className="chart-label">${max.toLocaleString(undefined,{maximumFractionDigits:2})}</text><text x="12" y="178" className="chart-label">${min.toLocaleString(undefined,{maximumFractionDigits:2})}</text></svg><ChartDataTable label="Equity and SPY benchmark" headers={["Session", "Portfolio equity (USD)", "SPY benchmark equity (USD)"]} rows={tableRows} /></>;
 }
 
 const metricNames: Record<string, string> = { total_return: "Run-period return", annualized_return: "CAGR (252 sessions/year)", annualized_volatility: "Annualized volatility (252 sessions/year)", sharpe_ratio: "Annualized Sharpe ratio", sortino_ratio: "Annualized Sortino ratio", calmar_ratio: "Calmar ratio", max_drawdown: "Run-period maximum drawdown", turnover: "Turnover (traded notional / mean NAV)", exposure: "Mean equity exposure", win_rate: "Winning sell fills", profit_loss: "Run-period profit / loss", benchmark_relative_return: "Return vs SPY (percentage points)", tracking_error: "Annualized tracking error", information_ratio: "Annualized information ratio" };

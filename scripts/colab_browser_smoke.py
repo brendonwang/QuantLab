@@ -1046,7 +1046,7 @@ def run_registered_ridge_backtest(
 
 
 def assert_completed_backtest_ui(page, job_id: int) -> str:
-    """Check accessible charts, fill state, and the persisted export for a job."""
+    """Check accessible chart tables, pointer-selected samples, fills, and export."""
     equity_chart = page.locator(".bt-chart").filter(
         has=page.get_by_role("heading", name="Equity and SPY benchmark", exact=True)
     )
@@ -1070,9 +1070,54 @@ def assert_completed_backtest_ui(page, job_id: int) -> str:
     drawdown_data.get_by_role("columnheader", name="Drawdown").wait_for()
     if drawdown_data.get_by_role("row").count() < 2:
         raise RuntimeError("Drawdown chart data table has no plotted sessions.")
-    for chart_name, plot in (("equity", equity_plot), ("drawdown", drawdown_plot)):
-        if plot.locator(".chart-points circle title").count() == 0:
-            raise RuntimeError(f"Completed backtest {chart_name} chart has no hover details.")
+
+    def check_hover_samples(chart_name, plot, rows, format_values) -> None:
+        count = rows.count()
+        if count < 3 or plot.locator(".chart-hit-area").count() != 1:
+            raise RuntimeError(f"Completed backtest {chart_name} chart has no sampleable sessions.")
+        if plot.bounding_box() is None:
+            raise RuntimeError(f"Completed backtest {chart_name} chart has no visible bounds.")
+        for sample, index in (("early", 0), ("middle", count // 2), ("late", count - 1)):
+            row = rows.nth(index)
+            session = row.locator('th[scope="row"]').inner_text().strip()
+            expected = [session, format_values(row)]
+            chart_x = 12 + index * 676 / (count - 1)
+            position = plot.evaluate(
+                """(svg, x) => {
+                  const point = svg.createSVGPoint();
+                  point.x = x;
+                  point.y = 90;
+                  const screen = point.matrixTransform(svg.getScreenCTM());
+                  const bounds = svg.getBoundingClientRect();
+                  return {x: screen.x - bounds.left, y: screen.y - bounds.top};
+                }""",
+                chart_x,
+            )
+            plot.hover(position=position)
+            label = plot.locator(".chart-hover-label")
+            label.wait_for(state="visible", timeout=5000)
+            observed = [line.strip() for line in label.locator("tspan").all_text_contents()]
+            if observed != expected:
+                raise RuntimeError(
+                    f"Completed backtest {chart_name} {sample} hover did not match its table row: "
+                    f"{observed!r} != {expected!r}."
+                )
+
+    check_hover_samples(
+        "equity",
+        equity_plot,
+        equity_data.locator("tbody tr"),
+        lambda row: "Portfolio: "
+        + row.locator("td").nth(0).inner_text().strip()
+        + " · SPY: "
+        + row.locator("td").nth(1).inner_text().strip(),
+    )
+    check_hover_samples(
+        "drawdown",
+        drawdown_plot,
+        drawdown_data.locator("tbody tr"),
+        lambda row: "Drawdown: " + row.locator("td").nth(0).inner_text().strip(),
+    )
     fill_history = page.locator(".bt-chart").filter(
         has=page.get_by_role("heading", name="Fill history")
     )
