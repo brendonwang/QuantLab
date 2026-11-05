@@ -800,6 +800,27 @@ class ColabNotebookSetupTests(unittest.TestCase):
             ),
             (True, False, False),
         )
+        nonaffirmative_review = next(
+            ast.literal_eval(node.value)
+            for node in tree.body
+            if isinstance(node, ast.Assign)
+            and any(
+                isinstance(target, ast.Name)
+                and target.id == "NONAFFIRMATIVE_TEST_REVIEW"
+                for target in node.targets
+            )
+        )
+        self.assertEqual(nonaffirmative_review["provider"], "Alpaca")
+        self.assertIn("fixture-only", nonaffirmative_review["plan_tier"])
+        self.assertIn("no rights claim", nonaffirmative_review["plan_tier"])
+        self.assertEqual(
+            (
+                nonaffirmative_review["local_retention_allowed"],
+                nonaffirmative_review["derived_artifacts_allowed"],
+                nonaffirmative_review["cloud_processing_allowed"],
+            ),
+            (False, False, False),
+        )
         runner_strings = {
             node.value
             for node in ast.walk(tree)
@@ -842,6 +863,12 @@ class ColabNotebookSetupTests(unittest.TestCase):
             'observations["gated_ingestion_status"] = gated_response.status',
             'gated_job_response.status != 404',
             '"The no-review request reached the provider fixture."',
+            'nonaffirmative_bars = ingest_daily(',
+            'rights_review_json=NONAFFIRMATIVE_TEST_REVIEW_JSON',
+            '"local retention not permitted by operator review"',
+            'nonaffirmative_response = page.request.get(',
+            'nonaffirmative_parquet.get_column(',
+            'fixture_calls.clear()',
             'name in os.environ for name in FORBIDDEN_ENV',
             'bar.get("operator_rights_attestation") != TEST_ONLY_RIGHTS_REVIEW',
             'for part in ("order", "portfolio", "target")',
@@ -868,7 +895,6 @@ class ColabNotebookSetupTests(unittest.TestCase):
         ):
             self.assertIn(expected, source)
         self.assertNotIn("AlpacaMarketDataProvider(\"fixture-key\"", source)
-        self.assertNotIn("ingest_daily(", source)
         self.assertNotIn("gate_response", source)
 
     def test_alpaca_training_inference_vertical_is_pinned_and_fixture_only(self):

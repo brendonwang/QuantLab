@@ -47,6 +47,23 @@ TEST_ONLY_RIGHTS_REVIEW_JSON = json.dumps(
     ensure_ascii=True,
     allow_nan=False,
 )
+NONAFFIRMATIVE_TEST_REVIEW = {
+    "provider": "Alpaca",
+    "plan_tier": "fixture-only; no rights claim",
+    "feed": "iex",
+    "terms_url": "https://fixture.alpaca.markets/no-rights-claim",
+    "reviewed_on": "2024-01-01",
+    "local_retention_allowed": False,
+    "derived_artifacts_allowed": False,
+    "cloud_processing_allowed": False,
+}
+NONAFFIRMATIVE_TEST_REVIEW_JSON = json.dumps(
+    NONAFFIRMATIVE_TEST_REVIEW,
+    sort_keys=True,
+    separators=(",", ":"),
+    ensure_ascii=True,
+    allow_nan=False,
+)
 
 
 class FixtureResponse:
@@ -171,7 +188,12 @@ def main() -> None:
             import uvicorn
             from app.config import Settings
             from playwright.sync_api import sync_playwright
-            from quantlab_core import DailyOHLCV, ParquetMarketDataStore
+            from quantlab_core import (
+                AlpacaMarketDataProvider,
+                DailyOHLCV,
+                ParquetMarketDataStore,
+                ingest_daily,
+            )
             from quantlab_core.backtest_store import input_bars_sha256
 
             settings = Settings.from_env()
@@ -361,6 +383,119 @@ def main() -> None:
                                 raise AssertionError(
                                     "The no-review request reached the provider fixture."
                                 )
+
+                            with ParquetMarketDataStore(database) as store:
+                                nonaffirmative_bars = ingest_daily(
+                                    AlpacaMarketDataProvider(
+                                        "fixture-only-api-key", "fixture-only-secret"
+                                    ),
+                                    store,
+                                    "SPY",
+                                    START,
+                                    END,
+                                    rights_review_json=NONAFFIRMATIVE_TEST_REVIEW_JSON,
+                                )
+                            if len(nonaffirmative_bars) != 3 or any(
+                                bar.rights_review_json != NONAFFIRMATIVE_TEST_REVIEW_JSON
+                                or bar.corporate_actions_status != "snapshot"
+                                for bar in nonaffirmative_bars
+                            ):
+                                raise AssertionError(
+                                    "Direct fixture ingestion did not persist the explicit "
+                                    "nonaffirmative review and snapshot status."
+                                )
+                            if len(fixture_calls) != len(expected_requests):
+                                raise AssertionError(
+                                    "Direct fixture ingestion did not consume the mocked "
+                                    "Alpaca response sequence."
+                                )
+                            observations["nonaffirmative_fixture_calls"] = len(fixture_calls)
+
+                            section.get_by_role("button", name="Retrieve history").click()
+                            section.get_by_text(
+                                "Stored operator-review metadata: 3 of 3 returned bars have an "
+                                "attestation; 0 have none.",
+                                exact=False,
+                            ).wait_for(timeout=15000)
+                            section.get_by_text(
+                                "0 verified · 3 snapshot · 0 unknown rows", exact=True
+                            ).wait_for()
+                            section.get_by_text(
+                                "Corporate-action status is unverified for some or all rows.",
+                                exact=False,
+                            ).wait_for()
+                            review_group = section.get_by_role(
+                                "group", name="Provider rights attestations"
+                            )
+                            review_group.get_by_text(
+                                "Unverified operator attestation. This does not establish "
+                                "legal clearance.",
+                                exact=True,
+                            ).wait_for()
+                            for review_text in (
+                                "local retention not permitted by operator review",
+                                "derived artifacts not permitted by operator review",
+                                "cloud processing not permitted by operator review",
+                            ):
+                                review_group.get_by_text(review_text, exact=False).wait_for()
+
+                            nonaffirmative_response = page.request.get(
+                                f"{base_url}/api/market-data/SPY?start={START}&end={END}"
+                            )
+                            nonaffirmative_quality_response = page.request.get(
+                                f"{base_url}/api/market-data/SPY/quality?start={START}&end={END}"
+                            )
+                            if (
+                                nonaffirmative_response.status != 200
+                                or nonaffirmative_quality_response.status != 200
+                            ):
+                                raise AssertionError(
+                                    "The nonaffirmative fixture snapshot was not readable "
+                                    "through the API."
+                                )
+                            nonaffirmative_api_bars = nonaffirmative_response.json()
+                            if len(nonaffirmative_api_bars) != 3 or any(
+                                bar["operator_rights_attestation"]
+                                != NONAFFIRMATIVE_TEST_REVIEW
+                                or bar["corporate_actions_status"] != "snapshot"
+                                for bar in nonaffirmative_api_bars
+                            ):
+                                raise AssertionError(
+                                    "The API did not expose the nonaffirmative persisted "
+                                    "fixture snapshot."
+                                )
+                            with ParquetMarketDataStore(database) as store:
+                                nonaffirmative_persisted = store.get_daily(
+                                    "SPY", START, END
+                                )
+                            nonaffirmative_parquet = pl.read_parquet(
+                                database.with_suffix(".parquet")
+                            ).sort("session")
+                            if (
+                                len(nonaffirmative_persisted) != 3
+                                or nonaffirmative_parquet.height != 3
+                                or any(
+                                    bar.rights_review_json
+                                    != NONAFFIRMATIVE_TEST_REVIEW_JSON
+                                    or bar.corporate_actions_status != "snapshot"
+                                    for bar in nonaffirmative_persisted
+                                )
+                                or nonaffirmative_parquet.get_column(
+                                    "rights_review_json"
+                                ).to_list()
+                                != [NONAFFIRMATIVE_TEST_REVIEW_JSON] * 3
+                            ):
+                                raise AssertionError(
+                                    "DuckDB or Parquet did not preserve the nonaffirmative "
+                                    "fixture snapshot."
+                                )
+                            observations["nonaffirmative_market_data"] = (
+                                nonaffirmative_api_bars
+                            )
+                            observations["nonaffirmative_quality"] = (
+                                nonaffirmative_quality_response.json()
+                            )
+                            fixture_calls.clear()
 
                             with patch.dict(
                                 os.environ,
