@@ -768,6 +768,11 @@ class ColabNotebookSetupTests(unittest.TestCase):
             check,
         )
         self.assertIn(
+            '"tests/test_quantlab_core_market_data.py::MarketDataTests::'
+            'test_alpaca_incomplete_action_snapshot_is_blocked_from_backtest"',
+            check,
+        )
+        self.assertIn(
             '"apps/api/tests/test_api.py::ApiTest::'
             'test_backtest_api_rejects_incomplete_corporate_action_snapshot"',
             check,
