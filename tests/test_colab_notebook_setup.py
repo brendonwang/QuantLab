@@ -757,6 +757,17 @@ class ColabNotebookSetupTests(unittest.TestCase):
         self.assertIn('"playwright==1.63.0"', check)
         self.assertIn('"focused-alpaca-fixture-vertical"', check)
         self.assertIn("run_verification_check", check)
+        self.assertIn(
+            '"tests/test_quantlab_core_ledger.py::test_unverified_corporate_action_status_is_rejected"',
+            check,
+        )
+        self.assertIn(
+            '"tests/test_quantlab_core_portfolio_inputs.py::'
+            'test_average_daily_dollar_volume_requires_verified_actions_in_window"',
+            check,
+        )
+        self.assertIn('"t021-action-sensitive-consumer-tests"', check)
+        self.assertIn('"pytest", "-q", *t021_consumer_test_nodes', check)
         runner = NOTEBOOK.parents[1] / "scripts" / "verify_alpaca_fixture_vertical.py"
         tree = ast.parse(runner.read_text(encoding="utf-8"))
         forbidden_env = next(
