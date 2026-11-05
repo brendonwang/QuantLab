@@ -248,11 +248,15 @@ class MacOSInstallerTests(unittest.TestCase):
         prepare = source.index("--mode prepare-data --data-dir")
         first_start = source.index('"$APP/scripts/quantlab" start')
         import_model = source.index("--mode import")
+        training_result = source.index('--training-result "$QUANTLAB_TRAINING_RESULT"')
+        dataset_manifest = source.index('--dataset-manifest "$QUANTLAB_DATASET_MANIFEST"')
         stop = source.index('"$APP/scripts/quantlab" stop', first_start)
         restart = source.index("--mode restart")
 
         self.assertLess(prepare, first_start)
         self.assertLess(first_start, import_model)
+        self.assertLess(import_model, training_result)
+        self.assertLess(import_model, dataset_manifest)
         self.assertLess(import_model, stop)
         self.assertLess(stop, restart)
 
@@ -304,6 +308,37 @@ class MacOSInstallerTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn(
             "Set QUANTLAB_MODEL_BUNDLE to a synthetic Ridge bundle before production acceptance.",
+            result.stderr,
+        )
+
+    def test_production_acceptance_requires_matching_training_artifacts(self):
+        environment = os.environ.copy()
+        environment.update(
+            {
+                "QUANTLAB_REQUIRE_STATIC_EXPORT": "1",
+                "QUANTLAB_STATIC_EXPORT": "/tmp/quantlab-static-export",
+                "QUANTLAB_MODEL_BUNDLE": "/tmp/model.qmodel",
+                "QUANTLAB_DATASET_MANIFEST": "/tmp/dataset-manifest.json",
+            }
+        )
+        environment.pop("QUANTLAB_TRAINING_RESULT", None)
+        result = subprocess.run(
+            ["/bin/sh", RELEASE_SCRIPT], capture_output=True, text=True, env=environment
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(
+            "Set QUANTLAB_TRAINING_RESULT to the matching synthetic training result",
+            result.stderr,
+        )
+
+        environment["QUANTLAB_TRAINING_RESULT"] = "/tmp/training-result.json"
+        environment.pop("QUANTLAB_DATASET_MANIFEST", None)
+        result = subprocess.run(
+            ["/bin/sh", RELEASE_SCRIPT], capture_output=True, text=True, env=environment
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(
+            "Set QUANTLAB_DATASET_MANIFEST to the matching synthetic dataset manifest",
             result.stderr,
         )
 

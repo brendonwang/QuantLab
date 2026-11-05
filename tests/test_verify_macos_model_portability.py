@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import json
+import sys
 from pathlib import Path
 
 import pytest
@@ -104,11 +105,153 @@ def test_packaged_model_verifier_accepts_only_loopback_http() -> None:
 def test_restart_receipt_must_match_the_bundle_and_hold_a_finite_forecast(tmp_path: Path) -> None:
     receipt = tmp_path / "model.json"
     bundle_sha = "c" * 64
-    receipt.write_text(json.dumps({"artifact_id": bundle_sha, "forecast": 0.05}), encoding="utf-8")
-    assert MODULE._read_receipt(receipt, bundle_sha) == (bundle_sha, 0.05)
-    receipt.write_text(json.dumps({"artifact_id": bundle_sha, "forecast": True}), encoding="utf-8")
+    training_result = {
+        "artifact_id": bundle_sha,
+        "data_provider": "synthetic",
+        "dataset_manifest_sha256": "d" * 64,
+        "result_sha256": "e" * 64,
+        "verification_status": "unverified",
+    }
+    MODULE._write_receipt(receipt, bundle_sha, 0.05, training_result)
+    assert MODULE._read_receipt(receipt, bundle_sha) == (bundle_sha, 0.05, training_result)
+    receipt.write_text(
+        json.dumps(
+            {"artifact_id": bundle_sha, "forecast": True, "training_result": training_result}
+        ),
+        encoding="utf-8",
+    )
     with pytest.raises(ValueError, match="does not match this bundle"):
         MODULE._read_receipt(receipt, bundle_sha)
+
+
+def test_packaged_import_and_restart_import_and_verify_receipted_training_result(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app_sha = "a" * 40
+    bundle = tmp_path / "model.qmodel"
+    bundle_bytes = b"synthetic Ridge bundle fixture"
+    bundle.write_bytes(bundle_bytes)
+    bundle_sha = hashlib.sha256(bundle_bytes).hexdigest()
+    manifest = {
+        "provider": "synthetic",
+        "files": {"bars.parquet": "b" * 64, "eligibility.parquet": "c" * 64},
+    }
+    manifest_bytes = (
+        json.dumps(manifest, sort_keys=True, separators=(",", ":")) + "\n"
+    ).encode()
+    manifest_path = tmp_path / "dataset-manifest.json"
+    manifest_path.write_bytes(manifest_bytes)
+    manifest_sha = hashlib.sha256(manifest_bytes).hexdigest()
+    result_bytes = json.dumps(
+        {
+            "model_bundle_sha256": bundle_sha,
+            "dataset_manifest_sha256": manifest_sha,
+            "input_files_sha256": manifest["files"],
+        }
+    ).encode()
+    result_path = tmp_path / "training-result.json"
+    result_path.write_bytes(result_bytes)
+    receipt_path = tmp_path / "receipt.json"
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    app_root = tmp_path / "packaged-app"
+    app_root.mkdir()
+    (app_root / "release-manifest.json").write_text(
+        json.dumps({"source_commit": app_sha}), encoding="utf-8"
+    )
+    metadata = {
+        "source_revision": app_sha,
+        "model_type": "ridge",
+        "training_job": {
+            "dataset": {"provider": "synthetic", "manifest_sha256": manifest_sha},
+            "model": {"type": "ridge"},
+            "strategy": {"market_symbol": "SPY"},
+        },
+    }
+    imported = {
+        "artifact_id": bundle_sha,
+        "data_provider": "synthetic",
+        "dataset_manifest_sha256": manifest_sha,
+        "result_sha256": "d" * 64,
+        "verification_status": "unverified",
+    }
+    forecast = {
+        "artifact_id": bundle_sha,
+        "forecast_only": True,
+        "orders_created": False,
+        "predictions": [{"symbol": "QLSMOKE", "expected_absolute_return_5d": 0.05}],
+    }
+    predict_body = json.dumps(
+        {
+            "as_of": "2024-01-02",
+            "eligible_symbols": ["QLSMOKE"],
+            "eligibility_source": "synthetic ARM64 portability fixture",
+        }
+    ).encode()
+    calls = []
+
+    def request(_base_url, path, *, body=None, content_type="application/json"):
+        calls.append((path, body, content_type))
+        if path == "/api/training-dataset-manifests":
+            return {"sha256": manifest_sha, "verification_status": "unverified"}
+        if path == "/api/training-results/import":
+            return imported
+        if path == "/api/training-results":
+            return [imported]
+        if path == f"/api/models/{bundle_sha}/predict":
+            return forecast
+        raise AssertionError(f"unexpected API path: {path}")
+
+    monkeypatch.setattr(MODULE, "ROOT", app_root)
+    monkeypatch.setattr(MODULE.platform, "system", lambda: "Darwin")
+    monkeypatch.setattr(MODULE.platform, "machine", lambda: "arm64")
+    monkeypatch.setattr(MODULE, "load_model_bundle", lambda _bundle: (object(), metadata))
+    monkeypatch.setattr(MODULE, "_market_bars", lambda *_args: ())
+    monkeypatch.setattr(MODULE, "_reference_value", lambda *_args: 0.05)
+    monkeypatch.setattr(MODULE, "_request", request)
+    monkeypatch.setattr(MODULE, "_import_activate", lambda *_args: None)
+    monkeypatch.setattr(MODULE, "_check_registered_model", lambda *_args: None)
+    monkeypatch.setattr(MODULE, "_check_no_orders", lambda *_args: None)
+
+    common = [
+        "--model-bundle",
+        str(bundle),
+        "--source-sha",
+        app_sha,
+        "--packaged-app",
+        "--base-url",
+        "http://127.0.0.1:8765",
+        "--data-dir",
+        str(data_dir),
+        "--receipt-file",
+        str(receipt_path),
+    ]
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            str(SCRIPT),
+            *common,
+            "--mode",
+            "import",
+            "--training-result",
+            str(result_path),
+            "--dataset-manifest",
+            str(manifest_path),
+        ],
+    )
+    MODULE.main()
+    assert MODULE._read_receipt(receipt_path, bundle_sha) == (bundle_sha, 0.05, imported)
+
+    monkeypatch.setattr(sys, "argv", [str(SCRIPT), *common, "--mode", "restart"])
+    MODULE.main()
+    assert calls == [
+        ("/api/training-dataset-manifests", manifest_bytes, "application/json"),
+        ("/api/training-results/import", result_bytes, "application/json"),
+        (f"/api/models/{bundle_sha}/predict", predict_body, "application/json"),
+        ("/api/training-results", None, "application/json"),
+        (f"/api/models/{bundle_sha}/predict", predict_body, "application/json"),
+    ]
 
 
 def test_synthetic_market_seed_refuses_an_existing_database(tmp_path: Path) -> None:
@@ -214,9 +357,7 @@ def test_training_result_verifier_rejects_mismatched_bundle_and_manifest(
         "provider": "synthetic",
         "files": {"bars.parquet": "a" * 64, "eligibility.parquet": "b" * 64},
     }
-    manifest_bytes = (
-        json.dumps(manifest, sort_keys=True, separators=(",", ":")) + "\n"
-    ).encode()
+    manifest_bytes = (json.dumps(manifest, sort_keys=True, separators=(",", ":")) + "\n").encode()
     manifest_sha = hashlib.sha256(manifest_bytes).hexdigest()
     result_path = tmp_path / "training-result.json"
     manifest_path = tmp_path / "dataset-manifest.json"

@@ -223,7 +223,7 @@ def _local_base_url(value: str) -> str:
     return value.rstrip("/")
 
 
-def _read_receipt(path: Path, bundle_sha: str) -> tuple[str, float]:
+def _read_receipt(path: Path, bundle_sha: str) -> tuple[str, float, dict]:
     if path.is_symlink() or not path.is_file():
         raise ValueError("model acceptance receipt must be a regular file")
     try:
@@ -238,15 +238,34 @@ def _read_receipt(path: Path, bundle_sha: str) -> tuple[str, float]:
         or not math.isfinite(receipt["forecast"])
     ):
         raise ValueError("model acceptance receipt does not match this bundle")
-    return bundle_sha, float(receipt["forecast"])
+    training_result = receipt.get("training_result")
+    if (
+        not isinstance(training_result, dict)
+        or training_result.get("artifact_id") != bundle_sha
+        or training_result.get("data_provider") != "synthetic"
+        or training_result.get("verification_status") != "unverified"
+        or not isinstance(training_result.get("dataset_manifest_sha256"), str)
+        or not re.fullmatch(r"[0-9a-f]{64}", training_result["dataset_manifest_sha256"])
+        or not isinstance(training_result.get("result_sha256"), str)
+        or not re.fullmatch(r"[0-9a-f]{64}", training_result["result_sha256"])
+    ):
+        raise ValueError("model acceptance receipt has no matching synthetic training result")
+    return bundle_sha, float(receipt["forecast"]), training_result
 
 
-def _write_receipt(path: Path, artifact_id: str, forecast: float) -> None:
+def _write_receipt(path: Path, artifact_id: str, forecast: float, training_result: dict) -> None:
     if path.is_symlink():
         raise ValueError("model acceptance receipt must not be a symlink")
     try:
         with path.open("x", encoding="utf-8") as receipt_file:
-            json.dump({"artifact_id": artifact_id, "forecast": forecast}, receipt_file)
+            json.dump(
+                {
+                    "artifact_id": artifact_id,
+                    "forecast": forecast,
+                    "training_result": training_result,
+                },
+                receipt_file,
+            )
     except FileExistsError:
         raise ValueError("model acceptance receipt already exists") from None
 
@@ -395,16 +414,19 @@ def main() -> None:
     if args.mode == "full":
         if args.data_dir or args.base_url or args.receipt_file:
             parser.error("--data-dir, --base-url, and --receipt-file require a non-full mode")
-    elif args.training_result is not None:
-        parser.error("--training-result and --dataset-manifest require --mode full")
-    elif args.data_dir is None:
-        parser.error(f"--mode {args.mode} requires --data-dir")
-    elif args.mode in {"import", "restart"}:
+    else:
+        if args.training_result is not None and args.mode != "import":
+            parser.error("--training-result and --dataset-manifest require --mode full or import")
+        if args.mode == "import" and args.training_result is None:
+            parser.error("packaged import mode requires --training-result and --dataset-manifest")
+        if args.data_dir is None:
+            parser.error(f"--mode {args.mode} requires --data-dir")
+    if args.mode in {"import", "restart"}:
         if not args.packaged_app or not args.base_url or not args.receipt_file:
             parser.error(
                 "import and restart modes require --packaged-app, --base-url, and --receipt-file"
             )
-    elif args.base_url or args.receipt_file:
+    elif args.mode != "full" and (args.base_url or args.receipt_file):
         parser.error("prepare-data mode does not accept --base-url or --receipt-file")
     if platform.system() != "Darwin" or platform.machine() != "arm64":
         raise SystemExit("This check must run on macOS ARM64.")
@@ -480,22 +502,37 @@ def main() -> None:
         if args.mode == "import":
             _import_activate(base_url, bundle, bundle_sha)
             _check_registered_model(base_url, bundle_sha)
+            imported_training_result = _import_training_result(
+                base_url,
+                dataset_manifest_bytes,
+                training_result_bytes,
+                bundle_sha,
+                manifest_sha,
+            )
         else:
-            artifact_id, prior_value = _read_receipt(args.receipt_file, bundle_sha)
+            artifact_id, prior_value, imported_training_result = _read_receipt(
+                args.receipt_file, bundle_sha
+            )
             _check_registered_model(base_url, artifact_id)
+            _check_training_result_persisted(base_url, imported_training_result)
         current_value = _check_forecast(
             _forecast(base_url, bundle_sha), bundle_sha, reference_value
         )
         if args.mode == "import":
-            _write_receipt(args.receipt_file, bundle_sha, current_value)
+            _write_receipt(args.receipt_file, bundle_sha, current_value, imported_training_result)
         else:
             assert current_value == prior_value
         _check_no_orders(base_url, args.data_dir)
+        training_result_status = (
+            "training_result_imported=true"
+            if args.mode == "import"
+            else "training_result_persisted_after_restart=true"
+        )
         print(
             "PASS: packaged synthetic Ridge model "
             f"MODE={args.mode} APP_SOURCE_SHA={checkout_sha} BUNDLE_SOURCE_SHA={bundle_source_sha} "
             f"MODEL_SHA256={bundle_sha} QLSMOKE_RETURN_5D={current_value:.12f} "
-            "orders=0 targets=absent"
+            f"{training_result_status} orders=0 targets=absent"
         )
         return
 

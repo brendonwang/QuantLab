@@ -28,6 +28,14 @@ if [ "$REQUIRE_STATIC_EXPORT" = 1 ] && [ -z "${QUANTLAB_MODEL_BUNDLE:-}" ]; then
   echo "Set QUANTLAB_MODEL_BUNDLE to a synthetic Ridge bundle before production acceptance." >&2
   exit 1
 fi
+if [ "$REQUIRE_STATIC_EXPORT" = 1 ] && [ -z "${QUANTLAB_TRAINING_RESULT:-}" ]; then
+  echo "Set QUANTLAB_TRAINING_RESULT to the matching synthetic training result before production acceptance." >&2
+  exit 1
+fi
+if [ "$REQUIRE_STATIC_EXPORT" = 1 ] && [ -z "${QUANTLAB_DATASET_MANIFEST:-}" ]; then
+  echo "Set QUANTLAB_DATASET_MANIFEST to the matching synthetic dataset manifest before production acceptance." >&2
+  exit 1
+fi
 
 if [ "$(uname -s)" != Darwin ] || [ "$(uname -m)" != arm64 ]; then
   echo "QuantLab release acceptance requires macOS on Apple Silicon (ARM64)." >&2
@@ -212,6 +220,8 @@ fi
 if [ "$REQUIRE_STATIC_EXPORT" = 1 ]; then
   run_packaged_model_check \
     --mode import \
+    --training-result "$QUANTLAB_TRAINING_RESULT" \
+    --dataset-manifest "$QUANTLAB_DATASET_MANIFEST" \
     --base-url "$BASE_URL" \
     --data-dir "$QUANTLAB_DATA_DIR" \
     --receipt-file "$TEST_ROOT/model-acceptance.json"
