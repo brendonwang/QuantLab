@@ -1045,6 +1045,49 @@ def run_registered_ridge_backtest(
     return process
 
 
+def assert_completed_backtest_ui(page, job_id: int) -> str:
+    """Check accessible charts, fill state, and the persisted export for a job."""
+    equity_chart = page.locator(".bt-chart").filter(
+        has=page.get_by_role("heading", name="Equity and SPY benchmark", exact=True)
+    )
+    equity_plot = equity_chart.locator("svg.backtest-chart")
+    equity_plot.wait_for(state="visible", timeout=30000)
+    drawdown_chart = page.locator(".bt-chart").filter(
+        has=page.get_by_role("heading", name="Drawdown", exact=True)
+    )
+    drawdown_plot = drawdown_chart.locator("svg.backtest-chart")
+    drawdown_plot.wait_for(state="visible", timeout=30000)
+    equity_chart.get_by_text("View Equity and SPY benchmark data", exact=True).click()
+    equity_data = equity_chart.get_by_role("table")
+    equity_data.get_by_role("columnheader", name="Session").wait_for()
+    equity_data.get_by_role("columnheader", name="Portfolio equity (USD)").wait_for()
+    if equity_data.get_by_role("row").count() < 2:
+        raise RuntimeError("Equity chart data table has no plotted sessions.")
+    drawdown_chart.get_by_text(
+        "View Portfolio drawdown from previous peak data", exact=True
+    ).click()
+    drawdown_data = drawdown_chart.get_by_role("table")
+    drawdown_data.get_by_role("columnheader", name="Drawdown").wait_for()
+    if drawdown_data.get_by_role("row").count() < 2:
+        raise RuntimeError("Drawdown chart data table has no plotted sessions.")
+    for chart_name, plot in (("equity", equity_plot), ("drawdown", drawdown_plot)):
+        if plot.locator(".chart-points circle title").count() == 0:
+            raise RuntimeError(f"Completed backtest {chart_name} chart has no hover details.")
+    fill_history = page.locator(".bt-chart").filter(
+        has=page.get_by_role("heading", name="Fill history")
+    )
+    fill_history.get_by_role("heading", name="Fill history").wait_for(timeout=30000)
+    if (
+        fill_history.locator("tbody tr").count() == 0
+        and not fill_history.get_by_text("No fills in this run.", exact=True).is_visible()
+    ):
+        raise RuntimeError("Completed backtest showed neither fill rows nor its empty state.")
+    export_path = page.get_by_role("link", name="Download JSON").get_attribute("href")
+    if export_path is None or not export_path.endswith(f"/api/backtests/{job_id}/export"):
+        raise RuntimeError("Completed backtest has no persisted export link.")
+    return export_path
+
+
 def run_t048_backtest_job_lifecycle(
     page,
     *,
@@ -1261,6 +1304,7 @@ def run_t048_backtest_job_lifecycle(
     history.get_by_role("alert").filter(has_text=T048_SAFE_FAILURE).wait_for(timeout=30000)
     run_select.select_option(str(completed_id))
     history.get_by_role("heading", name="Performance").wait_for(timeout=30000)
+    assert_completed_backtest_ui(page, completed_id)
     page.remove_listener("request", count_submission)
     print(
         json.dumps(
@@ -2281,65 +2325,8 @@ def main() -> None:
                                 "refresh; "
                                 f"{result_requests['count']} total)."
                             )
-                        equity_chart = page.locator(".bt-chart").filter(
-                            has=page.get_by_role(
-                                "heading", name="Equity and SPY benchmark", exact=True
-                            )
-                        )
-                        equity_plot = equity_chart.locator("svg.backtest-chart")
-                        equity_plot.wait_for(state="visible", timeout=30000)
-                        drawdown_chart = page.locator(".bt-chart").filter(
-                            has=page.get_by_role("heading", name="Drawdown", exact=True)
-                        )
-                        drawdown_plot = drawdown_chart.locator("svg.backtest-chart")
-                        drawdown_plot.wait_for(state="visible", timeout=30000)
-                        equity_chart.get_by_text(
-                            "View Equity and SPY benchmark data", exact=True
-                        ).click()
-                        equity_data = equity_chart.get_by_role("table")
-                        equity_data.get_by_role("columnheader", name="Session").wait_for()
-                        equity_data.get_by_role(
-                            "columnheader", name="Portfolio equity (USD)"
-                        ).wait_for()
-                        if equity_data.get_by_role("row").count() < 2:
-                            raise RuntimeError("Equity chart data table has no plotted sessions.")
-                        drawdown_chart.get_by_text(
-                            "View Portfolio drawdown from previous peak data", exact=True
-                        ).click()
-                        drawdown_data = drawdown_chart.get_by_role("table")
-                        drawdown_data.get_by_role("columnheader", name="Drawdown").wait_for()
-                        if drawdown_data.get_by_role("row").count() < 2:
-                            raise RuntimeError("Drawdown chart data table has no plotted sessions.")
-                        for chart_name, plot in (
-                            ("equity", equity_plot),
-                            ("drawdown", drawdown_plot),
-                        ):
-                            if plot.locator(".chart-points circle title").count() == 0:
-                                raise RuntimeError(
-                                    f"Completed backtest {chart_name} chart has no hover details."
-                                )
-                        fill_history = page.locator(".bt-chart").filter(
-                            has=page.get_by_role("heading", name="Fill history")
-                        )
-                        fill_history.get_by_role("heading", name="Fill history").wait_for(
-                            timeout=30000
-                        )
-                        if (
-                            fill_history.locator("tbody tr").count() == 0
-                            and not fill_history.get_by_text(
-                                "No fills in this run.", exact=True
-                            ).is_visible()
-                        ):
-                            raise RuntimeError(
-                                "Completed backtest showed neither fill rows nor its empty state."
-                            )
                         page.unroute(result_route, fail_first_result_read)
-                        export_link = page.get_by_role("link", name="Download JSON")
-                        export_path = export_link.get_attribute("href")
-                        if export_path is None or not export_path.endswith(
-                            f"/api/backtests/{job_id}/export"
-                        ):
-                            raise RuntimeError("Completed backtest has no persisted export link.")
+                        export_path = assert_completed_backtest_ui(page, job_id)
                         export_url = (
                             export_path
                             if export_path.startswith("http")

@@ -2092,6 +2092,22 @@ class ColabBrowserSmokeTests(unittest.TestCase):
 
         self.assertIn('"result_sha256": result_sha256', focused_flow)
         self.assertIn('"export_sha256": export_sha256', focused_flow)
+        self.assertIn("assert_completed_backtest_ui(page, completed_id)", focused_flow)
+        visual_check = source.split("def assert_completed_backtest_ui(", 1)[1].split(
+            "def run_t048_backtest_job_lifecycle(", 1
+        )[0]
+        for required in (
+            'name="Equity and SPY benchmark", exact=True',
+            'name="Drawdown", exact=True',
+            'name="Portfolio equity (USD)"',
+            'name="Drawdown"',
+            '.chart-points circle title',
+            'name="Fill history"',
+            '"No fills in this run."',
+            'f"/api/backtests/{job_id}/export"',
+        ):
+            with self.subTest(required=required):
+                self.assertIn(required, visual_check)
 
     def test_settings_retry_smoke_requires_the_intercepted_failure_alert(self):
         source = SCRIPT.read_text(encoding="utf-8")

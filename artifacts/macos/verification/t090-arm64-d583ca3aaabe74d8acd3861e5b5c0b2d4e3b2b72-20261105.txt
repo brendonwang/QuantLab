@@ -1,0 +1,6 @@
+Date: 2026-11-05 UTC
+Source SHA: d583ca3aaabe74d8acd3861e5b5c0b2d4e3b2b72
+Platform: macOS ARM64 (uname -m: arm64)
+Command: ./.venv/bin/python scripts/verify_macos_arm64.py
+Result: PASS (exit 0; 23 seconds)
+Coverage: optimizer, model loading and inference, shared quantlab_core, SQLite, DuckDB/Parquet, stored-market search, API startup/persistence/shutdown, and synthetic local-paper lifecycle. No provider data or external broker orders.
