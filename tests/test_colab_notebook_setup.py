@@ -758,7 +758,8 @@ class ColabNotebookSetupTests(unittest.TestCase):
         self.assertIn('"focused-alpaca-fixture-vertical"', check)
         self.assertIn("run_verification_check", check)
         self.assertIn(
-            '"tests/test_quantlab_core_ledger.py::test_unverified_corporate_action_status_is_rejected"',
+            '"tests/test_quantlab_core_ledger.py::PortfolioLedgerTests::'
+            'test_unverified_corporate_action_status_is_rejected"',
             check,
         )
         self.assertIn(
