@@ -767,6 +767,11 @@ class ColabNotebookSetupTests(unittest.TestCase):
             'test_average_daily_dollar_volume_requires_verified_actions_in_window"',
             check,
         )
+        self.assertIn(
+            '"apps/api/tests/test_api.py::ApiTest::'
+            'test_backtest_api_rejects_incomplete_corporate_action_snapshot"',
+            check,
+        )
         self.assertIn('"t021-action-sensitive-consumer-tests"', check)
         self.assertIn('"pytest", "-q", *t021_consumer_test_nodes', check)
         runner = NOTEBOOK.parents[1] / "scripts" / "verify_alpaca_fixture_vertical.py"
