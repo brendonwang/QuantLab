@@ -5136,6 +5136,68 @@ class ApiTest(unittest.TestCase):
         self.assertNotIn("/private/quantlab/data", "\n".join(captured_logs.output))
         self.assertEqual(status["artifact_id"], None)
 
+    def test_backtest_api_rejects_incomplete_corporate_action_snapshot(self):
+        start, end = date(2024, 4, 1), date(2024, 4, 11)
+        feature_sessions = (
+            *xnys_sessions(
+                previous_xnys_session(start) - timedelta(days=365), start - timedelta(days=1)
+            )[-200:],
+            *xnys_sessions(start, end),
+        )
+        all_sessions = xnys_sessions(min(feature_sessions), next_xnys_session(end))
+        bars = [
+            replace(
+                bar,
+                adjusted_open=bar.open,
+                adjusted_high=bar.high,
+                adjusted_low=bar.low,
+                adjusted_close=bar.close,
+                adjusted_volume=bar.volume,
+                corporate_actions_status="snapshot",
+            )
+            for bar in synthetic_daily_bars(("AAA", "SPY"), all_sessions, seed=12)
+        ]
+        settings = Settings(Path(self.temp_dir.name))
+        with ParquetMarketDataStore(settings.market_data_dir / "market.duckdb") as store:
+            store.put(bars)
+
+        strategy = self.client.post(
+            "/api/strategies",
+            json={
+                "name": "Snapshot action guard",
+                "config": {
+                    "eligibility_source": "fixture",
+                    "eligible_symbols_by_session": {
+                        session.isoformat(): ["AAA"] for session in feature_sessions
+                    },
+                    "threshold": -1,
+                },
+            },
+        ).json()
+        response = self.client.post(
+            "/api/backtests",
+            json={
+                "strategy_id": strategy["id"],
+                "start": start.isoformat(),
+                "end": end.isoformat(),
+                "initial_cash": 10_000,
+                "participation_rate": 0.01,
+                "commission_bps": 0,
+                "slippage_bps": 0,
+            },
+        )
+        self.assertEqual(response.status_code, 202, response.text)
+        job_id = response.json()["id"]
+        for _ in range(100):
+            status = self.client.get(f"/api/backtests/{job_id}").json()
+            if status["status"] in {"failed", "completed"}:
+                break
+            time.sleep(0.02)
+
+        self.assertEqual(status["status"], "failed")
+        self.assertEqual(status["error"], "backtest failed; check data and strategy configuration")
+        self.assertIsNone(status["artifact_id"])
+
     def test_backtest_rejects_unknown_and_malformed_strategy_config(self):
         configs = (
             {
