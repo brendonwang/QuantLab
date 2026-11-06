@@ -2240,7 +2240,10 @@ def mock_backtest_progress(page) -> dict[str, object]:
                     if overview_fixture
                     else "targeted-chart-accessibility"
                 ),
-                "manifest": {"data_origins": ["synthetic_generated"]},
+                "manifest": {
+                    "data_origins": ["unspecified"],
+                    "provider_labels": ["synthetic"],
+                },
                 "result": {
                     "daily": [
                         {
