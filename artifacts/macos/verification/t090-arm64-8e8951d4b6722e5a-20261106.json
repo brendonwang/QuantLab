@@ -1,0 +1,42 @@
+{
+  "source_sha": "8e8951d4b6722e5acde3f876750ac5a7c7ef7698",
+  "platform": {
+    "os": "macOS 26.5.1",
+    "architecture": "arm64",
+    "python": "3.12.10"
+  },
+  "check": {
+    "command": ".venv/bin/python scripts/verify_macos_arm64.py --source-sha 8e8951d4b6722e5acde3f876750ac5a7c7ef7698",
+    "status": "passed",
+    "exit_code": 0,
+    "elapsed_seconds": 8.27,
+    "provider_credentials_and_reviews_unset": true,
+    "keychain_reads_disabled_in_api_child": true,
+    "coverage": [
+      "optimizer constraints",
+      "model load, inference, and registration",
+      "shared quantlab_core imports",
+      "SQLite integrity and persistence",
+      "DuckDB and Parquet market-data persistence",
+      "stored-market API search",
+      "FastAPI startup, restart, persistence, and shutdown",
+      "synthetic local paper emergency-stop and next-session fill lifecycle"
+    ],
+    "paper_lifecycle": {
+      "fixture": "QLARM64",
+      "signal_session": "2024-01-02",
+      "eligible_session": "2024-01-03",
+      "raw_open_fill_usd": 110.0,
+      "position_mark_usd": 120.0,
+      "cash_usd": 9890.0,
+      "equity_usd": 10010.0,
+      "commission_bps": 0,
+      "slippage_bps": 0
+    },
+    "scope": "Synthetic local compatibility only; no provider request or external broker order."
+  },
+  "log": {
+    "path": "artifacts/macos/verification/t090-arm64-8e8951d4b6722e5a-20261106.log",
+    "sha256": "6fd8882985e2fbdc8cb06ab5eef8f74cd903b539489e5e31d0b888f0ddf17157"
+  }
+}
