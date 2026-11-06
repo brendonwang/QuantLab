@@ -1,6 +1,8 @@
+import hashlib
 import json
 import os
 import stat
+import struct
 import tempfile
 import unittest
 import zipfile
@@ -21,6 +23,57 @@ from app.backup import (
 )
 from app.config import Settings
 from app.instance_lock import advisory_lock
+
+
+def _add_zip64_end_records(archive: Path) -> None:
+    data = archive.read_bytes()
+    end_offset = data.rfind(b"PK\x05\x06")
+    (
+        _,
+        _,
+        _,
+        disk_entries,
+        total_entries,
+        directory_size,
+        directory_offset,
+        _,
+    ) = struct.unpack_from("<4s4H2IH", data, end_offset)
+    zip64_end = struct.pack(
+        "<4sQ2H2I4Q",
+        b"PK\x06\x06",
+        44,
+        45,
+        45,
+        0,
+        0,
+        disk_entries,
+        total_entries,
+        directory_size,
+        directory_offset,
+    )
+    locator = struct.pack("<4sIQI", b"PK\x06\x07", 0, end_offset, 1)
+    end_record = struct.pack(
+        "<4s4H2IH",
+        b"PK\x05\x06",
+        0,
+        0,
+        0xFFFF,
+        0xFFFF,
+        0xFFFFFFFF,
+        0xFFFFFFFF,
+        0,
+    )
+    archive.write_bytes(data[:end_offset] + zip64_end + locator + end_record)
+
+
+def _set_manifest_comment(archive: Path, comment: bytes) -> None:
+    with zipfile.ZipFile(archive) as source:
+        entries = [(info, source.read(info)) for info in source.infolist()]
+    with zipfile.ZipFile(archive, "w") as bundle:
+        for info, content in entries:
+            if info.filename == MANIFEST:
+                info.comment = comment
+            bundle.writestr(info, content)
 
 
 class BackupTests(unittest.TestCase):
@@ -492,6 +545,373 @@ class BackupTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, "too many files and directories"):
                     backup(settings, rejected_archive)
                 self.assertFalse(rejected_archive.exists())
+
+    def test_restore_preflights_standard_member_limit_before_opening_zip(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            settings = Settings(root / "data")
+            settings.ensure_directories()
+            archive = root / "too-many.zip"
+            with zipfile.ZipFile(archive, "w") as bundle:
+                bundle.writestr("models/model.bin", b"model")
+                bundle.writestr(MANIFEST, b"{}")
+
+            with (
+                patch("app.backup.MAX_ARCHIVE_MEMBERS", 1),
+                patch("app.backup.zipfile.ZipFile") as zipfile_constructor,
+            ):
+                with self.assertRaisesRegex(RuntimeError, "too many files and directories"):
+                    restore(settings, archive, root / "restored")
+                zipfile_constructor.assert_not_called()
+
+    def test_restore_rejects_unsupported_manifest_compression_before_decompression(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            settings = Settings(root / "data")
+            settings.ensure_directories()
+            manifest = json.dumps(
+                {"version": 1, "directories": [], "files": []},
+                sort_keys=True,
+                separators=(",", ":"),
+            ).encode()
+
+            for compression in (zipfile.ZIP_BZIP2, zipfile.ZIP_LZMA):
+                with self.subTest(compression=compression):
+                    archive = root / f"manifest-{compression}.zip"
+                    with zipfile.ZipFile(archive, "w", compression=compression) as bundle:
+                        bundle.writestr(MANIFEST, manifest)
+
+                    destination = root / f"restored-{compression}"
+                    with patch.object(zipfile.ZipExtFile, "_read1", autospec=True) as read1:
+                        with self.assertRaisesRegex(
+                            RuntimeError, "unsupported archive compression for manifest"
+                        ):
+                            restore(settings, archive, destination)
+                        read1.assert_not_called()
+                    self.assertFalse(destination.exists())
+
+    def test_restore_preflights_underreported_central_directory_count(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            settings = Settings(root / "data")
+            settings.ensure_directories()
+            archive = root / "underreported-count.zip"
+            with zipfile.ZipFile(archive, "w") as bundle:
+                bundle.writestr("models/model.bin", b"model")
+                bundle.writestr(MANIFEST, b"{}")
+            data = bytearray(archive.read_bytes())
+            end_offset = data.rfind(b"PK\x05\x06")
+            struct.pack_into("<HH", data, end_offset + 8, 1, 1)
+            archive.write_bytes(data)
+
+            for limit, message in ((10, "count does not match"), (1, "too many files")):
+                with self.subTest(limit=limit):
+                    with (
+                        patch("app.backup.MAX_ARCHIVE_MEMBERS", limit),
+                        patch("app.backup.zipfile.ZipFile") as zipfile_constructor,
+                    ):
+                        with self.assertRaisesRegex(RuntimeError, message):
+                            restore(settings, archive, root / f"restored-{limit}")
+                        zipfile_constructor.assert_not_called()
+
+    def test_restore_preflights_zip64_member_limit_before_opening_zip(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            settings = Settings(root / "data")
+            settings.ensure_directories()
+            archive = root / "too-many-zip64.zip"
+            with zipfile.ZipFile(archive, "w") as bundle:
+                bundle.writestr("models/model.bin", b"model")
+                bundle.writestr(MANIFEST, b"{}")
+            _add_zip64_end_records(archive)
+            with zipfile.ZipFile(archive) as bundle:
+                self.assertEqual(len(bundle.infolist()), 2)
+
+            with (
+                patch("app.backup.MAX_ARCHIVE_MEMBERS", 1),
+                patch("app.backup.zipfile.ZipFile") as zipfile_constructor,
+            ):
+                with self.assertRaisesRegex(RuntimeError, "too many files and directories"):
+                    restore(settings, archive, root / "restored")
+                zipfile_constructor.assert_not_called()
+
+    def test_restore_preflights_invalid_zip64_offset_before_opening_zip(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            settings = Settings(root / "data")
+            settings.ensure_directories()
+            archive = root / "bad-zip64-offset.zip"
+            with zipfile.ZipFile(archive, "w") as bundle:
+                bundle.writestr("models/model.bin", b"model")
+                bundle.writestr(MANIFEST, b"{}")
+            _add_zip64_end_records(archive)
+            data = bytearray(archive.read_bytes())
+            end_offset = data.rfind(b"PK\x05\x06")
+            struct.pack_into("<Q", data, end_offset - 20 + 8, len(data))
+            archive.write_bytes(data)
+
+            with patch("app.backup.zipfile.ZipFile") as zipfile_constructor:
+                with self.assertRaisesRegex(RuntimeError, "ZIP64"):
+                    restore(settings, archive, root / "restored")
+                zipfile_constructor.assert_not_called()
+
+    def test_restore_accepts_classic_end_record_after_locator_signature_comment(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            settings = Settings(root / "data")
+            settings.ensure_directories()
+            model = settings.models_dir / "model.bin"
+            model.write_bytes(b"model")
+            archive = root / "classic.zip"
+            backup(settings, archive)
+            fake_locator = struct.pack("<4sIQI", b"PK\x06\x07", 0, 0, 1)
+            _set_manifest_comment(archive, fake_locator)
+
+            data = archive.read_bytes()
+            end_offset = data.rfind(b"PK\x05\x06")
+            self.assertEqual(data[end_offset - 20 : end_offset], fake_locator)
+            with zipfile.ZipFile(archive) as bundle:
+                self.assertIn(MANIFEST, bundle.namelist())
+
+            destination = root / "restored"
+            restore(settings, archive, destination)
+            self.assertEqual((destination / "models/model.bin").read_bytes(), b"model")
+
+    def test_restore_accepts_archive_level_comment(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            settings = Settings(root / "data")
+            settings.ensure_directories()
+            model = settings.models_dir / "model.bin"
+            model.write_bytes(b"model")
+            archive = root / "archive-comment.zip"
+            backup(settings, archive)
+            comment = b"ordinary archive comment"
+            with zipfile.ZipFile(archive, "a") as bundle:
+                bundle.comment = comment
+            with zipfile.ZipFile(archive) as bundle:
+                self.assertEqual(bundle.comment, comment)
+
+            destination = root / "restored"
+            restore(settings, archive, destination)
+            self.assertEqual((destination / "models/model.bin").read_bytes(), b"model")
+
+    def test_restore_falls_back_from_malformed_optional_zip64_comment(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            settings = Settings(root / "data")
+            settings.ensure_directories()
+            model = settings.models_dir / "model.bin"
+            model.write_bytes(b"model")
+            archive = root / "malformed-optional-zip64.zip"
+            backup(settings, archive)
+            data = archive.read_bytes()
+            end_offset = data.rfind(b"PK\x05\x06")
+            (
+                _,
+                _,
+                _,
+                disk_entries,
+                total_entries,
+                directory_size,
+                directory_offset,
+                _,
+            ) = struct.unpack_from("<4s4H2IH", data, end_offset)
+            fake_zip64_end = struct.pack(
+                "<4sQ2H2I4Q",
+                b"PK\x06\x06",
+                45,
+                45,
+                45,
+                0,
+                0,
+                disk_entries,
+                total_entries,
+                directory_size,
+                directory_offset,
+            )
+            fake_locator = struct.pack("<4sIQI", b"PK\x06\x07", 0, end_offset, 1)
+            self.assertEqual(len(fake_zip64_end + fake_locator), 76)
+            _set_manifest_comment(archive, fake_zip64_end + fake_locator)
+
+            with zipfile.ZipFile(archive) as bundle:
+                self.assertIn(MANIFEST, bundle.namelist())
+            archive_data = archive.read_bytes()
+            end_offset = archive_data.rfind(b"PK\x05\x06")
+            real_zipfile = zipfile.ZipFile
+            observed_locator = []
+
+            def open_with_classic_end_record(stream, *args, **kwargs):
+                position = stream.tell()
+                stream.seek(end_offset - 20)
+                observed_locator.append(stream.read(20)[:4])
+                stream.seek(position)
+                return real_zipfile(stream, *args, **kwargs)
+
+            destination = root / "restored"
+            with patch(
+                "app.backup.zipfile.ZipFile", side_effect=open_with_classic_end_record
+            ) as zipfile_constructor:
+                restore(settings, archive, destination)
+                zipfile_constructor.assert_called_once()
+            self.assertEqual(observed_locator, [b"\0" * 4])
+            self.assertEqual((destination / "models/model.bin").read_bytes(), b"model")
+
+    def test_restore_preserves_zip64_sizes_at_locator_offset_in_directory_read(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            settings = Settings(root / "data")
+            settings.ensure_directories()
+            size = int.from_bytes(b"PK\x06\x07\0\0\0\0", "little")
+            zeros = bytes(1024 * 1024)
+            digest = hashlib.sha256()
+            remaining = size
+            while remaining:
+                chunk = zeros[: min(remaining, len(zeros))]
+                digest.update(chunk)
+                remaining -= len(chunk)
+            manifest = {
+                "version": 1,
+                "directories": ["models"],
+                "files": [
+                    {"path": "models/model.bin", "sha256": digest.hexdigest(), "size": size}
+                ],
+            }
+            manifest_bytes = json.dumps(
+                manifest, sort_keys=True, separators=(",", ":")
+            ).encode()
+            archive = root / "zip64-extra.zip"
+            with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as bundle:
+                bundle.writestr("models/", b"", compress_type=zipfile.ZIP_STORED)
+                bundle.writestr(MANIFEST, manifest_bytes, compress_type=zipfile.ZIP_STORED)
+                with bundle.open("models/model.bin", "w") as output:
+                    remaining = size
+                    while remaining:
+                        chunk = zeros[: min(remaining, len(zeros))]
+                        output.write(chunk)
+                        remaining -= len(chunk)
+
+            data = bytearray(archive.read_bytes())
+            end_offset = data.rfind(b"PK\x05\x06")
+            directory_size = struct.unpack_from("<I", data, end_offset + 12)[0]
+            directory_offset = struct.unpack_from("<I", data, end_offset + 16)[0]
+            position = directory_offset
+            directory_end = directory_offset + directory_size
+            while position < directory_end:
+                fields = struct.unpack_from("<4s4B4HL2L5H2L", data, position)
+                name_size, extra_size, comment_size = fields[12:15]
+                record_end = position + 46 + name_size + extra_size + comment_size
+                if data[position + 46 : position + 46 + name_size] == b"models/model.bin":
+                    self.assertEqual(record_end, directory_end)
+                    compressed_size, uncompressed_size = fields[10:12]
+                    self.assertEqual(uncompressed_size, size)
+                    zip64_extra = struct.pack("<HHQQ", 1, 16, size, compressed_size)
+                    struct.pack_into("<II", data, position + 20, 0xFFFFFFFF, 0xFFFFFFFF)
+                    struct.pack_into("<HH", data, position + 30, extra_size + 20, 4)
+                    data[record_end:record_end] = zip64_extra + struct.pack("<I", 1)
+                    end_offset += 24
+                    struct.pack_into("<I", data, end_offset + 12, directory_size + 24)
+                    break
+                position = record_end
+            else:
+                self.fail("model entry was missing from the central directory")
+            archive.write_bytes(data)
+
+            end_offset = data.rfind(b"PK\x05\x06")
+            self.assertEqual(data[end_offset - 20 : end_offset][:4], b"PK\x06\x07")
+            with zipfile.ZipFile(archive) as bundle:
+                self.assertEqual(bundle.read(MANIFEST), manifest_bytes)
+                self.assertEqual(bundle.getinfo("models/model.bin").file_size, size)
+
+            destination = root / "restored"
+            restore(settings, archive, destination)
+            restored_model = destination / "models/model.bin"
+            self.assertEqual(restored_model.stat().st_size, size)
+            with restored_model.open("rb") as restored:
+                self.assertEqual(restored.read(1), b"\0")
+                restored.seek(-1, os.SEEK_END)
+                self.assertEqual(restored.read(1), b"\0")
+
+    def test_restore_accepts_prefixed_zip64_backup(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            settings = Settings(root / "data")
+            settings.ensure_directories()
+            model = settings.models_dir / "model.bin"
+            model.write_bytes(b"model")
+            archive = root / "self-extracting.zip"
+            backup(settings, archive)
+            _add_zip64_end_records(archive)
+            archive.write_bytes(b"QuantLab installer stub" + archive.read_bytes())
+            with zipfile.ZipFile(archive) as bundle:
+                self.assertIn(MANIFEST, bundle.namelist())
+
+            destination = root / "restored"
+            restore(settings, archive, destination)
+            self.assertEqual((destination / "models/model.bin").read_bytes(), b"model")
+
+    def test_restore_accepts_prefixed_classic_backup(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            settings = Settings(root / "data")
+            settings.ensure_directories()
+            model = settings.models_dir / "model.bin"
+            model.write_bytes(b"model")
+            archive = root / "self-extracting-classic.zip"
+            backup(settings, archive)
+            archive.write_bytes(b"QuantLab installer stub" + archive.read_bytes())
+            with zipfile.ZipFile(archive) as bundle:
+                self.assertIn(MANIFEST, bundle.namelist())
+
+            destination = root / "restored"
+            restore(settings, archive, destination)
+            self.assertEqual((destination / "models/model.bin").read_bytes(), b"model")
+
+    def test_restore_preflights_central_directory_size_before_opening_zip(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            settings = Settings(root / "data")
+            settings.ensure_directories()
+            archive = root / "large-directory.zip"
+            with zipfile.ZipFile(archive, "w") as bundle:
+                bundle.writestr("models/model.bin", b"model")
+                bundle.writestr(MANIFEST, b"{}")
+
+            with (
+                patch("app.backup.MAX_CENTRAL_DIRECTORY_BYTES", 1),
+                patch("app.backup.zipfile.ZipFile") as zipfile_constructor,
+            ):
+                with self.assertRaisesRegex(RuntimeError, "central directory"):
+                    restore(settings, archive, root / "restored")
+                zipfile_constructor.assert_not_called()
+
+    def test_restore_preflights_multidisk_and_bad_offsets_before_opening_zip(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            settings = Settings(root / "data")
+            settings.ensure_directories()
+
+            for name, offset, message in (
+                ("multi-disk.zip", 4, "multi-disk"),
+                ("bad-offset.zip", 16, "invalid central-directory offsets"),
+            ):
+                with self.subTest(name=name):
+                    archive = root / name
+                    with zipfile.ZipFile(archive, "w") as bundle:
+                        bundle.writestr("models/model.bin", b"model")
+                        bundle.writestr(MANIFEST, b"{}")
+                    data = bytearray(archive.read_bytes())
+                    end_offset = data.rfind(b"PK\x05\x06")
+                    if offset == 4:
+                        struct.pack_into("<H", data, end_offset + offset, 1)
+                    else:
+                        struct.pack_into("<I", data, end_offset + offset, len(data))
+                    archive.write_bytes(data)
+
+                    with patch("app.backup.zipfile.ZipFile") as zipfile_constructor:
+                        with self.assertRaisesRegex(RuntimeError, message):
+                            restore(settings, archive, root / f"restored-{name}")
+                        zipfile_constructor.assert_not_called()
 
     def test_restore_enforces_total_size_limit(self):
         with tempfile.TemporaryDirectory() as temporary:

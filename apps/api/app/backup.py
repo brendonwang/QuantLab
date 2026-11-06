@@ -8,20 +8,24 @@ import os
 import secrets
 import shutil
 import stat
+import struct
 import sys
 import tempfile
 import zipfile
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Iterator
+from typing import BinaryIO, Callable, Iterator
 
 from app.config import Settings
 from app.instance_lock import LockUnavailableError, advisory_lock
 
 MANIFEST = "__quantlab_manifest__.json"
 MAX_ARCHIVE_MEMBERS = 100_000
+# shortcut: cap at 128 MiB; raise after larger archives pass compatibility tests.
+MAX_CENTRAL_DIRECTORY_BYTES = 128 * 1024**2
 MAX_MANIFEST_BYTES = 32 * 1024 * 1024
+CENTRAL_DIRECTORY_HEADER = struct.Struct("<4s4B4HL2L5H2L")
 # shortcut: cap restores at 100 GiB; raise after larger archives get disk-space testing.
 MAX_RESTORE_BYTES = 100 * 1024**3
 DATA_DIRS = (
@@ -644,6 +648,8 @@ def _validate_archive(
         names[name] = info
     if manifest_info is None or manifest_info.is_dir() or not _regular_or_directory(manifest_info):
         raise RuntimeError("archive manifest is missing or invalid")
+    if manifest_info.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
+        raise RuntimeError("unsupported archive compression for manifest")
     if manifest_info.file_size > MAX_MANIFEST_BYTES:
         raise RuntimeError("archive manifest exceeds the 32 MiB limit")
     try:
@@ -731,6 +737,185 @@ def _validate_archive(
     return declared_files, sorted(declared_dirs, key=lambda path: path.count("/"))
 
 
+def _zip64_directory(stream: BinaryIO, end_offset: int, standard: tuple) -> tuple | None:
+    locator_offset = end_offset - 20
+    if locator_offset < 56:
+        return None
+    stream.seek(locator_offset)
+    locator = stream.read(20)
+    if len(locator) != 20 or not locator.startswith(b"PK\x06\x07"):
+        return None
+
+    zip64_end_offset = locator_offset - 56
+    stream.seek(zip64_end_offset)
+    record = stream.read(56)
+    if len(record) != 56 or not record.startswith(b"PK\x06\x06"):
+        return None
+    _, locator_disk, zip64_offset, disk_count = struct.unpack("<4sIQI", locator)
+    if locator_disk or disk_count != 1:
+        return None
+    (
+        _,
+        record_size,
+        _,
+        _,
+        disk_number,
+        directory_disk,
+        disk_entries,
+        total_entries,
+        directory_size,
+        directory_offset,
+    ) = struct.unpack("<4sQ2H2I4Q", record)
+    if record_size != 44:
+        return None
+    if disk_number or directory_disk or disk_entries != total_entries:
+        return None
+
+    standard_sentinels = (0xFFFF, 0xFFFF, 0xFFFFFFFF, 0xFFFFFFFF)
+    zip64_values = (disk_entries, total_entries, directory_size, directory_offset)
+    if any(
+        value != sentinel and value != actual
+        for value, sentinel, actual in zip(standard, standard_sentinels, zip64_values)
+    ):
+        return None
+    concat = zip64_end_offset - directory_size - directory_offset
+    if concat < 0 or zip64_offset + concat != zip64_end_offset:
+        return None
+    return total_entries, directory_size, directory_offset, concat, zip64_end_offset
+
+
+def _count_central_directory_entries(stream: BinaryIO, start: int, size: int) -> int:
+    end = start + size
+    stream.seek(start)
+    count = 0
+    while stream.tell() < end:
+        if end - stream.tell() < CENTRAL_DIRECTORY_HEADER.size:
+            raise RuntimeError("backup archive has an invalid central directory")
+        header = stream.read(CENTRAL_DIRECTORY_HEADER.size)
+        if len(header) != CENTRAL_DIRECTORY_HEADER.size:
+            raise RuntimeError("backup archive has an invalid central directory")
+        fields = CENTRAL_DIRECTORY_HEADER.unpack(header)
+        if fields[0] != b"PK\x01\x02":
+            raise RuntimeError("backup archive has an invalid central directory")
+        if fields[15]:
+            raise RuntimeError("multi-disk backup archives are not supported")
+        variable_size = sum(fields[12:15])
+        if stream.tell() + variable_size > end:
+            raise RuntimeError("backup archive has invalid central-directory offsets")
+        stream.seek(variable_size, os.SEEK_CUR)
+        count += 1
+        if count > MAX_ARCHIVE_MEMBERS:
+            raise RuntimeError("archive contains too many files and directories")
+    return count
+
+
+def _preflight_archive(stream: BinaryIO) -> int | None:
+    file_size = stream.seek(0, os.SEEK_END)
+    tail_size = min(file_size, 22 + 0xFFFF)
+    stream.seek(file_size - tail_size)
+    tail = stream.read(tail_size)
+    tail_offset = tail.rfind(b"PK\x05\x06")
+    if tail_offset < 0 or tail_offset + 22 > len(tail):
+        raise RuntimeError("backup archive has no valid end record")
+    comment_size = struct.unpack_from("<H", tail, tail_offset + 20)[0]
+    if tail_offset + 22 + comment_size != len(tail):
+        raise RuntimeError("backup archive has no valid end record")
+
+    end_offset = file_size - tail_size + tail_offset
+    (
+        _,
+        disk_number,
+        directory_disk,
+        disk_entries,
+        total_entries,
+        directory_size,
+        directory_offset,
+        _,
+    ) = struct.unpack_from("<4s4H2IH", tail, tail_offset)
+    if disk_number or directory_disk or (
+        disk_entries != total_entries and not (disk_entries == total_entries == 0xFFFF)
+    ):
+        raise RuntimeError("multi-disk backup archives are not supported")
+
+    locator_offset = end_offset - 20
+    has_locator = False
+    if locator_offset >= 0:
+        stream.seek(locator_offset)
+        has_locator = stream.read(4) == b"PK\x06\x07"
+    zip64 = _zip64_directory(
+        stream,
+        end_offset,
+        (disk_entries, total_entries, directory_size, directory_offset),
+    )
+    needs_zip64 = any(
+        (value == sentinel)
+        for value, sentinel in zip(
+            (disk_entries, total_entries, directory_size, directory_offset),
+            (0xFFFF, 0xFFFF, 0xFFFFFFFF, 0xFFFFFFFF),
+        )
+    )
+    if needs_zip64 and zip64 is None:
+        raise RuntimeError("backup archive has invalid or missing ZIP64 metadata")
+    hide_locator_offset = locator_offset if zip64 is None and has_locator else None
+    if zip64 is None:
+        total_entries = disk_entries
+        concat = end_offset - directory_size - directory_offset
+        if concat < 0:
+            raise RuntimeError("backup archive has invalid central-directory offsets")
+        directory_start = directory_offset + concat
+        metadata_offset = end_offset
+    else:
+        total_entries, directory_size, directory_offset, concat, metadata_offset = zip64
+        directory_start = directory_offset + concat
+
+    if total_entries > MAX_ARCHIVE_MEMBERS:
+        raise RuntimeError("archive contains too many files and directories")
+    if directory_size > MAX_CENTRAL_DIRECTORY_BYTES:
+        raise RuntimeError("archive central directory exceeds its size limit")
+    if directory_start < 0 or directory_start + directory_size != metadata_offset:
+        raise RuntimeError("backup archive has invalid central-directory offsets")
+    if _count_central_directory_entries(stream, directory_start, directory_size) != total_entries:
+        raise RuntimeError("archive entry count does not match its end record")
+    return hide_locator_offset
+
+
+class _ClassicZipStream:
+    def __init__(self, stream: BinaryIO, locator_offset: int) -> None:
+        self._stream = stream
+        self._locator_offset = locator_offset
+        self.name = getattr(stream, "name", None)
+
+    def seek(self, offset: int, whence: int = os.SEEK_SET) -> int:
+        return self._stream.seek(offset, whence)
+
+    def tell(self) -> int:
+        return self._stream.tell()
+
+    def seekable(self) -> bool:
+        return self._stream.seekable()
+
+    def read(self, size: int = -1) -> bytes:
+        start = self._stream.tell()
+        data = bytearray(self._stream.read(size))
+        if start == self._locator_offset and size == 20 and data.startswith(b"PK\x06\x07"):
+            data[:4] = b"\0" * 4
+        return bytes(data)
+
+
+@contextmanager
+def _open_backup_archive(path: Path) -> Iterator[zipfile.ZipFile]:
+    with path.open("rb") as stream:
+        hide_locator_offset = _preflight_archive(stream)
+        stream.seek(0)
+        archive_stream = (
+            _ClassicZipStream(stream, hide_locator_offset)
+            if hide_locator_offset is not None
+            else stream
+        )
+        with zipfile.ZipFile(archive_stream, "r") as bundle:
+            yield bundle
+
+
 def _rename_noreplace(source: Path, destination: Path) -> None:
     libc = ctypes.CDLL(None, use_errno=True)
     if hasattr(libc, "renameat2"):
@@ -765,7 +950,7 @@ def restore(settings: Settings, archive: Path, destination: Path) -> None:
         destination = parent / destination.name
         if not stat.S_ISREG(archive.lstat().st_mode):
             raise RuntimeError("backup archive must be a regular file")
-        with zipfile.ZipFile(archive, "r") as bundle:
+        with _open_backup_archive(archive) as bundle:
             files, directories = _validate_archive(bundle, shutil.disk_usage(parent).free)
             stage = Path(tempfile.mkdtemp(prefix=f".{destination.name}.restore-", dir=parent))
             try:
