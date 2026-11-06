@@ -1,0 +1,43 @@
+{
+  "source_sha": "6a502514d1be95109ba4a50c7ba306cb2aa9e3b1",
+  "platform": {
+    "os": "macOS",
+    "architecture": "arm64",
+    "python": "3.12.10"
+  },
+  "check": {
+    "command": "env -u TIINGO_API_TOKEN -u ALPACA_PAPER_API_KEY -u ALPACA_PAPER_SECRET_KEY -u TIINGO_RIGHTS_REVIEW_JSON -u ALPACA_MARKET_DATA_RIGHTS_REVIEW_JSON ./.venv/bin/python scripts/verify_macos_arm64.py",
+    "status": "passed",
+    "exit_code": 0,
+    "provider_credentials_and_reviews_unset": true,
+    "coverage": [
+      "optimizer constraints",
+      "model save/load/inference parity",
+      "shared quantlab_core imports",
+      "SQLite integrity and persistence",
+      "DuckDB/Parquet market-data persistence",
+      "stored-market API search",
+      "FastAPI startup, restart, persistence, and shutdown",
+      "synthetic local paper emergency-stop and next-session fill lifecycle",
+      "API subprocess cleanup after restart readiness failure covered by a separate mocked test in the focused pytest run"
+    ],
+    "paper_lifecycle": {
+      "fixture": "QLARM64",
+      "rejected_order_ids": [
+        "arm64-stop-before-restart",
+        "arm64-stop-after-restart"
+      ],
+      "accepted_order_id": "arm64-accepted-next-session",
+      "signal_session": "2024-01-02",
+      "eligible_session": "2024-01-03",
+      "raw_open_fill_usd": 110.0,
+      "position_mark_usd": 120.0,
+      "cash_usd": 9890.0,
+      "equity_usd": 10010.0,
+      "commission_bps": 0,
+      "slippage_bps": 0
+    },
+    "scope": "Synthetic local compatibility only; no provider request or external broker order."
+  },
+  "summary": "PASS: optimizer, model load/inference, shared core, SQLite, DuckDB/Parquet, stored-market search, API startup, persistence, and shutdown."
+}
