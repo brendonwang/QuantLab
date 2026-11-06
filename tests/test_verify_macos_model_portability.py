@@ -5,6 +5,7 @@ import importlib.util
 import json
 import sys
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 
@@ -106,6 +107,26 @@ def test_model_verifiers_require_requested_source_sha_to_match_checkout(module) 
     module._require_checkout_source_sha("a" * 40, "a" * 40)
     with pytest.raises(ValueError, match="checked-out HEAD"):
         module._require_checkout_source_sha("a" * 40, "b" * 40)
+
+
+def test_arm64_restart_stops_new_process_when_health_check_fails(monkeypatch) -> None:
+    previous = Mock()
+    previous.poll.return_value = None
+    restarted = Mock()
+    restarted.poll.return_value = None
+    monkeypatch.setattr(ARM64_MODULE, "_start_api_process", lambda _port, _env: restarted)
+
+    def fail_health_check(_process, _base_url, _stage):
+        raise RuntimeError("API server did not recover during restart.")
+
+    monkeypatch.setattr(ARM64_MODULE, "_wait_for_api_recovery", fail_health_check)
+    with pytest.raises(RuntimeError, match="did not recover"):
+        ARM64_MODULE._restart_api(previous, "restart", "http://127.0.0.1:8765", 8765, {})
+
+    previous.terminate.assert_called_once_with()
+    previous.wait.assert_called_once_with(timeout=5)
+    restarted.terminate.assert_called_once_with()
+    restarted.wait.assert_called_once_with(timeout=5)
 
 
 def test_model_portability_checks_forecast_and_no_order_flow() -> None:

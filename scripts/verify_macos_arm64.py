@@ -49,6 +49,67 @@ def _bundle_source_sha(metadata: dict) -> str:
     return source_sha
 
 
+def _start_api_process(port: int, env: dict[str, str]) -> subprocess.Popen[str]:
+    return subprocess.Popen(
+        [
+            sys.executable,
+            "-m",
+            "uvicorn",
+            "app.main:app",
+            "--host",
+            "127.0.0.1",
+            "--port",
+            str(port),
+        ],
+        cwd=ROOT,
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+    )
+
+
+def _stop_process(process: subprocess.Popen[str]) -> None:
+    if process.poll() is not None:
+        return
+    process.terminate()
+    try:
+        process.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.wait(timeout=5)
+
+
+def _wait_for_api_recovery(
+    process: subprocess.Popen[str], base_url: str, stage: str
+) -> None:
+    deadline = time.monotonic() + 15
+    while True:
+        if process.poll() is not None:
+            raise RuntimeError(f"API server exited during {stage}:\n{process.stdout.read()}")
+        try:
+            with urlopen(f"{base_url}/api/health", timeout=1) as response:
+                assert response.status == 200
+                return
+        except (URLError, TimeoutError):
+            if time.monotonic() >= deadline:
+                raise RuntimeError(f"API server did not recover during {stage}.")
+            time.sleep(0.1)
+
+
+def _restart_api(
+    process: subprocess.Popen[str], stage: str, base_url: str, port: int, env: dict[str, str]
+) -> subprocess.Popen[str]:
+    _stop_process(process)
+    restarted = _start_api_process(port, env)
+    try:
+        _wait_for_api_recovery(restarted, base_url, stage)
+    except BaseException:
+        _stop_process(restarted)
+        raise
+    return restarted
+
+
 def main() -> None:
     import argparse
 
@@ -181,59 +242,8 @@ def main() -> None:
             [str(ROOT / "apps" / "api"), str(ROOT / "packages" / "quantlab_core" / "src")]
         )
         Path(data_dir).chmod(0o755)
-        process = subprocess.Popen(
-            [
-                sys.executable,
-                "-m",
-                "uvicorn",
-                "app.main:app",
-                "--host",
-                "127.0.0.1",
-                "--port",
-                str(port),
-            ],
-            cwd=ROOT,
-            env=env,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-        )
+        process = _start_api_process(port, env)
         base_url = f"http://127.0.0.1:{port}"
-
-        def restart_api(process, stage: str):
-            process.terminate()
-            process.wait(timeout=5)
-            process = subprocess.Popen(
-                [
-                    sys.executable,
-                    "-m",
-                    "uvicorn",
-                    "app.main:app",
-                    "--host",
-                    "127.0.0.1",
-                    "--port",
-                    str(port),
-                ],
-                cwd=ROOT,
-                env=env,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                text=True,
-            )
-            deadline = time.monotonic() + 15
-            while True:
-                if process.poll() is not None:
-                    raise RuntimeError(
-                        f"API server exited during {stage}:\n{process.stdout.read()}"
-                    )
-                try:
-                    with urlopen(f"{base_url}/api/health", timeout=1) as response:
-                        assert response.status == 200
-                        return process
-                except (URLError, TimeoutError):
-                    if time.monotonic() >= deadline:
-                        raise RuntimeError(f"API server did not recover during {stage}.")
-                    time.sleep(0.1)
 
         try:
             deadline = time.monotonic() + 15
@@ -334,7 +344,7 @@ def main() -> None:
                 == "emergency_stop"
             )
 
-            process = restart_api(process, "restart")
+            process = _restart_api(process, "restart", base_url, port, env)
 
             with urlopen(account_url, timeout=5) as response:
                 restarted_detail = json.load(response)
@@ -407,7 +417,7 @@ def main() -> None:
             assert filled_detail["execution_assumptions"]["commission_bps"] == 0
             assert filled_detail["execution_assumptions"]["slippage_bps"] == 0
 
-            process = restart_api(process, "final restart")
+            process = _restart_api(process, "final restart", base_url, port, env)
             with urlopen(account_url, timeout=5) as response:
                 persisted_detail = json.load(response)
             assert not persisted_detail["emergency_stop"]
@@ -472,12 +482,7 @@ def main() -> None:
                 )
                 assert forecast["orders_created"] is False
         finally:
-            process.terminate()
-            try:
-                process.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                process.kill()
-                process.wait(timeout=5)
+            _stop_process(process)
 
     print(
         "PASS: optimizer, model load/inference, shared core, SQLite, DuckDB/Parquet, "

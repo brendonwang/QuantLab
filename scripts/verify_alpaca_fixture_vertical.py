@@ -23,6 +23,8 @@ START = date(2024, 1, 2)
 SESSION = date(2024, 1, 3)
 END = date(2024, 1, 4)
 SESSIONS = (START, SESSION, END)
+RETURNED_SESSIONS = SESSIONS[1:]
+STALE_ACTION_ID = "00000000-0000-0000-0000-000000000025"
 FORBIDDEN_ENV = (
     "TIINGO_API_TOKEN",
     "TIINGO_RIGHTS_REVIEW_JSON",
@@ -88,14 +90,14 @@ def provider_fixtures() -> list[FixtureResponse]:
             "h": 101 + index, "l": 98 + index, "c": 100 + index, "v": 10 + index,
         }
         for index, day in enumerate(SESSIONS)
-    ]
+    ][1:]
     adjusted_bars = [
         {
             "t": f"{day.isoformat()}T05:00:00Z", "o": 89 + index,
             "h": 91 + index, "l": 88 + index, "c": 90 + index, "v": 20 + index,
         }
         for index, day in enumerate(SESSIONS)
-    ]
+    ][1:]
     dividend = {
         "id": "00000000-0000-0000-0000-000000000021",
         "process_date": "2023-12-29", "symbol": "SPY",
@@ -122,16 +124,16 @@ def provider_fixtures() -> list[FixtureResponse]:
     }
     return [
         FixtureResponse({
-            "bars": bars[:2], "next_page_token": "bars-page-2",
+            "bars": bars[:1], "next_page_token": "bars-page-2",
         }),
         FixtureResponse({
-            "bars": bars[2:], "next_page_token": None,
+            "bars": bars[1:], "next_page_token": None,
         }),
         FixtureResponse({
-            "bars": adjusted_bars[:2], "next_page_token": "adjusted-page-2",
+            "bars": adjusted_bars[:1], "next_page_token": "adjusted-page-2",
         }),
         FixtureResponse({
-            "bars": adjusted_bars[2:], "next_page_token": None,
+            "bars": adjusted_bars[1:], "next_page_token": None,
         }),
         FixtureResponse({
             "corporate_actions": {
@@ -190,6 +192,7 @@ def main() -> None:
             from playwright.sync_api import sync_playwright
             from quantlab_core import (
                 AlpacaMarketDataProvider,
+                CorporateActionEvent,
                 DailyOHLCV,
                 ParquetMarketDataStore,
                 ingest_daily,
@@ -199,6 +202,13 @@ def main() -> None:
             settings = Settings.from_env()
             database_key = str(settings.database_path.resolve())
             database = settings.market_data_dir / "market.duckdb"
+            stale_action = CorporateActionEvent(
+                STALE_ACTION_ID,
+                "cash_dividends",
+                date(2023, 12, 29),
+                END,
+                "f" * 64,
+            )
             stale_bars = tuple(
                 DailyOHLCV(
                     "SPY", day, 80 + index, 83 + index, 79 + index, 81 + index, 1,
@@ -206,12 +216,19 @@ def main() -> None:
                     dividend_cash=0.1 + index / 10,
                     split_factor=0.5 if day == SESSION else 1,
                     data_origin="provider_api",
-                    corporate_actions_status="snapshot",
+                    corporate_actions_status="unknown",
+                    corporate_action_events=(stale_action,) if day == END else (),
                 )
                 for index, day in enumerate(SESSIONS)
             )
+            legacy_bar = DailyOHLCV(
+                "QQQ", SESSION, 70, 72, 69, 71, 2,
+                provider="legacy-fixture",
+                license="legacy fixture",
+                corporate_actions_status="unknown",
+            )
             with ParquetMarketDataStore(database) as store:
-                store.put(stale_bars)
+                store.put((*stale_bars, legacy_bar))
 
             observations: dict[str, object] = {}
             target_writes: list[str] = []
@@ -239,9 +256,14 @@ def main() -> None:
                     "ALPACA_PAPER_API_KEY": "fixture-only-api-key",
                     "ALPACA_PAPER_SECRET_KEY": "fixture-only-secret",
                 }
+                test_credentials_enabled = {"value": False}
 
                 def fixture_credential(name: str) -> str | None:
-                    return test_credentials.get(name)
+                    return (
+                        test_credentials.get(name)
+                        if test_credentials_enabled["value"]
+                        else None
+                    )
 
                 fixture_responses = provider_fixtures()
                 fixture_calls: list[str] = []
@@ -253,6 +275,170 @@ def main() -> None:
                     ("/v1/corporate-actions", None),
                     ("/v1/corporate-actions", "actions-page-2"),
                 ]
+                expected_rows = [
+                    (
+                        day,
+                        99.0 + index,
+                        101.0 + index,
+                        98.0 + index,
+                        100.0 + index,
+                        10.0 + index,
+                        89.0 + index,
+                        91.0 + index,
+                        88.0 + index,
+                        90.0 + index,
+                        20.0 + index,
+                        0.3 if day == SESSION else 0.0,
+                        0.25 if day == SESSION else 2.0 if day == END else 1.0,
+                        "snapshot",
+                        "Alpaca",
+                        "provider_api",
+                        "Alpaca historical bars feed=iex; adjustment=all; rights unverified",
+                    )
+                    for index, day in enumerate(SESSIONS)
+                    if day in RETURNED_SESSIONS
+                ]
+                expected_event_rows = []
+                expected_sessions = {day.isoformat() for day in RETURNED_SESSIONS}
+                for response in fixture_responses[4:]:
+                    for action_type, actions in response.payload["corporate_actions"].items():
+                        for action in actions:
+                            if action["ex_date"] in expected_sessions:
+                                expected_event_rows.append(
+                                    [
+                                        action["ex_date"],
+                                        action_type,
+                                        action["process_date"],
+                                        action["id"],
+                                        hashlib.sha256(
+                                            json.dumps(
+                                                action,
+                                                sort_keys=True,
+                                                separators=(",", ":"),
+                                                allow_nan=False,
+                                            ).encode("utf-8")
+                                        ).hexdigest(),
+                                    ]
+                                )
+                expected_event_rows.sort(key=lambda row: (row[0], row[3]))
+
+                bar_fields = (
+                    "session",
+                    "open",
+                    "high",
+                    "low",
+                    "close",
+                    "volume",
+                    "adjusted_open",
+                    "adjusted_high",
+                    "adjusted_low",
+                    "adjusted_close",
+                    "adjusted_volume",
+                    "dividend_cash",
+                    "split_factor",
+                    "corporate_actions_status",
+                    "provider",
+                    "data_origin",
+                    "license",
+                )
+
+                def field(value, name):
+                    return value[name] if isinstance(value, dict) else getattr(value, name)
+
+                def bar_rows(bars):
+                    return [
+                        (
+                            date.fromisoformat(session) if isinstance(session, str) else session,
+                            *(field(bar, name) for name in bar_fields[1:]),
+                        )
+                        for bar in bars
+                        for session in (field(bar, "session"),)
+                    ]
+
+                def parquet_bar_rows(frame):
+                    return bar_rows(frame.select(*bar_fields).to_dicts())
+
+                def event_rows(bars):
+                    rows = [
+                        [
+                            normalized_date(field(event, "effective_date")),
+                            field(event, "action_type"),
+                            normalized_date(field(event, "process_date")),
+                            field(event, "event_id"),
+                            field(event, "record_sha256"),
+                        ]
+                        for bar in bars
+                        for event in field(bar, "corporate_action_events")
+                    ]
+                    return sorted(rows, key=lambda row: (row[0], row[3]))
+
+                def parquet_event_rows(frame):
+                    return event_rows(
+                        [
+                            {"corporate_action_events": json.loads(value or "[]")}
+                            for value in frame.get_column(
+                                "corporate_action_events"
+                            ).to_list()
+                        ]
+                    )
+
+                def normalized_date(value):
+                    return value.isoformat() if isinstance(value, date) else value
+
+                expected_daily_rows = [
+                    [row[0].isoformat(), *(str(int(value)) for value in row[1:6])]
+                    for row in expected_rows
+                ]
+
+                def read_ui_snapshot_rows(section):
+                    section.get_by_text("View daily OHLCV records", exact=True).click()
+                    daily = section.get_by_role(
+                        "table",
+                        name=(
+                            "Persisted daily bars · price currency unspecified · "
+                            "volume in shares"
+                        ),
+                    )
+                    daily_rows = [
+                        [cell.inner_text() for cell in row.get_by_role("cell").all()]
+                        for row in daily.get_by_role("row").all()[1:]
+                    ]
+                    event_rows = [
+                        [cell.inner_text() for cell in row.get_by_role("cell").all()]
+                        for row in section.get_by_role(
+                            "table", name="Persisted provider corporate-action event provenance"
+                        ).get_by_role("row").all()[1:]
+                    ]
+                    section.get_by_text("View daily OHLCV records", exact=True).click()
+                    return daily_rows, event_rows
+
+                def assert_no_job_and_provider_call(label):
+                    with page.expect_response(
+                        lambda response: urlsplit(response.url).path
+                        == "/api/market-data/SPY/ingest"
+                        and response.request.method == "POST"
+                    ) as response_info:
+                        section.get_by_role("button", name="Download / update").click()
+                    response = response_info.value
+                    if response.status != 503:
+                        raise AssertionError(
+                            f"{label} ingestion did not fail closed: HTTP {response.status}"
+                        )
+                    job_response = page.request.get(
+                        f"{base_url}/api/market-data/ingestions/1"
+                    )
+                    if job_response.status != 404:
+                        raise AssertionError(
+                            f"{label} ingestion created a durable job: HTTP {job_response.status}"
+                        )
+                    if fixture_calls:
+                        raise AssertionError(
+                            f"{label} ingestion reached the provider fixture."
+                        )
+                    observations[f"{label}_status"] = response.status
+                    observations[f"{label}_job"] = job_response.status
+                    observations[f"{label}_provider_calls"] = len(fixture_calls)
+                    return response
 
                 def fixture_urlopen(request, timeout=30):
                     url = request.full_url
@@ -339,24 +525,37 @@ def main() -> None:
                             stale_response = page.request.get(
                                 f"{base_url}/api/market-data/SPY?start={START}&end={END}"
                             )
-                            if stale_response.status != 200 or any(
-                                bar["open"] != 80 + index
-                                for index, bar in enumerate(stale_response.json())
+                            stale_api_bars = stale_response.json()
+                            if (
+                                stale_response.status != 200
+                                or len(stale_api_bars) != len(SESSIONS)
+                                or any(
+                                    bar["open"] != 80 + index
+                                    for index, bar in enumerate(stale_api_bars)
+                                )
                             ):
                                 raise AssertionError("The stale fixture snapshot was not loaded.")
-
-                            with page.expect_response(
-                                lambda response: urlsplit(response.url).path
-                                == "/api/market-data/SPY/ingest"
-                                and response.request.method == "POST"
-                            ) as gated_response_info:
-                                section.get_by_role("button", name="Download / update").click()
-                            gated_response = gated_response_info.value
-                            if gated_response.status != 503:
+                            if STALE_ACTION_ID not in {
+                                event["event_id"]
+                                for bar in stale_api_bars
+                                for event in bar["corporate_action_events"]
+                            }:
                                 raise AssertionError(
-                                    "The Market Data page's no-review request did not fail closed: "
-                                    f"HTTP {gated_response.status}"
+                                    "The stale fixture action event was not seeded before refresh."
                                 )
+                            stale_quality_response = page.request.get(
+                                f"{base_url}/api/market-data/SPY/quality?start={START}&end={END}"
+                            )
+                            if (
+                                stale_quality_response.status != 200
+                                or stale_quality_response.json()["corporate_actions_status_counts"]
+                                != {"unknown": 3, "snapshot": 0, "verified": 0}
+                            ):
+                                raise AssertionError(
+                                    "Unattested legacy bars did not remain unknown before refresh."
+                                )
+
+                            gated_response = assert_no_job_and_provider_call("no_review")
                             observations["gated_ingestion_status"] = gated_response.status
                             gate_error = section.get_by_role("alert")
                             gate_error.wait_for(timeout=15000)
@@ -370,19 +569,25 @@ def main() -> None:
                                     f"{gate_message}"
                                 )
                             observations["gated_ingestion_message"] = gate_message
-                            gated_job_response = page.request.get(
-                                f"{base_url}/api/market-data/ingestions/1"
-                            )
-                            if gated_job_response.status != 404:
-                                raise AssertionError(
-                                    "No-review Alpaca ingestion created a durable job: "
-                                    f"HTTP {gated_job_response.status}"
+                            observations["gated_ingestion_job"] = observations["no_review_job"]
+
+                            with patch.dict(
+                                os.environ,
+                                {
+                                    "ALPACA_MARKET_DATA_RIGHTS_REVIEW_JSON":
+                                        TEST_ONLY_RIGHTS_REVIEW_JSON
+                                },
+                            ):
+                                no_credentials_response = assert_no_job_and_provider_call(
+                                    "no_credentials"
                                 )
-                            observations["gated_ingestion_job"] = gated_job_response.status
-                            if fixture_calls:
-                                raise AssertionError(
-                                    "The no-review request reached the provider fixture."
-                                )
+                                if no_credentials_response.json().get("detail") != (
+                                    "market-data provider is not configured"
+                                ):
+                                    raise AssertionError(
+                                        "The valid-review missing-credentials request did not "
+                                        "return the credential-specific error."
+                                    )
 
                             with ParquetMarketDataStore(database) as store:
                                 nonaffirmative_bars = ingest_daily(
@@ -395,7 +600,7 @@ def main() -> None:
                                     END,
                                     rights_review_json=NONAFFIRMATIVE_TEST_REVIEW_JSON,
                                 )
-                            if len(nonaffirmative_bars) != 3 or any(
+                            if len(nonaffirmative_bars) != len(RETURNED_SESSIONS) or any(
                                 bar.rights_review_json != NONAFFIRMATIVE_TEST_REVIEW_JSON
                                 or bar.corporate_actions_status != "snapshot"
                                 for bar in nonaffirmative_bars
@@ -403,6 +608,17 @@ def main() -> None:
                                 raise AssertionError(
                                     "Direct fixture ingestion did not persist the explicit "
                                     "nonaffirmative review and snapshot status."
+                                )
+                            if any(
+                                bar.session == START
+                                or any(
+                                    event.event_id == STALE_ACTION_ID
+                                    for event in bar.corporate_action_events
+                                )
+                                for bar in nonaffirmative_bars
+                            ):
+                                raise AssertionError(
+                                    "Full-range refresh retained an omitted bar or action event."
                                 )
                             if len(fixture_calls) != len(expected_requests):
                                 raise AssertionError(
@@ -413,12 +629,15 @@ def main() -> None:
 
                             section.get_by_role("button", name="Retrieve history").click()
                             section.get_by_text(
-                                "Stored operator-review metadata: 3 of 3 returned bars have an "
+                                f"Stored operator-review metadata: {len(RETURNED_SESSIONS)} of "
+                                f"{len(RETURNED_SESSIONS)} returned bars have an "
                                 "attestation; 0 have none.",
                                 exact=False,
                             ).wait_for(timeout=15000)
                             section.get_by_text(
-                                "0 verified · 3 snapshot · 0 unknown rows", exact=True
+                                f"0 verified · {len(RETURNED_SESSIONS)} snapshot · "
+                                "0 unknown rows",
+                                exact=True,
                             ).wait_for()
                             section.get_by_text(
                                 "Corporate-action status is unverified for some or all rows.",
@@ -439,6 +658,17 @@ def main() -> None:
                             ):
                                 review_group.get_by_text(review_text, exact=False).wait_for()
 
+                            nonaffirmative_ui_rows, nonaffirmative_ui_events = (
+                                read_ui_snapshot_rows(section)
+                            )
+                            if (
+                                nonaffirmative_ui_rows != expected_daily_rows
+                                or nonaffirmative_ui_events != expected_event_rows
+                            ):
+                                raise AssertionError(
+                                    "The UI did not render the all-false fixture bars and actions."
+                                )
+
                             nonaffirmative_response = page.request.get(
                                 f"{base_url}/api/market-data/SPY?start={START}&end={END}"
                             )
@@ -454,12 +684,19 @@ def main() -> None:
                                     "through the API."
                                 )
                             nonaffirmative_api_bars = nonaffirmative_response.json()
-                            if len(nonaffirmative_api_bars) != 3 or any(
+                            nonaffirmative_quality = nonaffirmative_quality_response.json()
+                            if len(nonaffirmative_api_bars) != len(RETURNED_SESSIONS) or any(
                                 bar["operator_rights_attestation"]
                                 != NONAFFIRMATIVE_TEST_REVIEW
                                 or bar["corporate_actions_status"] != "snapshot"
                                 for bar in nonaffirmative_api_bars
-                            ):
+                            ) or nonaffirmative_quality[
+                                "corporate_actions_status_counts"
+                            ] != {
+                                "unknown": 0,
+                                "snapshot": len(RETURNED_SESSIONS),
+                                "verified": 0,
+                            }:
                                 raise AssertionError(
                                     "The API did not expose the nonaffirmative persisted "
                                     "fixture snapshot."
@@ -470,10 +707,10 @@ def main() -> None:
                                 )
                             nonaffirmative_parquet = pl.read_parquet(
                                 database.with_suffix(".parquet")
-                            ).sort("session")
+                            ).filter(pl.col("symbol") == "SPY").sort("session")
                             if (
-                                len(nonaffirmative_persisted) != 3
-                                or nonaffirmative_parquet.height != 3
+                                len(nonaffirmative_persisted) != len(RETURNED_SESSIONS)
+                                or nonaffirmative_parquet.height != len(RETURNED_SESSIONS)
                                 or any(
                                     bar.rights_review_json
                                     != NONAFFIRMATIVE_TEST_REVIEW_JSON
@@ -483,20 +720,120 @@ def main() -> None:
                                 or nonaffirmative_parquet.get_column(
                                     "rights_review_json"
                                 ).to_list()
-                                != [NONAFFIRMATIVE_TEST_REVIEW_JSON] * 3
+                                != [NONAFFIRMATIVE_TEST_REVIEW_JSON]
+                                * len(RETURNED_SESSIONS)
+                                or bar_rows(nonaffirmative_persisted) != expected_rows
+                                or parquet_bar_rows(nonaffirmative_parquet) != expected_rows
+                                or bar_rows(nonaffirmative_api_bars) != expected_rows
+                                or event_rows(nonaffirmative_persisted) != expected_event_rows
+                                or parquet_event_rows(nonaffirmative_parquet)
+                                != expected_event_rows
+                                or event_rows(nonaffirmative_api_bars) != expected_event_rows
                             ):
                                 raise AssertionError(
-                                    "DuckDB or Parquet did not preserve the nonaffirmative "
-                                    "fixture snapshot."
+                                    "The all-false fixture bars or actions differ across "
+                                    "DuckDB, Parquet, and API."
+                                )
+                            nonaffirmative_sessions = {
+                                bar.session for bar in nonaffirmative_persisted
+                            }
+                            nonaffirmative_event_ids = {
+                                event.event_id
+                                for bar in nonaffirmative_persisted
+                                for event in bar.corporate_action_events
+                            }
+                            if (
+                                START in nonaffirmative_sessions
+                                or STALE_ACTION_ID in nonaffirmative_event_ids
+                            ):
+                                raise AssertionError(
+                                    "Full-range refresh retained the omitted legacy bar "
+                                    "or action event."
+                                )
+
+                            legacy_api_response = page.request.get(
+                                f"{base_url}/api/market-data/QQQ?start={SESSION}&end={SESSION}"
+                            )
+                            legacy_quality_response = page.request.get(
+                                f"{base_url}/api/market-data/QQQ/quality?start={SESSION}&end={SESSION}"
+                            )
+                            if (
+                                legacy_api_response.status != 200
+                                or legacy_quality_response.status != 200
+                            ):
+                                raise AssertionError(
+                                    "The pre-existing legacy fixture bar was not readable."
+                                )
+                            legacy_api_bars = legacy_api_response.json()
+                            with ParquetMarketDataStore(database) as store:
+                                legacy_persisted = store.get_daily("QQQ", SESSION, SESSION)
+                            legacy_parquet = pl.read_parquet(
+                                database.with_suffix(".parquet")
+                            ).filter(pl.col("symbol") == "QQQ").sort("session")
+                            if (
+                                len(legacy_api_bars) != 1
+                                or legacy_api_bars[0]["corporate_actions_status"] != "unknown"
+                                or legacy_api_bars[0]["operator_rights_attestation"] is not None
+                                or legacy_quality_response.json()[
+                                    "corporate_actions_status_counts"
+                                ]
+                                != {"unknown": 1, "snapshot": 0, "verified": 0}
+                                or len(legacy_persisted) != 1
+                                or legacy_persisted[0].corporate_actions_status != "unknown"
+                                or legacy_persisted[0].rights_review_json is not None
+                                or legacy_parquet.height != 1
+                                or legacy_parquet.get_column(
+                                    "corporate_actions_status"
+                                ).to_list()
+                                != ["unknown"]
+                                or legacy_parquet.get_column("rights_review_json").to_list()
+                                != [None]
+                            ):
+                                raise AssertionError(
+                                    "The pre-existing unattested legacy bar did not remain "
+                                    "unknown across API and storage."
                                 )
                             observations["nonaffirmative_market_data"] = (
                                 nonaffirmative_api_bars
                             )
                             observations["nonaffirmative_quality"] = (
-                                nonaffirmative_quality_response.json()
+                                nonaffirmative_quality
                             )
                             fixture_calls.clear()
 
+                            with ParquetMarketDataStore(database) as store:
+                                store.replace_range("SPY", START, END, stale_bars)
+                                store.put((legacy_bar,))
+                                prequeue_spy = store.get_daily("SPY", START, END)
+                                prequeue_legacy = store.get_daily("QQQ", SESSION, SESSION)
+                            if (
+                                len(prequeue_spy) != len(SESSIONS)
+                                or any(
+                                    bar.corporate_actions_status != "unknown"
+                                    or bar.rights_review_json is not None
+                                    for bar in prequeue_spy
+                                )
+                                or not any(
+                                    event.event_id == STALE_ACTION_ID
+                                    for bar in prequeue_spy
+                                    for event in bar.corporate_action_events
+                                )
+                                or len(prequeue_legacy) != 1
+                                or prequeue_legacy[0].corporate_actions_status != "unknown"
+                                or prequeue_legacy[0].rights_review_json is not None
+                            ):
+                                raise AssertionError(
+                                    "The queued-refresh stale bars, action, or legacy row "
+                                    "were not reseeded."
+                                )
+                            section.get_by_role("button", name="Retrieve history").click()
+                            section.get_by_text(
+                                "Stored operator-review metadata: 0 of 3 returned bars have an "
+                                "attestation; 3 have none.",
+                                exact=False,
+                            ).wait_for(timeout=15000)
+
+                            test_credentials_enabled["value"] = True
                             with patch.dict(
                                 os.environ,
                                 {
@@ -531,7 +868,8 @@ def main() -> None:
                                 observations["queued_ingestion"] = queued
 
                                 section.get_by_text(
-                                    "Stored operator-review metadata: 3 of 3 returned bars have an "
+                                    f"Stored operator-review metadata: {len(RETURNED_SESSIONS)} "
+                                    f"of {len(RETURNED_SESSIONS)} returned bars have an "
                                     "attestation; 0 have none.",
                                     exact=False,
                                 ).wait_for(timeout=30000)
@@ -563,10 +901,12 @@ def main() -> None:
                                 if (
                                     completed_response.status != 200
                                     or completed_response.json()["status"] != "completed"
-                                    or completed_response.json()["row_count"] != 3
+                                    or completed_response.json()["row_count"]
+                                    != len(RETURNED_SESSIONS)
                                 ):
                                     raise AssertionError(
-                                        "The queued fixture worker did not complete three rows "
+                                        "The queued fixture worker did not complete all "
+                                        "returned rows "
                                         f"(HTTP {completed_response.status})."
                                     )
                                 if not any(
@@ -580,7 +920,9 @@ def main() -> None:
                                 observations["completed_ingestion"] = completed_response.json()
 
                                 section.get_by_text(
-                                    "0 verified · 3 snapshot · 0 unknown rows", exact=True
+                                    f"0 verified · {len(RETURNED_SESSIONS)} snapshot · "
+                                    "0 unknown rows",
+                                    exact=True,
                                 ).wait_for()
                                 section.get_by_text(
                                     "Alpaca / Alpaca historical bars feed=iex; adjustment=all; "
@@ -591,74 +933,15 @@ def main() -> None:
                                     "Corporate-action status is unverified for some or all rows.",
                                     exact=False,
                                 ).wait_for()
-                                section.get_by_text(
-                                    "View daily OHLCV records", exact=True
-                                ).click()
-                                daily = section.get_by_role(
-                                    "table",
-                                    name=(
-                                        "Persisted daily bars · price currency unspecified · "
-                                        "volume in shares"
-                                    ),
+                                positive_ui_rows, positive_ui_events = read_ui_snapshot_rows(
+                                    section
                                 )
-                                daily_rows = [
-                                    [cell.inner_text() for cell in row.get_by_role("cell").all()]
-                                    for row in daily.get_by_role("row").all()[1:]
-                                ]
-                                expected_daily_rows = [
-                                    [
-                                        day.isoformat(),
-                                        str(99 + index),
-                                        str(101 + index),
-                                        str(98 + index),
-                                        str(100 + index),
-                                        str(10 + index),
-                                    ]
-                                    for index, day in enumerate(SESSIONS)
-                                ]
-                                if daily_rows != expected_daily_rows:
+                                if (
+                                    positive_ui_rows != expected_daily_rows
+                                    or positive_ui_events != expected_event_rows
+                                ):
                                     raise AssertionError(
-                                        "Browser did not render all queued raw OHLCV sessions."
-                                    )
-
-                                event_rows = [
-                                    [cell.inner_text() for cell in row.get_by_role("cell").all()]
-                                    for row in section.get_by_role(
-                                        "table",
-                                        name="Persisted provider corporate-action event provenance",
-                                    ).get_by_role("row").all()[1:]
-                                ]
-                                expected_event_rows = []
-                                expected_sessions = {
-                                    day.isoformat() for day in SESSIONS
-                                }
-                                for response in fixture_responses[4:]:
-                                    for action_type, actions in response.payload[
-                                        "corporate_actions"
-                                    ].items():
-                                        for action in actions:
-                                            if action["ex_date"] in expected_sessions:
-                                                expected_event_rows.append(
-                                                    [
-                                                        action["ex_date"],
-                                                        action_type,
-                                                        action["process_date"],
-                                                        action["id"],
-                                                        hashlib.sha256(
-                                                            json.dumps(
-                                                                action,
-                                                                sort_keys=True,
-                                                                separators=(",", ":"),
-                                                                allow_nan=False,
-                                                            ).encode("utf-8")
-                                                        ).hexdigest(),
-                                                    ]
-                                                )
-                                expected_event_rows.sort(key=lambda row: (row[0], row[3]))
-                                if event_rows != expected_event_rows:
-                                    raise AssertionError(
-                                        "Browser action-event rows or record hashes differ "
-                                        "from fixtures."
+                                        "The UI did not render all queued fixture bars and actions."
                                     )
 
                                 market_data_response = page.request.get(
@@ -670,6 +953,61 @@ def main() -> None:
                                         f"HTTP {market_data_response.status}"
                                     )
                                 observations["market_data"] = market_data_response.json()
+                                queued_legacy_response = page.request.get(
+                                    f"{base_url}/api/market-data/QQQ?"
+                                    f"start={SESSION}&end={SESSION}"
+                                )
+                                if queued_legacy_response.status != 200:
+                                    raise AssertionError(
+                                        "The queued refresh made the legacy API row unreadable: "
+                                        f"HTTP {queued_legacy_response.status}"
+                                    )
+                                queued_legacy_bars = queued_legacy_response.json()
+                                if (
+                                    len(queued_legacy_bars) != 1
+                                    or queued_legacy_bars[0]["corporate_actions_status"]
+                                    != "unknown"
+                                    or queued_legacy_bars[0][
+                                        "operator_rights_attestation"
+                                    ]
+                                    is not None
+                                ):
+                                    raise AssertionError(
+                                        "The queued refresh changed the unattested legacy API "
+                                        "bar from unknown."
+                                    )
+                                observations["legacy_market_data_after_queue"] = (
+                                    queued_legacy_bars
+                                )
+                                with ParquetMarketDataStore(database) as store:
+                                    queued_legacy_persisted = store.get_daily(
+                                        "QQQ", SESSION, SESSION
+                                    )
+                                queued_legacy_parquet = pl.read_parquet(
+                                    database.with_suffix(".parquet")
+                                ).filter(pl.col("symbol") == "QQQ").sort("session")
+                                if (
+                                    len(queued_legacy_persisted) != 1
+                                    or queued_legacy_persisted[
+                                        0
+                                    ].corporate_actions_status
+                                    != "unknown"
+                                    or queued_legacy_persisted[0].rights_review_json
+                                    is not None
+                                    or queued_legacy_parquet.height != 1
+                                    or queued_legacy_parquet.get_column(
+                                        "corporate_actions_status"
+                                    ).to_list()
+                                    != ["unknown"]
+                                    or queued_legacy_parquet.get_column(
+                                        "rights_review_json"
+                                    ).to_list()
+                                    != [None]
+                                ):
+                                    raise AssertionError(
+                                        "The queued refresh changed the unattested legacy "
+                                        "QQQ bar from unknown in storage."
+                                    )
                                 quality_response = page.request.get(
                                     f"{base_url}/api/market-data/SPY/quality?start={START}&end={END}"
                                 )
@@ -685,6 +1023,21 @@ def main() -> None:
                                     f"requested range: {fingerprint}",
                                     exact=False,
                                 ).wait_for()
+                                section.get_by_label("Instrument symbol").fill("QQQ")
+                                section.get_by_label("Start date").fill(SESSION.isoformat())
+                                section.get_by_label("End date").fill(SESSION.isoformat())
+                                section.get_by_role(
+                                    "button", name="Retrieve history"
+                                ).click()
+                                section.get_by_text(
+                                    "0 verified · 0 snapshot · 1 unknown rows",
+                                    exact=True,
+                                ).wait_for(timeout=15000)
+                                section.get_by_text(
+                                    "Corporate-action status is unverified for some or all rows.",
+                                    exact=False,
+                                ).wait_for()
+                            test_credentials_enabled["value"] = False
                         finally:
                             browser.close()
             finally:
@@ -735,10 +1088,14 @@ def main() -> None:
 
             with ParquetMarketDataStore(database) as store:
                 persisted = store.get_daily("SPY", START, END)
-            parquet = pl.read_parquet(database.with_suffix(".parquet")).sort("session")
-            if len(persisted) != 3 or parquet.height != 3:
+            parquet_all = pl.read_parquet(database.with_suffix(".parquet"))
+            parquet = parquet_all.filter(pl.col("symbol") == "SPY").sort("session")
+            if (
+                len(persisted) != len(RETURNED_SESSIONS)
+                or parquet.height != len(RETURNED_SESSIONS)
+            ):
                 raise AssertionError(
-                    "Ingestion did not replace the full three-session DuckDB and Parquet range."
+                    "Ingestion did not replace the full requested DuckDB and Parquet range."
                 )
             if any(
                 bar.rights_review_json != TEST_ONLY_RIGHTS_REVIEW_JSON for bar in persisted
@@ -748,104 +1105,15 @@ def main() -> None:
                 != [TEST_ONLY_RIGHTS_REVIEW_JSON] * parquet.height
             ):
                 raise AssertionError("Fixture-only review differs across DuckDB and Parquet.")
-            expected_rows = [
-                (
-                    day,
-                    99.0 + index,
-                    101.0 + index,
-                    98.0 + index,
-                    100.0 + index,
-                    10.0 + index,
-                    89.0 + index,
-                    91.0 + index,
-                    88.0 + index,
-                    90.0 + index,
-                    20.0 + index,
-                    0.3 if day == SESSION else 0.0,
-                    0.25 if day == SESSION else 2.0 if day == END else 1.0,
-                    "snapshot",
-                    "Alpaca",
-                    "provider_api",
-                    "Alpaca historical bars feed=iex; adjustment=all; rights unverified",
-                )
-                for index, day in enumerate(SESSIONS)
-            ]
-            persisted_rows = [
-                (
-                    bar.session,
-                    bar.open,
-                    bar.high,
-                    bar.low,
-                    bar.close,
-                    bar.volume,
-                    bar.adjusted_open,
-                    bar.adjusted_high,
-                    bar.adjusted_low,
-                    bar.adjusted_close,
-                    bar.adjusted_volume,
-                    bar.dividend_cash,
-                    bar.split_factor,
-                    bar.corporate_actions_status,
-                    bar.provider,
-                    bar.data_origin,
-                    bar.license,
-                )
-                for bar in persisted
-            ]
-            parquet_rows = [
-                tuple(row)
-                for row in parquet.select(
-                    "session",
-                    "open",
-                    "high",
-                    "low",
-                    "close",
-                    "volume",
-                    "adjusted_open",
-                    "adjusted_high",
-                    "adjusted_low",
-                    "adjusted_close",
-                    "adjusted_volume",
-                    "dividend_cash",
-                    "split_factor",
-                    "corporate_actions_status",
-                    "provider",
-                    "data_origin",
-                    "license",
-                ).rows()
-            ]
+            persisted_rows = bar_rows(persisted)
+            parquet_rows = parquet_bar_rows(parquet)
             api_bars = observations.get("market_data")
             if not isinstance(api_bars, list) or any(
                 bar.get("operator_rights_attestation") != TEST_ONLY_RIGHTS_REVIEW
                 for bar in api_bars
             ):
                 raise AssertionError("API did not expose the test-only review for every bar.")
-            api_rows = (
-                [
-                    (
-                        date.fromisoformat(bar["session"]),
-                        bar["open"],
-                        bar["high"],
-                        bar["low"],
-                        bar["close"],
-                        bar["volume"],
-                        bar["adjusted_open"],
-                        bar["adjusted_high"],
-                        bar["adjusted_low"],
-                        bar["adjusted_close"],
-                        bar["adjusted_volume"],
-                        bar["dividend_cash"],
-                        bar["split_factor"],
-                        bar["corporate_actions_status"],
-                        bar["provider"],
-                        bar["data_origin"],
-                        bar["license"],
-                    )
-                    for bar in api_bars
-                ]
-                if isinstance(api_bars, list)
-                else []
-            )
+            api_rows = bar_rows(api_bars) if isinstance(api_bars, list) else []
             if (
                 persisted_rows != expected_rows
                 or parquet_rows != expected_rows
@@ -854,61 +1122,72 @@ def main() -> None:
                 raise AssertionError(
                     "The refreshed API, DuckDB, or Parquet snapshot differs from the fixture."
                 )
-            persisted_event_rows = sorted(
-                [
-                    [
-                        event.effective_date.isoformat(),
-                        event.action_type,
-                        event.process_date.isoformat(),
-                        event.event_id,
-                        event.record_sha256,
-                    ]
-                    for bar in persisted
-                    for event in bar.corporate_action_events
-                ],
-                key=lambda row: (row[0], row[3]),
-            )
-            api_event_rows = sorted(
-                [
-                    [
-                        event["effective_date"],
-                        event["action_type"],
-                        event["process_date"],
-                        event["event_id"],
-                        event["record_sha256"],
-                    ]
-                    for bar in api_bars
-                    for event in bar["corporate_action_events"]
-                ],
-                key=lambda row: (row[0], row[3]),
-            )
-            parquet_event_rows = sorted(
-                [
-                    [
-                        event["effective_date"],
-                        event["action_type"],
-                        event["process_date"],
-                        event["event_id"],
-                        event["record_sha256"],
-                    ]
-                    for event_list in parquet.get_column("corporate_action_events").to_list()
-                    for event in json.loads(event_list)
-                ],
-                key=lambda row: (row[0], row[3]),
-            )
+            persisted_event_rows = event_rows(persisted)
+            api_event_rows = event_rows(api_bars)
+            parquet_events = parquet_event_rows(parquet)
             if any(
                 rows != expected_event_rows
-                for rows in (persisted_event_rows, parquet_event_rows, api_event_rows)
+                for rows in (persisted_event_rows, parquet_events, api_event_rows)
             ):
                 raise AssertionError(
                     "Corporate-action event records or hashes differ across API and storage."
+                )
+            persisted_sessions = {bar.session for bar in persisted}
+            api_sessions = {date.fromisoformat(bar["session"]) for bar in api_bars}
+            parquet_sessions = set(parquet.get_column("session").to_list())
+            persisted_event_ids = {
+                event.event_id
+                for bar in persisted
+                for event in bar.corporate_action_events
+            }
+            api_event_ids = {
+                event["event_id"]
+                for bar in api_bars
+                for event in bar["corporate_action_events"]
+            }
+            parquet_event_ids = {row[3] for row in parquet_events}
+            if any(
+                START in sessions for sessions in (
+                    persisted_sessions, api_sessions, parquet_sessions
+                )
+            ) or any(
+                STALE_ACTION_ID in event_ids
+                for event_ids in (persisted_event_ids, api_event_ids, parquet_event_ids)
+            ):
+                raise AssertionError(
+                    "The queued refresh retained the omitted Jan 2 bar or stale action "
+                    "in API, DuckDB, or Parquet."
+                )
+            queued_legacy_bars = observations.get("legacy_market_data_after_queue")
+            if (
+                not isinstance(queued_legacy_bars, list)
+                or len(queued_legacy_bars) != 1
+                or queued_legacy_bars[0]["corporate_actions_status"] != "unknown"
+                or queued_legacy_bars[0]["operator_rights_attestation"] is not None
+                or len(queued_legacy_persisted) != 1
+                or queued_legacy_persisted[0].corporate_actions_status != "unknown"
+                or queued_legacy_persisted[0].rights_review_json is not None
+                or queued_legacy_parquet.height != 1
+                or queued_legacy_parquet.get_column(
+                    "corporate_actions_status"
+                ).to_list() != ["unknown"]
+                or queued_legacy_parquet.get_column("rights_review_json").to_list()
+                != [None]
+            ):
+                raise AssertionError(
+                    "The queued refresh changed the unattested legacy QQQ bar from unknown "
+                    "in API, DuckDB, or Parquet."
                 )
             quality = observations.get("quality")
             if (
                 not isinstance(quality, dict)
                 or not quality["valid"]
                 or quality["corporate_actions_status_counts"]
-                != {"unknown": 0, "snapshot": 3, "verified": 0}
+                != {
+                    "unknown": 0,
+                    "snapshot": len(RETURNED_SESSIONS),
+                    "verified": 0,
+                }
                 or quality["snapshot_sha256"] != input_bars_sha256(persisted)
             ):
                 raise AssertionError(
@@ -922,7 +1201,8 @@ def main() -> None:
         "ALPACA_FIXTURE_VERTICAL=PASS "
         f"SOURCE_SHA={revision} NO_REVIEW={observations['gated_ingestion_status']} "
         f"QUEUED={observations['completed_ingestion']['status']} "
-        f"BAR_FIXTURE_CALLS={len(fixture_calls)} DUCKDB_ROWS=3 PARQUET_ROWS=3 "
+        f"BAR_FIXTURE_CALLS={len(fixture_calls)} "
+        f"SPY_DUCKDB_ROWS={len(persisted)} SPY_PARQUET_ROWS={parquet.height} "
         f"SNAPSHOT_SHA256={observations['snapshot_sha256']}"
     )
 
