@@ -1,8 +1,12 @@
+import asyncio
 import hashlib
 import io
 import json
 import os
+import subprocess
+import sys
 import tempfile
+import textwrap
 import time
 import unittest
 import zipfile
@@ -10,13 +14,12 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, replace
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
-from threading import Event, Thread
+from threading import Barrier, Event, Thread
 from types import SimpleNamespace
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlparse
 from zoneinfo import ZoneInfo
 
-import app.main as main
 import numpy as np
 import polars as pl
 from app.alpaca import AlpacaError
@@ -28,34 +31,6 @@ from app.broker import (
     PositionSnapshot,
 )
 from app.config import Settings
-from app.main import (
-    BacktestJob,
-    BrokerEmergencyStop,
-    BrokerOrderIntent,
-    ExperimentOut,
-    LocalPaperRiskSettings,
-    MarketDataIngestionJob,
-    ModelActivation,
-    ModelRegistration,
-    OrderIntentConflict,
-    OrderOutcomeUnknown,
-    SimulatedAccount,
-    SimulatedAccountCreate,
-    StrategyVersion,
-    _alpaca_rights_review_is_current,
-    _backtest_worker,
-    _engines,
-    _execute_backtest,
-    _migrated_databases,
-    _paper_ledger,
-    _paper_orders,
-    _tiingo_rights_review_is_current,
-    app,
-    clear_emergency_stop,
-    emergency_stop,
-    reconcile_broker_orders,
-    submit_idempotent_order,
-)
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 from quantlab_core import (
@@ -82,6 +57,37 @@ from quantlab_core import (
 from quantlab_core.training_job import ALPACA_RETRIEVAL
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
+
+with patch("app.credentials._keychain_read", return_value=None):
+    import app.main as main
+    from app.main import (
+        BacktestJob,
+        BrokerEmergencyStop,
+        BrokerOrderIntent,
+        ExperimentOut,
+        LocalPaperRiskSettings,
+        MarketDataIngestionJob,
+        ModelActivation,
+        ModelRegistration,
+        OrderIntentConflict,
+        OrderOutcomeUnknown,
+        SimulatedAccount,
+        SimulatedAccountCreate,
+        StrategyVersion,
+        _alpaca_rights_review_is_current,
+        _backtest_worker,
+        _engines,
+        _execute_backtest,
+        _migrated_databases,
+        _paper_ledger,
+        _paper_orders,
+        _tiingo_rights_review_is_current,
+        app,
+        clear_emergency_stop,
+        emergency_stop,
+        reconcile_broker_orders,
+        submit_idempotent_order,
+    )
 
 TIINGO_REVIEW = json.dumps({
     "provider": "Tiingo", "plan_tier": "Professional", "terms_url": "https://app.tiingo.com/tos/",
@@ -402,13 +408,13 @@ class ApiTest(unittest.TestCase):
         self.temp_dir = tempfile.TemporaryDirectory()
         self.old_data_dir = os.environ.get("QUANTLAB_DATA_DIR")
         os.environ["QUANTLAB_DATA_DIR"] = self.temp_dir.name
-        self.client = TestClient(app, client=("127.0.0.1", 12345))
-        self.client.__enter__()
         self.keychain_patcher = patch("app.credentials._keychain_read", return_value=None)
         self.keychain_patcher.start()
+        self.addCleanup(self.keychain_patcher.stop)
+        self.client = TestClient(app, client=("127.0.0.1", 12345))
+        self.client.__enter__()
 
     def tearDown(self):
-        self.keychain_patcher.stop()
         self.client.__exit__(None, None, None)
         os.environ.pop("QUANTLAB_DATA_DIR", None)
         if self.old_data_dir is not None:
@@ -1436,6 +1442,56 @@ class ApiTest(unittest.TestCase):
         )
         self.assertEqual(conflicting.status_code, 409)
         self.assertEqual(self.client.get("/api/training-results").json(), [first.json()])
+
+    def test_concurrent_training_result_imports_register_job_once(self):
+        _, bundle, result = self._training_result_fixture(source_revision="c" * 40)
+        imported_bundle = self.client.post(
+            "/api/models/import",
+            content=bundle,
+            headers={"Content-Type": "application/octet-stream"},
+        )
+        self.assertEqual(imported_bundle.status_code, 201, imported_bundle.text)
+        engine = _engines[str((Path(self.temp_dir.name) / "quantlab.db").resolve())]
+        barrier = Barrier(2)
+        original_load = main.ModelBundleStore.load
+
+        def synchronized_load(store, artifact_id):
+            loaded = original_load(store, artifact_id)
+            barrier.wait(timeout=10)
+            return loaded
+
+        class JsonRequest:
+            headers = {"content-type": "application/json"}
+
+            async def stream(self):
+                yield json.dumps(result).encode()
+
+        def import_result(_):
+            with Session(engine) as session:
+                response = main.Response(status_code=201)
+                body = asyncio.run(
+                    main.import_training_result(JsonRequest(), response, session)
+                )
+                return response.status_code, body
+
+        with (
+            patch.object(main.ModelBundleStore, "load", synchronized_load),
+            ThreadPoolExecutor(max_workers=2) as executor,
+        ):
+            imports = list(executor.map(import_result, range(2)))
+
+        self.assertEqual(sorted(status for status, _ in imports), [200, 201])
+        self.assertEqual(imports[0][1], imports[1][1])
+        with Session(engine) as session:
+            jobs = session.scalars(select(main.TrainingJobBundle)).all()
+            results = session.scalars(select(main.ImportedTrainingResult)).all()
+            experiments = session.scalars(select(main.ExperimentRun)).all()
+        self.assertEqual(len(jobs), 1)
+        self.assertEqual(len(results), 1)
+        self.assertEqual(len(experiments), 1)
+        self.assertEqual(jobs[0].sha256, experiments[0].training_job_sha256)
+        self.assertEqual(experiments[0].artifact_id, results[0].artifact_id)
+        self.assertEqual(results[0].artifact_id, imported_bundle.json()["artifact_id"])
 
     def test_synthetic_training_result_import_uses_registered_synthetic_manifest(self):
         _, bundle, result = self._training_result_fixture(provider="synthetic")
@@ -5240,82 +5296,214 @@ class ApiTest(unittest.TestCase):
         ).json()
         engine = _engines[str((Path(self.temp_dir.name) / "quantlab.db").resolve())]
         artifact_dir = Settings(Path(self.temp_dir.name)).backtests_dir
-        original_write = BacktestArtifactStore.write
-        observed_before_write = []
+        repo_root = Path(__file__).resolve().parents[3]
+        report_path = Path(self.temp_dir.name) / "t046-crash-report.json"
+        script_path = Path(self.temp_dir.name) / "t046-crash-after-publish.py"
+        log_path = Path(self.temp_dir.name) / "t046-crash-after-publish.log"
+        request_payload = {
+            "strategy_id": strategy["id"],
+            "start": start.isoformat(),
+            "end": end.isoformat(),
+            "initial_cash": 10_000,
+            "participation_rate": 0.01,
+            "commission_bps": 0,
+            "slippage_bps": 0,
+        }
+        child_source = textwrap.dedent(
+            """
+            import json
+            import os
+            import threading
+            import time
+            from pathlib import Path
 
-        def observe_write(store, *args, on_run_id=None, **kwargs):
-            def observe_run_id(run_id):
-                if on_run_id is not None:
-                    on_run_id(run_id)
-                with Session(engine) as session:
-                    job = session.scalar(
-                        select(BacktestJob).where(BacktestJob.artifact_id == run_id)
-                    )
-                    observed_before_write.append(
-                        (
-                            job.status if job is not None else None,
-                            job.artifact_id if job is not None else None,
-                            (artifact_dir / f"{run_id}.json").exists(),
+            import app.credentials as credentials
+            credentials._keychain_read = lambda _name: None
+            import app.main as main
+            from fastapi.testclient import TestClient
+            from quantlab_core import BacktestArtifactStore
+            from sqlalchemy import select
+            from sqlalchemy.orm import Session
+
+            report_path = Path(__REPORT_PATH__)
+            request_payload = __REQUEST_PAYLOAD__
+            settings = main.Settings.from_env()
+            engine = None
+            provider_calls = []
+
+            def blocked_provider(name):
+                def record_call(*args, **kwargs):
+                    provider_calls.append(name)
+                    raise RuntimeError("provider call is forbidden in this fixture")
+                return record_call
+
+            main.TiingoMarketDataProvider = blocked_provider("tiingo")
+            main.AlpacaMarketDataProvider = blocked_provider("alpaca")
+            main.AlpacaPaperBroker = blocked_provider("broker")
+
+            before_write = []
+            after_write = []
+            published = threading.Event()
+            hold_worker = threading.Event()
+            original_write = BacktestArtifactStore.write
+
+            def pause_after_publish(store, *args, on_run_id=None, **kwargs):
+                def observe_run_id(run_id):
+                    if on_run_id is not None:
+                        on_run_id(run_id)
+                    with Session(engine) as session:
+                        job = session.scalar(
+                            select(main.BacktestJob).where(
+                                main.BacktestJob.artifact_id == run_id
+                            )
                         )
-                    )
+                        before_write.append(
+                            (
+                                job.status if job is not None else None,
+                                job.artifact_id if job is not None else None,
+                                (settings.backtests_dir / f"{run_id}.json").exists(),
+                            )
+                        )
 
-            return original_write(store, *args, on_run_id=observe_run_id, **kwargs)
+                run_id = original_write(
+                    store, *args, on_run_id=observe_run_id, **kwargs
+                )
+                after_write.append(
+                    (run_id, (settings.backtests_dir / f"{run_id}.json").is_file())
+                )
+                published.set()
+                hold_worker.wait()
+                return run_id
 
-        with patch.object(BacktestArtifactStore, "write", new=observe_write):
-            response = self.client.post(
-                "/api/backtests",
-                json={
-                    "strategy_id": strategy["id"],
-                    "start": start.isoformat(),
-                    "end": end.isoformat(),
-                    "initial_cash": 10_000,
-                    "participation_rate": 0.01,
-                    "commission_bps": 0,
-                    "slippage_bps": 0,
-                },
-            )
-            self.assertEqual(response.status_code, 202, response.text)
-            job_id = response.json()["id"]
-            deadline = time.monotonic() + 10
-            while time.monotonic() < deadline:
-                status_response = self.client.get(f"/api/backtests/{job_id}")
-                self.assertEqual(status_response.status_code, 200, status_response.text)
-                status = status_response.json()
-                if status["status"] in {"completed", "failed"}:
-                    break
-                time.sleep(0.02)
+            BacktestArtifactStore.write = pause_after_publish
+            with TestClient(main.app, client=("127.0.0.1", 12345)) as client:
+                engine = main._engines[str(settings.database_path.resolve())]
+                response = client.post("/api/backtests", json=request_payload)
+                if response.status_code != 202:
+                    raise RuntimeError(f"backtest submit failed: {response.status_code}")
+                job_id = response.json()["id"]
+                if not published.wait(timeout=20):
+                    raise RuntimeError("worker did not publish artifact")
+                status = client.get(f"/api/backtests/{job_id}")
+                result = client.get(f"/api/backtests/{job_id}/result")
+                export = client.get(f"/api/backtests/{job_id}/export")
+                report = {
+                    "job_id": job_id,
+                    "before_write": before_write,
+                    "after_write": after_write,
+                    "status": status.json(),
+                    "result_status": result.status_code,
+                    "export_status": export.status_code,
+                    "provider_calls": provider_calls,
+                }
+                temporary_report = report_path.with_suffix(".tmp")
+                temporary_report.write_text(json.dumps(report), encoding="utf-8")
+                os.replace(temporary_report, report_path)
+                time.sleep(60)
+            """
+        ).replace(
+            "__REPORT_PATH__", repr(str(report_path))
+        ).replace(
+            "__REQUEST_PAYLOAD__", repr(request_payload)
+        )
+        script_path.write_text(child_source, encoding="utf-8")
 
-        self.assertEqual(status["status"], "completed", status)
-        self.assertEqual(status["phase"], "completed")
-        artifact_id = status["artifact_id"]
-        self.assertRegex(artifact_id, r"^[0-9a-f]{64}$")
-        self.assertEqual(observed_before_write, [("running", artifact_id, False)])
-        result = self.client.get(f"/api/backtests/{job_id}/result")
-        export = self.client.get(f"/api/backtests/{job_id}/export")
-        self.assertEqual(result.status_code, 200, result.text)
-        self.assertEqual(export.status_code, 200, export.text)
-        saved_artifact = result.json()
-        self.assertEqual(saved_artifact["run_id"], artifact_id)
-        self.assertTrue(saved_artifact["result"]["daily"])
-        self.assertEqual(export.json(), saved_artifact)
-
-        with Session(engine) as session:
-            job = session.get(BacktestJob, job_id)
-            job.status, job.phase, job.finished_at = "running", "finalizing", None
-            session.commit()
         self.client.__exit__(None, None, None)
-        self.client = TestClient(app, client=("127.0.0.1", 12345))
-        self.client.__enter__()
+        process = None
+        report = None
+        pre_recovery_state = None
+        child_env = os.environ.copy()
+        child_env["QUANTLAB_DATA_DIR"] = self.temp_dir.name
+        child_env["PYTHONPATH"] = os.pathsep.join(
+            path
+            for path in (
+                str(repo_root / "apps" / "api"),
+                str(repo_root / "packages" / "quantlab_core" / "src"),
+                child_env.get("PYTHONPATH", ""),
+            )
+            if path
+        )
+        try:
+            with log_path.open("wb") as log:
+                process = subprocess.Popen(
+                    [sys.executable, str(script_path)],
+                    cwd=repo_root,
+                    env=child_env,
+                    stdout=log,
+                    stderr=subprocess.STDOUT,
+                )
+                deadline = time.monotonic() + 30
+                while not report_path.is_file() and process.poll() is None:
+                    if time.monotonic() >= deadline:
+                        break
+                    time.sleep(0.02)
+                if report_path.is_file():
+                    report = json.loads(report_path.read_text(encoding="utf-8"))
+                else:
+                    self.fail(
+                        "crash subprocess failed to publish its report: "
+                        + log_path.read_text(encoding="utf-8")
+                    )
+        finally:
+            if process is not None:
+                if process.poll() is None:
+                    process.kill()
+                process.wait(timeout=10)
+            if report is not None:
+                with Session(engine) as session:
+                    job = session.get(BacktestJob, report["job_id"])
+                    pre_recovery_state = (job.status, job.artifact_id)
+            self.client = TestClient(app, client=("127.0.0.1", 12345))
+            self.client.__enter__()
+
+        self.assertIsNotNone(report)
+        job_id = report["job_id"]
+        artifact_id = report["before_write"][0][1]
+        self.assertRegex(artifact_id, r"^[0-9a-f]{64}$")
+        self.assertEqual(report["before_write"], [["running", artifact_id, False]])
+        self.assertEqual(report["after_write"], [[artifact_id, True]])
+        self.assertEqual(
+            (report["status"]["status"], report["status"]["artifact_id"]),
+            ("running", None),
+        )
+        self.assertEqual(report["result_status"], 409)
+        self.assertEqual(report["export_status"], 409)
+        self.assertEqual(report["provider_calls"], [])
+        self.assertEqual(pre_recovery_state, ("running", artifact_id))
+        saved_artifact = BacktestArtifactStore(artifact_dir).read(artifact_id)
+        self.assertEqual(saved_artifact["run_id"], artifact_id)
+        self.assertEqual(saved_artifact["manifest"]["provider_labels"], ["synthetic"])
+        self.assertEqual(saved_artifact["manifest"]["data_origins"], ["synthetic_generated"])
+        self.assertTrue(saved_artifact["result"]["daily"])
         restarted_status = self.client.get(f"/api/backtests/{job_id}")
         self.assertEqual(restarted_status.status_code, 200, restarted_status.text)
         self.assertEqual(restarted_status.json()["status"], "completed")
         self.assertEqual(restarted_status.json()["artifact_id"], artifact_id)
-        self.assertEqual(
-            self.client.get(f"/api/backtests/{job_id}/result").json(), saved_artifact
-        )
-        self.assertEqual(
-            self.client.get(f"/api/backtests/{job_id}/export").json(), saved_artifact
-        )
+        result = self.client.get(f"/api/backtests/{job_id}/result")
+        export = self.client.get(f"/api/backtests/{job_id}/export")
+        self.assertEqual(result.status_code, 200, result.text)
+        self.assertEqual(export.status_code, 200, export.text)
+        self.assertEqual(result.json(), saved_artifact)
+        self.assertEqual(export.json(), saved_artifact)
+        self.assertEqual(result.json()["run_id"], artifact_id)
+
+        with Session(engine) as session:
+            self.assertEqual(session.scalars(select(BrokerOrderIntent)).all(), [])
+            self.assertEqual(session.scalars(select(SimulatedAccount)).all(), [])
+            self.assertEqual(session.scalars(select(MarketDataIngestionJob)).all(), [])
+            portfolio_target_tables = [
+                table
+                for table in main.Base.metadata.tables.values()
+                if "portfolio" in table.name.casefold() and "target" in table.name.casefold()
+            ]
+            self.assertEqual(
+                [
+                    row
+                    for table in portfolio_target_tables
+                    for row in session.execute(select(table))
+                ],
+                [],
+            )
 
     def test_backtest_api_rejects_incomplete_corporate_action_snapshot(self):
         start, end = date(2024, 4, 1), date(2024, 4, 11)
@@ -5734,6 +5922,14 @@ class ApiTest(unittest.TestCase):
         artifact = {"run_id": artifact_id, "manifest": manifest, **artifact_body}
         artifact_dir.mkdir(parents=True, exist_ok=True)
         (artifact_dir / f"{artifact_id}.json").write_bytes(canonical(artifact))
+        invalid_manifest = {"result_payload_sha256": "0" * 64}
+        invalid_id = hashlib.sha256(canonical(invalid_manifest)).hexdigest()
+        invalid_artifact = {
+            "run_id": invalid_id,
+            "manifest": invalid_manifest,
+            **artifact_body,
+        }
+        (artifact_dir / f"{invalid_id}.json").write_bytes(canonical(invalid_artifact))
         with Session(engine) as session:
             valid = BacktestJob(
                 status="running",
@@ -5749,6 +5945,12 @@ class ApiTest(unittest.TestCase):
                 created_at=datetime.now(timezone.utc),
                 artifact_id="0" * 64,
             )
+            invalid = BacktestJob(
+                status="running",
+                snapshot={},
+                created_at=datetime.now(timezone.utc),
+                artifact_id=invalid_id,
+            )
             job = BacktestJob(status="running", snapshot={}, created_at=datetime.now(timezone.utc))
             ingestion = MarketDataIngestionJob(
                 status="running",
@@ -5757,22 +5959,28 @@ class ApiTest(unittest.TestCase):
                 end=date(2024, 1, 3),
                 created_at=datetime.now(timezone.utc),
             )
-            session.add_all([valid, missing, job, ingestion])
+            session.add_all([valid, missing, invalid, job, ingestion])
             session.commit()
-            valid_id, missing_id, job_id, ingestion_id = (
+            valid_id, missing_id, invalid_id, job_id, ingestion_id = (
                 valid.id,
                 missing.id,
+                invalid.id,
                 job.id,
                 ingestion.id,
             )
-        running = self.client.get(f"/api/backtests/{valid_id}").json()
-        self.assertEqual((running["status"], running["artifact_id"]), ("running", None))
+        for pending_id in (valid_id, missing_id, invalid_id):
+            running = self.client.get(f"/api/backtests/{pending_id}").json()
+            self.assertEqual((running["status"], running["artifact_id"]), ("running", None))
+            self.assertEqual(
+                self.client.get(f"/api/backtests/{pending_id}/result").status_code, 409
+            )
+            self.assertEqual(
+                self.client.get(f"/api/backtests/{pending_id}/export").status_code, 409
+            )
         running_history = {
             row["id"]: row for row in self.client.get("/api/backtests?status=running").json()
         }
         self.assertIsNone(running_history[valid_id]["artifact_id"])
-        self.assertEqual(self.client.get(f"/api/backtests/{valid_id}/result").status_code, 409)
-        self.assertEqual(self.client.get(f"/api/backtests/{valid_id}/export").status_code, 409)
         self.client.__exit__(None, None, None)
         with TestClient(app) as restarted:
             recovered = restarted.get(f"/api/backtests/{valid_id}").json()
@@ -5797,6 +6005,23 @@ class ApiTest(unittest.TestCase):
                 ),
                 ("failed", "failed", None, "interrupted by restart"),
             )
+            failed_invalid = restarted.get(f"/api/backtests/{invalid_id}").json()
+            self.assertEqual(
+                (
+                    failed_invalid["status"],
+                    failed_invalid["phase"],
+                    failed_invalid["artifact_id"],
+                    failed_invalid["error"],
+                ),
+                ("failed", "failed", None, "interrupted by restart"),
+            )
+            for failed_id in (missing_id, invalid_id):
+                self.assertEqual(
+                    restarted.get(f"/api/backtests/{failed_id}/result").status_code, 409
+                )
+                self.assertEqual(
+                    restarted.get(f"/api/backtests/{failed_id}/export").status_code, 409
+                )
             status = restarted.get(f"/api/backtests/{job_id}").json()
             self.assertEqual(status["status"], "failed")
             self.assertEqual(status["phase"], "failed")

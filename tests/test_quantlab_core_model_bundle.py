@@ -271,6 +271,43 @@ class ModelBundleTests(unittest.TestCase):
                 validation_mse=0.0025,
             )
 
+    def test_ridge_parameters_reject_boolean_and_string_numbers(self) -> None:
+        x = features()
+        model = RidgeRegressor().fit(x, np.zeros(x.height))
+        bundle = export_model_bundle(
+            model,
+            x.tail(2),
+            training_job=training_job({"type": "ridge", "alpha": 1.0}),
+            validation_mse=0.0,
+        )
+
+        for field, malformed_value in (
+            ("coefficients", False),
+            ("coefficients", "0"),
+            ("scale", float("inf")),
+            ("intercept", False),
+            ("intercept", "0"),
+            ("intercept", float("inf")),
+        ):
+            def replace_parameter(members):
+                parameters = json.loads(members["ridge.json"])
+                if field in {"coefficients", "scale"}:
+                    parameters[field][0] = malformed_value
+                else:
+                    parameters[field] = malformed_value
+                members["ridge.json"] = json.dumps(parameters).encode()
+                manifest = json.loads(members["manifest.json"])
+                manifest["checksums"]["ridge.json"] = hashlib.sha256(
+                    members["ridge.json"]
+                ).hexdigest()
+                members["manifest.json"] = json.dumps(manifest).encode()
+
+            with (
+                self.subTest(field=field, value=malformed_value),
+                self.assertRaisesRegex(ValueError, "invalid Ridge parameters"),
+            ):
+                load_model_bundle(rewrite(bundle, replace_parameter))
+
     def test_ridge_round_trip_includes_train_only_preprocessing_and_metadata(self) -> None:
         x = features()
         model = RidgeRegressor(alpha=0.5).fit(x, np.linspace(-0.02, 0.03, x.height))

@@ -42,11 +42,19 @@ def _require_checkout_source_sha(source_sha: str, checkout_sha: str) -> None:
         raise ValueError("--source-sha does not match checked-out HEAD")
 
 
-def _bundle_source_sha(metadata: dict) -> str:
+def _bundle_source_sha(metadata: dict, expected_source_sha: str | None = None) -> str:
     source_sha = metadata.get("source_revision")
     if not isinstance(source_sha, str) or not SOURCE_SHA.fullmatch(source_sha):
         raise ValueError("model bundle source revision must be a full lowercase Git SHA")
+    if expected_source_sha is not None and source_sha != expected_source_sha:
+        raise ValueError("model bundle source revision does not match checked-out HEAD")
     return source_sha
+
+
+def _synthetic_model_bundle(source_revision: str) -> bytes:
+    from colab_browser_smoke import synthetic_model_bundle
+
+    return synthetic_model_bundle(source_revision)
 
 
 def _start_api_process(port: int, env: dict[str, str]) -> subprocess.Popen[str]:
@@ -114,11 +122,16 @@ def main() -> None:
     import argparse
 
     parser = argparse.ArgumentParser()
-    parser.add_argument("--model-bundle", type=Path)
-    parser.add_argument("--source-sha", help="full SHA of the application checkout being checked")
+    parser.add_argument(
+        "--model-bundle", type=Path, help="optional model bundle; requires --source-sha"
+    )
+    parser.add_argument(
+        "--source-sha",
+        help="full checkout SHA; without --model-bundle, build a synthetic model bound to it",
+    )
     args = parser.parse_args()
-    if (args.model_bundle is None) != (args.source_sha is None):
-        parser.error("--model-bundle and --source-sha must be supplied together")
+    if args.model_bundle is not None and args.source_sha is None:
+        parser.error("--model-bundle requires --source-sha")
     if args.source_sha is not None and not SOURCE_SHA.fullmatch(args.source_sha):
         parser.error("--source-sha must be a full lowercase Git SHA")
 
@@ -127,18 +140,23 @@ def main() -> None:
 
     bundle = None
     bundle_source_sha = None
-    if args.model_bundle is not None:
+    if args.source_sha is not None:
         checkout_sha = subprocess.run(
             ["git", "rev-parse", "HEAD"], cwd=ROOT, check=True, capture_output=True, text=True
         ).stdout.strip()
         _require_checkout_source_sha(args.source_sha, checkout_sha)
-        if args.model_bundle.is_symlink() or not args.model_bundle.is_file():
-            raise ValueError("model bundle must be a regular non-symlink file")
-        if args.model_bundle.stat().st_size > MAX_MODEL_BUNDLE_BYTES:
-            raise ValueError("model bundle exceeds the size limit")
-        bundle = args.model_bundle.read_bytes()
+        if args.model_bundle is None:
+            bundle = _synthetic_model_bundle(args.source_sha)
+        else:
+            if args.model_bundle.is_symlink() or not args.model_bundle.is_file():
+                raise ValueError("model bundle must be a regular non-symlink file")
+            if args.model_bundle.stat().st_size > MAX_MODEL_BUNDLE_BYTES:
+                raise ValueError("model bundle exceeds the size limit")
+            bundle = args.model_bundle.read_bytes()
         _, metadata = load_model_bundle(bundle)
-        bundle_source_sha = _bundle_source_sha(metadata)
+        bundle_source_sha = _bundle_source_sha(
+            metadata, expected_source_sha=checkout_sha if args.model_bundle is None else None
+        )
 
     prices = five_session_forward_return([100, 101, 102, 103, 104, 105, 106])
     assert len(prices) == 1 and round(float(prices[0]), 8) == round(106 / 101 - 1, 8)
@@ -437,7 +455,7 @@ def main() -> None:
                 f"position_mark={market_value:.6f} cash={cash:.6f} equity={equity:.6f}"
             )
 
-            if args.model_bundle is not None:
+            if bundle is not None:
                 request = Request(
                     f"{base_url}/api/models/import",
                     data=bundle,

@@ -42,9 +42,41 @@ def test_model_portability_separates_app_and_bundle_source_revisions() -> None:
     MODULE._require_checkout_source_sha(app_source_sha, app_source_sha)
     assert MODULE._synthetic_ridge_bundle_source_sha(metadata) == bundle_source_sha
     assert ARM64_MODULE._bundle_source_sha(metadata) == bundle_source_sha
+    assert bundle_source_sha != app_source_sha
+    assert (
+        ARM64_MODULE._bundle_source_sha(
+            {"source_revision": app_source_sha}, expected_source_sha=app_source_sha
+        )
+        == app_source_sha
+    )
 
     with pytest.raises(ValueError, match="checked-out HEAD"):
         MODULE._require_checkout_source_sha(bundle_source_sha, app_source_sha)
+    with pytest.raises(ValueError, match="checked-out HEAD"):
+        ARM64_MODULE._bundle_source_sha(metadata, expected_source_sha=app_source_sha)
+
+
+def test_arm64_verifier_generates_source_bound_synthetic_bundle(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.syspath_prepend(str(ARM64_SCRIPT.parent))
+    source_sha = "c" * 40
+
+    model, metadata = ARM64_MODULE.load_model_bundle(
+        ARM64_MODULE._synthetic_model_bundle(source_sha)
+    )
+    repeated_model, repeated_metadata = ARM64_MODULE.load_model_bundle(
+        ARM64_MODULE._synthetic_model_bundle(source_sha)
+    )
+    features = ARM64_MODULE.pl.DataFrame(
+        [[float(index) for index in range(len(ARM64_MODULE.FEATURE_COLUMNS))]],
+        schema=ARM64_MODULE.FEATURE_COLUMNS,
+        orient="row",
+    )
+    assert ARM64_MODULE._bundle_source_sha(metadata) == source_sha
+    assert metadata["training_job"]["dataset"]["provider"] == "synthetic"
+    assert metadata["training_job"] == repeated_metadata["training_job"]
+    assert model.predict(features).tolist() == repeated_model.predict(features).tolist()
 
 
 def test_prepare_data_rejects_a_mismatched_bundle_before_seeding(

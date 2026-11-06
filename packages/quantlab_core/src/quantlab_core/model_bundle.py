@@ -354,16 +354,24 @@ def _load_ridge(data: bytes) -> RidgeRegressor:
         raise ValueError("invalid Ridge parameters")
     try:
         model = RidgeRegressor(value["alpha"])
-        arrays = {
-            name: np.asarray(value[name], dtype=np.float64)
-            for name in ("coefficients", "mean", "scale")
-        }
+        arrays = {}
+        for name in ("coefficients", "mean", "scale"):
+            raw = value[name]
+            if not isinstance(raw, list) or any(
+                isinstance(item, bool) or not isinstance(item, (int, float)) for item in raw
+            ):
+                raise ValueError("invalid Ridge parameter arrays")
+            arrays[name] = np.asarray(raw, dtype=np.float64)
         if any(
             array.shape != (len(FEATURE_COLUMNS),) or not np.isfinite(array).all()
             for array in arrays.values()
         ):
             raise ValueError("invalid Ridge parameter arrays")
-        if np.any(arrays["scale"] <= 0) or isinstance(value["intercept"], bool):
+        if (
+            np.any(arrays["scale"] <= 0)
+            or isinstance(value["intercept"], bool)
+            or not isinstance(value["intercept"], (int, float))
+        ):
             raise ValueError("invalid Ridge preprocessing or intercept")
         intercept = float(value["intercept"])
         if not math.isfinite(intercept):

@@ -31,4 +31,4 @@ jobs:
       - name: Verify local macOS packaging and startup
         run: scripts/verify_macos_release.sh
       - name: Verify model, database, API, and paper lifecycle compatibility
-        run: uv run python scripts/verify_macos_arm64.py
+        run: uv run python scripts/verify_macos_arm64.py --source-sha "$GITHUB_SHA"

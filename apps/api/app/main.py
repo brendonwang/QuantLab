@@ -1046,6 +1046,7 @@ _migrated_databases: set[str] = set()
 _database_lock = Lock()
 _synthetic_demo_lock = Lock()
 _market_data_write_lock = Lock()
+# Process-local dedupe; lifespan's advisory lock enforces one API process.
 _training_result_lock = Lock()
 # shortcut: registry writes assume one process; add database locking before supporting workers.
 _model_registry_lock = Lock()
@@ -5335,10 +5336,11 @@ async def register_training_job_bundle(request: Request, session: Session = Depe
         job = load_training_job_bundle(bytes(body))
     except (RecursionError, TypeError, ValueError):
         raise HTTPException(status_code=422, detail="invalid training job") from None
-    row = _register_training_job(session, job)
-    session.commit()
-    digest = row.sha256
-    return {"sha256": digest, "created_at": row.created_at, "verification_status": "unverified"}
+    with _training_result_lock:
+        row = _register_training_job(session, job)
+        digest, created_at = row.sha256, row.created_at
+        session.commit()
+    return {"sha256": digest, "created_at": created_at, "verification_status": "unverified"}
 
 
 @app.post("/api/training-results/import", status_code=201)
@@ -5435,7 +5437,6 @@ async def import_training_result(
         ).hexdigest(),
     }
     serialized = json.dumps(record, sort_keys=True, separators=(",", ":"), allow_nan=False)
-    training_job_row = _register_training_job(session, job)
 
     def add_experiment_history(imported_at: datetime) -> bool:
         source_revision = bundle.get("source_revision")
@@ -5474,6 +5475,7 @@ async def import_training_result(
         return True
 
     with _training_result_lock:
+        training_job_row = _register_training_job(session, job)
         existing = session.get(ImportedTrainingResult, artifact_id)
         if existing is not None:
             if existing.record_json != serialized:
