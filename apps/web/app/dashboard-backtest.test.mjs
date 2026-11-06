@@ -78,10 +78,12 @@ test("dashboard identifies persisted synthetic backtests as test data", () => {
   assert.match(overview, /usesSyntheticData && <span>Synthetic \/ test input data; this run is not market-performance evidence\.<\/span>/);
 });
 
-test("dashboard recognizes legacy synthetic provider labels when data origins are absent", () => {
+test("dashboard recognizes legacy synthetic provider labels when origins are unspecified", () => {
   const overview = readFileSync(new URL("./backtest-overview.tsx", import.meta.url), "utf8");
 
-  assert.match(overview, /result\?\.manifest\?\.data_origins\?\.includes\("synthetic_generated"\) \?\? result\?\.manifest\?\.provider_labels\?\.includes\("synthetic"\) \?\? false/);
+  assert.match(overview, /result\?\.manifest\?\.data_origins\?\.includes\("synthetic_generated"\) \|\| result\?\.manifest\?\.provider_labels\?\.includes\("synthetic"\) \|\| false/);
+  const migratedManifest = { data_origins: ["unspecified"], provider_labels: ["synthetic"] };
+  assert.equal(Boolean(migratedManifest.data_origins.includes("synthetic_generated") || migratedManifest.provider_labels.includes("synthetic")), true);
 });
 
 test("dashboard activity does not wait for paper-account detail to finish loading", () => {

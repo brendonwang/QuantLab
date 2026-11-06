@@ -124,7 +124,7 @@ export default function BacktestOverview({ refreshKey }: { refreshKey: number })
   const firstSession = daily?.[0]?.session;
   const lastSession = daily?.at(-1)?.session;
   const persistedPeriod = firstSession && lastSession ? `${firstSession} to ${lastSession}` : "Unavailable";
-  const usesSyntheticData = result?.manifest?.data_origins?.includes("synthetic_generated") ?? result?.manifest?.provider_labels?.includes("synthetic") ?? false;
+  const usesSyntheticData = result?.manifest?.data_origins?.includes("synthetic_generated") || result?.manifest?.provider_labels?.includes("synthetic") || false;
   const strategy = result?.performance.strategy;
   const benchmark = result?.performance.benchmark;
   const recentFills = paperAccount?.orders.filter(order => order.filled_quantity > 0).slice(-3).reverse() ?? [];
