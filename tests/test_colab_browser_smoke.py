@@ -2325,7 +2325,11 @@ class ColabBrowserSmokeTests(unittest.TestCase):
 
         self.assertIn('route.request.url.endswith("/api/backtests/900/result")', source)
         self.assertIn('"id": 900', source)
-        self.assertIn('"manifest": {"data_origins": ["synthetic_generated"]}', source)
+        backtest_fixture = source.split("def mock_backtest_progress(", 1)[1].split(
+            "def mock_portfolio_result(", 1
+        )[0]
+        self.assertIn('"data_origins": ["unspecified"]', backtest_fixture)
+        self.assertIn('"provider_labels": ["synthetic"]', backtest_fixture)
         self.assertIn('name="Latest persisted backtest performance"', check)
         self.assertIn(
             '"Synthetic / test input data; this run is not market-performance evidence."',
