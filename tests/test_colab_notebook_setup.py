@@ -853,71 +853,84 @@ class ColabNotebookSetupTests(unittest.TestCase):
             runner_strings,
         )
         source = runner.read_text(encoding="utf-8")
-        for expected in (
-            "store.put(stale_bars)",
-            '"next_page_token": "bars-page-2"',
-            '"next_page_token": "adjusted-page-2"',
-            '"next_page_token": "actions-page-2"',
-            '"forward_splits": [forward_split]',
+        runner_contract = (
+            # The fixture runner paginates every raw, adjusted, and action response.
             '("/v2/stocks/SPY/bars", "bars-page-2")',
             '("/v2/stocks/SPY/bars", "adjusted-page-2")',
             '("/v1/corporate-actions", "actions-page-2")',
             'query.get("page_token") != ([expected_token] if expected_token else None)',
-            'len(fixture_calls) != len(expected_requests)',
             'query.get("start") != [f"{START.isoformat()}T00:00:00Z"]',
             'query.get("end") != [f"{END.isoformat()}T23:59:59Z"]',
             'query.get("adjustment") != [expected_adjustment]',
             'query.get("data_quality") != ["complete"]',
-            'with patch("app.main.get_credential", side_effect=fixture_credential)',
-            '"quantlab_core.market_data.urlopen",',
-            'provider_patch.stop()',
-            '"ALPACA_MARKET_DATA_RIGHTS_REVIEW_JSON":',
-            'queued_response.status != 202',
-            'completed_response.json()["status"] != "completed"',
-            'quality["corporate_actions_status_counts"]',
-            'input_bars_sha256(persisted)',
-            '"record_sha256"',
-            'section.get_by_role("button", name="Download / update").click()',
-            'with page.expect_response(',
-            'gated_response.status != 503',
-            'gate_error = section.get_by_role("alert")',
-            '"provider review must permit persistent market-data retention"',
-            'observations["gated_ingestion_status"] = gated_response.status',
-            'gated_job_response.status != 404',
-            '"The no-review request reached the provider fixture."',
-            'nonaffirmative_bars = ingest_daily(',
+            'len(fixture_calls) != len(expected_requests)',
+            # Both fail-closed paths use one assertion for HTTP 503, no job, and no provider call.
+            'assert_no_job_and_provider_call("no_review")',
+            'if response.status != 503:',
+            'if job_response.status != 404:',
+            'if fixture_calls:',
+            'no_credentials_response.json().get("detail") != (',
+            '"market-data provider is not configured"',
+            # Direct, nonaffirmative ingestion is compared across UI, API, DuckDB, and Parquet.
             'rights_review_json=NONAFFIRMATIVE_TEST_REVIEW_JSON',
-            '"local retention not permitted by operator review"',
-            'nonaffirmative_response = page.request.get(',
-            'nonaffirmative_parquet.get_column(',
-            'fixture_calls.clear()',
-            'name in os.environ for name in FORBIDDEN_ENV',
-            'bar.get("operator_rights_attestation") != TEST_ONLY_RIGHTS_REVIEW',
+            'bar.rights_review_json != NONAFFIRMATIVE_TEST_REVIEW_JSON',
+            '!= [NONAFFIRMATIVE_TEST_REVIEW_JSON]',
+            'bar["operator_rights_attestation"]',
+            '!= NONAFFIRMATIVE_TEST_REVIEW',
+            'bar.get("operator_rights_attestation")',
+            'nonaffirmative_ui_rows != expected_daily_rows',
+            'nonaffirmative_ui_events != expected_event_rows',
+            'local retention not permitted by operator review',
+            'derived artifacts not permitted by operator review',
+            'cloud processing not permitted by operator review',
+            'bar_rows(nonaffirmative_persisted) != expected_rows',
+            'parquet_bar_rows(nonaffirmative_parquet) != expected_rows',
+            'bar_rows(nonaffirmative_api_bars) != expected_rows',
+            'event_rows(nonaffirmative_persisted) != expected_event_rows',
+            'parquet_event_rows(nonaffirmative_parquet)',
+            'event_rows(nonaffirmative_api_bars) != expected_event_rows',
+            # Full-range replacement removes the omitted Jan 2 bar and its stale action.
+            'bar.session == START',
+            'event.event_id == STALE_ACTION_ID',
+            'START in nonaffirmative_sessions',
+            'STALE_ACTION_ID in nonaffirmative_event_ids',
+            'START in sessions for sessions in (',
+            'persisted_sessions, api_sessions, parquet_sessions',
+            'STALE_ACTION_ID in event_ids',
+            'persisted_event_ids, api_event_ids, parquet_event_ids',
+            # Legacy QQQ remains unknown in API and storage; the browser renders its unknown count.
+            'legacy_api_bars[0]["corporate_actions_status"] != "unknown"',
+            'legacy_persisted[0].corporate_actions_status != "unknown"',
+            'legacy_parquet.get_column(',
+            'queued_legacy_bars[0]["corporate_actions_status"]',
+            'queued_legacy_persisted[0].corporate_actions_status',
+            '0 verified · 0 snapshot · 1 unknown rows',
+            'section.get_by_label("Instrument symbol").fill("QQQ")',
+            # Snapshot status, fingerprint, and target-write absence are explicit runner checks.
+            'bar.corporate_actions_status != "snapshot"',
+            '"snapshot": len(RETURNED_SESSIONS)',
+            'quality["corporate_actions_status_counts"]',
+            'quality["snapshot_sha256"] != input_bars_sha256(persisted)',
+            'SHA-256 fingerprint of bars currently stored in the ',
+            'if request.method in {"POST", "PUT", "PATCH", "DELETE"}:',
             'for part in ("order", "portfolio", "target")',
-            'Browser action-event rows or record hashes differ ',
-            '"Alpaca / Alpaca historical bars feed=iex; adjustment=all; "',
-            '"rights unverified"',
-            '"Stored operator-review metadata: 3 of 3 returned bars have an "',
-            '"attestation; 0 have none."',
-            '"Alpaca · fixture-only; no rights claim · reviewed 2024-01-01"',
-            'TEST_ONLY_RIGHTS_REVIEW["terms_url"], exact=False',
-            '"local retention permitted by operator review"',
-            '"derived artifacts not permitted by operator review"',
-            '"cloud processing not permitted by operator review"',
+            'page.on("request", record_target_write)',
             'if target_writes:',
-            'daily.get_by_role("row").all()[1:]',
-            "market_data_response = page.request.get(",
-            "quality_response = page.request.get(",
-            'bar.rights_review_json != TEST_ONLY_RIGHTS_REVIEW_JSON',
-            'parquet.get_column("rights_review_json").to_list()',
-            "persisted_rows != expected_rows",
-            "parquet_rows != expected_rows",
-            "api_rows != expected_rows",
-            "persisted_event_rows, parquet_event_rows, api_event_rows",
-        ):
-            self.assertIn(expected, source)
-        self.assertNotIn("AlpacaMarketDataProvider(\"fixture-key\"", source)
-        self.assertNotIn("gate_response", source)
+        )
+        for expected in runner_contract:
+            with self.subTest(runner_contract=expected):
+                self.assertIn(expected, source)
+        self.assertRegex(
+            source,
+            r'assert_no_job_and_provider_call\(\s*"no_credentials"\s*\)',
+        )
+        self.assertIn('"next_page_token": "bars-page-2"', source)
+        self.assertIn('"forward_splits": [forward_split]', source)
+        self.assertIn('"quantlab_core.market_data.urlopen"', source)
+        self.assertIn(
+            'with patch("app.main.get_credential", side_effect=fixture_credential)',
+            source,
+        )
 
     def test_alpaca_training_inference_vertical_is_pinned_and_fixture_only(self):
         notebook = json.loads(NOTEBOOK.read_text(encoding="utf-8"))
@@ -980,14 +993,13 @@ class ColabNotebookSetupTests(unittest.TestCase):
         self.assertEqual(
             [(bar.session, bar.dividend_cash, bar.split_factor) for bar in bars],
             [
-                (runner.START, 0.0, 1.0),
                 (runner.SESSION, 0.3, 0.25),
                 (runner.END, 0.0, 2.0),
             ],
         )
         self.assertEqual(
             [(bar.adjusted_close, bar.adjusted_volume) for bar in bars],
-            [(90.0, 20.0), (91.0, 21.0), (92.0, 22.0)],
+            [(91.0, 21.0), (92.0, 22.0)],
         )
         self.assertTrue(
             all(

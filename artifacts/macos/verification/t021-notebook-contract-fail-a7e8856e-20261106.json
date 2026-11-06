@@ -1,0 +1,23 @@
+{
+  "source_sha": "a7e8856e90dc035a22f50c4d7f0cd7f0be987a23",
+  "platform": {
+    "os": "macOS 26.5.1",
+    "architecture": "arm64",
+    "python": "3.12.10"
+  },
+  "check": {
+    "command": "env -u TIINGO_API_TOKEN -u ALPACA_PAPER_API_KEY -u ALPACA_PAPER_SECRET_KEY -u TIINGO_RIGHTS_REVIEW_JSON -u ALPACA_MARKET_DATA_RIGHTS_REVIEW_JSON ./.venv/bin/python -m pytest -q --durations=20 tests/test_quantlab_core_market_data.py tests/test_quantlab_core_ingestion.py tests/test_quantlab_core_data_quality.py apps/api/tests/test_alpaca.py apps/api/tests/test_api.py::ApiTest::test_backtest_submission_recovers_persisted_artifact_after_api_restart apps/api/tests/test_api.py::ApiTest::test_alpaca_ingestion_missing_either_prerequisite_creates_no_job tests/test_verify_macos_model_portability.py::test_arm64_restart_stops_new_process_when_health_check_fails tests/test_colab_notebook_setup.py",
+    "status": "failed",
+    "exit_code": 1,
+    "tests_passed": 110,
+    "tests_failed": 2,
+    "duration_seconds": 5.48,
+    "failed_tests": [
+      "tests/test_colab_notebook_setup.py::ColabNotebookSetupTests::test_alpaca_fixture_runner_maps_actions_by_effective_date",
+      "tests/test_colab_notebook_setup.py::ColabNotebookSetupTests::test_alpaca_fixture_vertical_runs_as_a_pinned_linux_browser_check"
+    ],
+    "failure_summary": "The updated fixture intentionally returns SESSION and END only, while the contract test still expected START; the runner contract also retained implementation-string assertions for the previous flow. These are test-contract failures. No Colab integration runner was executed.",
+    "provider_credentials_and_reviews_unset": true,
+    "execution": "one serial local pytest process"
+  }
+}
