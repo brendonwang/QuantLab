@@ -3,7 +3,23 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { hasInvalidInferenceSymbols } from "./inference-symbols.mjs";
 import { hasInvalidInferenceSource } from "./inference-source.mjs";
+import { parseDatasetManifestBytes } from "./training-dataset-manifest.mjs";
 import { manifestProviderLabel } from "./training-result-provider.mjs";
+
+test("dataset manifest files must contain a UTF-8 JSON object", () => {
+  const encode = value => new TextEncoder().encode(value).buffer;
+
+  assert.deepEqual(parseDatasetManifestBytes(encode('{"format":"quantlab-training-dataset-v2"}')), {
+    format: "quantlab-training-dataset-v2",
+  });
+  for (const value of ["null", "[]", "42", "true", '"manifest"', "{"]) {
+    assert.throws(() => parseDatasetManifestBytes(encode(value)), /Dataset manifest must be/);
+  }
+  assert.throws(
+    () => parseDatasetManifestBytes(new Uint8Array([0xff]).buffer),
+    /Dataset manifest must be valid UTF-8 JSON/,
+  );
+});
 
 test("active models show a loading state while refresh is pending", () => {
   const panel = readFileSync(new URL("./research-models-panel.tsx", import.meta.url), "utf8");

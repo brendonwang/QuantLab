@@ -1159,24 +1159,6 @@ def run_t048_backtest_job_lifecycle(
     ):
         raise RuntimeError("T048 requires generated-only market data.")
     strategy = demo.json()["strategy"]
-    page.add_init_script(
-        """(() => {
-          window.__quantlabT048Progress = [];
-          const sample = () => {
-            const bar = document.querySelector(
-              'section[aria-label="Backtest jobs and results"] '
-              + 'progress[aria-label="Simulation session progress"]'
-            );
-            if (bar) window.__quantlabT048Progress.push({
-              completed: Number(bar.value), total: Number(bar.max)
-            });
-          };
-          new MutationObserver(sample).observe(document, {
-            subtree: true, childList: true, attributes: true
-          });
-          setInterval(sample, 100);
-        })();"""
-    )
     page.goto(BASE_URL, wait_until="domcontentloaded", timeout=30000)
     page.get_by_text("Connected", exact=True).wait_for(timeout=30000)
     page.get_by_role("link", name="Backtesting").click()
@@ -1255,18 +1237,9 @@ def run_t048_backtest_job_lifecycle(
         "button", name="Retry result", exact=True
     ).click()
     page.get_by_role("heading", name="Performance").wait_for(timeout=30000)
-    if (
-        not any(
-            isinstance(sample.get("completed"), (int, float))
-            and isinstance(sample.get("total"), (int, float))
-            and 0 < sample["completed"] < sample["total"]
-            for sample in page.evaluate("window.__quantlabT048Progress")
-        )
-        or result_reads["count"] < 2
-        or len(submissions) != 1
-    ):
+    if result_reads["count"] < 2 or len(submissions) != 1:
         raise RuntimeError(
-            "T048 progress or result retry did not recover without resubmission."
+            "T048 result retry did not recover without resubmission."
         )
     page.unroute(result_route, fail_first_result)
     result_response = page.request.get(

@@ -2069,8 +2069,14 @@ class ColabBrowserSmokeTests(unittest.TestCase):
             'completed_submission.get("status") != "queued"',
             'job.get("status") in {"completed", "failed"}',
             'completed_job.get("completed_sessions") != completed_job.get("total_sessions")',
-            'progress[aria-label="Simulation session progress"]',
+            'type(completed) is int',
+            'type(total) is int',
+            'and 0 <= completed <= total',
+            'observations.append({"completed": completed, "total": total})',
+            'or not progress',
+            'result_error.wait_for(timeout=30000)',
             'name="Retry result", exact=True',
+            'result_reads["count"] < 2',
             'len(submissions) != 1',
             'failed_submission.get("status") != "queued"',
             'observe_job(failed_id, "failed")',
@@ -2089,6 +2095,8 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         ):
             with self.subTest(required=required):
                 self.assertIn(required, focused_flow)
+        self.assertNotIn("MutationObserver", focused_flow)
+        self.assertNotIn("__quantlabT048Progress", focused_flow)
 
         self.assertIn('"result_sha256": result_sha256', focused_flow)
         self.assertIn('"export_sha256": export_sha256', focused_flow)

@@ -4,6 +4,7 @@ import { ChangeEvent, useCallback, useEffect, useRef, useState } from "react";
 import { ActiveModel, api, Experiment, ImportedModel, ImportedModelComparison, ImportedTrainingResult, ModelImportance, ModelInference, RegisteredModel, TrainingDatasetManifest } from "./api-client";
 import { hasInvalidInferenceSymbols } from "./inference-symbols.mjs";
 import { hasInvalidInferenceSource } from "./inference-source.mjs";
+import { parseDatasetManifestBytes } from "./training-dataset-manifest.mjs";
 import { manifestProviderLabel } from "./training-result-provider.mjs";
 import SectionHeading from "./section-heading";
 
@@ -38,7 +39,7 @@ async function sha256(bytes: ArrayBuffer): Promise<string> {
 async function makeTrainingJob(manifestFile: File, fields: { jobId: string; developmentStart: string; developmentEnd: string; holdoutStart: string; holdoutEnd: string; trainStart: string; trainEnd: string; validationStart: string; validationEnd: string; seed: string; model: string; alpha: string; learningRate: string; numLeaves: string; rounds: string }): Promise<string> {
   if (manifestFile.size === 0 || manifestFile.size > 64 * 1024) throw new Error("Dataset manifests must be nonempty and no larger than 64 KiB.");
   const bytes = await manifestFile.arrayBuffer();
-  const manifest = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)) as TrainingDatasetManifest;
+  const manifest = parseDatasetManifestBytes(bytes) as TrainingDatasetManifest;
   const isSynthetic = manifest?.format === "quantlab-synthetic-training-dataset-v1" && manifest.provider === "synthetic"
     && Object.keys(manifest).sort().join(",") === "eligibility_source,files,format,generator,provider"
     && manifest.eligibility_source === "all non-benchmark generated symbols per session"
@@ -121,7 +122,7 @@ export default function ResearchModelsPanel() {
       if (!datasetManifest) throw new Error("Select a dataset manifest JSON file.");
       const json = await makeTrainingJob(datasetManifest, jobFields);
       await api.validateTrainingJob(json);
-      const manifest = JSON.parse(await datasetManifest.text()) as TrainingDatasetManifest;
+      const manifest = parseDatasetManifestBytes(await datasetManifest.arrayBuffer()) as TrainingDatasetManifest;
       const registered = await api.registerTrainingDatasetManifest(manifest);
       if (registered.sha256 !== JSON.parse(json).dataset.manifest_sha256) throw new Error("Registered manifest hash does not match the training job.");
       const url = URL.createObjectURL(new Blob([json], { type: "application/json" }));
@@ -189,7 +190,7 @@ export default function ResearchModelsPanel() {
     if (trainingResultManifest.size === 0 || trainingResultManifest.size > 64 * 1024) { setError("Dataset manifests must be nonempty and no larger than 64 KiB."); return; }
     setBusy(true);
     try {
-      const manifest = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(await trainingResultManifest.arrayBuffer())) as TrainingDatasetManifest;
+      const manifest = parseDatasetManifestBytes(await trainingResultManifest.arrayBuffer()) as TrainingDatasetManifest;
       const registered = await api.registerTrainingDatasetManifest(manifest);
       setRegisteredTrainingResultManifestSha(registered.sha256);
     }
@@ -307,10 +308,10 @@ export default function ResearchModelsPanel() {
       <label htmlFor="training-dataset-manifest">DATASET MANIFEST (.json)</label><input id="training-dataset-manifest" type="file" accept=".json,application/json" onChange={event => setDatasetManifest(event.target.files?.[0] ?? null)} />
       {datasetManifest && <button type="button" className="market-button" onClick={async () => {
         try {
-          const canonical = canonicalManifestJson(JSON.parse(await datasetManifest.text()));
+          const canonical = canonicalManifestJson(parseDatasetManifestBytes(await datasetManifest.arrayBuffer()));
           const url = URL.createObjectURL(new Blob([canonical], { type: "application/json" }));
           const anchor = document.createElement("a"); anchor.href = url; anchor.download = "dataset-manifest.json"; anchor.click(); setTimeout(() => URL.revokeObjectURL(url), 0);
-        } catch { setError("Selected dataset manifest is not valid JSON."); }
+        } catch (err) { setError(err instanceof Error ? err.message : "Could not download selected dataset manifest."); }
       }}>Download selected manifest for Colab</button>}
       {field("Job ID", "jobId")}
       <fieldset><legend>Dataset boundaries (YYYY-MM-DD XNYS sessions)</legend>{field("Development start", "developmentStart", "date")}{field("Development end", "developmentEnd", "date")}{field("Final holdout start", "holdoutStart", "date")}{field("Final holdout end", "holdoutEnd", "date")}</fieldset>

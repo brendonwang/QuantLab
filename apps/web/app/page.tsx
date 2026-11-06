@@ -201,17 +201,17 @@ export default function Home() {
     <main className="shell">
       <a className="skip-link" href="#main-content">Skip to main content</a>
       <aside className="sidebar">
-        <a className="brand" href="#overview"><span className="brand-mark">Q</span><span>QuantLab</span></a>
+        <a className="brand" href="#overview"><span className="brand-mark" aria-hidden="true">Q</span><span>QuantLab</span></a>
         <div className="nav-label">WORKSPACE</div>
         <nav aria-label="Main navigation">
-          <a className={`nav-item${activeSection === "overview" ? " active" : ""}`} aria-current={activeSection === "overview" ? "location" : undefined} href="#overview"><span>▦</span> Overview</a>
-          <a className={`nav-item${activeSection === "strategies" ? " active" : ""}`} aria-current={activeSection === "strategies" ? "location" : undefined} href="#strategies"><span>⌁</span> Strategies</a>
-          <a className={`nav-item${activeSection === "market-data" ? " active" : ""}`} aria-current={activeSection === "market-data" ? "location" : undefined} href="#market-data"><span>⌁</span> Market Data</a>
-          <a className={`nav-item${activeSection === "backtesting" ? " active" : ""}`} aria-current={activeSection === "backtesting" ? "location" : undefined} href="#backtesting"><span>⌁</span> Backtesting</a>
-          <a className={`nav-item${activeSection === "portfolio" ? " active" : ""}`} aria-current={activeSection === "portfolio" ? "location" : undefined} href="#portfolio"><span>▤</span> Portfolio</a>
-          <a className={`nav-item${activeSection === "paper-trading" ? " active" : ""}`} aria-current={activeSection === "paper-trading" ? "location" : undefined} href="#paper-trading"><span>↗</span> Paper Trading</a>
-          <a className={`nav-item${activeSection === "research-models" ? " active" : ""}`} aria-current={activeSection === "research-models" ? "location" : undefined} href="#research-models"><span>⌁</span> Research / Models</a>
-          <a className={`nav-item${activeSection === "settings" ? " active" : ""}`} aria-current={activeSection === "settings" ? "location" : undefined} href="#settings"><span>⚙</span> Settings</a>
+          <a className={`nav-item${activeSection === "overview" ? " active" : ""}`} aria-current={activeSection === "overview" ? "location" : undefined} href="#overview"><span aria-hidden="true">▦</span> Overview</a>
+          <a className={`nav-item${activeSection === "strategies" ? " active" : ""}`} aria-current={activeSection === "strategies" ? "location" : undefined} href="#strategies"><span aria-hidden="true">⌁</span> Strategies</a>
+          <a className={`nav-item${activeSection === "market-data" ? " active" : ""}`} aria-current={activeSection === "market-data" ? "location" : undefined} href="#market-data"><span aria-hidden="true">⌁</span> Market Data</a>
+          <a className={`nav-item${activeSection === "backtesting" ? " active" : ""}`} aria-current={activeSection === "backtesting" ? "location" : undefined} href="#backtesting"><span aria-hidden="true">⌁</span> Backtesting</a>
+          <a className={`nav-item${activeSection === "portfolio" ? " active" : ""}`} aria-current={activeSection === "portfolio" ? "location" : undefined} href="#portfolio"><span aria-hidden="true">▤</span> Portfolio</a>
+          <a className={`nav-item${activeSection === "paper-trading" ? " active" : ""}`} aria-current={activeSection === "paper-trading" ? "location" : undefined} href="#paper-trading"><span aria-hidden="true">↗</span> Paper Trading</a>
+          <a className={`nav-item${activeSection === "research-models" ? " active" : ""}`} aria-current={activeSection === "research-models" ? "location" : undefined} href="#research-models"><span aria-hidden="true">⌁</span> Research / Models</a>
+          <a className={`nav-item${activeSection === "settings" ? " active" : ""}`} aria-current={activeSection === "settings" ? "location" : undefined} href="#settings"><span aria-hidden="true">⚙</span> Settings</a>
         </nav>
         <div className="sidebar-bottom"><div className="connection"><i className={health === "online" ? "dot good" : health === "offline" ? "dot bad" : "dot"} />API {health}</div><div className="version">RESEARCH ENVIRONMENT</div></div>
       </aside>

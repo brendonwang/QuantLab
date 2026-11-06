@@ -1,0 +1,16 @@
+{
+  "source_sha": "3ffff033e352c9744e47c43ed5e89f239e680ddb",
+  "platform": {
+    "os": "macOS 26.5.1",
+    "architecture": "arm64"
+  },
+  "check": {
+    "command": "env -u TIINGO_API_TOKEN -u ALPACA_PAPER_API_KEY -u ALPACA_PAPER_SECRET_KEY -u TIINGO_RIGHTS_REVIEW_JSON -u ALPACA_MARKET_DATA_RIGHTS_REVIEW_JSON ./.venv/bin/python -m pytest -q tests/test_quantlab_core_market_data.py::MarketDataTests::test_alpaca_incomplete_action_snapshot_is_blocked_from_backtest",
+    "status": "passed",
+    "tests_passed": 1,
+    "pytest_reported_duration_seconds": 1.75,
+    "warnings": 3,
+    "scope": "synthetic fixture regression; no provider request or rights claim"
+  },
+  "broader_t021_acceptance": "pending"
+}

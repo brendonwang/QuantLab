@@ -5905,6 +5905,111 @@ class ApiTest(unittest.TestCase):
                     (None, None),
                 )
 
+    def test_running_backtest_progress_is_visible_through_api(self):
+        main._worker_stop.set()
+        main._worker.join()
+
+        start = end = date(2024, 4, 1)
+        feature_sessions = (
+            *xnys_sessions(
+                previous_xnys_session(start) - timedelta(days=365), start - timedelta(days=1)
+            )[-200:],
+            start,
+        )
+        all_sessions = xnys_sessions(min(feature_sessions), next_xnys_session(end))
+        bars = tuple(
+            replace(
+                bar,
+                adjusted_open=bar.open,
+                adjusted_high=bar.high,
+                adjusted_low=bar.low,
+                adjusted_close=bar.close,
+                adjusted_volume=bar.volume,
+            )
+            for bar in synthetic_daily_bars(("AAA", "SPY"), all_sessions, seed=12)
+        )
+        with ParquetMarketDataStore(
+            Settings(Path(self.temp_dir.name)).market_data_dir / "market.duckdb"
+        ) as store:
+            store.put(bars)
+
+        strategy = self.client.post(
+            "/api/strategies",
+            json={
+                "name": "Progress API fixture",
+                "config": {
+                    "eligibility_source": "fixture",
+                    "eligible_symbols_by_session": {
+                        session.isoformat(): ["AAA"] for session in feature_sessions
+                    },
+                    "threshold": -1,
+                },
+            },
+        ).json()
+        queued = self.client.post(
+            "/api/backtests",
+            json={
+                "strategy_id": strategy["id"],
+                "start": start.isoformat(),
+                "end": end.isoformat(),
+                "initial_cash": 10_000,
+                "participation_rate": 0.01,
+                "commission_bps": 0,
+                "slippage_bps": 0,
+            },
+        )
+        self.assertEqual(queued.status_code, 202, queued.text)
+        job_id = queued.json()["id"]
+
+        stop, progress_reported, release_progress = Event(), Event(), Event()
+        run_historical_backtest = main.run_historical_backtest
+        measured_progress = []
+
+        def pause_after_tenth_session(*args, **kwargs):
+            def report_progress(completed, total):
+                measured_progress.append((completed, total))
+                args[6](completed, total)
+                if completed == 10:
+                    progress_reported.set()
+                    if not release_progress.wait(timeout=10):
+                        raise AssertionError("test did not release the paused backtest")
+
+            return run_historical_backtest(*args[:6], report_progress, **kwargs)
+
+        worker = Thread(target=_backtest_worker, args=(stop,), daemon=True)
+        with patch("app.main.run_historical_backtest", side_effect=pause_after_tenth_session):
+            worker.start()
+            try:
+                self.assertTrue(
+                    progress_reported.wait(timeout=10), "backtest did not report measured progress"
+                )
+                detail = self.client.get(f"/api/backtests/{job_id}")
+                self.assertEqual(detail.status_code, 200, detail.text)
+                self.assertEqual(
+                    (
+                        detail.json()["status"],
+                        detail.json()["phase"],
+                        detail.json()["completed_sessions"],
+                        detail.json()["total_sessions"],
+                    ),
+                    ("running", "simulating", *measured_progress[-1]),
+                )
+                listed = self.client.get("/api/backtests?status=running")
+                self.assertEqual(listed.status_code, 200, listed.text)
+                list_job = next(job for job in listed.json() if job["id"] == job_id)
+                self.assertEqual(
+                    (list_job["completed_sessions"], list_job["total_sessions"]),
+                    measured_progress[-1],
+                )
+            finally:
+                release_progress.set()
+                stop.set()
+                worker.join(timeout=15)
+
+        self.assertFalse(worker.is_alive(), "backtest worker did not stop after release")
+        completed = self.client.get(f"/api/backtests/{job_id}").json()
+        self.assertEqual((completed["status"], completed["phase"]), ("completed", "completed"))
+
     def test_backtest_progress_metadata_rejects_malformed_values(self):
         for completed, total in ((True, 10), (1.5, 10), (1, True), (1, 10.5)):
             with self.subTest(completed=completed, total=total):
