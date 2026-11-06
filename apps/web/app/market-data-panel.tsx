@@ -138,6 +138,7 @@ export default function MarketDataPanel({ onDemoCreated }: { onDemoCreated: (str
   async function loadStoredData(query: Pick<PendingIngestion, "symbol" | "start" | "end">) {
     const retrieved = await api.getMarketData(query.symbol, query.start, query.end);
     setBars(retrieved);
+    setQuality(null);
     try {
       setQuality(await api.getMarketDataQuality(query.symbol, query.start, query.end));
     } catch (err) {

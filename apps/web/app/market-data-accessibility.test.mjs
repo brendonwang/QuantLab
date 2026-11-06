@@ -16,6 +16,13 @@ test("Market Data help text wraps long tokens", () => {
   assert.match(source, /<div className="market-help" role="status">Quality report unavailable:/);
 });
 
+test("a refreshed bar set does not retain its previous quality report", () => {
+  const start = source.indexOf("async function loadStoredData(");
+  const end = source.indexOf("async function pollIngestion(", start);
+  assert.ok(start >= 0 && end > start);
+  assert.match(source.slice(start, end), /setBars\(retrieved\);\s*setQuality\(null\);[\s\S]*?api\.getMarketDataQuality/);
+});
+
 test("Market Data table headers declare their column scope", () => {
   const headers = [...source.matchAll(/<th\b([^>]*)>/g)];
   assert.ok(headers.length > 0);
