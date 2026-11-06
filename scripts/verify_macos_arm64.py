@@ -35,6 +35,16 @@ from quantlab_core import (
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE_SHA = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})\Z")
+_API_SERVER_STARTUP = """\
+import sys
+import app.credentials as credentials
+
+credentials._keychain_read = lambda _name: None
+
+import uvicorn
+
+uvicorn.run("app.main:app", host="127.0.0.1", port=int(sys.argv[1]))
+"""
 
 
 def _require_checkout_source_sha(source_sha: str, checkout_sha: str) -> None:
@@ -61,12 +71,8 @@ def _start_api_process(port: int, env: dict[str, str]) -> subprocess.Popen[str]:
     return subprocess.Popen(
         [
             sys.executable,
-            "-m",
-            "uvicorn",
-            "app.main:app",
-            "--host",
-            "127.0.0.1",
-            "--port",
+            "-c",
+            _API_SERVER_STARTUP,
             str(port),
         ],
         cwd=ROOT,
