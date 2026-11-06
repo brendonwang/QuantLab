@@ -537,6 +537,66 @@ class MacOSInstallerTests(unittest.TestCase):
             self.assertIn("must be an absolute path", result.stderr)
             self.assertFalse(marker.exists())
 
+    def test_copy_refuses_data_dir_inside_app_even_through_symlinks(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            source = root / "source"
+            app = source / "apps/api/app"
+            app.mkdir(parents=True)
+            shutil.copy2(
+                SCRIPT.parents[1] / "apps/api/app/instance_lock.py",
+                app / "instance_lock.py",
+            )
+            home = root / "home"
+            app_dir = home / "Library/Application Support/QuantLab/app"
+            data_dir = app_dir / "user-data"
+            data_dir.mkdir(parents=True)
+            (app_dir / "keep.txt").write_text("installed app", encoding="utf-8")
+            (data_dir / "quantlab.db").write_text("user data", encoding="utf-8")
+            alias = root / "data-alias"
+            alias.symlink_to(data_dir, target_is_directory=True)
+            bin_dir = root / "bin"
+            bin_dir.mkdir()
+            rsync_marker = root / "rsync-called"
+            rsync = bin_dir / "rsync"
+            rsync.write_text(
+                f"#!{sys.executable}\n"
+                "from pathlib import Path\n"
+                "Path(__import__('os').environ['RSYNC_MARKER']).touch()\n",
+                encoding="utf-8",
+            )
+            rsync.chmod(0o755)
+
+            for data_path in (data_dir, alias):
+                with self.subTest(data_path=data_path):
+                    result = subprocess.run(
+                        [
+                            sys.executable,
+                            str(SCRIPT.parent / "install_macos_copy.py"),
+                            str(source),
+                            str(app_dir),
+                            str(home / "Applications"),
+                            "/bin/false",
+                            "0",
+                        ],
+                        capture_output=True,
+                        text=True,
+                        env={
+                            **os.environ,
+                            "HOME": str(home),
+                            "PATH": f"{bin_dir}:{os.environ['PATH']}",
+                            "QUANTLAB_DATA_DIR": str(data_path),
+                            "RSYNC_MARKER": str(rsync_marker),
+                        },
+                    )
+
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn("must be outside the installed app directory", result.stderr)
+                    self.assertFalse(rsync_marker.exists())
+                    self.assertFalse((data_dir / "config").exists())
+                    self.assertEqual((app_dir / "keep.txt").read_text(), "installed app")
+                    self.assertEqual((data_dir / "quantlab.db").read_text(), "user data")
+
     def test_copy_rejects_external_symlinked_data_parent_before_mkdir_or_rsync(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()

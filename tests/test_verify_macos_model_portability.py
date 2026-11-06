@@ -46,10 +46,53 @@ def test_model_portability_separates_app_and_bundle_source_revisions() -> None:
         MODULE._require_checkout_source_sha(bundle_source_sha, app_source_sha)
 
 
-def test_training_result_import_requires_bundle_source_to_match_app() -> None:
-    MODULE._require_training_result_source_sha("a" * 40, "a" * 40)
-    with pytest.raises(ValueError, match="match the app"):
-        MODULE._require_training_result_source_sha("b" * 40, "a" * 40)
+def test_prepare_data_rejects_a_mismatched_bundle_before_seeding(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app_sha, bundle_sha = "a" * 40, "b" * 40
+    app_root = tmp_path / "packaged-app"
+    app_root.mkdir()
+    (app_root / "release-manifest.json").write_text(
+        json.dumps({"source_commit": app_sha}), encoding="utf-8"
+    )
+    bundle = tmp_path / "model.qmodel"
+    bundle.write_bytes(b"synthetic Ridge bundle fixture")
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    metadata = {
+        "source_revision": bundle_sha,
+        "model_type": "ridge",
+        "training_job": {
+            "dataset": {"provider": "synthetic"},
+            "model": {"type": "ridge"},
+        },
+    }
+    seeded = []
+    monkeypatch.setattr(MODULE, "ROOT", app_root)
+    monkeypatch.setattr(MODULE.platform, "system", lambda: "Darwin")
+    monkeypatch.setattr(MODULE.platform, "machine", lambda: "arm64")
+    monkeypatch.setattr(MODULE, "load_model_bundle", lambda _bundle: (object(), metadata))
+    monkeypatch.setattr(MODULE, "_seed_market_data", lambda *args: seeded.append(args))
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            str(SCRIPT),
+            "--model-bundle",
+            str(bundle),
+            "--source-sha",
+            app_sha,
+            "--packaged-app",
+            "--mode",
+            "prepare-data",
+            "--data-dir",
+            str(data_dir),
+        ],
+    )
+
+    with pytest.raises(ValueError, match="model bundle source SHA"):
+        MODULE.main()
+    assert seeded == []
 
 
 @pytest.mark.parametrize("source_revision", [None, "abc", "A" * 40])

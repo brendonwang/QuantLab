@@ -54,8 +54,17 @@ test("an unavailable Alpaca snapshot does not report emergency stops as inactive
 test("Paper Trading tables have accessible captions and column headers", () => {
   const source = readFileSync(new URL("./paper-trading-panel.tsx", import.meta.url), "utf8");
   const tables = [...source.matchAll(/<table>([\s\S]*?)<\/table>/g)].map(([, table]) => table);
+  const scrollRegions = [...source.matchAll(/<div className="table-scroll"([^>]*)>/g)];
 
   assert.equal(tables.length, 6);
+  assert.equal((source.match(/<table>/g) ?? []).length, tables.length);
+  assert.equal(scrollRegions.length, tables.length);
+  scrollRegions.forEach(([, attributes], index) => {
+    const caption = tables[index].match(/<caption>([^<]+)<\/caption>/)?.[1];
+    assert.match(attributes, /role="region"/);
+    assert.match(attributes, /tabIndex=\{0\}/);
+    assert.equal(attributes.match(/aria-label="([^"]+)"/)?.[1], `${caption} table`);
+  });
   for (const table of tables) {
     assert.match(table, /<caption>[^<]+<\/caption>/);
     const headers = [...table.matchAll(/<th\b([^>]*)>/g)];

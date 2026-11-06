@@ -16,6 +16,7 @@ from app.backup import (
     _require_same_filesystem,
     _snapshot_managed_entries,
     backup,
+    reset_data,
     restore,
 )
 from app.config import Settings
@@ -245,6 +246,44 @@ class BackupTests(unittest.TestCase):
 
             self.assertFalse(archive.exists())
 
+    def test_backup_rejects_symlinked_configured_data_ancestor(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            home = root / "home"
+            home.mkdir()
+            target = root / "external-data"
+            target.mkdir()
+            (home / "Library").symlink_to(target, target_is_directory=True)
+            configured = home / "Library" / "Application Support" / "QuantLab"
+            settings = Settings(configured.resolve(), configured_data_dir=configured)
+            archive = root / "backup.zip"
+
+            with self.assertRaisesRegex(RuntimeError, "refusing symlinked data directory"):
+                backup(settings, archive)
+
+            self.assertFalse(archive.exists())
+
+    def test_reset_rejects_symlinked_configured_data_ancestor_without_removing_target(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            home = root / "home"
+            home.mkdir()
+            target = root / "external-data"
+            managed_dir = target / "Application Support" / "QuantLab"
+            model = managed_dir / "models/model.bin"
+            model.parent.mkdir(parents=True)
+            model.write_bytes(b"preserve")
+            (home / "Library").symlink_to(target, target_is_directory=True)
+            configured = home / "Library" / "Application Support" / "QuantLab"
+            settings = Settings(configured.resolve(), configured_data_dir=configured)
+            confirmations = []
+
+            with self.assertRaisesRegex(RuntimeError, "refusing symlinked data directory"):
+                reset_data(settings, lambda preview: confirmations.append(preview) or True)
+
+            self.assertEqual(confirmations, [])
+            self.assertEqual(model.read_bytes(), b"preserve")
+
     def test_backup_rejects_source_symlink_outside_data_dir(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -430,6 +469,29 @@ class BackupTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, "too many files and directories"):
                     backup(settings, archive)
             self.assertFalse(archive.exists())
+
+    def test_backup_restore_member_limit_includes_manifest(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            settings = Settings(root / "data")
+            settings.data_dir.mkdir()
+            settings.config_dir.mkdir()
+            settings.models_dir.mkdir()
+            model = settings.models_dir / "model.bin"
+            model.write_bytes(b"model")
+            archive = root / "backup.zip"
+            destination = root / "restored"
+
+            with patch("app.backup.MAX_ARCHIVE_MEMBERS", 3):
+                backup(settings, archive)
+                restore(settings, archive, destination)
+                self.assertEqual((destination / "models/model.bin").read_bytes(), b"model")
+
+                (settings.models_dir / "extra.bin").write_bytes(b"extra")
+                rejected_archive = root / "too-many.zip"
+                with self.assertRaisesRegex(RuntimeError, "too many files and directories"):
+                    backup(settings, rejected_archive)
+                self.assertFalse(rejected_archive.exists())
 
     def test_restore_enforces_total_size_limit(self):
         with tempfile.TemporaryDirectory() as temporary:

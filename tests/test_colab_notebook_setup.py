@@ -1127,7 +1127,17 @@ class ColabNotebookSetupTests(unittest.TestCase):
             in "".join(cell.get("source", []))
         )
 
-        self.assertIn('shutil.rmtree(DEST / "apps/web/out", ignore_errors=True)', build)
+        self.assertIn('static_export = DEST / "apps/web/out"', build)
+        self.assertIn("if static_export.exists() or static_export.is_symlink():", build)
+        self.assertIn("shutil.rmtree(static_export)", build)
+        self.assertIn(
+            "assert not static_export.exists() and not static_export.is_symlink()", build
+        )
+        self.assertLess(
+            build.index("assert not static_export.exists()"),
+            build.index('["pnpm", "web:build"]'),
+        )
+        self.assertNotIn("ignore_errors=True", build)
         self.assertIn(
             '(DEST / "apps/web/out/quantlab-source-revision.txt").write_text(', build
         )
@@ -1430,6 +1440,9 @@ class ColabNotebookSetupTests(unittest.TestCase):
             '["git", "-C", str(DEST), "rev-parse", "HEAD"]',
             "if t048_clone_head != SOURCE_REVISION:",
             "if t048_needs_static_build:",
+            "if t048_static_root.exists() or t048_static_root.is_symlink():",
+            "shutil.rmtree(t048_static_root)",
+            "assert not t048_static_root.exists() and not t048_static_root.is_symlink()",
             '"t048-static-build"',
             't048_static_revision.write_text(SOURCE_REVISION + "\\n"',
             '"t048-static-export-validation"',
@@ -1443,6 +1456,11 @@ class ColabNotebookSetupTests(unittest.TestCase):
         ):
             with self.subTest(expected=expected):
                 self.assertIn(expected, check_source)
+        self.assertNotIn("ignore_errors=True", check_source)
+        self.assertLess(
+            check_source.index("assert not t048_static_root.exists()"),
+            check_source.index('"t048-static-build"'),
+        )
         for expected in (
             "generated synthetic demo only",
             "no provider data",

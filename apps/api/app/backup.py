@@ -407,6 +407,7 @@ def reset_data(settings: Settings, confirm: Callable[[ResetPreview], bool]) -> R
     configured_directory = settings.configured_data_dir or settings.data_dir
     if configured_directory.is_symlink():
         raise RuntimeError("configured data directory cannot be a symlink")
+    settings.validate_data_dir_path()
     data_directory = settings.data_dir.resolve()
     try:
         root_fd = _open_absolute_directory(data_directory)
@@ -452,6 +453,7 @@ def backup(settings: Settings, archive: Path) -> None:
     configured_data_dir = settings.configured_data_dir or settings.data_dir
     if configured_data_dir.is_symlink():
         raise RuntimeError("configured data directory cannot be a symlink")
+    settings.validate_data_dir_path()
     archive = archive.expanduser().absolute()
     if archive.is_symlink():
         raise RuntimeError("backup archive cannot be a symlink")

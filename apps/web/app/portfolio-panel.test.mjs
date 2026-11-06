@@ -22,6 +22,13 @@ test("portfolio displays the loaded artifact run identifier", () => {
   assert.match(source, /\{artifact\.run_id\}/);
 });
 
+test("portfolio marks invalid final cash percentages unavailable", () => {
+  const source = readFileSync(new URL("./portfolio-panel.tsx", import.meta.url), "utf8");
+
+  assert.match(source, /Number\.isFinite\(final\.cash\).*Number\.isFinite\(final\.equity\)/);
+  assert.match(source, /cashPercent == null \|\| !Number\.isFinite\(cashPercent\)/);
+});
+
 test("portfolio presents historical actual and target weights with diagnostics and constraints", () => {
   const source = readFileSync(new URL("./portfolio-panel.tsx", import.meta.url), "utf8");
 

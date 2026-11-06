@@ -5,6 +5,7 @@ from unittest.mock import patch
 import pytest
 from quantlab_core import (
     AlpacaMarketDataProvider,
+    CorporateActionEvent,
     DailyOHLCV,
     FixtureMarketDataProvider,
     ParquetMarketDataStore,
@@ -495,6 +496,79 @@ def test_explicit_refresh_reconciles_old_bars_and_actions(tmp_path):
 
     assert actual == (refreshed_first, revised_action, refreshed_last)
     assert provider.calls == [("SPY", first.session, last.session)]
+
+
+def test_full_refresh_replaces_stored_action_events_in_duckdb_and_parquet(tmp_path):
+    def snapshot_bar(day, events=()):
+        return DailyOHLCV(
+            "SPY",
+            date.fromisoformat(day),
+            100,
+            102,
+            99,
+            101,
+            10,
+            "Alpaca",
+            "fixture",
+            data_origin="provider_api",
+            corporate_actions_status="snapshot",
+            corporate_action_events=events,
+        )
+
+    replaced_event = CorporateActionEvent(
+        "00000000-0000-0000-0000-000000000011",
+        "cash_dividends",
+        date(2024, 1, 1),
+        date(2024, 1, 2),
+        "a" * 64,
+    )
+    omitted_event = CorporateActionEvent(
+        "00000000-0000-0000-0000-000000000012",
+        "cash_dividends",
+        date(2024, 1, 1),
+        date(2024, 1, 3),
+        "b" * 64,
+    )
+    refreshed_event = CorporateActionEvent(
+        "00000000-0000-0000-0000-000000000013",
+        "cash_dividends",
+        date(2024, 1, 4),
+        date(2024, 1, 2),
+        "c" * 64,
+    )
+    start, end = date(2024, 1, 2), date(2024, 1, 3)
+    old_bars = [
+        snapshot_bar("2024-01-02", (replaced_event,)),
+        snapshot_bar("2024-01-03", (omitted_event,)),
+    ]
+    refreshed_bars = [
+        snapshot_bar("2024-01-02", (refreshed_event,)),
+        snapshot_bar("2024-01-03"),
+    ]
+    database = tmp_path / "market.duckdb"
+    provider = RecordingProvider(refreshed_bars)
+
+    with ParquetMarketDataStore(database) as store:
+        store.put(old_bars)
+        actual = ingest_daily(
+            provider,
+            store,
+            "SPY",
+            start,
+            end,
+            refresh_existing=True,
+        )
+        assert actual == tuple(refreshed_bars)
+        assert all(bar.corporate_actions_status == "snapshot" for bar in actual)
+        assert [bar.corporate_action_events for bar in actual] == [(refreshed_event,), ()]
+        assert provider.calls == [("SPY", start, end)]
+
+    database.unlink()
+    with ParquetMarketDataStore(database) as restored_store:
+        restored = restored_store.get_daily("SPY", start, end)
+    assert restored == tuple(refreshed_bars)
+    assert all(bar.corporate_actions_status == "snapshot" for bar in restored)
+    assert [bar.corporate_action_events for bar in restored] == [(refreshed_event,), ()]
 
 
 def test_full_refresh_removes_omitted_sessions_only_in_requested_range(tmp_path):

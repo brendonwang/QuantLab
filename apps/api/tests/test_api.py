@@ -620,6 +620,70 @@ class ApiTest(unittest.TestCase):
         )
         self.assertIn("Background job claim failed with RuntimeError", logs.output[0])
 
+    def test_backtest_worker_commits_artifact_id_before_finalization(self):
+        main._worker_stop.set()
+        main._worker.join()
+
+        job = SimpleNamespace(
+            id=1,
+            status="queued",
+            phase="queued",
+            started_at=None,
+            finished_at=None,
+            artifact_id=None,
+            error=None,
+            created_at=datetime.now(timezone.utc),
+            snapshot={"parameters": {}},
+        )
+
+        class JobSession:
+            scalar_calls = 0
+            commits = 0
+
+            def __init__(self, _engine):
+                pass
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                return None
+
+            def scalar(self, _query):
+                type(self).scalar_calls += 1
+                return job if type(self).scalar_calls == 1 else None
+
+            def get(self, _model, _job_id):
+                return job
+
+            def commit(self):
+                type(self).commits += 1
+
+        artifact_id = "a" * 64
+        observed = []
+        stop = Event()
+
+        def execute(_snapshot, _settings, _progress, *, artifact_id_callback):
+            artifact_id_callback(artifact_id)
+            observed.append((job.status, job.artifact_id))
+            stop.set()
+            return artifact_id
+
+        with (
+            patch("app.main.Settings.from_env", return_value=object()),
+            patch("app.main._ensure_database", return_value=object()),
+            patch("app.main.Session", JobSession),
+            patch("app.main._execute_backtest", side_effect=execute),
+        ):
+            _backtest_worker(stop)
+
+        self.assertEqual(observed, [("running", artifact_id)])
+        self.assertEqual(JobSession.commits, 3)
+        self.assertEqual(
+            (job.status, job.phase, job.artifact_id),
+            ("completed", "completed", artifact_id),
+        )
+
     def test_backtest_worker_retries_transient_finalization_commit_failure(self):
         main._worker_stop.set()
         main._worker.join()
@@ -691,7 +755,7 @@ class ApiTest(unittest.TestCase):
         stop = StopAfterIdle()
         artifact_id = "a" * 64
 
-        def complete_backtest(*_args):
+        def complete_backtest(*_args, **_kwargs):
             stop.request()
             return artifact_id
 
@@ -861,7 +925,7 @@ class ApiTest(unittest.TestCase):
                     type(self).failed_commit = True
                     raise RuntimeError("temporary database failure")
 
-        def run_backtest(_snapshot, _settings, report_progress):
+        def run_backtest(_snapshot, _settings, report_progress, **_kwargs):
             report_progress("simulating", 10, 20)
             report_progress("simulating", 10, 20)
             return "a" * 64
@@ -946,7 +1010,7 @@ class ApiTest(unittest.TestCase):
 
         progress_at_completion = []
 
-        def run_backtest(_snapshot, _settings, report_progress):
+        def run_backtest(_snapshot, _settings, report_progress, **_kwargs):
             report_progress("preparing", 0, None)
             report_progress("simulating", 0, None)
             report_progress("simulating", 0, 20)
@@ -5136,7 +5200,7 @@ class ApiTest(unittest.TestCase):
         self.assertNotIn("/private/quantlab/data", "\n".join(captured_logs.output))
         self.assertEqual(status["artifact_id"], None)
 
-    def test_backtest_submission_completes_and_persists_result_after_api_restart(self):
+    def test_backtest_submission_recovers_persisted_artifact_after_api_restart(self):
         start, end = date(2024, 4, 1), date(2024, 4, 11)
         feature_sessions = (
             *xnys_sessions(
@@ -5174,33 +5238,58 @@ class ApiTest(unittest.TestCase):
                 },
             },
         ).json()
-        response = self.client.post(
-            "/api/backtests",
-            json={
-                "strategy_id": strategy["id"],
-                "start": start.isoformat(),
-                "end": end.isoformat(),
-                "initial_cash": 10_000,
-                "participation_rate": 0.01,
-                "commission_bps": 0,
-                "slippage_bps": 0,
-            },
-        )
-        self.assertEqual(response.status_code, 202, response.text)
-        job_id = response.json()["id"]
-        deadline = time.monotonic() + 10
-        while time.monotonic() < deadline:
-            status_response = self.client.get(f"/api/backtests/{job_id}")
-            self.assertEqual(status_response.status_code, 200, status_response.text)
-            status = status_response.json()
-            if status["status"] in {"completed", "failed"}:
-                break
-            time.sleep(0.02)
+        engine = _engines[str((Path(self.temp_dir.name) / "quantlab.db").resolve())]
+        artifact_dir = Settings(Path(self.temp_dir.name)).backtests_dir
+        original_write = BacktestArtifactStore.write
+        observed_before_write = []
+
+        def observe_write(store, *args, on_run_id=None, **kwargs):
+            def observe_run_id(run_id):
+                if on_run_id is not None:
+                    on_run_id(run_id)
+                with Session(engine) as session:
+                    job = session.scalar(
+                        select(BacktestJob).where(BacktestJob.artifact_id == run_id)
+                    )
+                    observed_before_write.append(
+                        (
+                            job.status if job is not None else None,
+                            job.artifact_id if job is not None else None,
+                            (artifact_dir / f"{run_id}.json").exists(),
+                        )
+                    )
+
+            return original_write(store, *args, on_run_id=observe_run_id, **kwargs)
+
+        with patch.object(BacktestArtifactStore, "write", new=observe_write):
+            response = self.client.post(
+                "/api/backtests",
+                json={
+                    "strategy_id": strategy["id"],
+                    "start": start.isoformat(),
+                    "end": end.isoformat(),
+                    "initial_cash": 10_000,
+                    "participation_rate": 0.01,
+                    "commission_bps": 0,
+                    "slippage_bps": 0,
+                },
+            )
+            self.assertEqual(response.status_code, 202, response.text)
+            job_id = response.json()["id"]
+            deadline = time.monotonic() + 10
+            while time.monotonic() < deadline:
+                status_response = self.client.get(f"/api/backtests/{job_id}")
+                self.assertEqual(status_response.status_code, 200, status_response.text)
+                status = status_response.json()
+                if status["status"] in {"completed", "failed"}:
+                    break
+                time.sleep(0.02)
 
         self.assertEqual(status["status"], "completed", status)
         self.assertEqual(status["phase"], "completed")
         artifact_id = status["artifact_id"]
         self.assertRegex(artifact_id, r"^[0-9a-f]{64}$")
+        self.assertEqual(observed_before_write, [("running", artifact_id, False)])
         result = self.client.get(f"/api/backtests/{job_id}/result")
         export = self.client.get(f"/api/backtests/{job_id}/export")
         self.assertEqual(result.status_code, 200, result.text)
@@ -5210,6 +5299,10 @@ class ApiTest(unittest.TestCase):
         self.assertTrue(saved_artifact["result"]["daily"])
         self.assertEqual(export.json(), saved_artifact)
 
+        with Session(engine) as session:
+            job = session.get(BacktestJob, job_id)
+            job.status, job.phase, job.finished_at = "running", "finalizing", None
+            session.commit()
         self.client.__exit__(None, None, None)
         self.client = TestClient(app, client=("127.0.0.1", 12345))
         self.client.__enter__()
@@ -5623,10 +5716,39 @@ class ApiTest(unittest.TestCase):
                 input_bars_sha256((*expected_snapshot_bars, used_history_bar, unused_history_bar)),
             )
 
-    def test_recovery_marks_persisted_running_job_interrupted(self):
+    def test_recovery_completes_valid_artifact_and_fails_missing_artifacts(self):
         self.client.get("/api/health")
         engine = _engines[str((Path(self.temp_dir.name) / "quantlab.db").resolve())]
+        artifact_dir = Settings(Path(self.temp_dir.name)).backtests_dir
+        artifact_body = {"result": {}, "performance": {}}
+
+        def canonical(value):
+            return json.dumps(
+                value, sort_keys=True, separators=(",", ":"), ensure_ascii=True, allow_nan=False
+            ).encode("utf-8")
+
+        manifest = {
+            "result_payload_sha256": hashlib.sha256(canonical(artifact_body)).hexdigest()
+        }
+        artifact_id = hashlib.sha256(canonical(manifest)).hexdigest()
+        artifact = {"run_id": artifact_id, "manifest": manifest, **artifact_body}
+        artifact_dir.mkdir(parents=True, exist_ok=True)
+        (artifact_dir / f"{artifact_id}.json").write_bytes(canonical(artifact))
         with Session(engine) as session:
+            valid = BacktestJob(
+                status="running",
+                snapshot={},
+                created_at=datetime.now(timezone.utc),
+                artifact_id=artifact_id,
+                completed_sessions=2,
+                total_sessions=8,
+            )
+            missing = BacktestJob(
+                status="running",
+                snapshot={},
+                created_at=datetime.now(timezone.utc),
+                artifact_id="0" * 64,
+            )
             job = BacktestJob(status="running", snapshot={}, created_at=datetime.now(timezone.utc))
             ingestion = MarketDataIngestionJob(
                 status="running",
@@ -5635,11 +5757,46 @@ class ApiTest(unittest.TestCase):
                 end=date(2024, 1, 3),
                 created_at=datetime.now(timezone.utc),
             )
-            session.add_all([job, ingestion])
+            session.add_all([valid, missing, job, ingestion])
             session.commit()
-            job_id, ingestion_id = job.id, ingestion.id
+            valid_id, missing_id, job_id, ingestion_id = (
+                valid.id,
+                missing.id,
+                job.id,
+                ingestion.id,
+            )
+        running = self.client.get(f"/api/backtests/{valid_id}").json()
+        self.assertEqual((running["status"], running["artifact_id"]), ("running", None))
+        running_history = {
+            row["id"]: row for row in self.client.get("/api/backtests?status=running").json()
+        }
+        self.assertIsNone(running_history[valid_id]["artifact_id"])
+        self.assertEqual(self.client.get(f"/api/backtests/{valid_id}/result").status_code, 409)
+        self.assertEqual(self.client.get(f"/api/backtests/{valid_id}/export").status_code, 409)
         self.client.__exit__(None, None, None)
         with TestClient(app) as restarted:
+            recovered = restarted.get(f"/api/backtests/{valid_id}").json()
+            self.assertEqual(
+                (
+                    recovered["status"],
+                    recovered["phase"],
+                    recovered["artifact_id"],
+                    recovered["error"],
+                    recovered["completed_sessions"],
+                    recovered["total_sessions"],
+                ),
+                ("completed", "completed", artifact_id, None, 8, 8),
+            )
+            failed_missing = restarted.get(f"/api/backtests/{missing_id}").json()
+            self.assertEqual(
+                (
+                    failed_missing["status"],
+                    failed_missing["phase"],
+                    failed_missing["artifact_id"],
+                    failed_missing["error"],
+                ),
+                ("failed", "failed", None, "interrupted by restart"),
+            )
             status = restarted.get(f"/api/backtests/{job_id}").json()
             self.assertEqual(status["status"], "failed")
             self.assertEqual(status["phase"], "failed")

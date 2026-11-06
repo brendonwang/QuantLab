@@ -10,6 +10,10 @@ test("risk limit input is disabled while its save is pending", () => {
   assert.match(input, /disabled=\{riskBusy \|\| maxSymbolWeight === null\}/);
 });
 
+test("settings diagnostics loading state is announced to assistive technology", () => {
+  assert.match(source, /<div className="settings-state" role="status" aria-live="polite">Loading local diagnostics/);
+});
+
 test("storage table has an accessible caption and column headers", () => {
   const table = source.match(/<div className="table-scroll"><table>(.*?)<\/table><\/div>/s)?.[1];
   assert.ok(table, "storage table must exist");

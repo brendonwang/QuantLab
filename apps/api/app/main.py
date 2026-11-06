@@ -1616,7 +1616,23 @@ async def lifespan(_: FastAPI):
                 interrupted = session.scalars(
                     select(BacktestJob).where(BacktestJob.status == "running")
                 )
+                artifact_store = BacktestArtifactStore(settings.backtests_dir)
                 for job in interrupted:
+                    if job.artifact_id is not None:
+                        try:
+                            artifact_store.read(job.artifact_id)
+                        except Exception:
+                            job.artifact_id = None
+                        else:
+                            job.status, job.phase, job.finished_at, job.error = (
+                                "completed",
+                                "completed",
+                                now,
+                                None,
+                            )
+                            if type(job.total_sessions) is int and job.total_sessions > 0:
+                                job.completed_sessions = job.total_sessions
+                            continue
                     job.status, job.phase, job.finished_at, job.error = (
                         "failed", "failed", now, "interrupted by restart"
                     )
@@ -1914,8 +1930,10 @@ def _validated_strategy_config(config: object) -> dict[str, Any]:
 
 
 def _execute_backtest(
-    snapshot: dict[str, Any], settings: Settings,
+    snapshot: dict[str, Any],
+    settings: Settings,
     progress_callback: Callable[[str, int, int | None], None] | None = None,
+    artifact_id_callback: Callable[[str], None] | None = None,
 ) -> str:
     if progress_callback is not None:
         progress_callback("preparing", 0, None)
@@ -2200,6 +2218,7 @@ def _execute_backtest(
         parameters=artifact_parameters,
         events=result.events,
         bars=artifact_bars,
+        on_run_id=artifact_id_callback,
     )
 
 
@@ -2291,7 +2310,20 @@ def _backtest_worker(stop: Event) -> None:
                     if phase == "simulating":
                         last_persisted = completed
 
-                artifact_id = _execute_backtest(snapshot, settings, report_progress)
+                def persist_artifact_id(artifact_id: str) -> None:
+                    with Session(engine) as artifact_session:
+                        job = artifact_session.get(BacktestJob, job_id)
+                        if job is None or job.status != "running":
+                            raise RuntimeError("backtest job is not running")
+                        job.artifact_id = artifact_id
+                        artifact_session.commit()
+
+                artifact_id = _execute_backtest(
+                    snapshot,
+                    settings,
+                    report_progress,
+                    artifact_id_callback=persist_artifact_id,
+                )
                 status, error = "completed", None
             except Exception as exception:
                 frames = " -> ".join(
@@ -5717,7 +5749,7 @@ def list_backtests(
                 "started_at": job.started_at,
                 "finished_at": job.finished_at,
                 "error": _backtest_error_message(job.error),
-                "artifact_id": job.artifact_id,
+                "artifact_id": job.artifact_id if job.status == "completed" else None,
                 "strategy_id": parameters.get("strategy_id"),
                 "strategy_version": parameters.get("strategy_version"),
                 "phase": job.phase,
@@ -5791,7 +5823,7 @@ def get_backtest(job_id: int, session: Session = Depends(get_session)):
         "started_at": job.started_at,
         "finished_at": job.finished_at,
         "error": _backtest_error_message(job.error),
-        "artifact_id": job.artifact_id,
+        "artifact_id": job.artifact_id if job.status == "completed" else None,
         "phase": job.phase,
         **_backtest_progress_fields(job),
     }

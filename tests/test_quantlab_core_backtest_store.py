@@ -95,6 +95,28 @@ REVISION = "a" * 40
 
 
 class BacktestArtifactStoreTests(unittest.TestCase):
+    def test_on_run_id_runs_before_artifact_write(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            store = BacktestArtifactStore(temporary)
+            observed = []
+
+            def before_write(run_id):
+                observed.append(run_id)
+                self.assertFalse((Path(temporary) / f"{run_id}.json").exists())
+
+            run_id = store.write(
+                result(),
+                performance(),
+                code_revision=REVISION,
+                parameters=PARAMETERS,
+                events=(),
+                bars=[bar()],
+                on_run_id=before_write,
+            )
+
+            self.assertEqual(observed, [run_id])
+            self.assertTrue((Path(temporary) / f"{run_id}.json").exists())
+
     def test_corporate_action_events_change_fingerprint_deterministically(self):
         actions = (
             CorporateActionEvent(
@@ -242,6 +264,76 @@ class BacktestArtifactStoreTests(unittest.TestCase):
                 manifest["license_labels"],
                 ["Tiingo EOD API — personal/internal use only"],
             )
+
+    def test_alpaca_license_provenance_is_accepted(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            store = BacktestArtifactStore(temporary)
+            license_label = (
+                "Alpaca historical bars feed=overnight; adjustment=all; rights unverified"
+            )
+            review = json.dumps(
+                {"provider": "Alpaca", "derived_artifacts_allowed": True},
+                sort_keys=True,
+                separators=(",", ":"),
+            )
+            run_id = store.write(
+                result(),
+                performance(),
+                code_revision=REVISION,
+                parameters=PARAMETERS,
+                events=(),
+                bars=[
+                    bar(
+                        provider="Alpaca",
+                        license=license_label,
+                        data_origin="provider_api",
+                        rights_review_json=review,
+                    )
+                ],
+            )
+            manifest = json.loads((Path(temporary) / f"{run_id}.json").read_text())["manifest"]
+            self.assertEqual(manifest["license_labels"], [license_label])
+
+    def test_license_labels_reject_camel_case_credentials(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            store = BacktestArtifactStore(temporary)
+            for license_label in (
+                "apiKey=hidden",
+                "dbPassword=hidden",
+                "APIKey=hidden",
+                "APIKEY=hidden",
+                "DBPASSWORD=hidden",
+            ):
+                with self.subTest(license_label=license_label):
+                    with self.assertRaisesRegex(ValueError, "credential-like"):
+                        store.write(
+                            result(),
+                            performance(),
+                            code_revision=REVISION,
+                            parameters=PARAMETERS,
+                            events=(),
+                            bars=[bar(license=license_label)],
+                        )
+
+    def test_license_label_limit_is_80_characters(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            store = BacktestArtifactStore(temporary)
+            kwargs = dict(
+                code_revision=REVISION,
+                parameters=PARAMETERS,
+                events=(),
+            )
+            license_label = "x" * 80
+            run_id = store.write(
+                result(), performance(), bars=[bar(license=license_label)], **kwargs
+            )
+            self.assertEqual(
+                store.read(run_id)["manifest"]["license_labels"], [license_label]
+            )
+            with self.assertRaisesRegex(ValueError, "safe label"):
+                store.write(
+                    result(), performance(), bars=[bar(license=license_label + "x")], **kwargs
+                )
 
     def test_data_origin_changes_input_fingerprint_and_manifest(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -517,12 +609,12 @@ class BacktestArtifactStoreTests(unittest.TestCase):
             manifest = store.read(run_id)["manifest"]
             self.assertEqual(manifest["provider_labels"], ["fixture", "other"])
             self.assertEqual(manifest["license_labels"], ["internal", "research"])
-            for bad_bar in (bar(provider=""), bar(provider="token=hidden")):
-                with (
-                    self.subTest(bad_bar=bad_bar),
-                    self.assertRaisesRegex(ValueError, "safe label"),
-                ):
-                    store.write(result(), performance(), bars=[bad_bar], **kwargs)
+            with self.assertRaisesRegex(ValueError, "safe label"):
+                store.write(result(), performance(), bars=[bar(provider="")], **kwargs)
+            with self.assertRaisesRegex(ValueError, "credential-like"):
+                store.write(
+                    result(), performance(), bars=[bar(provider="token=hidden")], **kwargs
+                )
 
     def test_metrics_are_recomputed_and_events_are_canonical_unique(self):
         with tempfile.TemporaryDirectory() as temporary:

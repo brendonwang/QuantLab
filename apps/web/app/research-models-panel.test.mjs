@@ -27,6 +27,16 @@ test("active models show a loading state while refresh is pending", () => {
   assert.match(panel, /aria-label="Active models"><h3>Active models<\/h3>\{loading \? <p className="state">Loading active models…<\/p> : active\.length \?/);
 });
 
+test("empty and oversized model bundles are rejected before import", () => {
+  const panel = readFileSync(new URL("./research-models-panel.tsx", import.meta.url), "utf8");
+  const validation = panel.indexOf("if (file.size === 0 || file.size > 20 * 1024 * 1024)");
+  const importCall = panel.indexOf("api.importModel(", validation);
+
+  assert.notEqual(validation, -1);
+  assert.ok(importCall > validation);
+  assert.match(panel.slice(validation, importCall), /Model bundles must be nonempty and no larger than 20 MiB\.[\s\S]*?return;/);
+});
+
 test("Research / Models data tables expose explicit column headers", () => {
   const panel = readFileSync(new URL("./research-models-panel.tsx", import.meta.url), "utf8");
   const headers = [...panel.matchAll(/<th\b([^>]*)>/g)];

@@ -114,3 +114,15 @@ test("dense charts select the nearest session and retain the full data tables", 
   assert.match(source, /ChartDataTable label="Equity and SPY benchmark"[^\n]*rows=\{tableRows\}/);
   assert.match(source, /ChartDataTable label=\{label\}[^\n]*rows=\{values\.map/);
 });
+
+test("flat chart series stay visible away from the baseline", () => {
+  const source = readFileSync(new URL("./backtesting-panel.tsx", import.meta.url), "utf8");
+
+  assert.equal((source.match(/y: span === 0 \? 91\.5 : 164 -/g) ?? []).length, 2);
+});
+
+test("single-observation chart series render a visible point", () => {
+  const source = readFileSync(new URL("./backtesting-panel.tsx", import.meta.url), "utf8");
+
+  assert.deepEqual([...source.matchAll(/(samples|portfolioPoints|benchmarkPoints)\.length === 1 && <circle className="chart-single-point"/g)].map(([, series]) => series), ["samples", "portfolioPoints", "benchmarkPoints"]);
+});

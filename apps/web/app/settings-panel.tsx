@@ -198,7 +198,7 @@ export default function SettingsPanel() {
           </button>
           {logRefreshError && <p className="error-banner" role="alert">{logRefreshError}</p>}
         </div>
-      : <div className="settings-state">Loading local diagnostics…</div>)}
+      : <div className="settings-state" role="status" aria-live="polite">Loading local diagnostics…</div>)}
     {diagnostics && <>
       <dl className="settings-facts">
         <div><dt>APPLICATION</dt><dd>{diagnostics.status}</dd></div>

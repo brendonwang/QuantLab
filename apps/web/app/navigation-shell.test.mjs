@@ -8,6 +8,12 @@ test("sidebar navigation remains reachable when its contents exceed viewport hei
   assert.match(css, /\.sidebar\s*\{[^}]*overflow-y:\s*auto/);
 });
 
+test("mobile shell does not render a duplicate desktop brand row", () => {
+  const css = readFileSync(new URL("./globals.css", import.meta.url), "utf8");
+
+  assert.match(css, /@media\s*\(max-width:\s*600px\)\s*\{\s*\.sidebar\s*\{[^}]*display:\s*none/);
+});
+
 test("desktop and mobile shells use the QuantLab identity and document metadata", () => {
   const page = readFileSync(new URL("./page.tsx", import.meta.url), "utf8");
   const layout = readFileSync(new URL("./layout.tsx", import.meta.url), "utf8");

@@ -42,6 +42,19 @@ test("only strategy-list failures show the list retry action", () => {
   assert.match(page, /setOperationError\(err instanceof Error \? err\.message : "Could not archive strategy\."\)/);
 });
 
+test("strategy draft controls stay locked while a save is pending", () => {
+  const page = readFileSync(new URL("./page.tsx", import.meta.url), "utf8");
+  const form = page.match(/<form onSubmit=\{saveStrategy\}>([\s\S]*?)<\/form>/)?.[1];
+
+  assert.ok(form);
+  for (const id of ["strategy-name", "strategy-description", "strategy-eligibility-csv", "strategy-config"]) {
+    assert.match(form, new RegExp(`id="${id}"[\\s\\S]*?disabled=\\{saving\\}`));
+  }
+  assert.match(form, /id="strategy-model"[\s\S]*?disabled=\{saving \|\| models === null\}/);
+  assert.match(form, /className="cancel-edit"[\s\S]*?disabled=\{saving\}/);
+  assert.match(page, /aria-label=\{`Edit \$\{strategy\.name\}`\} disabled=\{saving\}/);
+});
+
 test("decorative strategy glyphs are hidden from assistive technology", () => {
   const page = readFileSync(new URL("./page.tsx", import.meta.url), "utf8");
   const list = page.match(/<section className="list-panel" aria-label="Strategies list">([\s\S]*?)<\/section>/)?.[1];

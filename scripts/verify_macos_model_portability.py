@@ -123,11 +123,9 @@ def _require_checkout_source_sha(source_sha: str, checkout_sha: str) -> None:
         raise ValueError("--source-sha does not match checked-out HEAD")
 
 
-def _require_training_result_source_sha(bundle_source_sha: str, app_source_sha: str) -> None:
+def _require_bundle_source_sha(bundle_source_sha: str, app_source_sha: str) -> None:
     if bundle_source_sha != app_source_sha:
-        raise ValueError(
-            "training-result import requires the bundle source SHA to match the app"
-        )
+        raise ValueError("model bundle source SHA does not match the app source SHA")
 
 
 def _synthetic_ridge_bundle_source_sha(metadata: dict) -> str:
@@ -471,6 +469,7 @@ def main() -> None:
     bundle = args.model_bundle.read_bytes()
     model, metadata = load_model_bundle(bundle)
     bundle_source_sha = _synthetic_ridge_bundle_source_sha(metadata)
+    _require_bundle_source_sha(bundle_source_sha, checkout_sha)
     job = metadata["training_job"]
     signal_session = date(2024, 1, 2)
     market_symbol = job["strategy"]["market_symbol"]
@@ -478,7 +477,6 @@ def main() -> None:
     training_result_bytes = dataset_manifest_bytes = None
     manifest_sha = None
     if args.training_result is not None:
-        _require_training_result_source_sha(bundle_source_sha, checkout_sha)
         training_result_bytes, dataset_manifest_bytes, manifest_sha = (
             _read_matching_training_artifacts(
                 args.training_result, args.dataset_manifest, bundle_sha, metadata

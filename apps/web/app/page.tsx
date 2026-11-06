@@ -230,18 +230,18 @@ export default function Home() {
           <div className="workspace-grid">
             <section className="list-panel" aria-label="Strategies list">
               <div className="panel-head"><span>YOUR STRATEGIES</span><span>NAME</span></div>
-              {loading ? <div className="state" role="status" aria-live="polite">Loading strategies…</div> : strategies.length === 0 && listError ? <div className="state" role="status" aria-live="polite">Strategies could not be loaded. Retry to check for saved strategies.</div> : strategies.length === 0 ? <div className="state empty" role="status" aria-live="polite"><div className="empty-icon" aria-hidden="true">⌁</div><strong>No strategies yet</strong><span>Create a strategy to start organizing your research.</span></div> : <ul className="strategy-list">{strategies.map((strategy) => <li key={strategy.id}><div className="strategy-icon" aria-hidden="true">⌁</div><div className="strategy-copy"><strong>{strategy.name}</strong><span>{strategy.description || "No description"}</span></div><span className="strategy-id">v{strategy.version} · #{strategy.id}</span><div className="strategy-actions"><button type="button" aria-label={`Edit ${strategy.name}`} onClick={() => editStrategy(strategy)}>Edit</button><button type="button" aria-label={`Duplicate ${strategy.name}`} disabled={actionBusy} onClick={() => void duplicateStrategy(strategy)}>Duplicate</button><button type="button" aria-label={`Archive ${strategy.name}`} disabled={actionBusy} onClick={() => void archiveStrategy(strategy)}>Archive</button></div></li>)}</ul>}
+              {loading ? <div className="state" role="status" aria-live="polite">Loading strategies…</div> : strategies.length === 0 && listError ? <div className="state" role="status" aria-live="polite">Strategies could not be loaded. Retry to check for saved strategies.</div> : strategies.length === 0 ? <div className="state empty" role="status" aria-live="polite"><div className="empty-icon" aria-hidden="true">⌁</div><strong>No strategies yet</strong><span>Create a strategy to start organizing your research.</span></div> : <ul className="strategy-list">{strategies.map((strategy) => <li key={strategy.id}><div className="strategy-icon" aria-hidden="true">⌁</div><div className="strategy-copy"><strong>{strategy.name}</strong><span>{strategy.description || "No description"}</span></div><span className="strategy-id">v{strategy.version} · #{strategy.id}</span><div className="strategy-actions"><button type="button" aria-label={`Edit ${strategy.name}`} disabled={saving} onClick={() => editStrategy(strategy)}>Edit</button><button type="button" aria-label={`Duplicate ${strategy.name}`} disabled={actionBusy} onClick={() => void duplicateStrategy(strategy)}>Duplicate</button><button type="button" aria-label={`Archive ${strategy.name}`} disabled={actionBusy} onClick={() => void archiveStrategy(strategy)}>Archive</button></div></li>)}</ul>}
             </section>
 
             <section className="form-panel">
               <div className="form-heading"><span className="plus">{editingId === null ? "+" : "✎"}</span><div><h2>{editingId === null ? "New strategy" : "Edit strategy"}</h2><p>Save research metadata and versioned configuration.</p></div></div>
               <form onSubmit={saveStrategy}>
                 <label htmlFor="strategy-name">NAME <span>REQUIRED</span></label>
-                <input id="strategy-name" value={name} onChange={(event) => setName(event.target.value)} maxLength={200} placeholder="e.g. Momentum rotation" required />
+                <input id="strategy-name" value={name} onChange={(event) => setName(event.target.value)} maxLength={200} placeholder="e.g. Momentum rotation" required disabled={saving} />
                 <label htmlFor="strategy-description">DESCRIPTION <span>OPTIONAL</span></label>
-                <textarea id="strategy-description" value={description} onChange={(event) => setDescription(event.target.value)} maxLength={2000} rows={3} placeholder="What are you researching?" />
+                <textarea id="strategy-description" value={description} onChange={(event) => setDescription(event.target.value)} maxLength={2000} rows={3} placeholder="What are you researching?" disabled={saving} />
                 <label htmlFor="strategy-model">FIVE-SESSION RETURN MODEL <span>OPTIONAL</span></label>
-                <select id="strategy-model" value={modelArtifactId} onChange={(event) => setModelArtifactId(event.target.value)} disabled={models === null}>
+                <select id="strategy-model" value={modelArtifactId} onChange={(event) => setModelArtifactId(event.target.value)} disabled={saving || models === null}>
                   <option value="">Momentum baseline</option>
                   {modelArtifactId && !models?.some((model) => model.artifact_id === modelArtifactId) && <option value={modelArtifactId}>Unlisted artifact · {modelArtifactId}</option>}
                   {(models ?? []).filter((model) => model.target === "absolute_five_session_open_to_open_return").map((model) => <option key={model.artifact_id} value={model.artifact_id}>{model.artifact_id} · {model.model_type} · registry v{model.registry_version}</option>)}
@@ -249,7 +249,7 @@ export default function Home() {
                 {modelsError && <div className="form-error" role="alert">{modelsError} <button type="button" className="market-button secondary" onClick={() => void loadModels()}>Retry model list</button></div>}
                 <p className="config-help">Selected models use the exact registered artifact SHA-256. Model provenance is unverified; selection is explicit and does not follow the active model.</p>
                 <label htmlFor="strategy-eligibility-csv">POINT-IN-TIME MEMBERSHIP CSV <span>SESSION, SYMBOL</span></label>
-                <input id="strategy-eligibility-csv" type="file" accept=".csv,text/csv" onChange={importEligibilityCsv} aria-describedby="strategy-eligibility-help" />
+                <input id="strategy-eligibility-csv" type="file" accept=".csv,text/csv" onChange={importEligibilityCsv} aria-describedby="strategy-eligibility-help" disabled={saving} />
                 <p className="config-help" id="strategy-eligibility-help">Choose a CSV with exactly `session,symbol` columns. Each row adds one symbol for that ISO date. Import replaces this draft’s membership map and keeps other configuration fields. The source is labeled “Operator supplied CSV”; provenance and complete point-in-time coverage are unverified. Include every requested and warm-up session needed by a backtest.</p>
                 {eligibilityError && <div className="form-error" role="alert">{eligibilityError}</div>}
                 {eligibilityPreview && <div className="config-help" role="status" aria-live="polite">
@@ -257,11 +257,11 @@ export default function Home() {
                   <details><summary>Review imported membership map</summary><pre>{JSON.stringify(eligibilityPreview, null, 2)}</pre></details>
                 </div>}
                 <label htmlFor="strategy-config">CONFIGURATION JSON <span>OBJECT</span></label>
-                <textarea id="strategy-config" className="config-editor" value={configText} onChange={(event) => { setConfigText(event.target.value); setEligibilityPreview(null); setEligibilityError(""); }} rows={7} spellCheck={false} aria-describedby="strategy-config-help" />
+                <textarea id="strategy-config" className="config-editor" value={configText} onChange={(event) => { setConfigText(event.target.value); setEligibilityPreview(null); setEligibilityError(""); }} rows={7} spellCheck={false} aria-describedby="strategy-config-help" disabled={saving} />
               <p className="config-help" id="strategy-config-help">Backtests snapshot this version and require `eligibility_source` plus `eligible_symbols_by_session` for each requested and warm-up session. For mean-variance allocation, set `allocation_method`, positive `risk_aversion`, and nonnegative `turnover_penalty`; optional cash, symbol, and point-in-time sector limits are supported. <a href="#backtesting">Configure a backtest</a>.</p>
                 {formError && <div className="form-error" role="alert">{formError}</div>}
                 <button className="submit" type="submit" disabled={saving || !name.trim()}>{saving ? "Saving…" : editingId === null ? "Create strategy" : "Save changes"}<span>↗</span></button>
-                {editingId !== null && <button className="cancel-edit" type="button" onClick={resetStrategyForm}>Cancel editing</button>}
+                {editingId !== null && <button className="cancel-edit" type="button" onClick={resetStrategyForm} disabled={saving}>Cancel editing</button>}
               </form>
               <div className="form-foot">Strategies are saved to your research API.</div>
             </section>

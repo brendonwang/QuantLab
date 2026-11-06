@@ -44,6 +44,17 @@ test("dashboard activity items are navigable headings", () => {
   assert.doesNotMatch(activity, /<strong>/);
 });
 
+test("dashboard activity separators match its incomplete final grid row", () => {
+  const overview = readFileSync(new URL("./backtest-overview.tsx", import.meta.url), "utf8");
+  const styles = readFileSync(new URL("./globals.css", import.meta.url), "utf8");
+  const activity = overview.match(/<section className="activity-grid"[\s\S]*?<\/section>/)?.[0];
+
+  assert.ok(activity);
+  assert.equal([...activity.matchAll(/className="activity-item"/g)].length, 7);
+  assert.match(styles, /\.activity-item:last-child\{border-bottom:0\}/);
+  assert.doesNotMatch(styles, /\.activity-item:nth-last-child/);
+});
+
 test("dashboard activity rows wrap long values without clipping", () => {
   const styles = readFileSync(new URL("./globals.css", import.meta.url), "utf8");
 

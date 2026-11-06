@@ -165,7 +165,7 @@ export default function ResearchModelsPanel() {
     event.target.value = "";
     if (!file) return;
     setError(""); setImported(null);
-    if (file.size > 20 * 1024 * 1024) { setError("Model bundles must not exceed 20 MiB."); return; }
+    if (file.size === 0 || file.size > 20 * 1024 * 1024) { setError("Model bundles must be nonempty and no larger than 20 MiB."); return; }
     setBusy(true);
     try { setImported(await api.importModel(await file.arrayBuffer())); }
     catch (err) { setError(err instanceof Error ? err.message : "Could not import model bundle."); }

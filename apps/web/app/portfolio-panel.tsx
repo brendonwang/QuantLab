@@ -73,7 +73,7 @@ export default function PortfolioPanel({ refreshKey }: { refreshKey: number }) {
   const events = manifest?.events ?? [];
   const final = artifact?.result.daily.at(-1);
   const endingState = endingShareState(final?.positions);
-  const cashPercent = final && final.equity !== 0 ? final.cash / final.equity * 100 : undefined;
+  const cashPercent = final && Number.isFinite(final.cash) && Number.isFinite(final.equity) && final.equity !== 0 ? final.cash / final.equity * 100 : undefined;
 
   return <section className="portfolio-section" id="portfolio" aria-labelledby="portfolio-title">
     <SectionHeading index="06" title="Portfolio" titleId="portfolio-title" aside={<span className="count">HISTORICAL SIMULATION</span>} />
@@ -84,7 +84,7 @@ export default function PortfolioPanel({ refreshKey }: { refreshKey: number }) {
         <div><span>BACKTEST RUN</span><strong><code>{artifact.run_id}</code></strong></div>
         <div><span>FINAL SNAPSHOT DATE</span><strong>{final?.session ?? "Unavailable"}</strong></div>
         <div><span>FINAL SIMULATED TOTAL EQUITY</span><strong>{money(final?.equity)}</strong></div>
-        <div><span>FINAL SIMULATED CASH</span><strong>{money(final?.cash)}{cashPercent == null ? " · Unavailable" : ` · ${cashPercent.toFixed(2)}% of equity`}</strong></div>
+        <div><span>FINAL SIMULATED CASH</span><strong>{money(final?.cash)}{cashPercent == null || !Number.isFinite(cashPercent) ? " · Unavailable" : ` · ${cashPercent.toFixed(2)}% of equity`}</strong></div>
         <div><span>ALLOCATION METHOD</span><strong>{manifest?.parameters?.allocation_method ?? "Unavailable in artifact"}</strong></div>
       </div>
       <p className="portfolio-muted">Recorded inputs: providers {manifest?.provider_labels?.join(", ") || "Unavailable"}; license labels {manifest?.license_labels?.join(", ") || "Unavailable"}; corporate-action status {manifest?.corporate_actions_statuses?.join(", ") || "Unavailable"}. Input fingerprint <code title={manifest?.input_bars_sha256}>{manifest?.input_bars_sha256?.slice(0, 12) ?? "Unavailable"}</code>; code <code title={manifest?.code_revision}>{manifest?.code_revision?.slice(0, 12) ?? "Unavailable"}</code>; quantlab-core {manifest?.shared_core_version ?? "Unavailable"}. These labels and hashes record the artifact contents; they do not independently verify data rights or run provenance.</p>

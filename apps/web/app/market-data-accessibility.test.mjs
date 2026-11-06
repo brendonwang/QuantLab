@@ -44,6 +44,10 @@ test("Market Data reports action-coverage counts without treating attestation as
   assert.match(source, /Raw action-sensitive calculations require verified coverage for the full interval/);
 });
 
+test("empty results do not imply verified corporate-action coverage", () => {
+  assert.match(source, /bars\.length === 0 \? "Corporate-action coverage cannot be assessed because no bars were returned\." : bars\.every\(\(bar\) => bar\.corporate_actions_status === "verified"\)/);
+});
+
 test("operator-review coverage counts attested and legacy bars without a rights claim", () => {
   const coverage = operatorRightsReviewCoverage([
     { operator_rights_attestation: { provider: "fixture" } },

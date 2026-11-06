@@ -41,6 +41,12 @@ def main() -> None:
             data_dir = Path(os.path.abspath(Path(configured_data_dir).expanduser()))
         else:
             data_dir = Path(os.path.abspath(home / "Library/Application Support/QuantLab"))
+        resolved_app_dir = app_dir.resolve()
+        resolved_data_dir = data_dir.resolve()
+        if resolved_data_dir == resolved_app_dir or resolved_data_dir.is_relative_to(
+            resolved_app_dir
+        ):
+            refuse("service data directory must be outside the installed app directory")
         symlink = data_dir if data_dir.is_symlink() else None
         if data_dir.is_relative_to(home):
             current = home

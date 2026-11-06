@@ -12,7 +12,7 @@ from dataclasses import fields
 from datetime import date, datetime
 from importlib.metadata import version
 from pathlib import Path
-from typing import Iterable, Mapping
+from typing import Callable, Iterable, Mapping
 
 from .backtest import HistoricalBacktestResult
 from .calendar import is_xnys_session, next_xnys_session
@@ -171,12 +171,17 @@ def _run_parameters(parameters: Mapping[str, object]) -> dict[str, object]:
 
 
 def _safe_label(value: object, name: str) -> str:
-    if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 ./_—-]{0,63}", value):
+    if not isinstance(value, str) or not re.fullmatch(
+        r"[A-Za-z0-9][A-Za-z0-9 ./_;=—-]{0,79}", value
+    ):
         raise ValueError(f"{name} must be a short safe label")
+    credential_text = re.sub(
+        r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])", " ", value
+    )
     if re.search(
         r"(?i)(?:^|[^a-z0-9])(?:token|secret|password|credential|key)(?:$|[^a-z0-9])",
-        value,
-    ):
+        credential_text,
+    ) or re.search(r"(?i)(?:token|secret|password|credential|key)\s*=", value):
         raise ValueError(f"{name} must not contain credential-like text")
     return value
 
@@ -402,6 +407,7 @@ class BacktestArtifactStore:
         parameters: Mapping[str, object],
         events: Iterable[RebalanceEvent],
         bars: Iterable[DailyOHLCV],
+        on_run_id: Callable[[str], None] | None = None,
     ) -> str:
         if not isinstance(result, HistoricalBacktestResult):
             raise TypeError("result must be a HistoricalBacktestResult")
@@ -477,6 +483,8 @@ class BacktestArtifactStore:
             ).hexdigest(),
         }
         run_id = hashlib.sha256(_canonical(manifest)).hexdigest()
+        if on_run_id is not None:
+            on_run_id(run_id)
         payload = {
             "run_id": run_id,
             "manifest": manifest,
