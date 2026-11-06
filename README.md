@@ -132,6 +132,8 @@ QUANTLAB_DATA_DIR="$HOME/Library/Application Support/QuantLab-restored" "$APP" s
 
 Keep the archive outside the active `QUANTLAB_DATA_DIR`. Create the restore destination's parent directory first; restore validates archive paths and SHA-256 checksums, and refuses to replace an existing destination.
 
+Restore supports ZIP Stored and Deflate members. It accepts at most 100,000 archive members including the manifest, a 128 MiB central directory, and a 32 MiB manifest. Restored file data is limited to 100 GiB total uncompressed size.
+
 ## Reset managed local data
 
 Stop QuantLab, then run `scripts/quantlab reset-data` from the checkout or use the command shown in Settings for an installed copy. The command previews the managed file count and size and proceeds only after you type `DELETE QUANTLAB DATA`. It removes the SQLite database and all managed data areas, including local paper accounts, orders, fills, market data, models, datasets, backtests, reports, imports, exports, and logs. The app installation, configuration and lock files, macOS Keychain credentials, unmanaged files, and backup archives outside `QUANTLAB_DATA_DIR` remain. This cannot be undone through QuantLab; create an offline backup first if you may need the data again. Colab/Drive artifacts and external backup archives are separate copies and must be removed separately when provider terms require it.
