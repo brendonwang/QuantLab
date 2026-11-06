@@ -71,6 +71,19 @@ test("dashboard keeps a loaded completed result visible when recent activity fai
   assert.ok(summary.indexOf(": result ?") < summary.indexOf(": error ?"));
 });
 
+test("dashboard identifies persisted synthetic backtests as test data", () => {
+  const overview = readFileSync(new URL("./backtest-overview.tsx", import.meta.url), "utf8");
+
+  assert.match(overview, /result\?\.manifest\?\.data_origins\?\.includes\("synthetic_generated"\)/);
+  assert.match(overview, /usesSyntheticData && <span>Synthetic \/ test input data; this run is not market-performance evidence\.<\/span>/);
+});
+
+test("dashboard recognizes legacy synthetic provider labels when data origins are absent", () => {
+  const overview = readFileSync(new URL("./backtest-overview.tsx", import.meta.url), "utf8");
+
+  assert.match(overview, /result\?\.manifest\?\.data_origins\?\.includes\("synthetic_generated"\) \?\? result\?\.manifest\?\.provider_labels\?\.includes\("synthetic"\) \?\? false/);
+});
+
 test("dashboard activity does not wait for paper-account detail to finish loading", () => {
   const overview = readFileSync(new URL("./backtest-overview.tsx", import.meta.url), "utf8");
 

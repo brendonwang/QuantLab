@@ -624,6 +624,14 @@ class ColabNotebookSetupTests(unittest.TestCase):
         self.assertLess(cells.index(duration_review), cells.index(release_ruff))
         self.assertIn("run_verification_check", recorder)
         self.assertIn("command = [str(argument) for argument in command]", recorder)
+        log_header = recorder.index(
+            'f"\\n=== {check_name} SOURCE_SHA={source_sha} COMMAND={list(command)!r} ===\\n"'
+        )
+        self.assertLess(log_header, recorder.index("log_file.flush()", log_header))
+        self.assertLess(
+            recorder.index("log_file.flush()", log_header),
+            recorder.index("completed = subprocess.run(", log_header),
+        )
         self.assertIn('"status": "pending"', recorder)
         self.assertIn("_RELEASE_GATE_CHECKS", recorder)
         self.assertIn("_VERIFICATION_RELEASE_GATES[source_sha]", recorder)

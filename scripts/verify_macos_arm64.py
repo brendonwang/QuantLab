@@ -94,10 +94,26 @@ def _stop_process(process: subprocess.Popen[str]) -> None:
         process.wait(timeout=5)
 
 
+def _raise_api_health_timeout(
+    process: subprocess.Popen[str], message: str, last_health_error: str
+) -> None:
+    _stop_process(process)
+    output = process.stdout.read() if process.stdout is not None else ""
+    raise RuntimeError(
+        f"{message}\n"
+        f"Last health check error: {last_health_error}\n"
+        f"API server output:\n{output.rstrip()}"
+    )
+
+
 def _wait_for_api_recovery(
-    process: subprocess.Popen[str], base_url: str, stage: str
+    process: subprocess.Popen[str],
+    base_url: str,
+    stage: str,
+    timeout_message: str | None = None,
 ) -> None:
     deadline = time.monotonic() + 15
+    last_health_error = "no health response"
     while True:
         if process.poll() is not None:
             raise RuntimeError(f"API server exited during {stage}:\n{process.stdout.read()}")
@@ -105,9 +121,20 @@ def _wait_for_api_recovery(
             with urlopen(f"{base_url}/api/health", timeout=1) as response:
                 assert response.status == 200
                 return
-        except (URLError, TimeoutError):
+        except (URLError, TimeoutError) as error:
+            last_health_error = (
+                f"HTTP {error.code} {error.reason}"
+                if isinstance(error, HTTPError)
+                else f"{type(error).__name__}: {error}"
+            )
+            if isinstance(error, HTTPError):
+                error.close()
             if time.monotonic() >= deadline:
-                raise RuntimeError(f"API server did not recover during {stage}.")
+                _raise_api_health_timeout(
+                    process,
+                    timeout_message or f"API server did not recover during {stage}.",
+                    last_health_error,
+                )
             time.sleep(0.1)
 
 
@@ -270,18 +297,12 @@ def main() -> None:
         base_url = f"http://127.0.0.1:{port}"
 
         try:
-            deadline = time.monotonic() + 15
-            while True:
-                if process.poll() is not None:
-                    raise RuntimeError(f"API server exited early:\n{process.stdout.read()}")
-                try:
-                    with urlopen(f"{base_url}/api/health", timeout=1) as response:
-                        assert response.status == 200
-                        break
-                except (URLError, TimeoutError):
-                    if time.monotonic() >= deadline:
-                        raise RuntimeError("API server did not become healthy within 15 seconds.")
-                    time.sleep(0.1)
+            _wait_for_api_recovery(
+                process,
+                base_url,
+                "startup",
+                timeout_message="API server did not become healthy within 15 seconds.",
+            )
 
             root_mode = Path(data_dir).stat().st_mode & 0o777
             config_mode = (Path(data_dir) / "config").stat().st_mode & 0o777

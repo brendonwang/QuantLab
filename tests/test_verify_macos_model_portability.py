@@ -4,8 +4,10 @@ import hashlib
 import importlib.util
 import json
 import sys
+from io import BytesIO
 from pathlib import Path
 from unittest.mock import Mock
+from urllib.error import HTTPError
 
 import pytest
 
@@ -159,6 +161,32 @@ def test_arm64_restart_stops_new_process_when_health_check_fails(monkeypatch) ->
     previous.wait.assert_called_once_with(timeout=5)
     restarted.terminate.assert_called_once_with()
     restarted.wait.assert_called_once_with(timeout=5)
+
+
+def test_arm64_health_timeout_includes_last_http_error_and_child_output(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    process = Mock()
+    process.poll.return_value = None
+    process.stdout.read.return_value = "uvicorn health failure\n"
+    health_error = HTTPError(
+        "http://127.0.0.1:8765/api/health",
+        503,
+        "Service Unavailable",
+        {},
+        BytesIO(),
+    )
+    clock = Mock(monotonic=Mock(side_effect=[0, 15]), sleep=Mock())
+    monkeypatch.setattr(ARM64_MODULE, "time", clock)
+    monkeypatch.setattr(ARM64_MODULE, "urlopen", Mock(side_effect=health_error))
+
+    with pytest.raises(RuntimeError) as error:
+        ARM64_MODULE._wait_for_api_recovery(process, "http://127.0.0.1:8765", "restart")
+
+    assert "HTTP 503 Service Unavailable" in str(error.value)
+    assert "uvicorn health failure" in str(error.value)
+    process.terminate.assert_called_once_with()
+    process.wait.assert_called_once_with(timeout=5)
 
 
 def test_model_portability_checks_forecast_and_no_order_flow() -> None:

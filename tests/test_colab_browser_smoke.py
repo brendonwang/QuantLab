@@ -2316,6 +2316,23 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         self.assertIn('history_fetches["maxActive"] != 1', source)
         self.assertIn('get_by_role("heading", name="Performance", exact=False)', source)
 
+    def test_targeted_backtest_check_renders_synthetic_provenance_note(self):
+        targeted = SCRIPT.parents[1] / "scripts" / "colab_browser_targeted.py"
+        source = targeted.read_text(encoding="utf-8")
+        check = source.split("def check_backtest_progress(", 1)[1].split(
+            "def check_backtest_", 1
+        )[0]
+
+        self.assertIn('route.request.url.endswith("/api/backtests/900/result")', source)
+        self.assertIn('"id": 900', source)
+        self.assertIn('"manifest": {"data_origins": ["synthetic_generated"]}', source)
+        self.assertIn('name="Latest persisted backtest performance"', check)
+        self.assertIn(
+            '"Synthetic / test input data; this run is not market-performance evidence."',
+            check,
+        )
+        self.assertIn("exact=True", check)
+
     def test_targeted_backtest_check_hides_manual_retry_while_result_is_pending(self):
         targeted = SCRIPT.parents[1] / "scripts" / "colab_browser_targeted.py"
         source = targeted.read_text(encoding="utf-8")

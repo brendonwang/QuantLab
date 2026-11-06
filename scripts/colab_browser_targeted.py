@@ -2222,19 +2222,25 @@ def mock_backtest_progress(page) -> dict[str, object]:
     }
 
     def mock_result(route) -> None:
-        state["result_requests"] += 1
-        if state["result_requests"] <= 2:
+        overview_fixture = route.request.url.endswith("/api/backtests/900/result")
+        if not overview_fixture:
+            state["result_requests"] += 1
+        if not overview_fixture and state["result_requests"] <= 2:
             route.fulfill(
                 status=503,
                 json={"detail": "Temporary result read failure."},
             )
             return
-        if state["history_successes_after_result"] == 0:
+        if not overview_fixture and state["history_successes_after_result"] == 0:
             state["retry_before_history_success"] = True
         route.fulfill(
             json={
-                "run_id": "targeted-chart-accessibility",
-                "manifest": {},
+                "run_id": (
+                    "targeted-synthetic-provenance"
+                    if overview_fixture
+                    else "targeted-chart-accessibility"
+                ),
+                "manifest": {"data_origins": ["synthetic_generated"]},
                 "result": {
                     "daily": [
                         {
@@ -2318,7 +2324,24 @@ def mock_backtest_progress(page) -> dict[str, object]:
             route.fulfill(status=503, json={"detail": "temporary comparison failure"})
             return
         if "status=completed" in route.request.url:
-            route.fulfill(json=[])
+            route.fulfill(
+                json=[
+                    {
+                        "id": 900,
+                        "status": "completed",
+                        "phase": "completed",
+                        "completed_sessions": 2,
+                        "total_sessions": 2,
+                        "created_at": "2026-01-01T00:00:00Z",
+                        "started_at": "2026-01-01T00:00:01Z",
+                        "finished_at": "2026-01-01T00:00:02Z",
+                        "error": None,
+                        "artifact_id": "targeted-synthetic-provenance",
+                        "strategy_id": strategy["id"],
+                        "strategy_version": strategy["version"],
+                    }
+                ]
+            )
             return
         if route.request.method == "GET" and state["result_requests"] in (1, 2):
             if (
@@ -2961,6 +2984,10 @@ def restart_portfolio_api(page, base_url: str, process, env: dict[str, str], log
 
 def check_backtest_progress(page, state: dict[str, object]) -> None:
     section = page.get_by_role("region", name="Backtest jobs and results")
+    page.get_by_role("region", name="Latest persisted backtest performance").get_by_text(
+        "Synthetic / test input data; this run is not market-performance evidence.",
+        exact=True,
+    ).wait_for(timeout=10000)
     order_posts: list[str] = []
     page.on(
         "request",
