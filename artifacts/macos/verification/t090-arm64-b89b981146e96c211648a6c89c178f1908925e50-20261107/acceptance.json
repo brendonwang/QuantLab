@@ -1,0 +1,26 @@
+{
+  "app_source_sha": "b89b981146e96c211648a6c89c178f1908925e50",
+  "architecture": "arm64",
+  "bundle_source_sha": "b89b981146e96c211648a6c89c178f1908925e50",
+  "checks": [
+    "paper lifecycle risk controls",
+    "portfolio optimizer",
+    "synthetic model load and inference",
+    "shared-core parity",
+    "SQLite integrity",
+    "DuckDB and Parquet round-trip",
+    "stored-market search",
+    "API startup",
+    "persistence across restart",
+    "shutdown"
+  ],
+  "command": "./.venv/bin/python scripts/verify_macos_arm64.py --source-sha b89b981146e96c211648a6c89c178f1908925e50",
+  "elapsed_seconds": 9.502,
+  "market_performance_claim": false,
+  "provider_data_used": false,
+  "scope": "source-tree acceptance; not packaged-release acceptance",
+  "source_sha": "b89b981146e96c211648a6c89c178f1908925e50",
+  "status": "passed",
+  "synthetic_only": true,
+  "verify_log_sha256": "785d720c7b1865692919907bdb92afb1fc67dbe59b82dccc3c4105e519343001"
+}

@@ -1,11 +1,14 @@
 from __future__ import annotations
 
+import sys
 from io import BytesIO
 from pathlib import Path
 from urllib.error import HTTPError
 from unittest.mock import Mock, call
 
 import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from scripts import verify_macos_static_assets
 
