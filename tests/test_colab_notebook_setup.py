@@ -1380,7 +1380,7 @@ class ColabNotebookSetupTests(unittest.TestCase):
         instructions = next(
             source
             for source in sources
-            if "## Generated-only LightGBM HPO training and import vertical" in source
+            if "## Generated-only LightGBM default-model export" in source
         )
         workflow = next(
             source
@@ -1390,6 +1390,12 @@ class ColabNotebookSetupTests(unittest.TestCase):
 
         self.assertEqual(sources.index(instructions), 56)
         self.assertEqual(sources.index(workflow), 57)
+        self.assertIn("shared-core LightGBM defaults", instructions)
+        self.assertIn("the report's best_settings are diagnostic only", instructions)
+        self.assertIn(
+            "not applied to or used to retrain the exported model.qmodel",
+            instructions,
+        )
         compile(workflow, "colab/00_setup.ipynb#t061-lightgbm", "exec")
         self.assertIn('"t061-lightgbm-hpo-source-preflight"', workflow)
         self.assertIn('["git", "rev-parse", "HEAD"]', workflow)

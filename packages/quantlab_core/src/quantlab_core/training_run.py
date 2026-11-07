@@ -763,14 +763,23 @@ def _validate_terms_review(
     derived_artifacts_allowed: Any,
     cloud_processing_allowed: Any,
 ) -> None:
-    if not isinstance(terms_url, str):
-        raise ValueError("terms_url must be an HTTPS URL")
-    parsed_url = urlsplit(terms_url)
+    if not isinstance(terms_url, str) or len(terms_url) > 2048:
+        raise ValueError(
+            f"terms_url must be an HTTPS {provider.title()} URL without embedded credentials"
+        )
+    try:
+        parsed_url = urlsplit(terms_url)
+        parsed_url.port
+    except ValueError as exc:
+        raise ValueError(
+            f"terms_url must be an HTTPS {provider.title()} URL without embedded credentials"
+        ) from exc
     domain = {"tiingo": "tiingo.com", "alpaca": "alpaca.markets"}.get(provider)
     if (
         parsed_url.scheme != "https"
         or not parsed_url.netloc
         or not parsed_url.hostname
+        or any(character.isspace() for character in terms_url)
         or domain is None
         or not (
             parsed_url.hostname.casefold() == domain

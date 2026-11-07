@@ -80,3 +80,8 @@ test("data origin uses persisted path metadata rather than operator labels", () 
   assert.match(source, /if \(bar\.data_origin === "synthetic_generated"\) return "Synthetic \/ test data"/);
   assert.doesNotMatch(source, /\btiingo\b.*Provider-reported historical data/i);
 });
+
+test("dataset version is distinguished from the stored content fingerprint", () => {
+  assert.match(source, /<span>STORED RANGE FINGERPRINT<\/span>/);
+  assert.match(source, /<span>DATASET VERSION<\/span><strong>Unavailable — the API exposes a content fingerprint, not a dataset-version identifier\.<\/strong>/);
+});

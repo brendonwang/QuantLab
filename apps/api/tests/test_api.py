@@ -106,7 +106,7 @@ def _valid_model_bundle(
     dataset_manifest_sha256: str = "a" * 64,
     *,
     source_revision: str | None = None,
-    provider: str = "tiingo",
+    provider: str = "synthetic",
     model_type: str = "ridge",
 ) -> bytes:
     features = pl.DataFrame(
@@ -1266,6 +1266,17 @@ class ApiTest(unittest.TestCase):
             self.client.post("/api/training-dataset-manifests", json=invalid_hash).status_code,
             422,
         )
+        for terms_url in (
+            "https://app.tiingo.com:invalid/tos/",
+            "https://app.tiingo.com/tos page",
+        ):
+            with self.subTest(terms_url=terms_url):
+                invalid_review = self._dataset_manifest()
+                invalid_review["license_review"]["terms_url"] = terms_url
+                rejected = self.client.post(
+                    "/api/training-dataset-manifests", json=invalid_review
+                )
+                self.assertEqual(rejected.status_code, 422, rejected.text)
 
     def test_alpaca_training_manifest_requires_versioned_all_adjusted_feed(self):
         manifest = self._alpaca_dataset_manifest()
@@ -1301,7 +1312,7 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(rejected.status_code, 422)
 
     def test_training_job_validation_uses_shared_xnys_calendar(self):
-        _, metadata = load_model_bundle(_valid_model_bundle())
+        _, metadata = load_model_bundle(_valid_model_bundle(provider="synthetic"))
         job = metadata["training_job"]
         valid = self.client.post("/api/training-jobs/validate", json=job)
         self.assertEqual(valid.status_code, 200, valid.text)
@@ -1340,7 +1351,9 @@ class ApiTest(unittest.TestCase):
         manifest_sha = self.client.post("/api/training-dataset-manifests", json=manifest).json()[
             "sha256"
         ]
-        job = load_model_bundle(_valid_model_bundle(manifest_sha))[1]["training_job"]
+        job = load_model_bundle(
+            _valid_model_bundle(manifest_sha, provider="tiingo")
+        )[1]["training_job"]
         first = self.client.post("/api/training-jobs/register", json=job)
         self.assertEqual(first.status_code, 201, first.text)
         self.assertEqual(first.json()["verification_status"], "unverified")
@@ -5616,13 +5629,31 @@ class ApiTest(unittest.TestCase):
                 self.assertNotIn("must not be copied", response.text)
 
     def test_registered_model_backtest_is_exact_and_out_of_sample(self):
+        training_manifest = self._dataset_manifest()
+        dataset_manifest_sha256 = hashlib.sha256(
+            (json.dumps(training_manifest, sort_keys=True, separators=(",", ":")) + "\n").encode()
+        ).hexdigest()
+        bundle = _valid_model_bundle(dataset_manifest_sha256, provider="tiingo")
+        artifact_id = hashlib.sha256(bundle).hexdigest()
         imported = self.client.post(
             "/api/models/import",
-            content=_valid_model_bundle(),
+            content=bundle,
+            headers={"Content-Type": "application/octet-stream"},
+        )
+        self.assertEqual(imported.status_code, 409, imported.text)
+        self.assertFalse((Path(self.temp_dir.name) / "models" / f"{artifact_id}.qmodel").exists())
+        manifest_response = self.client.post(
+            "/api/training-dataset-manifests", json=training_manifest
+        )
+        self.assertEqual(manifest_response.status_code, 201, manifest_response.text)
+        self.assertEqual(manifest_response.json()["sha256"], dataset_manifest_sha256)
+        imported = self.client.post(
+            "/api/models/import",
+            content=bundle,
             headers={"Content-Type": "application/octet-stream"},
         )
         self.assertEqual(imported.status_code, 201)
-        artifact_id = imported.json()["artifact_id"]
+        self.assertEqual(imported.json()["artifact_id"], artifact_id)
         registered = self.client.post(f"/api/models/{artifact_id}/register")
         self.assertEqual(registered.status_code, 201)
 
@@ -5651,6 +5682,20 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(submit({**base_config, "model_artifact_id": "f" * 64}).status_code, 422)
         config = {**base_config, "model_artifact_id": artifact_id}
         engine = _engines[str((Path(self.temp_dir.name) / "quantlab.db").resolve())]
+        with engine.begin() as connection:
+            connection.execute(
+                text("DELETE FROM training_dataset_manifests WHERE sha256 = :sha"),
+                {"sha": dataset_manifest_sha256},
+            )
+        missing_manifest = submit(config)
+        self.assertEqual(missing_manifest.status_code, 422, missing_manifest.text)
+        with Session(engine) as session:
+            self.assertEqual(session.query(BacktestJob).count(), 0)
+        manifest_response = self.client.post(
+            "/api/training-dataset-manifests", json=training_manifest
+        )
+        self.assertEqual(manifest_response.status_code, 201, manifest_response.text)
+        self.assertEqual(manifest_response.json()["sha256"], dataset_manifest_sha256)
         with Session(engine) as session:
             registration = session.get(ModelRegistration, artifact_id)
             registration.target = "unsupported_target"
@@ -5709,6 +5754,11 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(response.status_code, 202, response.text)
         with Session(engine) as session:
             snapshot = session.get(BacktestJob, response.json()["id"]).snapshot
+        unreviewed_snapshot = {**snapshot, "model_registration": {
+            **snapshot["model_registration"], "dataset_license_review": None
+        }}
+        with self.assertRaisesRegex(ValueError, "dataset rights review"):
+            _execute_backtest(unreviewed_snapshot, settings)
         before_holdout = {
             **snapshot,
             "parameters": {**snapshot["parameters"], "start": "2025-01-09"},
@@ -5724,6 +5774,11 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(params["model_registry_version"], 1)
         self.assertFalse(params["model_provenance_verified"])
         self.assertEqual(params["benchmark_forecast_model"], "momentum_baseline")
+        self.assertEqual(params["model_dataset_provider"], "tiingo")
+        self.assertEqual(params["model_dataset_manifest_sha256"], dataset_manifest_sha256)
+        self.assertEqual(
+            params["model_dataset_license_review"], training_manifest["license_review"]
+        )
         signal = manifest["events"][0]["signals"][0]
         self.assertAlmostEqual(signal["expected_absolute_return_5d"], 0.05)
         self.assertAlmostEqual(
@@ -6497,9 +6552,9 @@ class ApiTest(unittest.TestCase):
     def _experiment_payload(self, **changes):
         manifest = self._dataset_manifest()
         manifest_response = self.client.post("/api/training-dataset-manifests", json=manifest)
-        job = load_model_bundle(_valid_model_bundle(manifest_response.json()["sha256"]))[1][
-            "training_job"
-        ]
+        job = load_model_bundle(
+            _valid_model_bundle(manifest_response.json()["sha256"], provider="tiingo")
+        )[1]["training_job"]
         job_response = self.client.post("/api/training-jobs/register", json=job)
         payload = {
             "status": "completed",
@@ -6933,6 +6988,68 @@ class ApiTest(unittest.TestCase):
         self.assertFalse(result["provenance_verified"])
         artifact = Path(self.temp_dir.name) / "models" / f"{result['artifact_id']}.qmodel"
         self.assertEqual(artifact.read_bytes(), bundle)
+
+    def test_provider_model_import_requires_matching_rights_manifest_before_persistence(self):
+        def manifest_sha(manifest):
+            canonical = json.dumps(
+                manifest, sort_keys=True, separators=(",", ":")
+            ) + "\n"
+            return hashlib.sha256(canonical.encode()).hexdigest(), canonical
+
+        def import_bundle(bundle):
+            return self.client.post(
+                "/api/models/import",
+                content=bundle,
+                headers={"Content-Type": "application/octet-stream"},
+            )
+
+        model_dir = Path(self.temp_dir.name) / "models"
+        valid_manifest = self._dataset_manifest()
+        valid_sha, _ = manifest_sha(valid_manifest)
+        valid_bundle = _valid_model_bundle(valid_sha, provider="tiingo")
+        valid_artifact_id = hashlib.sha256(valid_bundle).hexdigest()
+        missing = import_bundle(valid_bundle)
+        self.assertEqual(missing.status_code, 409, missing.text)
+        self.assertFalse((model_dir / f"{valid_artifact_id}.qmodel").exists())
+
+        rejected_manifest = self._dataset_manifest()
+        rejected_manifest["license_review"]["derived_artifacts_allowed"] = False
+        rejected_sha, rejected_json = manifest_sha(rejected_manifest)
+        engine = _engines[str((Path(self.temp_dir.name) / "quantlab.db").resolve())]
+        with Session(engine) as session:
+            session.add(
+                main.TrainingDatasetManifest(
+                    sha256=rejected_sha,
+                    manifest_json=rejected_json,
+                    created_at=datetime.now(timezone.utc),
+                )
+            )
+            session.commit()
+        rejected_bundle = _valid_model_bundle(rejected_sha, provider="tiingo")
+        rejected_artifact_id = hashlib.sha256(rejected_bundle).hexdigest()
+        rejected = import_bundle(rejected_bundle)
+        self.assertEqual(rejected.status_code, 422, rejected.text)
+        self.assertFalse((model_dir / f"{rejected_artifact_id}.qmodel").exists())
+
+        alpaca_manifest = self._alpaca_dataset_manifest()
+        alpaca_registered = self.client.post(
+            "/api/training-dataset-manifests", json=alpaca_manifest
+        )
+        self.assertEqual(alpaca_registered.status_code, 201, alpaca_registered.text)
+        mismatched_bundle = _valid_model_bundle(
+            alpaca_registered.json()["sha256"], provider="tiingo"
+        )
+        mismatched_id = hashlib.sha256(mismatched_bundle).hexdigest()
+        mismatch = import_bundle(mismatched_bundle)
+        self.assertEqual(mismatch.status_code, 422, mismatch.text)
+        self.assertFalse((model_dir / f"{mismatched_id}.qmodel").exists())
+
+        registered = self.client.post("/api/training-dataset-manifests", json=valid_manifest)
+        self.assertEqual(registered.status_code, 201, registered.text)
+        self.assertEqual(registered.json()["sha256"], valid_sha)
+        imported = import_bundle(valid_bundle)
+        self.assertEqual(imported.status_code, 201, imported.text)
+        self.assertTrue((model_dir / f"{valid_artifact_id}.qmodel").is_file())
 
     def test_model_import_rejects_corrupt_deflate_stream(self):
         malformed = _corrupt_model_bundle_deflate(_valid_model_bundle(), "manifest.json")

@@ -1,0 +1,56 @@
+{
+  "source_sha": "17904e780d8df34a802b74dc7298c2bc4696201f",
+  "base_sha": "daa7728c6c2f0bd309cf3fd605e8c55ba7d6d228",
+  "run_id": "20261106T215435Z-92360af3",
+  "runtime": "free Colab Linux",
+  "passed_checks": [
+    "change-based-plan",
+    "focused-python-tests",
+    "t061-focused-pytest",
+    "t061-frontend-unit-tests",
+    "t061-synthetic-model-comparison",
+    "t061-frontend-typecheck",
+    "t061-static-build",
+    "t061-static-export-validation",
+    "t061-research-models-browser",
+    "t061-lightgbm-training-export",
+    "t061-lightgbm-bounded-search",
+    "t061-lightgbm-research-models-hpo-browser"
+  ],
+  "colab_records": {
+    "manifest": {
+      "path": "/content/quantlab-verification-17904e780d8df34a802b74dc7298c2bc4696201f-20261106T215435Z-92360af3.json",
+      "available_locally": false
+    },
+    "log": {
+      "path": "/content/quantlab-verification-17904e780d8df34a802b74dc7298c2bc4696201f-20261106T215435Z-92360af3.log",
+      "available_locally": false
+    },
+    "lightgbm_hpo_archive": {
+      "path": "/content/quantlab-t061-lightgbm-hpo-17904e780d8df34a802b74dc7298c2bc4696201f.zip",
+      "repository_path": "artifacts/colab/verification/t061-lightgbm-hpo-17904e780d8df34a802b74dc7298c2bc4696201f-20261106T215435Z-92360af3/quantlab-t061-lightgbm-hpo-17904e780d8df34a802b74dc7298c2bc4696201f.zip",
+      "sha256": "1df8ae990c7ba3a61455afbe35bce18da3889f28411696ae82340131fa813eea",
+      "available_locally": true
+    }
+  },
+  "synthetic_lightgbm": {
+    "verification_status": "unverified",
+    "data_status": "synthetic_only_not_market_evidence",
+    "dataset_manifest_sha256": "cc382d01ffd6015ff10f3f0d481f1da230de691ca0b5fb6f2efb0152155c97de",
+    "training_job_sha256": "c71f5508e1155921c7048659d101709fb2b955162210b14af530ea72560abaad",
+    "model_sha256": "2075d6ea8d96d8dbc852f1e034c30a132c74f983c7227469b1748c58f84c0650",
+    "training_result_sha256": "f2f2ee37e33e7b9f3d8dd303308e703bae257f0a119577034c2641a2a8531483",
+    "hpo_report_sha256": "dc50624db26aa5cc82cc8922164522928926fb7c3872582b63347c610538be93",
+    "best_settings": {
+      "learning_rate": 0.05,
+      "num_boost_round": 100,
+      "num_leaves": 15
+    },
+    "synthetic_validation_mse": 3.4317726866065015e-05,
+    "colab_import_inference": "passed",
+    "macos_arm64_load_inference": "pending"
+  },
+  "release_gates": "pending",
+  "market_performance_claim": false,
+  "limitations": "Check statuses were recovered from saved pinned notebook outputs. The Colab manifest and log were not persisted outside the temporary runtime."
+}

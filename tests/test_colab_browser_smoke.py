@@ -337,6 +337,7 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         )[1].split(registration_end, 1)[0]
         for expected in (
             '"/api/training-dataset-manifests"',
+            '"region", name="Training manifest registration"',
             '"#training-result-manifest"',
             'set_input_files(str(manifest_path))',
             'name="Register matching manifest"',
@@ -2296,6 +2297,24 @@ class ColabBrowserSmokeTests(unittest.TestCase):
             r'"2\.0000",\s*"2\.0000",\s*"101\.25",\s*"0\.02",\s*\]',
         )
         self.assertIn('"Fill history does not render its persisted synthetic trade"', source)
+
+    def test_targeted_backtest_chart_hover_matches_accessible_table_rows(self):
+        targeted = SCRIPT.parents[1] / "scripts" / "colab_browser_targeted.py"
+        source = targeted.read_text(encoding="utf-8")
+        check = source.split("def check_backtest_progress(", 1)[1].split(
+            "def check_backtest_", 1
+        )[0]
+
+        self.assertIn('equity_chart.hover(', check)
+        self.assertIn('position={"x": equity_box["width"] / 2', check)
+        self.assertIn('equity_tooltip.locator("tspan").all_text_contents()', check)
+        self.assertIn("equity_row_cells[0]", check)
+        self.assertIn('f"Portfolio: {equity_row_cells[1]} · SPY: {equity_row_cells[2]}"', check)
+        self.assertIn('drawdown_chart.hover(', check)
+        self.assertIn('position={"x": drawdown_box["width"] / 2', check)
+        self.assertIn('drawdown_tooltip.locator("tspan").all_text_contents()', check)
+        self.assertIn("drawdown_row_cells[0]", check)
+        self.assertIn('f"Drawdown: {drawdown_row_cells[1]}"', check)
 
     def test_targeted_backtest_check_covers_slow_history_poll_without_overlap(self):
         targeted = SCRIPT.parents[1] / "scripts" / "colab_browser_targeted.py"

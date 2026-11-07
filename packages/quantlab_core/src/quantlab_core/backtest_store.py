@@ -13,6 +13,7 @@ from datetime import date, datetime
 from importlib.metadata import version
 from pathlib import Path
 from typing import Callable, Iterable, Mapping
+from urllib.parse import urlsplit
 
 from .backtest import HistoricalBacktestResult
 from .calendar import is_xnys_session, next_xnys_session
@@ -61,6 +62,9 @@ def _run_parameters(parameters: Mapping[str, object]) -> dict[str, object]:
         "model_registry_version",
         "model_provenance_verified",
         "benchmark_forecast_model",
+        "model_dataset_provider",
+        "model_dataset_manifest_sha256",
+        "model_dataset_license_review",
     }
     optional = {
         "allocation_method",
@@ -109,9 +113,72 @@ def _run_parameters(parameters: Mapping[str, object]) -> dict[str, object]:
             or parameters["model_registry_version"] < 1
             or parameters["model_provenance_verified"] is not False
             or parameters["benchmark_forecast_model"] != "momentum_baseline"
+            or not isinstance(parameters["model_dataset_provider"], str)
+            or parameters["model_dataset_provider"] not in {"tiingo", "alpaca", "synthetic"}
+            or not isinstance(parameters["model_dataset_manifest_sha256"], str)
+            or not re.fullmatch(r"[0-9a-f]{64}", parameters["model_dataset_manifest_sha256"])
         ):
             raise ValueError("registered model provenance is invalid")
         output.update((key, parameters[key]) for key in model_fields)
+        review = parameters["model_dataset_license_review"]
+        review_fields = {
+            "provider_plan",
+            "terms_url",
+            "reviewed_on",
+            "source_retention_allowed",
+            "derived_artifacts_allowed",
+            "cloud_processing_allowed",
+        }
+        if review is not None:
+            if (
+                parameters["model_dataset_provider"] == "synthetic"
+                or not isinstance(review, Mapping)
+                or set(review) != review_fields
+                or not isinstance(review["provider_plan"], str)
+                or not review["provider_plan"].strip()
+                or len(review["provider_plan"]) > 256
+                or "\n" in review["provider_plan"]
+                or "\r" in review["provider_plan"]
+                or not isinstance(review["terms_url"], str)
+                or len(review["terms_url"]) > 2048
+                or any(character.isspace() for character in review["terms_url"])
+                or not isinstance(review["reviewed_on"], str)
+                or any(
+                    review[key] is not True
+                    for key in (
+                        "source_retention_allowed",
+                        "derived_artifacts_allowed",
+                        "cloud_processing_allowed",
+                    )
+                )
+            ):
+                raise ValueError("registered model dataset review is invalid")
+            provider_domain = {
+                "tiingo": "tiingo.com",
+                "alpaca": "alpaca.markets",
+            }[parameters["model_dataset_provider"]]
+            try:
+                parsed_url = urlsplit(review["terms_url"])
+                parsed_url.port
+                reviewed_on = date.fromisoformat(review["reviewed_on"])
+            except ValueError as exc:
+                raise ValueError("registered model dataset review is invalid") from exc
+            if (
+                reviewed_on.isoformat() != review["reviewed_on"]
+                or reviewed_on > date.today()
+                or parsed_url.scheme != "https"
+                or not parsed_url.hostname
+                or not (
+                    parsed_url.hostname.casefold() == provider_domain
+                    or parsed_url.hostname.casefold().endswith(f".{provider_domain}")
+                )
+                or parsed_url.username
+                or parsed_url.password
+            ):
+                raise ValueError("registered model dataset review is invalid")
+            output["model_dataset_license_review"] = dict(review)
+        elif parameters["model_dataset_provider"] != "synthetic":
+            raise ValueError("registered model dataset review is invalid")
     for key in sorted(set(parameters) & optional):
         if key in model_fields:
             continue

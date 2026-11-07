@@ -71,18 +71,27 @@ test("imported training-result history labels the manifest provider as unverifie
   }
 });
 
-test("training-result import can register its selected manifest without a training job", () => {
+test("Research / Models registers provider rights before importing bundles and results", () => {
   const panel = readFileSync(new URL("./research-models-panel.tsx", import.meta.url), "utf8");
-  const section = panel.slice(panel.indexOf('aria-label="Training result import"'), panel.indexOf('aria-label="Provider-backed hyperparameter search import"'));
+  const manifestStart = panel.indexOf('aria-label="Training manifest registration"');
+  const bundleStart = panel.indexOf('aria-label="Model bundle import"');
+  const resultStart = panel.indexOf('aria-label="Training result import"');
+  const searchStart = panel.indexOf('aria-label="Provider-backed hyperparameter search import"');
+  const manifestSection = panel.slice(manifestStart, bundleStart);
+  const bundleSection = panel.slice(bundleStart, resultStart);
+  const resultSection = panel.slice(resultStart, searchStart);
 
+  assert.ok(manifestStart < bundleStart && bundleStart < resultStart && resultStart < searchStart);
   assert.match(panel, /async function registerTrainingResultManifest\(\)/);
   assert.match(panel, /await api\.registerTrainingDatasetManifest\(manifest\)/);
-  assert.match(section, /<label htmlFor="training-result-manifest">MATCHING DATASET MANIFEST JSON<\/label>/);
-  assert.match(section, /MATCHING DATASET MANIFEST JSON/);
-  assert.match(section, /Register matching manifest/);
-  assert.match(section, /Manifest registered · unverified · SHA-256/);
-  assert.match(section, /Provider-backed rights attestations are required and remain unverified/);
-  assert.match(section, /register the dataset manifest from the same Colab run/);
+  assert.match(manifestSection, /<label htmlFor="training-result-manifest">MATCHING DATASET MANIFEST JSON<\/label>/);
+  assert.match(manifestSection, /Register matching manifest/);
+  assert.match(manifestSection, /affirmative retention, derived-artifact, and cloud-processing attestations/);
+  assert.match(manifestSection, /Synthetic-only bundles can be imported without a rights review/);
+  assert.match(manifestSection, /Manifest registered · unverified · SHA-256/);
+  assert.match(bundleSection, /Import the matching bundle after registering its provider-backed dataset manifest/);
+  assert.match(resultSection, /After registering the matching manifest and importing its <code>\.qmodel<\/code>/);
+  assert.match(resultSection, /Provider-backed rights attestations remain unverified/);
 });
 
 test("registered and active models retain their linked manifest provider label", () => {

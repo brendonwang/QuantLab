@@ -64,6 +64,7 @@ from quantlab_core import (
     ingest_daily,
     input_bars_sha256,
     is_xnys_session,
+    load_model_bundle,
     load_training_job_bundle,
     make_training_job_bundle,
     model_feature_importance,
@@ -1974,6 +1975,21 @@ def _execute_backtest(
         ):
             raise ValueError("registered model does not match the supported forecast contract")
         training_job = model_manifest["training_job"]
+        training_dataset = training_job["dataset"]
+        if (
+            model_registration.get("dataset_provider", training_dataset["provider"])
+            != training_dataset["provider"]
+            or model_registration.get(
+                "dataset_manifest_sha256", training_dataset["manifest_sha256"]
+            )
+            != training_dataset["manifest_sha256"]
+        ):
+            raise ValueError("registered model dataset lineage does not match its bundle")
+        if (
+            training_dataset["provider"] != "synthetic"
+            and not isinstance(model_registration.get("dataset_license_review"), dict)
+        ):
+            raise ValueError("registered model dataset rights review is missing")
         holdout_start = date.fromisoformat(training_job["dataset"]["holdout_start"])
         if start < holdout_start:
             raise ValueError("backtest starts before model out-of-sample holdout")
@@ -2195,6 +2211,9 @@ def _execute_backtest(
             model_registry_version=model_registration["registry_version"],
             model_provenance_verified=False,
             benchmark_forecast_model="momentum_baseline",
+            model_dataset_provider=training_dataset["provider"],
+            model_dataset_manifest_sha256=training_dataset["manifest_sha256"],
+            model_dataset_license_review=model_registration.get("dataset_license_review"),
         )
     if config["allocation_method"] == "mean_variance":
         artifact_parameters.update(
@@ -5617,7 +5636,22 @@ def submit_backtest(payload: BacktestCreate, session: Session = Depends(get_sess
                 or manifest["feature_columns"] != list(FEATURE_COLUMNS)
             ):
                 raise ValueError("model registration does not match bundle")
-            holdout_start = date.fromisoformat(manifest["training_job"]["dataset"]["holdout_start"])
+            training_job = manifest["training_job"]
+            training_dataset = training_job["dataset"]
+            dataset_row = session.get(
+                TrainingDatasetManifest, training_dataset["manifest_sha256"]
+            )
+            dataset_license_review = None
+            if dataset_row is not None:
+                registered_dataset_manifest = _load_dataset_manifest(
+                    dataset_row.manifest_json.encode("utf-8"),
+                    training_job,
+                    allow_synthetic=training_dataset["provider"] == "synthetic",
+                )
+                dataset_license_review = registered_dataset_manifest.get("license_review")
+            if training_dataset["provider"] != "synthetic" and dataset_license_review is None:
+                raise ValueError("model dataset rights review is not registered")
+            holdout_start = date.fromisoformat(training_dataset["holdout_start"])
             if payload.start < holdout_start:
                 raise ValueError("backtest starts before model out-of-sample holdout")
             model_registration = {
@@ -5628,6 +5662,9 @@ def submit_backtest(payload: BacktestCreate, session: Session = Depends(get_sess
                 "feature_columns": registration.feature_columns,
                 "registry_version": registration.registry_version,
                 "provenance_verified": False,
+                "dataset_provider": training_dataset["provider"],
+                "dataset_manifest_sha256": training_dataset["manifest_sha256"],
+                "dataset_license_review": dataset_license_review,
             }
         except (OSError, ValueError, TypeError, KeyError):
             raise HTTPException(
@@ -6051,7 +6088,7 @@ def list_model_comparisons():
 
 
 @app.post("/api/models/import", status_code=201)
-async def import_model_bundle(request: Request):
+async def import_model_bundle(request: Request, session: Session = Depends(get_session)):
     content_type = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
     if content_type != "application/octet-stream":
         raise HTTPException(
@@ -6073,9 +6110,29 @@ async def import_model_bundle(request: Request):
         if len(bundle) + len(chunk) > MAX_MODEL_BUNDLE_BYTES:
             raise HTTPException(status_code=413, detail="model bundle exceeds size limit")
         bundle.extend(chunk)
+    bundle_bytes = bytes(bundle)
+    try:
+        _, manifest = load_model_bundle(bundle_bytes)
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=422, detail="invalid model bundle") from None
+    training_job = manifest["training_job"]
+    dataset = training_job["dataset"]
+    if dataset["provider"] != "synthetic":
+        dataset_row = session.get(TrainingDatasetManifest, dataset["manifest_sha256"])
+        if dataset_row is None:
+            raise HTTPException(
+                status_code=409, detail="register the matching dataset manifest first"
+            )
+        try:
+            _load_dataset_manifest(dataset_row.manifest_json.encode("utf-8"), training_job)
+        except (TypeError, ValueError):
+            raise HTTPException(
+                status_code=422,
+                detail="model dataset manifest does not match its provider or rights review",
+            ) from None
     try:
         artifact_id, manifest = ModelBundleStore(Settings.from_env().models_dir).import_bundle(
-            bytes(bundle)
+            bundle_bytes
         )
     except (TypeError, ValueError):
         raise HTTPException(status_code=422, detail="invalid model bundle") from None

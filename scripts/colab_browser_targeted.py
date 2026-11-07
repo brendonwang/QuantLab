@@ -3248,6 +3248,20 @@ def check_backtest_progress(page, state: dict[str, object]) -> None:
     equity_values = equity_row.inner_text()
     if "$100000.00" not in equity_values or "$100500.00" not in equity_values:
         raise AssertionError("Equity data table does not expose the synthetic plotted values")
+    equity_row_cells = equity_row.locator("th, td").all_inner_texts()
+    equity_chart = equity.locator("svg.backtest-chart")
+    equity_box = equity_chart.bounding_box()
+    assert equity_box is not None
+    equity_chart.hover(
+        position={"x": equity_box["width"] / 2, "y": equity_box["height"] / 2}
+    )
+    equity_tooltip = equity_chart.locator(".chart-hover")
+    equity_tooltip.wait_for(state="visible", timeout=10000)
+    if equity_tooltip.locator("tspan").all_text_contents() != [
+        equity_row_cells[0],
+        f"Portfolio: {equity_row_cells[1]} · SPY: {equity_row_cells[2]}",
+    ]:
+        raise AssertionError("Equity chart hover does not match its accessible data row")
 
     drawdown = page.locator(".bt-chart").filter(
         has=page.get_by_role("heading", name="Drawdown", exact=True)
@@ -3260,6 +3274,20 @@ def check_backtest_progress(page, state: dict[str, object]) -> None:
     drawdown_row = drawdown_table.get_by_role("row").filter(has_text="2024-01-02")
     if "0.00%" not in drawdown_row.inner_text():
         raise AssertionError("Drawdown data table does not expose its synthetic plotted value")
+    drawdown_row_cells = drawdown_row.locator("th, td").all_inner_texts()
+    drawdown_chart = drawdown.locator("svg.backtest-chart")
+    drawdown_box = drawdown_chart.bounding_box()
+    assert drawdown_box is not None
+    drawdown_chart.hover(
+        position={"x": drawdown_box["width"] / 2, "y": drawdown_box["height"] / 2}
+    )
+    drawdown_tooltip = drawdown_chart.locator(".chart-hover")
+    drawdown_tooltip.wait_for(state="visible", timeout=10000)
+    if drawdown_tooltip.locator("tspan").all_text_contents() != [
+        drawdown_row_cells[0],
+        f"Drawdown: {drawdown_row_cells[1]}",
+    ]:
+        raise AssertionError("Drawdown chart hover does not match its accessible data row")
 
     fills = section.locator(".bt-chart").filter(
         has=page.get_by_role("heading", name="Fill history", exact=False)
@@ -3692,8 +3720,8 @@ def check_research_models(
             training_result_path.write_bytes(training_result_bytes)
             report_path.write_bytes(comparison_report)
 
-            training_result_section = section.get_by_role(
-                "region", name="Training result import"
+            training_manifest_section = section.get_by_role(
+                "region", name="Training manifest registration"
             )
             with page.expect_response(
                 lambda response: response.url.endswith(
@@ -3701,10 +3729,10 @@ def check_research_models(
                 )
                 and response.request.method == "POST"
             ) as registered_manifest:
-                training_result_section.locator(
+                training_manifest_section.locator(
                     "#training-result-manifest"
                 ).set_input_files(str(manifest_path))
-                training_result_section.get_by_role(
+                training_manifest_section.get_by_role(
                     "button", name="Register matching manifest"
                 ).click()
             if (
@@ -3712,10 +3740,13 @@ def check_research_models(
                 or registered_manifest.value.json().get("sha256") != manifest_sha256
             ):
                 raise AssertionError("Synthetic training manifest registration failed.")
-            training_result_section.get_by_text(
+            training_manifest_section.get_by_text(
                 "Manifest registered · unverified · SHA-256", exact=False
             ).filter(has_text=manifest_sha256).wait_for(timeout=30000)
 
+            training_result_section = section.get_by_role(
+                "region", name="Training result import"
+            )
             with page.expect_response(
                 lambda response: response.url.endswith("/api/training-results/import")
                 and response.request.method == "POST"

@@ -1,0 +1,28 @@
+{
+  "verification": "passed",
+  "runtime": {
+    "os": "macOS 26.5.1",
+    "architecture": "arm64",
+    "python": "3.12.10"
+  },
+  "source_sha": "17904e780d8df34a802b74dc7298c2bc4696201f",
+  "bundle_source_sha": "17904e780d8df34a802b74dc7298c2bc4696201f",
+  "model_type": "lightgbm",
+  "model_sha256": "2075d6ea8d96d8dbc852f1e034c30a132c74f983c7227469b1748c58f84c0650",
+  "training_result_sha256": "f2f2ee37e33e7b9f3d8dd303308e703bae257f0a119577034c2641a2a8531483",
+  "dataset_manifest_sha256": "cc382d01ffd6015ff10f3f0d481f1da230de691ca0b5fb6f2efb0152155c97de",
+  "model_archive_sha256": "1df8ae990c7ba3a61455afbe35bce18da3889f28411696ae82340131fa813eea",
+  "checks": {
+    "import_register_activate": "passed",
+    "forecast_only_inference": "passed",
+    "reference_parity_error": 0,
+    "api_restart_forecast_stable": true,
+    "training_result_persisted_after_restart": true,
+    "orders_created": 0,
+    "portfolio_targets": "absent"
+  },
+  "synthetic_only": true,
+  "verification_status": "unverified",
+  "market_performance_claim": false,
+  "verification_log": "verify.log"
+}

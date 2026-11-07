@@ -528,6 +528,16 @@ class BacktestArtifactStoreTests(unittest.TestCase):
             "model_registry_version": 1,
             "model_provenance_verified": False,
             "benchmark_forecast_model": "momentum_baseline",
+            "model_dataset_provider": "tiingo",
+            "model_dataset_manifest_sha256": "c" * 64,
+            "model_dataset_license_review": {
+                "provider_plan": "retention-permitted plan",
+                "terms_url": "https://www.tiingo.com/terms",
+                "reviewed_on": "2024-01-02",
+                "source_retention_allowed": True,
+                "derived_artifacts_allowed": True,
+                "cloud_processing_allowed": True,
+            },
         }
         with tempfile.TemporaryDirectory() as temporary:
             store = BacktestArtifactStore(temporary)
@@ -543,6 +553,14 @@ class BacktestArtifactStoreTests(unittest.TestCase):
                 store.read(run_id)["manifest"]["parameters"]["model_artifact_id"],
                 "b" * 64,
             )
+            persisted_parameters = store.read(run_id)["manifest"]["parameters"]
+            self.assertEqual(
+                persisted_parameters["model_dataset_manifest_sha256"], "c" * 64
+            )
+            self.assertEqual(
+                persisted_parameters["model_dataset_license_review"],
+                model_parameters["model_dataset_license_review"],
+            )
             with self.assertRaisesRegex(ValueError, "registered model provenance"):
                 store.write(
                     result(),
@@ -556,6 +574,63 @@ class BacktestArtifactStoreTests(unittest.TestCase):
                     events=(),
                     bars=[bar()],
                 )
+            with self.assertRaisesRegex(ValueError, "registered model dataset review"):
+                store.write(
+                    result(),
+                    performance(),
+                    code_revision=REVISION,
+                    parameters={
+                        **PARAMETERS,
+                        **model_parameters,
+                        "model_dataset_license_review": {
+                            **model_parameters["model_dataset_license_review"],
+                            "terms_url": "https://example.com/terms",
+                        },
+                    },
+                    events=(),
+                    bars=[bar()],
+                )
+            for invalid_review in (
+                None,
+                {
+                    **model_parameters["model_dataset_license_review"],
+                    "derived_artifacts_allowed": False,
+                },
+                {
+                    **model_parameters["model_dataset_license_review"],
+                    "terms_url": "https://www.tiingo.com/terms page",
+                },
+                {
+                    **model_parameters["model_dataset_license_review"],
+                    "terms_url": "https://www.tiingo.com:invalid/terms",
+                },
+            ):
+                with self.assertRaisesRegex(ValueError, "registered model dataset review"):
+                    store.write(
+                        result(),
+                        performance(),
+                        code_revision=REVISION,
+                        parameters={
+                            **PARAMETERS,
+                            **model_parameters,
+                            "model_dataset_license_review": invalid_review,
+                        },
+                        events=(),
+                        bars=[bar()],
+                    )
+            store.write(
+                result(),
+                performance(),
+                code_revision=REVISION,
+                parameters={
+                    **PARAMETERS,
+                    **model_parameters,
+                    "model_dataset_provider": "synthetic",
+                    "model_dataset_license_review": None,
+                },
+                events=(),
+                bars=[bar()],
+            )
 
     def test_credential_like_fill_order_id_is_rejected(self):
         with tempfile.TemporaryDirectory() as temporary:
