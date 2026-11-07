@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify one synthetic Ridge bundle through the local Mac API without paper trading."""
+"""Verify a source-bound synthetic model through the local Mac API without paper trading."""
 
 from __future__ import annotations
 
@@ -128,17 +128,27 @@ def _require_bundle_source_sha(bundle_source_sha: str, app_source_sha: str) -> N
         raise ValueError("model bundle source SHA does not match the app source SHA")
 
 
-def _synthetic_ridge_bundle_source_sha(metadata: dict) -> str:
+def _synthetic_model_bundle_source_sha(metadata: dict) -> str:
+    if not isinstance(metadata, dict):
+        raise ValueError("bundle metadata must describe a source-bound synthetic model")
     source_revision = metadata.get("source_revision")
-    job = metadata["training_job"]
+    job = metadata.get("training_job")
+    model_type = metadata.get("model_type")
     if (
-        not isinstance(source_revision, str)
+        not isinstance(job, dict)
+        or not isinstance(job.get("dataset"), dict)
+        or not isinstance(job.get("model"), dict)
+        or not isinstance(source_revision, str)
         or not SOURCE_SHA.fullmatch(source_revision)
-        or metadata["model_type"] != "ridge"
-        or job["dataset"]["provider"] != "synthetic"
-        or job["model"]["type"] != "ridge"
+        or not isinstance(model_type, str)
+        or model_type not in {"ridge", "lightgbm"}
+        or model_type != job["model"].get("type")
+        or job["dataset"].get("provider") != "synthetic"
     ):
-        raise ValueError("bundle must be a synthetic Ridge model with a full source revision")
+        raise ValueError(
+            "bundle must be a synthetic ridge or lightgbm model with matching types "
+            "and a full lowercase source SHA"
+        )
     return source_revision
 
 
@@ -468,7 +478,8 @@ def main() -> None:
         raise ValueError("model bundle exceeds the size limit")
     bundle = args.model_bundle.read_bytes()
     model, metadata = load_model_bundle(bundle)
-    bundle_source_sha = _synthetic_ridge_bundle_source_sha(metadata)
+    bundle_source_sha = _synthetic_model_bundle_source_sha(metadata)
+    model_type = metadata["model_type"]
     _require_bundle_source_sha(bundle_source_sha, checkout_sha)
     job = metadata["training_job"]
     signal_session = date(2024, 1, 2)
@@ -527,7 +538,7 @@ def main() -> None:
             else "training_result_persisted_after_restart=true"
         )
         print(
-            "PASS: packaged synthetic Ridge model "
+            f"PASS: packaged synthetic {model_type} model "
             f"MODE={args.mode} APP_SOURCE_SHA={checkout_sha} BUNDLE_SOURCE_SHA={bundle_source_sha} "
             f"MODEL_SHA256={bundle_sha} QLSMOKE_RETURN_5D={current_value:.12f} "
             f"{training_result_status} orders=0 targets=absent"
@@ -600,7 +611,7 @@ def main() -> None:
             " training_result_persisted_after_restart=true"
         )
     print(
-        "PASS: synthetic Ridge import/register/activate and forecast-only inference "
+        f"PASS: synthetic {model_type} import/register/activate and forecast-only inference "
         f"APP_SOURCE_SHA={checkout_sha} BUNDLE_SOURCE_SHA={bundle_source_sha} "
         f"MODEL_SHA256={bundle_sha} "
         f"QLSMOKE_RETURN_5D={first_value:.12f} "

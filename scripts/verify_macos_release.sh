@@ -25,7 +25,7 @@ if [ "$REQUIRE_STATIC_EXPORT" = 1 ] && [ -z "${QUANTLAB_STATIC_EXPORT:-}" ]; the
   exit 1
 fi
 if [ "$REQUIRE_STATIC_EXPORT" = 1 ] && [ -z "${QUANTLAB_MODEL_BUNDLE:-}" ]; then
-  echo "Set QUANTLAB_MODEL_BUNDLE to a synthetic Ridge bundle before production acceptance." >&2
+  echo "Set QUANTLAB_MODEL_BUNDLE to a synthetic model bundle before production acceptance." >&2
   exit 1
 fi
 if [ "$REQUIRE_STATIC_EXPORT" = 1 ] && [ -z "${QUANTLAB_TRAINING_RESULT:-}" ]; then
@@ -291,7 +291,7 @@ if "$APP/scripts/quantlab" status >/dev/null 2>&1; then
 fi
 
 if [ "$REQUIRE_STATIC_EXPORT" = 1 ]; then
-  echo "macOS release smoke passed with the required Colab static export and synthetic Ridge model; full browser acceptance is separate."
+  echo "macOS release smoke passed with the required Colab static export and synthetic model; full browser acceptance is separate."
 elif [ -n "${QUANTLAB_STATIC_EXPORT:-}" ]; then
   echo "macOS staged installer smoke passed with a supplied Colab static export; full browser acceptance is separate."
 else

@@ -42,7 +42,7 @@ def test_model_portability_separates_app_and_bundle_source_revisions() -> None:
     }
 
     MODULE._require_checkout_source_sha(app_source_sha, app_source_sha)
-    assert MODULE._synthetic_ridge_bundle_source_sha(metadata) == bundle_source_sha
+    assert MODULE._synthetic_model_bundle_source_sha(metadata) == bundle_source_sha
     assert ARM64_MODULE._bundle_source_sha(metadata) == bundle_source_sha
     assert bundle_source_sha != app_source_sha
     assert (
@@ -56,6 +56,45 @@ def test_model_portability_separates_app_and_bundle_source_revisions() -> None:
         MODULE._require_checkout_source_sha(bundle_source_sha, app_source_sha)
     with pytest.raises(ValueError, match="checked-out HEAD"):
         ARM64_MODULE._bundle_source_sha(metadata, expected_source_sha=app_source_sha)
+
+
+def test_packaged_verifier_accepts_source_bound_synthetic_lightgbm_metadata() -> None:
+    source_sha = "b" * 40
+    metadata = {
+        "source_revision": source_sha,
+        "model_type": "lightgbm",
+        "training_job": {
+            "dataset": {"provider": "synthetic"},
+            "model": {"type": "lightgbm"},
+        },
+    }
+
+    assert MODULE._synthetic_model_bundle_source_sha(metadata) == source_sha
+
+
+@pytest.mark.parametrize(
+    "provider,metadata_type,job_type",
+    [
+        ("alpaca", "ridge", "ridge"),
+        ("synthetic", "ridge", "lightgbm"),
+        ("synthetic", "xgboost", "xgboost"),
+    ],
+    ids=["non-synthetic", "mismatched-type", "unsupported-type"],
+)
+def test_packaged_verifier_rejects_non_synthetic_or_unsupported_model_metadata(
+    provider: str, metadata_type: str, job_type: str
+) -> None:
+    metadata = {
+        "source_revision": "a" * 40,
+        "model_type": metadata_type,
+        "training_job": {
+            "dataset": {"provider": provider},
+            "model": {"type": job_type},
+        },
+    }
+
+    with pytest.raises(ValueError):
+        MODULE._synthetic_model_bundle_source_sha(metadata)
 
 
 def test_arm64_verifier_generates_source_bound_synthetic_bundle(
