@@ -1391,6 +1391,12 @@ class ColabNotebookSetupTests(unittest.TestCase):
         self.assertEqual(sources.index(instructions), 56)
         self.assertEqual(sources.index(workflow), 57)
         compile(workflow, "colab/00_setup.ipynb#t061-lightgbm", "exec")
+        self.assertIn('"t061-lightgbm-hpo-source-preflight"', workflow)
+        self.assertIn('["git", "rev-parse", "HEAD"]', workflow)
+        self.assertLess(
+            workflow.index('"t061-lightgbm-hpo-source-preflight"'),
+            workflow.index("t061_lightgbm_root.mkdir()"),
+        )
         child_programs = {}
         for node in ast.walk(ast.parse(workflow)):
             if isinstance(node, ast.Assign):
