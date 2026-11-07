@@ -213,6 +213,16 @@ class MacOSInstallerTests(unittest.TestCase):
             source,
         )
 
+    def test_release_acceptance_checks_referenced_static_assets_after_homepage(self):
+        source = RELEASE_SCRIPT.read_text(encoding="utf-8")
+        homepage = source.index(
+            'if ! cmp -s "$STATIC_EXPORT/index.html" "$TEST_ROOT/index.html"; then'
+        )
+        asset_check = source.index(
+            'python3 "$ROOT/scripts/verify_macos_static_assets.py" '
+        )
+        self.assertLess(homepage, asset_check)
+
     def test_release_acceptance_uses_a_validated_isolated_test_port(self):
         source = RELEASE_SCRIPT.read_text(encoding="utf-8")
         self.assertIn('QUANTLAB_TEST_PORT=${QUANTLAB_TEST_PORT:-8765}', source)

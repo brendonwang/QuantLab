@@ -2052,7 +2052,9 @@ def check_market_data_ingestion(
     section.locator("svg.ohlcv-chart").wait_for(state="detached", timeout=10000)
     if (
         section.locator(".market-facts strong").all_text_contents() != ["Not loaded"] * 3
-        or section.locator(".market-reports strong").all_text_contents() != ["Not loaded"] * 4
+        or section.locator(".market-reports strong").all_text_contents()
+        != ["Not loaded"] * 4
+        + ["Unavailable — the API exposes a content fingerprint, not a dataset-version identifier."]
     ):
         raise AssertionError("Stored-symbol selection left previous query results visible")
     section.get_by_label("Instrument symbol").fill("QLPOLL")

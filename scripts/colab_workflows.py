@@ -207,6 +207,9 @@ def _validate_training_outputs(
     if (
         result["model_type"] != job["model"]["type"]
         or result["settings"] != job["model"]
+        or not isinstance(manifest.get("provider"), str)
+        or manifest["provider"].casefold() != job["dataset"]["provider"]
+        or job["dataset"]["manifest_sha256"] != manifest_sha256
         or result["dataset_manifest_sha256"] != manifest_sha256
         or result["model_bundle_sha256"] != hashlib.sha256(model_bundle).hexdigest()
         or result["input_files_sha256"] != input_files_sha256
@@ -216,7 +219,7 @@ def _validate_training_outputs(
         or result["validation_mse"] < 0
     ):
         raise ValueError("training result failed provenance or metric validation")
-    synthetic = manifest.get("provider") == "synthetic"
+    synthetic = job["dataset"]["provider"] == "synthetic"
     expected_comparison_fields = {
         "format", "job_id", "dataset_manifest_sha256", "input_files_sha256", "report"
     }
@@ -249,7 +252,7 @@ def _validate_training_outputs(
         raise ValueError("model comparison failed provenance or verification-status validation")
     _, metadata = load_model_bundle(model_bundle)
     if (
-        metadata["training_job"]["job_id"] != job["job_id"]
+        metadata["training_job"] != job
         or metadata["validation_mse"] != result["validation_mse"]
         or metadata.get("source_revision") != source_revision
     ):
@@ -293,6 +296,7 @@ def train(args: argparse.Namespace) -> dict[str, Any]:
         (staged / "training-result.json").write_bytes(result_json)
         (staged / "model-comparison.json").write_bytes(comparison_json)
         (staged / "dataset-manifest.json").write_bytes(dataset_manifest)
+        (staged / "training-job.json").write_bytes(job_bundle)
         (staged / "source-revision.txt").write_text(source_revision + "\n")
         _publish_directory(staged, output_directory)
     return {"result": result, "comparison": comparison, "output_directory": str(output_directory)}

@@ -2240,7 +2240,9 @@ def main() -> None:
                             ["Not loaded"] * 3, timeout=10000
                         )
                         expect(market_panel.locator(".market-reports strong")).to_have_text(
-                            ["Not loaded"] * 4, timeout=10000
+                            ["Not loaded"] * 4
+                            + ["Unavailable — the API exposes a content fingerprint, not a dataset-version identifier."],
+                            timeout=10000,
                         )
 
                         page.get_by_label("Search stored symbols").fill("QL")

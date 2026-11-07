@@ -80,13 +80,14 @@ export default function Home() {
 
   useEffect(() => {
     if (activeSection === "strategies") void loadModels();
-    return () => { modelRequest.current++; };
   }, [activeSection, loadModels]);
 
   useEffect(() => {
     api.health().then(() => setHealth("online")).catch(() => setHealth("offline"));
     void loadStrategies();
-  }, [loadStrategies]);
+    if (location.hash !== "#strategies") void loadModels();
+    return () => { modelRequest.current++; };
+  }, [loadModels, loadStrategies]);
 
   function editStrategy(strategy: Strategy) {
     setEditingId(strategy.id);

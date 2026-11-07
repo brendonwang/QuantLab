@@ -707,9 +707,11 @@ class TrainingRunTests(unittest.TestCase):
                 "training-result.json",
                 "model-comparison.json",
                 "dataset-manifest.json",
+                "training-job.json",
                 "source-revision.txt",
             },
         )
+        self.assertEqual((run_directory / "training-job.json").read_bytes(), job_bundle)
         self.assertEqual(
             (run_directory / "source-revision.txt").read_text(), source_revision + "\n"
         )

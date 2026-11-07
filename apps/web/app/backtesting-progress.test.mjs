@@ -92,6 +92,15 @@ test("a successful history poll retries a failed result read once for the unchan
   assert.doesNotMatch(refreshCatch, /setArtifactRetry/);
 });
 
+test("backtest comparisons show progress and prevent duplicate requests", () => {
+  const source = readFileSync(new URL("./backtesting-panel.tsx", import.meta.url), "utf8");
+  const compareRuns = source.slice(source.indexOf("  async function compareRuns()"), source.indexOf("  const daily ="));
+
+  assert.match(compareRuns, /setComparing\(true\)[\s\S]*?finally \{ if \(requestId === compareRequest\.current\) setComparing\(false\); \}/);
+  assert.match(source, /disabled=\{compareIds\.length < 2 \|\| compareIds\.length > 4 \|\| comparing\}[\s\S]*?\{comparing \? "Comparing…" : "Compare runs"\}[\s\S]*?role="status" aria-live="polite">Comparing the selected runs/);
+  assert.match(source, /\+\+compareRequest\.current; setComparing\(false\); setCompareIds/);
+});
+
 test("equity chart and accessible table align both series to sorted session dates", () => {
   const source = readFileSync(new URL("./backtesting-panel.tsx", import.meta.url), "utf8");
 

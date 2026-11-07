@@ -2972,7 +2972,9 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         )
         self.assertIn(
             'expect(market_panel.locator(".market-reports strong")).to_have_text('
-            '\n                            ["Not loaded"] * 4, timeout=10000',
+            '\n                            ["Not loaded"] * 4\n'
+            '                            + ["Unavailable — the API exposes a content fingerprint, not a dataset-version identifier."],\n'
+            '                            timeout=10000,\n',
             source,
         )
         self.assertIn('Selecting QLSMOKE displayed data before history was retrieved.', source)
@@ -3008,7 +3010,9 @@ class ColabBrowserSmokeTests(unittest.TestCase):
             source,
         )
         self.assertIn(
-            'section.locator(".market-reports strong").all_text_contents() != ["Not loaded"] * 4',
+            'section.locator(".market-reports strong").all_text_contents()\n'
+            '        != ["Not loaded"] * 4\n'
+            '        + ["Unavailable — the API exposes a content fingerprint, not a dataset-version identifier."]',
             source,
         )
         self.assertIn('"snapshot": 1', source)

@@ -151,6 +151,39 @@ def provider_fixtures() -> list[FixtureResponse]:
     ]
 
 
+def assert_fixture_quality_report(quality: object, persisted_fingerprint: str) -> str:
+    if not isinstance(quality, dict):
+        raise AssertionError(f"Market-data quality report is not an object: {quality!r}")
+    expected = {
+        "symbol": "SPY",
+        "start": START.isoformat(),
+        "end": END.isoformat(),
+        "valid": False,
+        "expected_sessions": len(SESSIONS),
+        "observed_sessions": len(RETURNED_SESSIONS),
+        "missing_sessions": [START.isoformat()],
+        "duplicate_sessions": [],
+        "unexpected_sessions": [],
+        "corporate_actions_status_counts": {
+            "unknown": 0,
+            "snapshot": len(RETURNED_SESSIONS),
+            "verified": 0,
+        },
+        "snapshot_sha256": persisted_fingerprint,
+    }
+    mismatches = {
+        name: {"actual": quality.get(name), "expected": value}
+        for name, value in expected.items()
+        if quality.get(name) != value
+    }
+    if mismatches:
+        raise AssertionError(
+            "Market-data quality report differs from the partial-range fixture: "
+            f"{mismatches}"
+        )
+    return quality["snapshot_sha256"]
+
+
 def main() -> None:
     if platform.system() != "Linux":
         raise SystemExit("This browser acceptance check is restricted to Colab/Linux.")
@@ -1179,21 +1212,9 @@ def main() -> None:
                     "in API, DuckDB, or Parquet."
                 )
             quality = observations.get("quality")
-            if (
-                not isinstance(quality, dict)
-                or not quality["valid"]
-                or quality["corporate_actions_status_counts"]
-                != {
-                    "unknown": 0,
-                    "snapshot": len(RETURNED_SESSIONS),
-                    "verified": 0,
-                }
-                or quality["snapshot_sha256"] != input_bars_sha256(persisted)
-            ):
-                raise AssertionError(
-                    "The persisted raw/adjusted bars and action-event snapshot fingerprint differ."
-                )
-            observations["snapshot_sha256"] = quality["snapshot_sha256"]
+            observations["snapshot_sha256"] = assert_fixture_quality_report(
+                quality, input_bars_sha256(persisted)
+            )
             if any(name in os.environ for name in FORBIDDEN_ENV):
                 raise AssertionError("Alpaca credential or rights-review env was present.")
 

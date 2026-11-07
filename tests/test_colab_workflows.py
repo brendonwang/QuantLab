@@ -232,6 +232,10 @@ class ColabWorkflowValidationTests(unittest.TestCase):
         bundle, revision = b"model bytes", "a" * 40
         job = {
             "job_id": "run-1",
+            "dataset": {
+                "provider": "synthetic",
+                "manifest_sha256": hashlib.sha256(manifest_bytes).hexdigest(),
+            },
             "model": {"type": "ridge", "alpha": 1.0},
             "output_schema": {"required": [
                 "job_id", "model_type", "settings", "validation_mse", "model_bundle_sha256",
@@ -253,7 +257,7 @@ class ColabWorkflowValidationTests(unittest.TestCase):
             "report": {"verification_status": "unverified"},
         }
         metadata = {
-            "training_job": {"job_id": "run-1"},
+            "training_job": job,
             "validation_mse": result["validation_mse"],
             "source_revision": revision,
         }
@@ -380,6 +384,7 @@ class ColabWorkflowValidationTests(unittest.TestCase):
     def test_training_output_checks_provenance_and_model_source_revision(self):
         manifest = {
             "files": {"bars.parquet": "b" * 64},
+            "provider": "tiingo",
             "license_review": {"cloud_processing_allowed": True},
         }
         manifest_bytes = json.dumps(manifest, sort_keys=True).encode()
@@ -388,6 +393,10 @@ class ColabWorkflowValidationTests(unittest.TestCase):
         mse = 0.25
         job = {
             "job_id": "run-1",
+            "dataset": {
+                "provider": "tiingo",
+                "manifest_sha256": hashlib.sha256(manifest_bytes).hexdigest(),
+            },
             "model": {"type": "ridge", "alpha": 1.0},
             "output_schema": {
                 "required": [
@@ -419,7 +428,7 @@ class ColabWorkflowValidationTests(unittest.TestCase):
             "report": {"verification_status": "unverified"},
         }
         model_metadata = {
-            "training_job": {"job_id": "run-1"},
+            "training_job": job,
             "validation_mse": mse,
             "source_revision": revision,
         }
@@ -434,6 +443,43 @@ class ColabWorkflowValidationTests(unittest.TestCase):
             )
             self.assertEqual(validated_result, result)
             self.assertEqual(validated_comparison, comparison)
+            model_metadata["training_job"] = {**job, "seed": 99}
+            with self.assertRaisesRegex(ValueError, "model metadata"):
+                WORKFLOWS._validate_training_outputs(
+                    manifest_bytes,
+                    job,
+                    bundle,
+                    json.dumps(result).encode(),
+                    json.dumps(comparison).encode(),
+                    revision,
+                )
+            model_metadata["training_job"] = job
+            mismatched_provider_job = {
+                **job,
+                "dataset": {**job["dataset"], "provider": "alpaca"},
+            }
+            with self.assertRaisesRegex(ValueError, "training result failed provenance"):
+                WORKFLOWS._validate_training_outputs(
+                    manifest_bytes,
+                    mismatched_provider_job,
+                    bundle,
+                    json.dumps(result).encode(),
+                    json.dumps(comparison).encode(),
+                    revision,
+                )
+            mismatched_job = {
+                **job,
+                "dataset": {**job["dataset"], "manifest_sha256": "0" * 64},
+            }
+            with self.assertRaisesRegex(ValueError, "training result failed provenance"):
+                WORKFLOWS._validate_training_outputs(
+                    manifest_bytes,
+                    mismatched_job,
+                    bundle,
+                    json.dumps(result).encode(),
+                    json.dumps(comparison).encode(),
+                    revision,
+                )
             with self.assertRaisesRegex(ValueError, "model metadata"):
                 WORKFLOWS._validate_training_outputs(
                     manifest_bytes,

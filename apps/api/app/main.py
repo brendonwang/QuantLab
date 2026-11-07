@@ -2331,12 +2331,32 @@ def _backtest_worker(stop: Event) -> None:
                         last_persisted = completed
 
                 def persist_artifact_id(artifact_id: str) -> None:
-                    with Session(engine) as artifact_session:
-                        job = artifact_session.get(BacktestJob, job_id)
-                        if job is None or job.status != "running":
-                            raise RuntimeError("backtest job is not running")
-                        job.artifact_id = artifact_id
-                        artifact_session.commit()
+                    last_exception = None
+                    for attempt in range(3):
+                        job_not_running = False
+                        try:
+                            with Session(engine) as artifact_session:
+                                job = artifact_session.get(BacktestJob, job_id)
+                                if job is None or job.status != "running":
+                                    job_not_running = True
+                                    raise RuntimeError("backtest job is not running")
+                                job.artifact_id = artifact_id
+                                artifact_session.commit()
+                            return
+                        except RuntimeError as exception:
+                            if job_not_running:
+                                raise
+                            last_exception = exception
+                        except Exception as exception:
+                            last_exception = exception
+                        logger.warning(
+                            "Backtest artifact ID persistence failed with %s",
+                            type(last_exception).__name__,
+                        )
+                        if attempt < 2 and stop.wait(0.2):
+                            raise last_exception
+                    assert last_exception is not None
+                    raise last_exception
 
                 artifact_id = _execute_backtest(
                     snapshot,

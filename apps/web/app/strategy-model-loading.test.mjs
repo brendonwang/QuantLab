@@ -2,7 +2,18 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
-test("strategy model loads ignore stale success, failure, and section requests", () => {
+test("registered models load on startup and refresh when Strategies is opened", () => {
+  const page = readFileSync(new URL("./page.tsx", import.meta.url), "utf8");
+  const startupEffect = page.match(/useEffect\(\(\) => \{\s*api\.health\(\)[\s\S]*?\n  \}, \[loadModels, loadStrategies\]\);/)?.[0];
+  const sectionEffect = page.match(/useEffect\(\(\) => \{\s*if \(activeSection === "strategies"\) void loadModels\(\);\s*\}, \[activeSection, loadModels\]\);/)?.[0];
+
+  assert.ok(startupEffect);
+  assert.ok(sectionEffect);
+  assert.match(startupEffect, /if \(location\.hash !== "#strategies"\) void loadModels\(\);/);
+  assert.match(sectionEffect, /if \(activeSection === "strategies"\) void loadModels\(\);/);
+});
+
+test("strategy model loads ignore stale success, failure, and unmounted requests", () => {
   const page = readFileSync(new URL("./page.tsx", import.meta.url), "utf8");
 
   assert.match(page, /const requestId = \+\+modelRequest\.current;/);

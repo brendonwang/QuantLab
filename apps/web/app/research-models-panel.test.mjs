@@ -71,6 +71,12 @@ test("imported training-result history labels the manifest provider as unverifie
   }
 });
 
+test("experiment history exposes the registered training-job fingerprint", () => {
+  const panel = readFileSync(new URL("./research-models-panel.tsx", import.meta.url), "utf8");
+
+  assert.match(panel, /Training job SHA-256: <code>\{run\.training_job_sha256 \?\? "Unavailable"\}<\/code>/);
+});
+
 test("Research / Models registers provider rights before importing bundles and results", () => {
   const panel = readFileSync(new URL("./research-models-panel.tsx", import.meta.url), "utf8");
   const manifestStart = panel.indexOf('aria-label="Training manifest registration"');

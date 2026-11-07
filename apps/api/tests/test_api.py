@@ -645,6 +645,7 @@ class ApiTest(unittest.TestCase):
         class JobSession:
             scalar_calls = 0
             commits = 0
+            failed_commit = False
 
             def __init__(self, _engine):
                 pass
@@ -653,6 +654,9 @@ class ApiTest(unittest.TestCase):
                 return self
 
             def __exit__(self, *_args):
+                if type(self).failed_commit:
+                    job.artifact_id = None
+                    type(self).failed_commit = False
                 return None
 
             def scalar(self, _query):
@@ -664,6 +668,9 @@ class ApiTest(unittest.TestCase):
 
             def commit(self):
                 type(self).commits += 1
+                if type(self).commits == 2:
+                    type(self).failed_commit = True
+                    raise RuntimeError("temporary database failure")
 
         artifact_id = "a" * 64
         observed = []
@@ -680,15 +687,135 @@ class ApiTest(unittest.TestCase):
             patch("app.main._ensure_database", return_value=object()),
             patch("app.main.Session", JobSession),
             patch("app.main._execute_backtest", side_effect=execute),
+            self.assertLogs("app.main", level="WARNING") as logs,
         ):
             _backtest_worker(stop)
 
         self.assertEqual(observed, [("running", artifact_id)])
-        self.assertEqual(JobSession.commits, 3)
+        self.assertEqual(JobSession.commits, 4)
         self.assertEqual(
             (job.status, job.phase, job.artifact_id),
             ("completed", "completed", artifact_id),
         )
+        self.assertIn("Backtest artifact ID persistence failed with RuntimeError", logs.output[0])
+
+    def test_backtest_worker_fails_persistent_artifact_id_write_and_processes_next_job(self):
+        main._worker_stop.set()
+        main._worker.join()
+
+        jobs = [
+            SimpleNamespace(
+                id=job_id,
+                status="queued",
+                phase="queued",
+                started_at=None,
+                finished_at=None,
+                artifact_id=None,
+                error=None,
+                created_at=datetime.now(timezone.utc),
+                snapshot={"worker_job_id": job_id, "parameters": {}},
+            )
+            for job_id in (1, 2, 3)
+        ]
+        artifact_ids = {1: "a" * 64, 2: "b" * 64, 3: "c" * 64}
+
+        class WorkerStop:
+            requested = False
+            waits = 0
+
+            def is_set(self):
+                return self.requested
+
+            def wait(self, _timeout):
+                self.waits += 1
+                return self.requested
+
+            def set(self):
+                self.requested = True
+
+        class JobSession:
+            commits = 0
+            artifact_commit_failures = 0
+            scalar_calls = 0
+
+            def __init__(self, _engine):
+                self.job = None
+                self.failed_commit = False
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                if self.failed_commit:
+                    self.job.artifact_id = None
+                return None
+
+            def scalar(self, _query):
+                type(self).scalar_calls += 1
+                if type(self).scalar_calls % 2 == 1:
+                    self.job = next((job for job in jobs if job.status == "queued"), None)
+                    return self.job
+                return None
+
+            def get(self, _model, job_id):
+                self.job = jobs[job_id - 1]
+                return self.job
+
+            def commit(self):
+                type(self).commits += 1
+                if (
+                    self.job.id == 1
+                    and self.job.status == "running"
+                    and self.job.artifact_id == artifact_ids[1]
+                ):
+                    type(self).artifact_commit_failures += 1
+                    self.failed_commit = True
+                    raise RuntimeError("permanent artifact ID persistence failure")
+                if (
+                    self.job.id == 3
+                    and self.job.status == "running"
+                    and self.job.artifact_id == artifact_ids[3]
+                ):
+                    self.failed_commit = True
+                    stop.set()
+                    raise RuntimeError("artifact ID persistence interrupted by shutdown")
+
+        stop = WorkerStop()
+        published = []
+
+        def execute(snapshot, _settings, _progress, *, artifact_id_callback):
+            job_id = snapshot["worker_job_id"]
+            artifact_id_callback(artifact_ids[job_id])
+            published.append(job_id)
+            return artifact_ids[job_id]
+
+        with (
+            patch("app.main.Settings.from_env", return_value=object()),
+            patch("app.main._ensure_database", return_value=object()),
+            patch("app.main.Session", JobSession),
+            patch("app.main._execute_backtest", side_effect=execute) as execute_backtest,
+            self.assertLogs("app.main", level="WARNING") as logs,
+        ):
+            _backtest_worker(stop)
+
+        self.assertEqual(JobSession.artifact_commit_failures, 3)
+        self.assertEqual(JobSession.commits, 11)
+        self.assertEqual(execute_backtest.call_count, 3)
+        self.assertEqual(published, [2])
+        self.assertEqual(stop.waits, 3)
+        self.assertEqual(
+            (jobs[0].status, jobs[0].phase, jobs[0].artifact_id),
+            ("failed", "failed", None),
+        )
+        self.assertEqual(
+            (jobs[1].status, jobs[1].phase, jobs[1].artifact_id),
+            ("completed", "completed", artifact_ids[2]),
+        )
+        self.assertEqual(
+            (jobs[2].status, jobs[2].phase, jobs[2].artifact_id),
+            ("failed", "failed", None),
+        )
+        self.assertIn("Backtest job 1 failed with RuntimeError", "\n".join(logs.output))
 
     def test_backtest_worker_retries_transient_finalization_commit_failure(self):
         main._worker_stop.set()

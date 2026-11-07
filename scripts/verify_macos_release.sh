@@ -216,6 +216,7 @@ if ! cmp -s "$STATIC_EXPORT/index.html" "$TEST_ROOT/index.html"; then
   echo "Installed app did not serve the supplied static export homepage." >&2
   exit 1
 fi
+python3 "$ROOT/scripts/verify_macos_static_assets.py" "$STATIC_EXPORT" "$TEST_ROOT/index.html" "$BASE_URL"
 
 if [ "$REQUIRE_STATIC_EXPORT" = 1 ]; then
   run_packaged_model_check \
