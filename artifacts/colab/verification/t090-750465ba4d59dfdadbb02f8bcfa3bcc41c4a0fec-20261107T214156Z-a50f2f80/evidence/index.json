@@ -1,0 +1,55 @@
+{
+  "run_id": "20261107T214156Z-a50f2f80",
+  "records": [
+    {
+      "source_sha": "750465ba4d59dfdadbb02f8bcfa3bcc41c4a0fec",
+      "file": "quantlab-verification-750465ba4d59dfdadbb02f8bcfa3bcc41c4a0fec-20261107T214156Z-a50f2f80.json",
+      "sha256": "89454ffe75a417b0e0c04ba0b46cb55a3a06a7bb3c1a32d28ca53bd2e8ea3d9e"
+    },
+    {
+      "source_sha": "750465ba4d59dfdadbb02f8bcfa3bcc41c4a0fec",
+      "file": "quantlab-verification-750465ba4d59dfdadbb02f8bcfa3bcc41c4a0fec-20261107T214156Z-a50f2f80.log",
+      "sha256": "efed0ff7820a704b8cce0549738296a1275ce7e8db021462a784784042389218"
+    },
+    {
+      "source_sha": "750465ba4d59dfdadbb02f8bcfa3bcc41c4a0fec",
+      "file": "t087-750465ba4d59dfdadbb02f8bcfa3bcc41c4a0fec-20261107T214156Z-a50f2f80-backtesting.json",
+      "sha256": "8bc92538d0e069f8cad9d6d7d1bd53e70eb7d5581e0de4a2c53b7ef4ba03000c"
+    },
+    {
+      "source_sha": "750465ba4d59dfdadbb02f8bcfa3bcc41c4a0fec",
+      "file": "t087-750465ba4d59dfdadbb02f8bcfa3bcc41c4a0fec-20261107T214156Z-a50f2f80-market-data.json",
+      "sha256": "6f2af663bcd6a93bd670c9cb3722ad27fb85e7c58f502c19f1a54869974663d4"
+    },
+    {
+      "source_sha": "750465ba4d59dfdadbb02f8bcfa3bcc41c4a0fec",
+      "file": "t087-750465ba4d59dfdadbb02f8bcfa3bcc41c4a0fec-20261107T214156Z-a50f2f80-research-models.json",
+      "sha256": "82529b53fe54b59978670cdcf0ec0b8a7744aa56503ee04a4e843c1169142990"
+    },
+    {
+      "source_sha": "750465ba4d59dfdadbb02f8bcfa3bcc41c4a0fec",
+      "file": "t087-750465ba4d59dfdadbb02f8bcfa3bcc41c4a0fec-20261107T214156Z-a50f2f80-strategies.json",
+      "sha256": "9e1d9809adab3da50ae866272ebbed1d26cac78c0e1eddd53f3d4ef7fb0d7d33"
+    },
+    {
+      "source_sha": "93bb422178260501aa4ef3ca5501e257d8fafc7e",
+      "file": "quantlab-verification-93bb422178260501aa4ef3ca5501e257d8fafc7e-20261107T214156Z-a50f2f80.json",
+      "sha256": "b1c06460dd7bbc3b688d27f830fab4f25f7e112badf98e599a5ae10de3b54d77"
+    },
+    {
+      "source_sha": "93bb422178260501aa4ef3ca5501e257d8fafc7e",
+      "file": "quantlab-verification-93bb422178260501aa4ef3ca5501e257d8fafc7e-20261107T214156Z-a50f2f80.log",
+      "sha256": "c728c3c52a1a5c5bdc6ddb427dfc749a9dfcc10de690e3204c7256a412d01c91"
+    },
+    {
+      "source_sha": "b89b981146e96c211648a6c89c178f1908925e50",
+      "file": "quantlab-verification-b89b981146e96c211648a6c89c178f1908925e50-20261107T214156Z-a50f2f80.json",
+      "sha256": "3ccab2975ab02db1a699761ece0728be7f3dd0c2dcf0ec90d980baf921ac9fe2"
+    },
+    {
+      "source_sha": "b89b981146e96c211648a6c89c178f1908925e50",
+      "file": "quantlab-verification-b89b981146e96c211648a6c89c178f1908925e50-20261107T214156Z-a50f2f80.log",
+      "sha256": "941c4dd25682fbd815f89649797630ad79225fcf7e990af66d148e4230614d04"
+    }
+  ]
+}

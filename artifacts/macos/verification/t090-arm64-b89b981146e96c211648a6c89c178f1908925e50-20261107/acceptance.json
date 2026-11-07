@@ -6,7 +6,7 @@
     "paper lifecycle risk controls",
     "portfolio optimizer",
     "synthetic model load and inference",
-    "shared-core parity",
+    "shared-core functions exercised",
     "SQLite integrity",
     "DuckDB and Parquet round-trip",
     "stored-market search",

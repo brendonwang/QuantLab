@@ -1,0 +1,54 @@
+{
+  "architecture": "x86_64",
+  "entries": [
+    {
+      "heading_navigation_checks": {
+        "desktop": {
+          "heading": "Strategies",
+          "navigation": "Main navigation",
+          "passed": true
+        },
+        "mobile": {
+          "320": {
+            "heading": "Strategies",
+            "navigation": "Mobile navigation",
+            "passed": true
+          },
+          "390": {
+            "heading": "Strategies",
+            "navigation": "Mobile navigation",
+            "passed": true
+          }
+        }
+      },
+      "responsive_metrics": {
+        "320": {
+          "bodyWidth": 320,
+          "controls": [],
+          "documentWidth": 320,
+          "sectionLeft": 16,
+          "sectionRight": 304,
+          "sectionVisible": true,
+          "tables": [],
+          "viewport": 320
+        },
+        "390": {
+          "bodyWidth": 390,
+          "controls": [],
+          "documentWidth": 390,
+          "sectionLeft": 16,
+          "sectionRight": 374,
+          "sectionVisible": true,
+          "tables": [],
+          "viewport": 390
+        }
+      },
+      "section": "strategies",
+      "status": "passed"
+    }
+  ],
+  "format": "quantlab-t087-responsive-acceptance-v1",
+  "platform": "Linux",
+  "source_sha": "750465ba4d59dfdadbb02f8bcfa3bcc41c4a0fec",
+  "static_export_source_sha": "750465ba4d59dfdadbb02f8bcfa3bcc41c4a0fec"
+}

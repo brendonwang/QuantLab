@@ -1,0 +1,39 @@
+{
+  "format": "quantlab-macos-model-portability-v1",
+  "status": "passed",
+  "checked_on": "2026-11-07",
+  "platform": "macOS ARM64",
+  "app_source_sha": "750465ba4d59dfdadbb02f8bcfa3bcc41c4a0fec",
+  "bundle_source_sha": "750465ba4d59dfdadbb02f8bcfa3bcc41c4a0fec",
+  "model_bundle_sha256": "e666b576e6253237681a3ce28014d47f06fa42f045c1f98375f738d1fac44cc9",
+  "colab_run_id": "20261107T214156Z-a50f2f80",
+  "colab_model_smoke_archive": "artifacts/colab/verification/t057-ridge-portability-750465ba4d59dfdadbb02f8bcfa3bcc41c4a0fec-20261107T214156Z-a50f2f80/quantlab-ridge-smoke-750465ba4d59dfdadbb02f8bcfa3bcc41c4a0fec-e47c0a09a658.zip",
+  "colab_model_smoke_archive_sha256": "ce911505e627b45a8813a32f4225e3eff5f8cc1687b0d6e30f3b288e53198f07",
+  "training_result_sha256": "290ed705cf27ba2555c2b540c780df463650c50655e66d038bf8d60fea480352",
+  "synthetic_fixture_manifest_sha256": "d67f361b2790436088c0c778d5180d1129713d5e3a94c05f6f5e597db5cd6357",
+  "synthetic_smoke_receipt_sha256": "b761852f992ec769fbdd3525b9759e1d1e16c1238fc0bc594b00e28441e5c0ee",
+  "inference": {
+    "symbol": "QLSMOKE",
+    "signal_session": "2024-01-02",
+    "expected_absolute_return_5d": 0.001473771885,
+    "reference_parity_error": 0.0
+  },
+  "checks": {
+    "macos_arm64_model_import": "passed",
+    "explicit_registration_and_activation": "passed",
+    "forecast_only_inference": "passed",
+    "training_result_import": "passed",
+    "restart_stability": "passed",
+    "training_result_persisted_after_restart": true,
+    "orders": 0,
+    "portfolio_targets": "absent"
+  },
+  "data_scope": "generated synthetic only; provider credentials unset; no performance claim",
+  "sandbox_denied_attempt": {
+    "status": "loopback bind denied by restricted sandbox",
+    "log": "artifacts/macos/verification/t057-ridge-portability-750465ba4d59dfdadbb02f8bcfa3bcc41c4a0fec-20261107T214156Z-a50f2f80/acceptance-sandbox-denied.txt",
+    "log_sha256": "1cf4e06bed1bd59458fb85f2d23a7f4b9d9534082066f95ecf3c003589eb2a03"
+  },
+  "acceptance_log": "artifacts/macos/verification/t057-ridge-portability-750465ba4d59dfdadbb02f8bcfa3bcc41c4a0fec-20261107T214156Z-a50f2f80/acceptance.txt",
+  "acceptance_log_sha256": "5601b38d2d2731c1a9c3033c20da2ce73e9f2c199eddad730d59df498381cc65"
+}

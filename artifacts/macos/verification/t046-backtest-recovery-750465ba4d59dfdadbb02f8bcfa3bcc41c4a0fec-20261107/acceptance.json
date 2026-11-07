@@ -1,0 +1,27 @@
+{
+  "format": "quantlab-t046-backtest-recovery-v1",
+  "status": "passed",
+  "checked_on": "2026-11-07",
+  "platform": "macOS ARM64",
+  "app_source_sha": "750465ba4d59dfdadbb02f8bcfa3bcc41c4a0fec",
+  "colab_run_id": "20261107T214156Z-a50f2f80",
+  "test_node_ids": [
+    "apps/api/tests/test_api.py::ApiTest::test_backtest_submission_recovers_persisted_artifact_after_api_restart",
+    "apps/api/tests/test_api.py::ApiTest::test_recovery_completes_valid_artifact_and_fails_missing_artifacts",
+    "apps/api/tests/test_api.py::ApiTest::test_backtest_worker_commits_artifact_id_before_finalization",
+    "apps/api/tests/test_api.py::ApiTest::test_backtest_worker_fails_persistent_artifact_id_write_and_processes_next_job"
+  ],
+  "tests": 4,
+  "pytest_elapsed_seconds": 6.32,
+  "wall_elapsed_seconds": 7.25,
+  "warnings": 12,
+  "checks": [
+    "restart recovers the persisted backtest artifact",
+    "valid artifact recovers; missing and invalid artifacts fail closed with results and exports unavailable",
+    "worker commits artifact ID before finalization",
+    "worker handles persistent artifact ID write failure and processes next job"
+  ],
+  "data_scope": "generated synthetic fixtures only; provider credentials and rights-review variables unset; no external provider requests or broker orders",
+  "acceptance_log": "artifacts/macos/verification/t046-backtest-recovery-750465ba4d59dfdadbb02f8bcfa3bcc41c4a0fec-20261107/acceptance.txt",
+  "acceptance_log_sha256": "fdd3ecd579592debc0cbbe3146bc1cbe67464cdb6a3e3f7433eadd5f29e852ee"
+}
