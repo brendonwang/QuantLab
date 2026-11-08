@@ -404,6 +404,39 @@ class FakeBroker:
         return canceled
 
 
+class CredentialLookupTest(unittest.TestCase):
+    def test_credential_lookups_can_be_disabled_without_reading_provider_credentials(self):
+        import app.credentials as credentials
+
+        reads = []
+
+        class TrackingEnvironment(dict):
+            def get(self, name, default=None):
+                reads.append(name)
+                return super().get(name, default)
+
+        environment = TrackingEnvironment(
+            {
+                "QUANTLAB_DISABLE_CREDENTIAL_LOOKUPS": "1",
+                "TIINGO_API_TOKEN": "fixture-token",
+            }
+        )
+        with patch.object(credentials, "os", SimpleNamespace(environ=environment)), patch.object(
+            credentials, "_keychain_read"
+        ) as keychain_read:
+            self.assertIsNone(credentials.get_credential("TIINGO_API_TOKEN"))
+            self.assertEqual(
+                credentials.credential_status("TIINGO_API_TOKEN"),
+                {"configured": False, "environment_override": False},
+            )
+
+        self.assertEqual(
+            reads,
+            ["QUANTLAB_DISABLE_CREDENTIAL_LOOKUPS"] * 2,
+        )
+        keychain_read.assert_not_called()
+
+
 class ApiTest(unittest.TestCase):
     def setUp(self):
         self.temp_dir = tempfile.TemporaryDirectory()

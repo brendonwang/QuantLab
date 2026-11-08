@@ -91,9 +91,15 @@ def _keychain_read(name: str) -> str | None:
         _release(item)
 
 
+def _credential_lookups_disabled() -> bool:
+    return os.environ.get("QUANTLAB_DISABLE_CREDENTIAL_LOOKUPS") == "1"
+
+
 def get_credential(name: str) -> str | None:
     if name not in _ACCOUNTS:
         raise ValueError("unknown credential")
+    if _credential_lookups_disabled():
+        return None
     environment = os.environ.get(name)
     if environment and environment.strip():
         return environment
@@ -106,6 +112,8 @@ def get_credential(name: str) -> str | None:
 def credential_status(name: str) -> dict[str, bool]:
     if name not in _ACCOUNTS:
         raise ValueError("unknown credential")
+    if _credential_lookups_disabled():
+        return {"configured": False, "environment_override": False}
     environment = bool(os.environ.get(name, "").strip())
     try:
         configured = environment or bool(_keychain_read(name))
