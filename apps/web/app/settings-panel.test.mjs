@@ -15,10 +15,20 @@ test("settings diagnostics loading state is announced to assistive technology", 
 });
 
 test("storage table has an accessible caption and column headers", () => {
-  const table = source.match(/<div className="table-scroll"><table>(.*?)<\/table><\/div>/s)?.[1];
+  const wrapper = source.match(/<div className="table-scroll"([^>]*)><table>(.*?)<\/table><\/div>/s);
+  assert.ok(wrapper, "storage table must have a scroll wrapper");
+  assert.match(wrapper[1], /role="region"/);
+  assert.match(wrapper[1], /aria-label="Managed storage locations and usage table"/);
+  assert.match(wrapper[1], /tabIndex=\{0\}/);
+  const table = wrapper[2];
   assert.ok(table, "storage table must exist");
   assert.match(table, /<caption>Managed storage locations and usage<\/caption>/);
   assert.equal((table.match(/<th scope="col">/g) ?? []).length, 4);
+});
+
+test("storage table scroll region has a visible keyboard focus cue", () => {
+  const styles = readFileSync(new URL("./globals.css", import.meta.url), "utf8");
+  assert.match(styles, /\.settings-section \.table-scroll:focus-visible\{outline:2px solid var\(--green\);outline-offset:2px\}/);
 });
 
 test("missing paper risk settings leave diagnostics visible and risk editing disabled", () => {
