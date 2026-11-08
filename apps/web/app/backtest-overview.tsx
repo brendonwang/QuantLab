@@ -171,7 +171,7 @@ export default function BacktestOverview({ refreshKey }: { refreshKey: number })
           {trainingResults === null ? <span>Imported results unavailable.</span> : trainingResults.length ? (
             <ul className="overview-job-list overview-training-history-list" aria-label="Recent imported training results">
               {trainingResults.slice(0, 5).map(result => <li key={result.artifact_id}>
-                <span>Colab result · {result.job_id} · {result.model_type} / {result.target} · reported validation MSE {result.validation_mse.toExponential(4)}</span>
+                <span>Colab result · {result.job_id} · {result.model_type} / {result.target} · {result.validation_mse === null ? "validation MSE withheld by rights review" : `reported validation MSE ${result.validation_mse.toExponential(4)}`}</span>
                 <span>{result.imported_at.slice(0, 10)} · unverified</span>
               </li>)}
             </ul>
