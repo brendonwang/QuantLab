@@ -2061,6 +2061,39 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         self.assertIn("restarted_result.json() != artifact", focused_flow)
         self.assertIn("restarted_export.json() != artifact", focused_flow)
         self.assertIn("restarted_job_data.get(\"id\") != job_id", focused_flow)
+        self.assertEqual(
+            focused_flow.count("assert_completed_backtest_ui(page, job_id)"), 2
+        )
+        first_ui_check = focused_flow.index("assert_completed_backtest_ui(page, job_id)")
+        restart = focused_flow.index("process = restart_smoke_api(")
+        reload = focused_flow.index('page.reload(wait_until="domcontentloaded"')
+        reselection = focused_flow.index('run_select.select_option(str(job_id))')
+        second_ui_check = focused_flow.rindex("assert_completed_backtest_ui(page, job_id)")
+        self.assertLess(first_ui_check, restart)
+        self.assertLess(restart, reload)
+        self.assertLess(reload, reselection)
+        self.assertLess(reselection, second_ui_check)
+        self.assertIn('run_select.select_option(str(job_id))', focused_flow)
+        self.assertIn('hashlib.sha256(export.body()).hexdigest()', focused_flow)
+        self.assertIn('hashlib.sha256(result_response.body()).hexdigest()', focused_flow)
+        self.assertIn("result_sha256 != export_sha256", focused_flow)
+        restarted_result_hash = focused_flow.index(
+            'hashlib.sha256(restarted_result.body()).hexdigest() != result_sha256'
+        )
+        restarted_export_hash = focused_flow.index(
+            'hashlib.sha256(restarted_export.body()).hexdigest() != export_sha256'
+        )
+        self.assertLess(restart, restarted_result_hash)
+        self.assertLess(restart, restarted_export_hash)
+        self.assertIn('date.fromisoformat(payload["start"]) <= holdout_end', focused_flow)
+        self.assertIn("require_post_holdout=True", focused_flow)
+        self.assertIn("validate_model_backtest_artifact(", focused_flow)
+        self.assertIn("source_revision=source_revision", focused_flow)
+        self.assertIn("expected_bundle_version=expected_bundle_version", focused_flow)
+        self.assertIn("model_id=model_id", focused_flow)
+        self.assertIn('manifest.get("provider_labels") != ["synthetic"]', source)
+        self.assertIn('manifest.get("license_labels") != ["generated"]', source)
+        self.assertIn('"synthetic_only": True', source)
 
     def test_t048_browser_acceptance_covers_generated_job_lifecycle_and_hashes(self):
         source = SCRIPT.read_text(encoding="utf-8")

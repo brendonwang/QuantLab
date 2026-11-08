@@ -1990,9 +1990,15 @@ def _execute_backtest(
             and not isinstance(model_registration.get("dataset_license_review"), dict)
         ):
             raise ValueError("registered model dataset rights review is missing")
-        holdout_start = date.fromisoformat(training_job["dataset"]["holdout_start"])
-        if start < holdout_start:
-            raise ValueError("backtest starts before model out-of-sample holdout")
+        bundle_holdout_end = training_dataset["holdout_end"]
+        if "holdout_end" in model_registration and (
+            not isinstance(model_registration["holdout_end"], str)
+            or model_registration["holdout_end"] != bundle_holdout_end
+        ):
+            raise ValueError("registered model final holdout does not match its bundle")
+        holdout_end = date.fromisoformat(bundle_holdout_end)
+        if start <= holdout_end:
+            raise ValueError("backtest must start strictly after model final holdout")
     sessions = xnys_sessions(start, end)
     if not sessions:
         raise ValueError("requested range has no XNYS sessions")
@@ -5688,9 +5694,9 @@ def submit_backtest(payload: BacktestCreate, session: Session = Depends(get_sess
                 dataset_license_review = registered_dataset_manifest.get("license_review")
             if training_dataset["provider"] != "synthetic" and dataset_license_review is None:
                 raise ValueError("model dataset rights review is not registered")
-            holdout_start = date.fromisoformat(training_dataset["holdout_start"])
-            if payload.start < holdout_start:
-                raise ValueError("backtest starts before model out-of-sample holdout")
+            holdout_end = date.fromisoformat(training_dataset["holdout_end"])
+            if payload.start <= holdout_end:
+                raise ValueError("backtest must start strictly after model final holdout")
             model_registration = {
                 "artifact_id": registration.artifact_id,
                 "target": registration.target,
@@ -5698,6 +5704,7 @@ def submit_backtest(payload: BacktestCreate, session: Session = Depends(get_sess
                 "bundle_version": registration.bundle_version,
                 "feature_columns": registration.feature_columns,
                 "registry_version": registration.registry_version,
+                "holdout_end": holdout_end.isoformat(),
                 "provenance_verified": False,
                 "dataset_provider": training_dataset["provider"],
                 "dataset_manifest_sha256": training_dataset["manifest_sha256"],

@@ -5990,7 +5990,7 @@ class ApiTest(unittest.TestCase):
         registered = self.client.post(f"/api/models/{artifact_id}/register")
         self.assertEqual(registered.status_code, 201)
 
-        def submit(config, start="2025-01-13"):
+        def submit(config, start="2025-07-01"):
             strategy = self.client.post(
                 "/api/strategies", json={"name": "Model selection", "config": config}
             ).json()
@@ -5999,7 +5999,7 @@ class ApiTest(unittest.TestCase):
                 json={
                     "strategy_id": strategy["id"],
                     "start": start,
-                    "end": "2025-01-17",
+                    "end": "2025-07-07",
                     "initial_cash": 10000,
                     "participation_rate": 0.01,
                     "commission_bps": 0,
@@ -6046,9 +6046,13 @@ class ApiTest(unittest.TestCase):
         with Session(engine) as session:
             session.get(ModelRegistration, artifact_id).validation_mse = 0.0025
             session.commit()
-        self.assertEqual(submit(config, start="2025-01-09").status_code, 422)
+        for invalid_start in ("2025-01-09", "2025-01-13", "2025-01-10", "2025-06-30"):
+            with self.subTest(start=invalid_start):
+                self.assertEqual(submit(config, start=invalid_start).status_code, 422)
+        with Session(engine) as session:
+            self.assertEqual(session.query(BacktestJob).count(), 0)
 
-        start, end = date(2025, 1, 13), date(2025, 1, 17)
+        start, end = date(2025, 7, 1), date(2025, 7, 7)
         feature_sessions = (
             *xnys_sessions(
                 previous_xnys_session(start) - timedelta(days=365), start - timedelta(days=1)
@@ -6070,13 +6074,14 @@ class ApiTest(unittest.TestCase):
                         close * 0.99,
                         close,
                         100_000,
-                        "Fixture",
+                        "synthetic",
                         "local only",
                         close,
                         close * 1.01,
                         close * 0.99,
                         close,
                         adjusted_volume=100_000,
+                        data_origin="synthetic_generated",
                         corporate_actions_status="verified",
                     )
                 )
@@ -6087,19 +6092,55 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(response.status_code, 202, response.text)
         with Session(engine) as session:
             snapshot = session.get(BacktestJob, response.json()["id"]).snapshot
-        unreviewed_snapshot = {**snapshot, "model_registration": {
-            **snapshot["model_registration"], "dataset_license_review": None
-        }}
+        unreviewed_snapshot = {
+            **snapshot,
+            "model_registration": {
+                **snapshot["model_registration"],
+                "dataset_license_review": None,
+            },
+        }
         with self.assertRaisesRegex(ValueError, "dataset rights review"):
             _execute_backtest(unreviewed_snapshot, settings)
-        before_holdout = {
+        self.assertEqual(snapshot["model_registration"]["holdout_end"], "2025-06-30")
+        for invalid_start in ("2025-01-09", "2025-01-13", "2025-01-10", "2025-06-30"):
+            with self.subTest(worker_start=invalid_start):
+                invalid_snapshot = {
+                    **snapshot,
+                    "parameters": {**snapshot["parameters"], "start": invalid_start},
+                }
+                with self.assertRaisesRegex(ValueError, "strictly after model final holdout"):
+                    _execute_backtest(invalid_snapshot, settings)
+        mismatched_holdout = {
             **snapshot,
-            "parameters": {**snapshot["parameters"], "start": "2025-01-09"},
+            "model_registration": {
+                **snapshot["model_registration"],
+                "holdout_end": "2025-06-29",
+            },
         }
-        with self.assertRaisesRegex(ValueError, "out-of-sample holdout"):
-            _execute_backtest(before_holdout, settings)
+        with self.assertRaisesRegex(ValueError, "final holdout does not match"):
+            _execute_backtest(mismatched_holdout, settings)
+        legacy_snapshot = {
+            **snapshot,
+            "model_registration": {
+                key: value
+                for key, value in snapshot["model_registration"].items()
+                if key != "holdout_end"
+            },
+        }
+        legacy_in_holdout = {
+            **legacy_snapshot,
+            "parameters": {**legacy_snapshot["parameters"], "start": "2025-01-13"},
+        }
+        with self.assertRaisesRegex(ValueError, "strictly after model final holdout"):
+            _execute_backtest(legacy_in_holdout, settings)
+        legacy_artifact = BacktestArtifactStore(settings.backtests_dir).read(
+            _execute_backtest(legacy_snapshot, settings)
+        )
+        self.assertEqual(legacy_artifact["result"]["daily"][0]["session"], "2025-07-01")
+        self.assertTrue(legacy_artifact["result"]["daily"])
         artifact = _execute_backtest(snapshot, settings)
-        manifest = BacktestArtifactStore(settings.backtests_dir).read(artifact)["manifest"]
+        saved_artifact = BacktestArtifactStore(settings.backtests_dir).read(artifact)
+        manifest = saved_artifact["manifest"]
         params = manifest["parameters"]
         self.assertEqual(params["model_artifact_id"], artifact_id)
         self.assertEqual(params["model_target"], "absolute_five_session_open_to_open_return")
@@ -6112,6 +6153,9 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(
             params["model_dataset_license_review"], training_manifest["license_review"]
         )
+        self.assertEqual(manifest["provider_labels"], ["synthetic"])
+        self.assertEqual(manifest["data_origins"], ["synthetic_generated"])
+        self.assertTrue(saved_artifact["result"]["daily"])
         signal = manifest["events"][0]["signals"][0]
         self.assertAlmostEqual(signal["expected_absolute_return_5d"], 0.05)
         self.assertAlmostEqual(
@@ -6152,6 +6196,15 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(alpaca_response.status_code, 202, alpaca_response.text)
         with Session(engine) as session:
             alpaca_snapshot = session.get(BacktestJob, alpaca_response.json()["id"]).snapshot
+        unreviewed_alpaca_snapshot = {
+            **alpaca_snapshot,
+            "model_registration": {
+                **alpaca_snapshot["model_registration"],
+                "dataset_license_review": None,
+            },
+        }
+        with self.assertRaisesRegex(ValueError, "dataset rights review"):
+            _execute_backtest(unreviewed_alpaca_snapshot, settings)
         alpaca_backtest = _execute_backtest(alpaca_snapshot, settings)
         alpaca_artifact = BacktestArtifactStore(settings.backtests_dir).read(
             alpaca_backtest

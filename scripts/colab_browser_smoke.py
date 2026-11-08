@@ -905,10 +905,12 @@ def run_registered_ridge_backtest(
         raise RuntimeError(
             "The first result-read retry must recover the submitted job without resubmission."
         )
+    assert_completed_backtest_ui(page, job_id)
     page.unroute(result_route, retry_result_read)
     export = page.request.get(f"{BASE_URL}/api/backtests/{job_id}/export", timeout=30000)
     if export.status != 200:
         raise RuntimeError(f"Model-backed backtest export failed: HTTP {export.status}.")
+    export_sha256 = hashlib.sha256(export.body()).hexdigest()
     artifact = export.json()
     manifest = artifact.get("manifest", {})
     data_end = next_xnys_session(SMOKE_BACKTEST_END).isoformat()
@@ -970,10 +972,12 @@ def run_registered_ridge_backtest(
         f"{BASE_URL}/api/backtests/{job_id}/result", timeout=30000
     )
     job_response = page.request.get(f"{BASE_URL}/api/backtests/{job_id}", timeout=30000)
+    result_sha256 = hashlib.sha256(result_response.body()).hexdigest()
     persisted_job = job_response.json()
     if (
         result_response.status != 200
         or result_response.json() != artifact
+        or result_sha256 != export_sha256
         or job_response.status != 200
         or persisted_job.get("id") != job_id
         or persisted_job.get("status") != "completed"
@@ -1002,8 +1006,10 @@ def run_registered_ridge_backtest(
     if (
         restarted_result.status != 200
         or restarted_result.json() != artifact
+        or hashlib.sha256(restarted_result.body()).hexdigest() != result_sha256
         or restarted_export.status != 200
         or restarted_export.json() != artifact
+        or hashlib.sha256(restarted_export.body()).hexdigest() != export_sha256
         or restarted_job.status != 200
         or restarted_job_data.get("id") != job_id
         or restarted_job_data.get("status") != "completed"
@@ -1014,6 +1020,14 @@ def run_registered_ridge_backtest(
             "Model backtest job, result, export, and run ID did not persist across restart."
         )
     page.remove_listener("request", count_backtest_submission)
+    page.get_by_role("link", name="Backtesting").click()
+    wait_for_main_heading(page, "Backtesting")
+    backtest_section = page.get_by_role("region", name="Backtest jobs and results")
+    run_select = backtest_section.locator(".bt-job-select select")
+    run_select.wait_for(timeout=30000)
+    run_select.select_option(str(job_id))
+    backtest_section.get_by_role("heading", name="Performance").wait_for(timeout=30000)
+    assert_completed_backtest_ui(page, job_id)
     page.get_by_role("link", name="Research / Models").click()
     wait_for_main_heading(page, "Research / Models")
     page.locator('[aria-label="Active models"]').filter(has_text=model_id).wait_for(

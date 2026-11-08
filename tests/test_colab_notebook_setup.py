@@ -207,10 +207,18 @@ class ColabNotebookSetupTests(unittest.TestCase):
         self.assertIn(archive_name, instructions)
         self.assertIn(f't049_model_archive_name = "{archive_name}"', smoke)
         self.assertIn(f't049_model_archive_sha256 = "{archive_sha256}"', smoke)
+        self.assertIn("t049_synced_model_archive = (", smoke)
+        self.assertIn(
+            '"t061-1e355441ee2f9c2c32a79dcd1dc3709234bcccbf-20261027T010712Z-2f5b7276"',
+            smoke,
+        )
+        self.assertIn('with t049_model_archive.open("xb")', smoke)
         self.assertIn("t049_model_upload = files.upload()", smoke)
         self.assertIn('os.chdir("/content")', smoke)
-        self.assertIn("finally:\n        os.chdir(t049_original_cwd)", smoke)
+        self.assertIn("finally:\n            os.chdir(t049_original_cwd)", smoke)
         self.assertIn("if set(t049_model_upload) != {t049_model_archive_name}", smoke)
+        self.assertIn("Synced T061 archive SHA-256 does not match.", smoke)
+        self.assertIn("Copied T061 archive SHA-256 does not match.", smoke)
         self.assertIn("Existing T061 archive SHA-256 does not match.", smoke)
         self.assertIn("Uploaded T061 archive SHA-256 does not match.", smoke)
         self.assertIn('str(t049_model_archive)', smoke)
@@ -233,7 +241,7 @@ class ColabNotebookSetupTests(unittest.TestCase):
             colab_module.files = files_module
             google_module = ModuleType("google")
             google_module.colab = colab_module
-            namespace = {}
+            namespace = {"DEST": directory / "QuantLab"}
             with patch.dict(
                 sys.modules,
                 {"google": google_module, "google.colab": colab_module},
@@ -255,6 +263,59 @@ class ColabNotebookSetupTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Existing T061 archive SHA-256"):
                 execute_setup(Path(temporary), unexpected_upload)
             self.assertEqual(existing.read_bytes(), tampered_bytes)
+
+        with tempfile.TemporaryDirectory() as temporary:
+            content_directory = Path(temporary)
+            synced_archive = (
+                content_directory
+                / "QuantLab/artifacts/colab/verification"
+                / "t061-1e355441ee2f9c2c32a79dcd1dc3709234bcccbf-20261027T010712Z-2f5b7276"
+                / archive_name
+            )
+            synced_archive.parent.mkdir(parents=True)
+            synced_archive.write_bytes(archive_bytes)
+            namespace = execute_setup(content_directory, unexpected_upload)
+            copied_archive = namespace["t049_model_archive"]
+            self.assertEqual(copied_archive, content_directory / archive_name)
+            self.assertEqual(copied_archive.read_bytes(), archive_bytes)
+            self.assertEqual(
+                hashlib.sha256(copied_archive.read_bytes()).hexdigest(), fixture_sha256
+            )
+
+        for source_case in ("wrong-hash", "symlink", "directory"):
+            with tempfile.TemporaryDirectory() as temporary:
+                content_directory = Path(temporary)
+                synced_archive = (
+                    content_directory
+                    / "QuantLab/artifacts/colab/verification"
+                    / "t061-1e355441ee2f9c2c32a79dcd1dc3709234bcccbf-20261027T010712Z-2f5b7276"
+                    / archive_name
+                )
+                if source_case == "directory":
+                    synced_archive.mkdir(parents=True)
+                else:
+                    synced_archive.parent.mkdir(parents=True)
+                    if source_case == "symlink":
+                        symlink_target = content_directory / "symlink-target.zip"
+                        symlink_target.write_bytes(archive_bytes)
+                        synced_archive.symlink_to(symlink_target)
+                    else:
+                        synced_archive.write_bytes(b"wrong synced archive")
+                with self.subTest(source_case=source_case):
+                    with self.assertRaisesRegex(ValueError, "Synced T061 archive"):
+                        execute_setup(content_directory, unexpected_upload)
+
+        for target_case in ("symlink", "directory"):
+            with tempfile.TemporaryDirectory() as temporary:
+                content_directory = Path(temporary)
+                target_archive = content_directory / archive_name
+                if target_case == "symlink":
+                    target_archive.symlink_to(content_directory / "symlink-target.zip")
+                else:
+                    target_archive.mkdir()
+                with self.subTest(target_case=target_case):
+                    with self.assertRaises(ValueError):
+                        execute_setup(content_directory, unexpected_upload)
 
         with tempfile.TemporaryDirectory() as temporary:
             upload_calls = []
