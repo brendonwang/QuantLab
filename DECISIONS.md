@@ -611,3 +611,12 @@ Strategy backtests may pin a registered bundle by its exact SHA. Validate the re
 **Reason:** The ledger needs a deterministic cash amount to model the portfolio cash flow while keeping the provider's original action category explicit. No supported action becomes verified merely because its fields are parseable. T021 and T026 remain open pending corporate-action completeness, coverage, retention, derived-artifact, and Colab-processing review.
 
 **Evidence:** Official Alpaca corporate-action records define the `long_term_rate` and `short_term_rate` fields; see the [corporate-actions API reference](https://docs.alpaca.markets/us/reference/corporateactions-1). The local regression at exact source SHA `af603a33dd1217b00393085c4bd71d5315f8540a` covers both rates, one supplied rate, unsupported currency, missing rates, negative rates, event-type preservation, and snapshot status.
+
+## D-079 — Bind the T090 backtest to its source dataset manifest
+
+**Status:** Accepted
+**Decision:** The T090 source-bound synthetic Ridge backtest smoke reads the canonical `dataset-manifest.json` from the same model-evidence archive, verifies its digest against both the qmodel training metadata and smoke receipt, registers that manifest before model import, and requires the persisted backtest artifact to retain the exact provider, hash, manifest contents, and license-review value. The validator also requires `model_provenance_verified` to remain false. This stronger requirement applies to this acceptance vertical; it does not remove legacy support for synthetic models whose manifest registry row is absent.
+
+**Reason:** The generic API permits synthetic bundles to proceed when their registry manifest is absent. T090 should exercise the full T026 manifest-storage path and catch a missing row without converting synthetic reproducibility evidence into rights or market-performance evidence.
+
+**Evidence:** Exact-SHA local browser-smoke, lineage, and notebook-contract tests passed at `710ba6fe24cef3baf6d3cb99764056fccfb6db3a`. The Colab/Linux browser-to-worker run at this SHA remains pending; no provider data, external orders, or performance claim is involved.
