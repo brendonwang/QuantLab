@@ -64,6 +64,7 @@ def _run_parameters(parameters: Mapping[str, object]) -> dict[str, object]:
         "benchmark_forecast_model",
         "model_dataset_provider",
         "model_dataset_manifest_sha256",
+        "model_dataset_manifest",
         "model_dataset_license_review",
     }
     optional = {
@@ -120,6 +121,28 @@ def _run_parameters(parameters: Mapping[str, object]) -> dict[str, object]:
         ):
             raise ValueError("registered model provenance is invalid")
         output.update((key, parameters[key]) for key in model_fields)
+        dataset_manifest = parameters["model_dataset_manifest"]
+        if dataset_manifest is None:
+            if parameters["model_dataset_provider"] != "synthetic":
+                raise ValueError("registered model dataset manifest is invalid")
+        else:
+            if not isinstance(dataset_manifest, Mapping):
+                raise ValueError("registered model dataset manifest is invalid")
+            try:
+                canonical_manifest = _canonical(dataset_manifest)
+                normalized_manifest = json.loads(canonical_manifest)
+            except (TypeError, ValueError):
+                raise ValueError("registered model dataset manifest is invalid") from None
+            if (
+                not isinstance(normalized_manifest, dict)
+                or not isinstance(normalized_manifest.get("provider"), str)
+                or normalized_manifest["provider"].casefold()
+                != parameters["model_dataset_provider"].casefold()
+                or hashlib.sha256(canonical_manifest + b"\n").hexdigest()
+                != parameters["model_dataset_manifest_sha256"]
+            ):
+                raise ValueError("registered model dataset manifest is invalid")
+            output["model_dataset_manifest"] = normalized_manifest
         review = parameters["model_dataset_license_review"]
         review_fields = {
             "provider_plan",
@@ -179,6 +202,8 @@ def _run_parameters(parameters: Mapping[str, object]) -> dict[str, object]:
             output["model_dataset_license_review"] = dict(review)
         elif parameters["model_dataset_provider"] != "synthetic":
             raise ValueError("registered model dataset review is invalid")
+        if dataset_manifest is not None and normalized_manifest.get("license_review") != review:
+            raise ValueError("registered model dataset manifest review does not match")
     for key in sorted(set(parameters) & optional):
         if key in model_fields:
             continue

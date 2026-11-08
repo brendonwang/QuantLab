@@ -22,7 +22,7 @@ from .features import FEATURE_COLUMNS
 from .lightgbm_regression import LightGBMRegressor
 from .preprocessing import FeatureStandardizer
 from .ridge import RidgeRegressor
-from .training_job import load_training_job_bundle
+from .training_job import load_training_job_bundle, make_training_job_bundle
 
 MAX_MODEL_BUNDLE_BYTES = 20 * 1024 * 1024
 _MAX_MEMBER = 16 * 1024 * 1024
@@ -31,6 +31,7 @@ _TARGET = "absolute_five_session_open_to_open_return"
 _MANIFEST = "manifest.json"
 _REFERENCES = "references.json"
 _TRAINING = "training.json"
+_SHA256 = re.compile(r"^[0-9a-f]{64}$")
 _SOURCE_REVISION = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
 
 
@@ -145,6 +146,7 @@ def export_model_bundle(
         "model_type": model_type,
         "model_version": model_version,
         "created_at": datetime.now(UTC).isoformat(),
+        "training_job_sha256": hashlib.sha256(make_training_job_bundle(job)).hexdigest(),
         "feature_columns": list(FEATURE_COLUMNS),
         "target": _TARGET,
         "software": {
@@ -203,16 +205,22 @@ def load_model_bundle(bundle: bytes) -> tuple[RidgeRegressor | LightGBMRegressor
                 "software",
                 "checksums",
             }
-            if set(manifest) not in (
-                required_manifest_fields,
-                required_manifest_fields | {"source_revision"},
-            ):
+            optional_manifest_fields = set(manifest) - required_manifest_fields
+            if not required_manifest_fields <= set(manifest) or optional_manifest_fields - {
+                "source_revision",
+                "training_job_sha256",
+            }:
                 raise ValueError("bundle metadata fields are invalid")
             if "source_revision" in manifest and (
                 not isinstance(manifest["source_revision"], str)
                 or not _SOURCE_REVISION.fullmatch(manifest["source_revision"])
             ):
                 raise ValueError("bundle source revision is invalid")
+            if "training_job_sha256" in manifest and (
+                not isinstance(manifest["training_job_sha256"], str)
+                or not _SHA256.fullmatch(manifest["training_job_sha256"])
+            ):
+                raise ValueError("bundle training job digest is invalid")
             if (
                 not isinstance(manifest["model_version"], str)
                 or not manifest["model_version"].strip()
@@ -285,6 +293,10 @@ def load_model_bundle(bundle: bytes) -> tuple[RidgeRegressor | LightGBMRegressor
         job = load_training_job_bundle(_json_bytes(training["training_job"]))
     except (TypeError, ValueError) as exc:
         raise ValueError("bundle training job is invalid") from exc
+    if "training_job_sha256" in manifest and manifest["training_job_sha256"] != hashlib.sha256(
+        make_training_job_bundle(job)
+    ).hexdigest():
+        raise ValueError("bundle training job digest does not match its metadata")
     score = training["validation_mse"]
     if (
         isinstance(score, bool)

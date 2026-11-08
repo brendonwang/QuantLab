@@ -719,6 +719,94 @@ class MarketDataTests(unittest.TestCase):
         self.assertEqual(bars[0].corporate_actions_status, "snapshot")
         self.assertEqual(bars[0].corporate_action_events[0].action_type, "reverse_splits")
 
+    def test_alpaca_maps_usd_capital_gains_distribution_as_gross_cash(self):
+        class Response:
+            def __init__(self, payload):
+                self.payload = payload
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                pass
+
+            def read(self):
+                return json.dumps(self.payload).encode()
+
+        session = date(2024, 1, 3)
+        action = {
+            "id": "00000000-0000-0000-0000-000000000011",
+            "symbol": "SPY",
+            "cusip": "123456789",
+            "currency": "USD",
+            "ex_date": session.isoformat(),
+            "process_date": date.today().isoformat(),
+            "long_term_rate": "0.12",
+            "short_term_rate": "0.03",
+        }
+        with patch(
+            "quantlab_core.market_data.urlopen",
+            side_effect=[
+                Response({
+                    "bars": [{"t": "2024-01-03T05:00:00Z", "o": 100, "h": 102,
+                              "l": 99, "c": 101, "v": 10}],
+                    "next_page_token": None,
+                }),
+                Response({
+                    "bars": [{"t": "2024-01-03T05:00:00Z", "o": 99, "h": 101,
+                              "l": 98, "c": 100, "v": 11}],
+                    "next_page_token": None,
+                }),
+                Response({
+                    "corporate_actions": {"capital_gains_distributions": [action]},
+                    "next_page_token": None,
+                }),
+            ],
+        ):
+            bars = AlpacaMarketDataProvider("key", "secret").get_daily("SPY", session, session)
+
+        self.assertEqual(bars[0].corporate_actions_status, "snapshot")
+        self.assertAlmostEqual(bars[0].dividend_cash, 0.15)
+        self.assertEqual(
+            bars[0].corporate_action_events[0].action_type,
+            "capital_gains_distributions",
+        )
+
+        single_rate_action = {
+            key: value for key, value in action.items() if key != "long_term_rate"
+        }
+        with patch(
+            "quantlab_core.market_data.urlopen",
+            return_value=Response({
+                "corporate_actions": {"capital_gains_distributions": [single_rate_action]},
+                "next_page_token": None,
+            }),
+        ):
+            single_rate = AlpacaMarketDataProvider("key", "secret")._get_corporate_actions(
+                "SPY", session, session
+            )
+        self.assertAlmostEqual(single_rate[session][0], 0.03)
+
+        invalid_actions = (
+            {key: value for key, value in action.items()
+             if key not in {"long_term_rate", "short_term_rate"}},
+            {**action, "currency": "CAD"},
+            {**action, "long_term_rate": "-0.03", "short_term_rate": "0.12"},
+        )
+        for invalid in invalid_actions:
+            with self.subTest(invalid=invalid):
+                with patch(
+                    "quantlab_core.market_data.urlopen",
+                    return_value=Response({
+                        "corporate_actions": {"capital_gains_distributions": [invalid]},
+                        "next_page_token": None,
+                    }),
+                ):
+                    with self.assertRaisesRegex(ValueError, "invalid or ambiguous"):
+                        AlpacaMarketDataProvider("key", "secret")._get_corporate_actions(
+                            "SPY", session, session
+                        )
+
     def test_alpaca_rejects_malformed_corporate_action_symbols(self):
         class Response:
             def __init__(self, payload):

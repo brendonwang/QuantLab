@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { latestCompletedBacktest, recentDashboardAlerts } from "./dashboard-backtest.ts";
+import { dashboardAlertSummary, latestCompletedBacktest, recentDashboardAlerts } from "./dashboard-backtest.ts";
 
 test("latest completed lookup filters before limiting away older completed jobs", async () => {
   const queued = { id: 51, status: "queued" };
@@ -135,4 +135,34 @@ test("dashboard alerts list recent persisted backtest and experiment failures wi
     },
   ]);
   assert.doesNotMatch(JSON.stringify(alerts), /secret path/);
+});
+
+test("dashboard alerts keep the available source when the other source fails", () => {
+  const summary = dashboardAlertSummary(
+    [{ id: 7, status: "failed", created_at: "2025-01-02T10:00:00Z", finished_at: null }],
+    null,
+  );
+
+  assert.equal(summary.incomplete, true);
+  assert.deepEqual(summary.alerts, [
+    {
+      id: "backtest-7",
+      label: "Backtest #7 failed",
+      href: "#backtesting",
+      occurredAt: "2025-01-02T10:00:00Z",
+    },
+  ]);
+});
+
+test("dashboard alerts do not claim a complete no-failure result when a source fails", () => {
+  const unavailable = dashboardAlertSummary(null, null);
+  const partial = dashboardAlertSummary(null, []);
+  const complete = dashboardAlertSummary([], []);
+  const overview = readFileSync(new URL("./backtest-overview.tsx", import.meta.url), "utf8");
+
+  assert.deepEqual(unavailable, { alerts: null, incomplete: false });
+  assert.deepEqual(partial, { alerts: [], incomplete: true });
+  assert.deepEqual(complete, { alerts: [], incomplete: false });
+  assert.match(overview, /alertsIncomplete \? \(\s*<span role="alert">Some alert sources could not be loaded, so a complete failure summary is unavailable\./);
+  assert.match(overview, /No recent backtest or model experiment failures\./);
 });

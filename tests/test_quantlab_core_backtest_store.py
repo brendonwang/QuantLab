@@ -518,6 +518,23 @@ class BacktestArtifactStoreTests(unittest.TestCase):
                 store.read("../" + run_id)
 
     def test_registered_model_provenance_is_validated_and_persisted(self):
+        dataset_manifest = {
+            "format": "quantlab-training-dataset-v2",
+            "provider": "tiingo",
+            "eligibility_source": "fixture",
+            "files": {"bars.parquet": "a" * 64, "eligibility.parquet": "b" * 64},
+            "license_review": {
+                "provider_plan": "retention-permitted plan",
+                "terms_url": "https://www.tiingo.com/terms",
+                "reviewed_on": "2024-01-02",
+                "source_retention_allowed": True,
+                "derived_artifacts_allowed": True,
+                "cloud_processing_allowed": True,
+            },
+        }
+        dataset_manifest_sha256 = hashlib.sha256(
+            (json.dumps(dataset_manifest, sort_keys=True, separators=(",", ":")) + "\n").encode()
+        ).hexdigest()
         model_parameters = {
             "prediction_model": "registered",
             "model_artifact_id": "b" * 64,
@@ -529,15 +546,9 @@ class BacktestArtifactStoreTests(unittest.TestCase):
             "model_provenance_verified": False,
             "benchmark_forecast_model": "momentum_baseline",
             "model_dataset_provider": "tiingo",
-            "model_dataset_manifest_sha256": "c" * 64,
-            "model_dataset_license_review": {
-                "provider_plan": "retention-permitted plan",
-                "terms_url": "https://www.tiingo.com/terms",
-                "reviewed_on": "2024-01-02",
-                "source_retention_allowed": True,
-                "derived_artifacts_allowed": True,
-                "cloud_processing_allowed": True,
-            },
+            "model_dataset_manifest_sha256": dataset_manifest_sha256,
+            "model_dataset_manifest": dataset_manifest,
+            "model_dataset_license_review": dataset_manifest["license_review"],
         }
         with tempfile.TemporaryDirectory() as temporary:
             store = BacktestArtifactStore(temporary)
@@ -555,12 +566,31 @@ class BacktestArtifactStoreTests(unittest.TestCase):
             )
             persisted_parameters = store.read(run_id)["manifest"]["parameters"]
             self.assertEqual(
-                persisted_parameters["model_dataset_manifest_sha256"], "c" * 64
+                persisted_parameters["model_dataset_manifest_sha256"], dataset_manifest_sha256
+            )
+            self.assertEqual(
+                persisted_parameters["model_dataset_manifest"], dataset_manifest
             )
             self.assertEqual(
                 persisted_parameters["model_dataset_license_review"],
                 model_parameters["model_dataset_license_review"],
             )
+            with self.assertRaisesRegex(ValueError, "registered model dataset manifest"):
+                store.write(
+                    result(),
+                    performance(),
+                    code_revision=REVISION,
+                    parameters={
+                        **PARAMETERS,
+                        **model_parameters,
+                        "model_dataset_manifest": {
+                            **dataset_manifest,
+                            "eligibility_source": "changed",
+                        },
+                    },
+                    events=(),
+                    bars=[bar()],
+                )
             with self.assertRaisesRegex(ValueError, "registered model provenance"):
                 store.write(
                     result(),
@@ -626,6 +656,7 @@ class BacktestArtifactStoreTests(unittest.TestCase):
                     **PARAMETERS,
                     **model_parameters,
                     "model_dataset_provider": "synthetic",
+                    "model_dataset_manifest": None,
                     "model_dataset_license_review": None,
                 },
                 events=(),

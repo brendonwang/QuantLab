@@ -369,6 +369,37 @@ class ModelBundleTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "bundle source revision is invalid"):
             load_model_bundle(rewrite(bundle, corrupt_revision))
 
+    def test_manifest_binds_the_canonical_training_job_hash_and_reads_legacy_bundles(self) -> None:
+        x = features()
+        model = RidgeRegressor().fit(x, np.linspace(-0.02, 0.03, x.height))
+        job = training_job({"type": "ridge", "alpha": 1.0})
+        bundle = export_model_bundle(
+            model,
+            x.tail(2),
+            training_job=job,
+            validation_mse=0.0025,
+        )
+
+        _, metadata = load_model_bundle(bundle)
+        self.assertEqual(metadata["training_job_sha256"], hashlib.sha256(job).hexdigest())
+
+        def change_job_hash(members):
+            manifest = json.loads(members["manifest.json"])
+            manifest["training_job_sha256"] = "0" * 64
+            members["manifest.json"] = json.dumps(manifest).encode()
+
+        with self.assertRaisesRegex(ValueError, "training job digest does not match"):
+            load_model_bundle(rewrite(bundle, change_job_hash))
+
+        def remove_job_hash(members):
+            manifest = json.loads(members["manifest.json"])
+            manifest.pop("training_job_sha256")
+            members["manifest.json"] = json.dumps(manifest).encode()
+
+        _, legacy_metadata = load_model_bundle(rewrite(bundle, remove_job_hash))
+        self.assertNotIn("training_job_sha256", legacy_metadata)
+        self.assertEqual(legacy_metadata["training_job"]["job_id"], "bundle-test")
+
     def test_model_store_imports_atomically_and_revalidates_content_address(self) -> None:
         x = features()
         model = RidgeRegressor().fit(x, np.linspace(-0.02, 0.03, x.height))
@@ -483,6 +514,9 @@ class ModelBundleTests(unittest.TestCase):
             members["training.json"] = data
             manifest = json.loads(members["manifest.json"])
             manifest["checksums"]["training.json"] = hashlib.sha256(data).hexdigest()
+            manifest["training_job_sha256"] = hashlib.sha256(
+                make_training_job_bundle(training["training_job"])
+            ).hexdigest()
             members["manifest.json"] = json.dumps(manifest).encode()
 
         def extra_member(members):

@@ -52,7 +52,27 @@ test("strategy draft controls stay locked while a save is pending", () => {
   }
   assert.match(form, /id="strategy-model"[\s\S]*?disabled=\{saving \|\| eligibilityImporting \|\| models === null\}/);
   assert.match(form, /className="cancel-edit"[\s\S]*?disabled=\{saving \|\| eligibilityImporting\}/);
-  assert.match(page, /aria-label=\{`Edit \$\{strategy\.name\}`\} disabled=\{saving \|\| eligibilityImporting\}/);
+  assert.match(page, /aria-label=\{`Edit \$\{strategy\.name\}`\} disabled=\{saving \|\| actionBusy \|\| eligibilityImporting\}/);
+});
+
+test("strategy CRUD actions are serialized", () => {
+  const page = readFileSync(new URL("./page.tsx", import.meta.url), "utf8");
+  const save = page.match(/async function saveStrategy\(event: FormEvent<HTMLFormElement>\) \{([\s\S]*?)\n  \}/)?.[1];
+  const duplicate = page.match(/async function duplicateStrategy\(strategy: Strategy\) \{([\s\S]*?)\n  \}/)?.[1];
+  const archive = page.match(/async function archiveStrategy\(strategy: Strategy\) \{([\s\S]*?)\n  \}/)?.[1];
+  const list = page.match(/<div className="strategy-actions">([\s\S]*?)<\/div>/)?.[1];
+
+  assert.ok(save);
+  assert.ok(duplicate);
+  assert.ok(archive);
+  assert.ok(list);
+  assert.match(save, /if \(saving \|\| eligibilityImportBusy\.current \|\| actionBusy \|\| !name\.trim\(\)\) return;/);
+  assert.match(duplicate, /if \(saving \|\| actionBusy \|\| eligibilityImportBusy\.current\) return;/);
+  assert.match(archive, /if \(saving \|\| actionBusy \|\| eligibilityImportBusy\.current \|\| !window\.confirm/);
+  assert.match(list, /aria-label=\{`Edit \$\{strategy\.name\}`\} disabled=\{saving \|\| actionBusy \|\| eligibilityImporting\}/);
+  assert.match(list, /aria-label=\{`Duplicate \$\{strategy\.name\}`\} disabled=\{saving \|\| actionBusy \|\| eligibilityImporting\}/);
+  assert.match(list, /aria-label=\{`Archive \$\{strategy\.name\}`\} disabled=\{saving \|\| actionBusy \|\| eligibilityImporting\}/);
+  assert.match(page, /className="submit" type="submit" disabled=\{saving \|\| actionBusy \|\| eligibilityImporting/);
 });
 
 test("decorative strategy glyphs are hidden from assistive technology", () => {
@@ -89,10 +109,10 @@ test("eligibility CSV reads lock the current draft until import finishes", () =>
   assert.ok(importer);
   assert.match(importer, /eligibilityImportBusy\.current = true;[\s\S]*?await file\.text\(\)/);
   assert.match(importer, /finally \{[\s\S]*?eligibilityImportBusy\.current = false;[\s\S]*?setEligibilityImporting\(false\);/);
-  assert.match(page, /async function saveStrategy\(event: FormEvent<HTMLFormElement>\) \{\s*event\.preventDefault\(\);\s*if \(eligibilityImportBusy\.current \|\| !name\.trim\(\)\) return;/);
-  assert.match(page, /async function archiveStrategy\(strategy: Strategy\) \{\s*if \(actionBusy \|\| eligibilityImportBusy\.current \|\| !window\.confirm/);
-  assert.match(page, /className="submit" type="submit" disabled=\{saving \|\| eligibilityImporting \|\| !name\.trim\(\)\}/);
-  assert.match(page, /aria-label=\{`Archive \$\{strategy\.name\}`\} disabled=\{actionBusy \|\| eligibilityImporting\}/);
+  assert.match(page, /async function saveStrategy\(event: FormEvent<HTMLFormElement>\) \{\s*event\.preventDefault\(\);\s*if \(saving \|\| eligibilityImportBusy\.current \|\| actionBusy \|\| !name\.trim\(\)\) return;/);
+  assert.match(page, /async function archiveStrategy\(strategy: Strategy\) \{\s*if \(saving \|\| actionBusy \|\| eligibilityImportBusy\.current \|\| !window\.confirm/);
+  assert.match(page, /className="submit" type="submit" disabled=\{saving \|\| actionBusy \|\| eligibilityImporting \|\| !name\.trim\(\)\}/);
+  assert.match(page, /aria-label=\{`Archive \$\{strategy\.name\}`\} disabled=\{saving \|\| actionBusy \|\| eligibilityImporting\}/);
   assert.match(page, /role="status" aria-live="polite">Importing membership CSV…/);
 });
 
@@ -101,6 +121,6 @@ test("canceling strategy archive returns before the archive API call", () => {
   const archive = page.match(/async function archiveStrategy\(strategy: Strategy\) \{([\s\S]*?)\n  \}/)?.[1];
 
   assert.ok(archive);
-  assert.match(archive, /actionBusy \|\| eligibilityImportBusy\.current \|\| !window\.confirm\(`Archive "\$\{strategy\.name\}"\?/);
+  assert.match(archive, /saving \|\| actionBusy \|\| eligibilityImportBusy\.current \|\| !window\.confirm\(`Archive "\$\{strategy\.name\}"\?/);
   assert.ok(archive.indexOf("window.confirm") < archive.indexOf("api.archiveStrategy(strategy.id)"));
 });

@@ -11,6 +11,7 @@ import PaperTradingPanel from "./paper-trading-panel";
 import SettingsPanel from "./settings-panel";
 import ResearchModelsPanel from "./research-models-panel";
 import SectionHeading from "./section-heading";
+import { horizontalNavigationScrollLeft } from "./navigation-shell.mjs";
 
 export default function Home() {
   const [health, setHealth] = useState<"loading" | "online" | "offline">("loading");
@@ -36,6 +37,7 @@ export default function Home() {
   const [saving, setSaving] = useState(false);
   const [actionBusy, setActionBusy] = useState(false);
   const [activeSection, setActiveSection] = useState<"overview" | "strategies" | "market-data" | "backtesting" | "portfolio" | "paper-trading" | "research-models" | "settings">("overview");
+  const mobileNavigationRef = useRef<HTMLElement | null>(null);
   const strategyRequest = useRef(0);
   const modelRequest = useRef(0);
   const sectionLabels = { overview: "Overview", strategies: "Strategies", "market-data": "Market Data", backtesting: "Backtesting", portfolio: "Portfolio", "paper-trading": "Paper Trading", "research-models": "Research / Models", settings: "Settings" };
@@ -46,6 +48,22 @@ export default function Home() {
     window.addEventListener("hashchange", syncSection);
     return () => window.removeEventListener("hashchange", syncSection);
   }, []);
+
+  useEffect(() => {
+    const navigation = mobileNavigationRef.current;
+    const activeLink = navigation?.querySelector<HTMLAnchorElement>('[aria-current="location"]');
+    if (!navigation || !activeLink) return;
+    const navigationBounds = navigation.getBoundingClientRect();
+    const linkBounds = activeLink.getBoundingClientRect();
+    const scrollLeft = horizontalNavigationScrollLeft({
+      currentScrollLeft: navigation.scrollLeft,
+      viewportLeft: navigationBounds.left,
+      viewportRight: navigationBounds.right,
+      itemLeft: linkBounds.left,
+      itemRight: linkBounds.right,
+    });
+    if (scrollLeft !== navigation.scrollLeft) navigation.scrollTo({ left: scrollLeft, behavior: "smooth" });
+  }, [activeSection]);
 
   const loadStrategies = useCallback(async () => {
     const requestId = ++strategyRequest.current;
@@ -144,7 +162,7 @@ export default function Home() {
 
   async function saveStrategy(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (eligibilityImportBusy.current || !name.trim()) return;
+    if (saving || eligibilityImportBusy.current || actionBusy || !name.trim()) return;
     let config: Record<string, unknown>;
     try {
       const parsed: unknown = JSON.parse(configText);
@@ -177,7 +195,7 @@ export default function Home() {
   }
 
   async function duplicateStrategy(strategy: Strategy) {
-    if (actionBusy) return;
+    if (saving || actionBusy || eligibilityImportBusy.current) return;
     setActionBusy(true);
     setOperationError("");
     try {
@@ -191,7 +209,7 @@ export default function Home() {
   }
 
   async function archiveStrategy(strategy: Strategy) {
-    if (actionBusy || eligibilityImportBusy.current || !window.confirm(`Archive "${strategy.name}"? It will be removed from the active strategy list.`)) return;
+    if (saving || actionBusy || eligibilityImportBusy.current || !window.confirm(`Archive "${strategy.name}"? It will be removed from the active strategy list.`)) return;
     setActionBusy(true);
     setOperationError("");
     try {
@@ -225,7 +243,7 @@ export default function Home() {
       </aside>
 
       <section className="main-pane" id="overview">
-        <header className="topbar"><div className="mobile-brand">QuantLab</div><nav className="mobile-nav" aria-label="Mobile navigation"><a className={activeSection === "overview" ? "active" : ""} aria-current={activeSection === "overview" ? "location" : undefined} href="#overview">Overview</a><a className={activeSection === "strategies" ? "active" : ""} aria-current={activeSection === "strategies" ? "location" : undefined} href="#strategies">Strategies</a><a className={activeSection === "market-data" ? "active" : ""} aria-current={activeSection === "market-data" ? "location" : undefined} href="#market-data">Market</a><a className={activeSection === "backtesting" ? "active" : ""} aria-current={activeSection === "backtesting" ? "location" : undefined} href="#backtesting">Backtest</a><a className={activeSection === "portfolio" ? "active" : ""} aria-current={activeSection === "portfolio" ? "location" : undefined} href="#portfolio">Portfolio</a><a className={activeSection === "paper-trading" ? "active" : ""} aria-current={activeSection === "paper-trading" ? "location" : undefined} href="#paper-trading">Paper</a><a className={activeSection === "research-models" ? "active" : ""} aria-current={activeSection === "research-models" ? "location" : undefined} href="#research-models">Models</a><a className={activeSection === "settings" ? "active" : ""} aria-current={activeSection === "settings" ? "location" : undefined} href="#settings">Settings</a></nav><div className="breadcrumb">Workspace <b>/</b> {sectionLabels[activeSection]}</div><div className="top-status"><i className={health === "online" ? "dot good" : health === "offline" ? "dot bad" : "dot"} />{health === "online" ? "Connected" : health === "offline" ? "API unavailable" : "Connecting"}</div></header>
+        <header className="topbar"><div className="mobile-brand">QuantLab</div><nav className="mobile-nav" aria-label="Mobile navigation" ref={mobileNavigationRef}><a className={activeSection === "overview" ? "active" : ""} aria-current={activeSection === "overview" ? "location" : undefined} href="#overview">Overview</a><a className={activeSection === "strategies" ? "active" : ""} aria-current={activeSection === "strategies" ? "location" : undefined} href="#strategies">Strategies</a><a className={activeSection === "market-data" ? "active" : ""} aria-current={activeSection === "market-data" ? "location" : undefined} href="#market-data">Market</a><a className={activeSection === "backtesting" ? "active" : ""} aria-current={activeSection === "backtesting" ? "location" : undefined} href="#backtesting">Backtest</a><a className={activeSection === "portfolio" ? "active" : ""} aria-current={activeSection === "portfolio" ? "location" : undefined} href="#portfolio">Portfolio</a><a className={activeSection === "paper-trading" ? "active" : ""} aria-current={activeSection === "paper-trading" ? "location" : undefined} href="#paper-trading">Paper</a><a className={activeSection === "research-models" ? "active" : ""} aria-current={activeSection === "research-models" ? "location" : undefined} href="#research-models">Models</a><a className={activeSection === "settings" ? "active" : ""} aria-current={activeSection === "settings" ? "location" : undefined} href="#settings">Settings</a></nav><div className="breadcrumb">Workspace <b>/</b> {sectionLabels[activeSection]}</div><div className="top-status"><i className={health === "online" ? "dot good" : health === "offline" ? "dot bad" : "dot"} />{health === "online" ? "Connected" : health === "offline" ? "API unavailable" : "Connecting"}</div></header>
         <div className="content">
           <div className="heading-row"><div><div className="eyebrow">RESEARCH WORKSPACE</div><h1 id="main-content" tabIndex={-1}>{sectionLabels[activeSection]}</h1><p className="subtitle">Portfolio performance and research activity.</p></div><div className="date-chip">LOCAL <span>·</span> RESEARCH</div></div>
 
@@ -238,7 +256,7 @@ export default function Home() {
           <div className="workspace-grid">
             <section className="list-panel" aria-label="Strategies list">
               <div className="panel-head"><span>YOUR STRATEGIES</span><span>NAME</span></div>
-              {loading ? <div className="state" role="status" aria-live="polite">Loading strategies…</div> : strategies.length === 0 && listError ? <div className="state" role="status" aria-live="polite">Strategies could not be loaded. Retry to check for saved strategies.</div> : strategies.length === 0 ? <div className="state empty" role="status" aria-live="polite"><div className="empty-icon" aria-hidden="true">⌁</div><strong>No strategies yet</strong><span>Create a strategy to start organizing your research.</span></div> : <ul className="strategy-list">{strategies.map((strategy) => <li key={strategy.id}><div className="strategy-icon" aria-hidden="true">⌁</div><div className="strategy-copy"><strong>{strategy.name}</strong><span>{strategy.description || "No description"}</span></div><span className="strategy-id">v{strategy.version} · #{strategy.id}</span><div className="strategy-actions"><button type="button" aria-label={`Edit ${strategy.name}`} disabled={saving || eligibilityImporting} onClick={() => editStrategy(strategy)}>Edit</button><button type="button" aria-label={`Duplicate ${strategy.name}`} disabled={actionBusy} onClick={() => void duplicateStrategy(strategy)}>Duplicate</button><button type="button" aria-label={`Archive ${strategy.name}`} disabled={actionBusy || eligibilityImporting} onClick={() => void archiveStrategy(strategy)}>Archive</button></div></li>)}</ul>}
+              {loading ? <div className="state" role="status" aria-live="polite">Loading strategies…</div> : strategies.length === 0 && listError ? <div className="state" role="status" aria-live="polite">Strategies could not be loaded. Retry to check for saved strategies.</div> : strategies.length === 0 ? <div className="state empty" role="status" aria-live="polite"><div className="empty-icon" aria-hidden="true">⌁</div><strong>No strategies yet</strong><span>Create a strategy to start organizing your research.</span></div> : <ul className="strategy-list">{strategies.map((strategy) => <li key={strategy.id}><div className="strategy-icon" aria-hidden="true">⌁</div><div className="strategy-copy"><strong>{strategy.name}</strong><span>{strategy.description || "No description"}</span></div><span className="strategy-id">v{strategy.version} · #{strategy.id}</span><div className="strategy-actions"><button type="button" aria-label={`Edit ${strategy.name}`} disabled={saving || actionBusy || eligibilityImporting} onClick={() => editStrategy(strategy)}>Edit</button><button type="button" aria-label={`Duplicate ${strategy.name}`} disabled={saving || actionBusy || eligibilityImporting} onClick={() => void duplicateStrategy(strategy)}>Duplicate</button><button type="button" aria-label={`Archive ${strategy.name}`} disabled={saving || actionBusy || eligibilityImporting} onClick={() => void archiveStrategy(strategy)}>Archive</button></div></li>)}</ul>}
             </section>
 
             <section className="form-panel">
@@ -269,7 +287,7 @@ export default function Home() {
                 <textarea id="strategy-config" className="config-editor" value={configText} onChange={(event) => { setConfigText(event.target.value); setEligibilityPreview(null); setEligibilityError(""); }} rows={7} spellCheck={false} aria-describedby="strategy-config-help" disabled={saving || eligibilityImporting} />
               <p className="config-help" id="strategy-config-help">Backtests snapshot this version and require `eligibility_source` plus `eligible_symbols_by_session` for each requested and warm-up session. For mean-variance allocation, set `allocation_method`, positive `risk_aversion`, and nonnegative `turnover_penalty`; optional cash, symbol, and point-in-time sector limits are supported. <a href="#backtesting">Configure a backtest</a>.</p>
                 {formError && <div className="form-error" role="alert">{formError}</div>}
-                <button className="submit" type="submit" disabled={saving || eligibilityImporting || !name.trim()}>{saving ? "Saving…" : editingId === null ? "Create strategy" : "Save changes"}<span>↗</span></button>
+                <button className="submit" type="submit" disabled={saving || actionBusy || eligibilityImporting || !name.trim()}>{saving ? "Saving…" : editingId === null ? "Create strategy" : "Save changes"}<span>↗</span></button>
                 {editingId !== null && <button className="cancel-edit" type="button" onClick={resetStrategyForm} disabled={saving || eligibilityImporting}>Cancel editing</button>}
               </form>
               <div className="form-foot">Strategies are saved to your research API.</div>

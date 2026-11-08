@@ -1,5 +1,5 @@
 export type Strategy = { id: number; version: number; name: string; description: string | null; config: Record<string, unknown>; archived: boolean };
-export type CorporateActionEvent = { event_id: string; action_type: "cash_dividends" | "forward_splits" | "reverse_splits"; process_date: string; effective_date: string; record_sha256: string };
+export type CorporateActionEvent = { event_id: string; action_type: "cash_dividends" | "forward_splits" | "reverse_splits" | "capital_gains_distributions"; process_date: string; effective_date: string; record_sha256: string };
 export type DailyBar = {
   symbol: string; session: string; open: number; high: number; low: number; close: number;
   volume: number; provider: string; license: string;

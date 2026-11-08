@@ -5,6 +5,7 @@ import { api, BackgroundJobStatus, DailyBar, HistoricalDataProvider, MarketDataI
 import { clearPendingIngestion, readPendingIngestion, savePendingIngestion } from "./market-data-pending.mjs";
 import { waitForIngestion } from "./market-data-polling.mjs";
 import { operatorRightsReviewCoverage } from "./market-data-provenance.mjs";
+import styles from "./market-data-panel.module.css";
 import SectionHeading from "./section-heading";
 
 type PendingIngestion = { id: number; symbol: string; start: string; end: string };
@@ -355,6 +356,9 @@ export default function MarketDataPanel({ onDemoCreated }: { onDemoCreated: (str
   return <section id="market-data" className="market-data-section">
     <SectionHeading index="04" title="Market Data" aside={<span className="count">PERSISTED DAILY BARS</span>} />
     <section className="market-panel" aria-label="Market data lookup">
+      <div className={styles.workflows}>
+        <section className={styles.workflow} aria-labelledby="market-retrieval-title">
+          <h3 id="market-retrieval-title" className={styles.workflowTitle}>Retrieve or update history</h3>
       <form className="market-controls" onSubmit={submit}>
         <label>INSTRUMENT SYMBOL<input aria-label="Instrument symbol" value={symbol} onChange={(event) => { clearLoadedData(); setSymbol(event.target.value); }} maxLength={16} autoCapitalize="characters" placeholder="SPY" required disabled={!!busy} /></label>
         <label>FROM<input aria-label="Start date" type="date" value={start} onChange={(event) => { clearLoadedData(); setStart(event.target.value); }} required disabled={!!busy} /></label>
@@ -365,6 +369,10 @@ export default function MarketDataPanel({ onDemoCreated }: { onDemoCreated: (str
         <button className="market-button secondary" type="button" disabled={!!busy || !!pendingIngestion} onClick={() => void loadDemo()}>{busy === "demo" ? "Generating…" : "Create synthetic demo"}</button>
         <label className="market-refresh-option"><input type="checkbox" aria-label="Refresh the full selected date range" checked={refreshExisting} disabled={!!busy || provider === "alpaca"} onChange={(event) => setRefreshExisting(event.target.checked)} />{provider === "alpaca" ? "Alpaca always refetches the selected raw-bar range and action snapshot; slower and more API requests." : "Re-fetch the full selected range to check for older bar or action corrections; slower."}</label>
       </form>
+          <p className="market-help">Enter a ticker symbol and date range. Retrieval reads locally persisted records; download/update requests the selected provider only when pressed, after its current rights review and credentials pass the local gate. Alpaca returns raw bars with an unverified corporate-action snapshot; an empty snapshot does not confirm that no actions occurred. A rights review is an operator attestation, not proof of provider permissions; derived artifacts and Colab processing need separate affirmative review. {provider === "alpaca" ? "Each Alpaca download/update re-fetches raw bars for the full selected range and the all-date corporate-action snapshot; this may be slower and use more API requests." : "By default, Tiingo download/update fetches missing sessions and overlaps the latest one; enable full-range refresh to check older bars and action corrections."} Create synthetic demo generates clearly labeled local-only bars and a baseline momentum strategy.</p>
+        </section>
+        <section className={styles.workflow} aria-labelledby="market-csv-title">
+          <h3 id="market-csv-title" className={styles.workflowTitle}>Import a local CSV</h3>
       <form className="market-controls" onSubmit={importCsv}>
         <label>DAILY BARS CSV<input aria-label="Daily market data CSV" type="file" accept=".csv,text/csv" required disabled={!!busy} onChange={(event) => setCsvFile(event.target.files?.[0] ?? null)} /></label>
         <label>PROVIDER LABEL<input aria-label="CSV provider label" value={csvProvider} onChange={(event) => setCsvProvider(event.target.value)} maxLength={128} required disabled={!!busy} /></label>
@@ -372,6 +380,9 @@ export default function MarketDataPanel({ onDemoCreated }: { onDemoCreated: (str
         <button className="market-button secondary" type="submit" disabled={!!busy || !!pendingIngestion}>{busy === "import" ? "Importing…" : "Import CSV locally"}</button>
       </form>
       <p className="market-help">CSV needs session, symbol, open, high, low, close, and volume columns. You may add adjusted prices, adjusted volume, dividend_cash, split_factor, and corporate_actions_status (unknown, snapshot, or verified). Missing status defaults to unknown. Mark a row verified only as an operator attestation that its corporate-action data is complete for the intended interval; the label is not independent proof. Choose one symbol and date range above. Import only data you have permission to retain and process locally; provider and license labels are operator supplied and do not establish legal clearance.</p>
+        </section>
+        <section className={styles.workflow} aria-labelledby="market-search-title">
+          <h3 id="market-search-title" className={styles.workflowTitle}>Search stored symbols</h3>
       <form className="market-controls" onSubmit={searchStored}>
         <label>SEARCH STORED SYMBOLS<input aria-label="Search stored symbols" value={instrumentQuery} onChange={(event) => { storedSearchId.current += 1; setInstrumentQuery(event.target.value); setStoredInstruments([]); setDidSearch(false); setSearchError(""); }} maxLength={16} placeholder="SP" /></label>
         <button className="market-button secondary" type="submit">Search locally stored</button>
@@ -380,9 +391,12 @@ export default function MarketDataPanel({ onDemoCreated }: { onDemoCreated: (str
       {searchError && <div className="error-banner" role="alert">{searchError}</div>}
       {didSearch && !searchError && <p className="market-help" role="status">{storedInstruments.length ? `${storedInstruments.length} locally stored symbols matched.` : "No locally stored symbols matched this search."}</p>}
       {storedInstruments.length > 0 && <div className="table-scroll" role="region" aria-label="Stored symbols matching search" tabIndex={0}><table><caption>Locally stored symbols matching the search</caption><thead><tr><th scope="col">SYMBOL</th><th scope="col">FIRST SESSION</th><th scope="col">LAST SESSION</th><th scope="col">STORED BARS</th><th scope="col" aria-label="ACTIONS"></th></tr></thead><tbody>{storedInstruments.map((instrument) => <tr key={instrument.symbol}><td>{instrument.symbol}</td><td>{instrument.first_session}</td><td>{instrument.last_session}</td><td>{instrument.bar_count}</td><td><button className="market-button secondary" type="button" disabled={!!busy} onClick={() => { clearLoadedData(); setSymbol(instrument.symbol); }}>Use symbol</button></td></tr>)}</tbody></table></div>}
-      <p className="market-help">Enter a ticker symbol and date range. Retrieval reads locally persisted records; download/update requests the selected provider only when pressed, after its current rights review and credentials pass the local gate. Alpaca returns raw bars with an unverified corporate-action snapshot; an empty snapshot does not confirm that no actions occurred. A rights review is an operator attestation, not proof of provider permissions; derived artifacts and Colab processing need separate affirmative review. {provider === "alpaca" ? "Each Alpaca download/update re-fetches raw bars for the full selected range and the all-date corporate-action snapshot; this may be slower and use more API requests." : "By default, Tiingo download/update fetches missing sessions and overlaps the latest one; enable full-range refresh to check older bars and action corrections."} Create synthetic demo generates clearly labeled local-only bars and a baseline momentum strategy.</p>
+        </section>
+      </div>
       {error && <div className="error-banner" role="alert">{error}</div>}
       {(ingestionStatus || pendingIngestion) && <div className="market-help"><p role="status">{ingestionStatus || `Market data job #${pendingIngestion?.id} is waiting for a status check.`}{pendingIngestion ? " The persisted history and quality report will refresh when it finishes." : ""}</p>{pendingIngestion && <button className="market-button secondary" type="button" disabled={!!busy} onClick={() => void checkPendingIngestion()}>{busy === "ingest" ? "Checking…" : `Check status for job #${pendingIngestion.id}`}</button>}</div>}
+      <section className={styles.results} aria-labelledby="market-results-title">
+      <h3 id="market-results-title" className={styles.workflowTitle}>Selected history</h3>
       <div className="market-facts">
         <div><span>COVERAGE</span><strong>{coverage}</strong></div>
         <div><span>PROVIDER / LICENSE</span><strong>{providers.length ? providers.join("; ") : bars ? "Unavailable in returned records" : "Not loaded"}</strong></div>
@@ -409,6 +423,7 @@ export default function MarketDataPanel({ onDemoCreated }: { onDemoCreated: (str
       </div>
       {qualityError && <div className="market-help" role="status">Quality report unavailable: {qualityError} Retrieved bars are still shown above.</div>}
       <div className="market-actions"><div className="market-subhead">CORPORATE ACTIONS</div>{!bars ? <p>Retrieve history to inspect returned dividend and split fields.</p> : <><p>{bars.length === 0 ? "Corporate-action coverage cannot be assessed because no bars were returned." : bars.every((bar) => bar.corporate_actions_status === "verified") ? "No events are reported in verified corporate-action data when the table is empty." : "Corporate-action status is unverified for some or all rows. No reported values do not confirm that no events occurred."}</p>{actions.length > 0 && <div className="table-scroll" role="region" aria-label="Reported corporate actions" tabIndex={0}><table><caption>Corporate actions reported in persisted daily bars</caption><thead><tr><th scope="col">SESSION</th><th scope="col">DIVIDEND CASH / POST-SPLIT SHARE · CURRENCY UNSPECIFIED</th><th scope="col">SPLIT RATIO</th></tr></thead><tbody>{actions.map((bar) => <tr key={bar.session}><td>{bar.session}</td><td>{bar.dividend_cash}</td><td>{bar.split_factor}</td></tr>)}</tbody></table></div>}{actionEvents.length > 0 && <div className="table-scroll" role="region" aria-label="Corporate action event provenance" tabIndex={0}><table><caption>Persisted provider corporate-action event provenance</caption><thead><tr><th scope="col">EFFECTIVE DATE</th><th scope="col">ACTION TYPE</th><th scope="col">PROCESS DATE</th><th scope="col">EVENT ID</th><th scope="col">RECORD SHA-256</th></tr></thead><tbody>{actionEvents.map((event) => <tr key={event.event_id}><td>{event.effective_date}</td><td>{event.action_type}</td><td>{event.process_date}</td><td><code>{event.event_id}</code></td><td><code>{event.record_sha256}</code></td></tr>)}</tbody></table></div>}</>}</div>
+      </section>
     </section>
   </section>;
 }

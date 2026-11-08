@@ -506,6 +506,67 @@ class TrainingRunTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "provider-backed dataset review"):
                 _load_dataset_manifest(manifest, job)
 
+    def test_synthetic_lightgbm_training_job_links_bundle_and_repeats_predictions(self):
+        sessions = xnys_sessions(date(2022, 1, 3), date(2024, 12, 31))[:337]
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            manifest = make_synthetic_training_dataset_manifest(
+                directory, symbols=("AAA", "SPY"), sessions=sessions, seed=17
+            )
+            job = json.loads(_job(manifest))
+            job["dataset"]["provider"] = "synthetic"
+            job["dataset"]["retrieval"] = SYNTHETIC_RETRIEVAL
+            job["model"] = {
+                "type": "lightgbm",
+                "learning_rate": 0.1,
+                "num_leaves": 7,
+                "num_boost_round": 3,
+            }
+            job_bundle = make_training_job_bundle(job)
+            source_revision = "c" * 40
+
+            first_bundle, first_result_bytes = run_training_job(
+                job_bundle, manifest, directory, source_revision=source_revision
+            )
+            first_result = json.loads(first_result_bytes)
+            first_model, first_metadata = load_model_bundle(first_bundle)
+
+            second_bundle, second_result_bytes = run_training_job(
+                job_bundle, manifest, directory, source_revision=source_revision
+            )
+            second_result = json.loads(second_result_bytes)
+            second_model, second_metadata = load_model_bundle(second_bundle)
+
+            self.assertEqual(first_result["model_type"], "lightgbm")
+            self.assertEqual(first_result["settings"], job["model"])
+            self.assertEqual(first_metadata["model_type"], "lightgbm")
+            self.assertEqual(first_metadata["source_revision"], source_revision)
+            self.assertEqual(first_metadata["training_job"]["dataset"]["provider"], "synthetic")
+            self.assertEqual(
+                first_result["model_bundle_sha256"], hashlib.sha256(first_bundle).hexdigest()
+            )
+            self.assertEqual(
+                second_result["model_bundle_sha256"], hashlib.sha256(second_bundle).hexdigest()
+            )
+            self.assertEqual(first_result["validation_mse"], first_metadata["validation_mse"])
+            self.assertEqual(second_result["validation_mse"], second_metadata["validation_mse"])
+            self.assertEqual(first_result["validation_mse"], second_result["validation_mse"])
+            self.assertTrue(math.isfinite(first_result["validation_mse"]))
+
+            training_job, _, bars, eligible_by_session = _load_training_inputs(
+                job_bundle, manifest, directory
+            )
+            _, validation = _training_validation_partitions(
+                training_job, bars, eligible_by_session
+            )
+            validation_features = validation.select(FEATURE_COLUMNS)
+            np.testing.assert_allclose(
+                first_model.predict(validation_features),
+                second_model.predict(validation_features),
+                rtol=0,
+                atol=1e-12,
+            )
+
     def test_synthetic_training_rejects_provider_bars_and_fake_generator_metadata(self):
         sessions = xnys_sessions(date(2022, 1, 3), date(2024, 12, 31))[:337]
         with tempfile.TemporaryDirectory() as temporary:

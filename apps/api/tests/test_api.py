@@ -6150,6 +6150,7 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(params["benchmark_forecast_model"], "momentum_baseline")
         self.assertEqual(params["model_dataset_provider"], "tiingo")
         self.assertEqual(params["model_dataset_manifest_sha256"], dataset_manifest_sha256)
+        self.assertEqual(params["model_dataset_manifest"], training_manifest)
         self.assertEqual(
             params["model_dataset_license_review"], training_manifest["license_review"]
         )
@@ -6212,6 +6213,7 @@ class ApiTest(unittest.TestCase):
         alpaca_params = alpaca_artifact["manifest"]["parameters"]
         self.assertEqual(alpaca_params["model_dataset_provider"], "alpaca")
         self.assertEqual(alpaca_params["model_dataset_manifest_sha256"], alpaca_manifest_sha256)
+        self.assertEqual(alpaca_params["model_dataset_manifest"], alpaca_manifest)
         self.assertEqual(
             alpaca_params["model_dataset_license_review"], alpaca_manifest["license_review"]
         )

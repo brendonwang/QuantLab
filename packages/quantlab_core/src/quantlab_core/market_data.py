@@ -102,7 +102,8 @@ class CorporateActionEvent:
         except (ValueError, TypeError, AttributeError):
             raise ValueError("event_id must be a UUID") from None
         if not isinstance(self.action_type, str) or self.action_type not in {
-            "cash_dividends", "forward_splits", "reverse_splits"
+            "cash_dividends", "forward_splits", "reverse_splits",
+            "capital_gains_distributions",
         }:
             raise ValueError("unsupported corporate action type")
         for name in ("process_date", "effective_date"):
@@ -670,6 +671,7 @@ class AlpacaMarketDataProvider:
                             "cash_dividends",
                             "forward_splits",
                             "reverse_splits",
+                            "capital_gains_distributions",
                         }
                         if supported:
                             required, optional = self._ACTION_FIELDS[action_type]
@@ -762,10 +764,23 @@ class AlpacaMarketDataProvider:
                             if not any(start <= event_date <= end for event_date in event_dates):
                                 continue
                             raise ValueError("unsupported corporate action")
-                        if action_type == "cash_dividends" and record.get("currency") != "USD":
-                            raise ValueError("unsupported dividend currency")
+                        if action_type in {
+                            "cash_dividends", "capital_gains_distributions"
+                        } and record.get("currency") != "USD":
+                            raise ValueError("unsupported cash-distribution currency")
                         if action_type == "cash_dividends":
                             cash = Decimal(str(record["rate"]))
+                            factor = Decimal(1)
+                        elif action_type == "capital_gains_distributions":
+                            rates = [
+                                Decimal(str(record[name]))
+                                for name in ("long_term_rate", "short_term_rate")
+                                if record.get(name) is not None
+                            ]
+                            if not rates or any(not rate.is_finite() or rate < 0 for rate in rates):
+                                raise ValueError("invalid capital-gains distribution rates")
+                            # The ledger records gross cash; the event keeps its original type.
+                            cash = sum(rates, Decimal(0))
                             factor = Decimal(1)
                         elif action_type in {"forward_splits", "reverse_splits"}:
                             cash = Decimal(0)

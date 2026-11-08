@@ -1976,6 +1976,21 @@ def _execute_backtest(
             raise ValueError("registered model does not match the supported forecast contract")
         training_job = model_manifest["training_job"]
         training_dataset = training_job["dataset"]
+        dataset_manifest = None
+        dataset_manifest_sha256 = training_dataset["manifest_sha256"]
+        with Session(_ensure_database(settings)) as session:
+            dataset_row = session.get(TrainingDatasetManifest, dataset_manifest_sha256)
+            if dataset_row is not None:
+                dataset_manifest_bytes = dataset_row.manifest_json.encode("utf-8")
+                if hashlib.sha256(dataset_manifest_bytes).hexdigest() != dataset_manifest_sha256:
+                    raise ValueError("stored dataset manifest hash mismatch")
+                dataset_manifest = _load_dataset_manifest(
+                    dataset_manifest_bytes,
+                    training_job,
+                    allow_synthetic=training_dataset["provider"] == "synthetic",
+                )
+            elif training_dataset["provider"] != "synthetic":
+                raise ValueError("registered model dataset manifest is missing")
         if (
             model_registration.get("dataset_provider", training_dataset["provider"])
             != training_dataset["provider"]
@@ -2219,7 +2234,10 @@ def _execute_backtest(
             benchmark_forecast_model="momentum_baseline",
             model_dataset_provider=training_dataset["provider"],
             model_dataset_manifest_sha256=training_dataset["manifest_sha256"],
-            model_dataset_license_review=model_registration.get("dataset_license_review"),
+            model_dataset_manifest=dataset_manifest,
+            model_dataset_license_review=(
+                dataset_manifest.get("license_review") if dataset_manifest is not None else None
+            ),
         )
     if config["allocation_method"] == "mean_variance":
         artifact_parameters.update(

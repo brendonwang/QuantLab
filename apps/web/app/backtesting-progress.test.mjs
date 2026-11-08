@@ -23,6 +23,21 @@ test("completed backtests explain while persisted results are loading", () => {
   assert.match(source, /job\.status === "completed" && !currentArtifact && artifactError\?\.jobId !== job\.id[\s\S]*?role="status" aria-live="polite">Loading saved backtest results/);
 });
 
+test("wide Backtesting tables are named keyboard-scrollable regions", () => {
+  const source = readFileSync(new URL("./backtesting-panel.tsx", import.meta.url), "utf8");
+  const styles = readFileSync(new URL("./globals.css", import.meta.url), "utf8");
+  const wrappers = [...source.matchAll(/<div className="table-scroll"([^>]*)>/g)];
+
+  assert.equal(wrappers.length, 3);
+  assert.ok(wrappers.every(([, attributes]) =>
+    /\brole="region"/.test(attributes) && /\baria-label=(?:"[^"]+"|\{`[^`]+`\})/.test(attributes) && /\btabIndex=\{0\}/.test(attributes),
+  ));
+  assert.match(source, /aria-label=\{`\$\{label\} plotted values table`\}/);
+  assert.match(source, /aria-label="Completed backtest comparison results"/);
+  assert.match(source, /aria-label="Backtest fill history"/);
+  assert.match(styles, /\.backtesting-section \.table-scroll:focus-visible\{outline:2px solid var\(--green\);outline-offset:2px\}/);
+});
+
 test("operation and run-history errors remain visible independently", () => {
   const source = readFileSync(new URL("./backtesting-panel.tsx", import.meta.url), "utf8");
 

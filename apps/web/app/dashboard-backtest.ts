@@ -38,3 +38,14 @@ export function recentDashboardAlerts(
     .sort((left, right) => Date.parse(right.occurredAt) - Date.parse(left.occurredAt))
     .slice(0, 5);
 }
+
+export function dashboardAlertSummary(
+  failedBacktests: Pick<BacktestJob, "id" | "status" | "finished_at" | "created_at">[] | null,
+  experiments: Pick<Experiment, "id" | "status" | "created_at">[] | null,
+): { alerts: DashboardAlert[] | null; incomplete: boolean } {
+  if (failedBacktests === null && experiments === null) return { alerts: null, incomplete: false };
+  return {
+    alerts: recentDashboardAlerts(failedBacktests ?? [], experiments ?? []),
+    incomplete: failedBacktests === null || experiments === null,
+  };
+}

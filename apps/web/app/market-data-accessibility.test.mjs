@@ -6,6 +6,16 @@ import { operatorRightsReviewCoverage } from "./market-data-provenance.mjs";
 const source = await readFile(new URL("./market-data-panel.tsx", import.meta.url), "utf8");
 const apiClient = await readFile(new URL("./api-client.ts", import.meta.url), "utf8");
 const styles = await readFile(new URL("./globals.css", import.meta.url), "utf8");
+const marketPanelStyles = await readFile(new URL("./market-data-panel.module.css", import.meta.url), "utf8");
+
+test("Market Data workflows and returned history have navigable headings", () => {
+  for (const id of ["market-retrieval-title", "market-csv-title", "market-search-title"]) {
+    assert.match(source, new RegExp(`<section className=\\{styles\\.workflow\\} aria-labelledby="${id}">[\\s\\S]*?<h3 id="${id}"`));
+  }
+  assert.match(source, /<section className=\{styles\.results\} aria-labelledby="market-results-title">[\s\S]*?<h3 id="market-results-title"/);
+  assert.match(marketPanelStyles, /\.workflows\s*\{\s*display:\s*grid;/);
+  assert.match(marketPanelStyles, /\.workflowTitle\s*\{\s*margin:/);
+});
 
 test("Market Data controls stack on narrow phone screens", () => {
   assert.match(styles, /@media\(max-width:400px\)\{\.market-controls\{grid-template-columns:minmax\(0,1fr\)\}\}/);

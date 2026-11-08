@@ -27,6 +27,28 @@ test("active models show a loading state while refresh is pending", () => {
   assert.match(panel, /aria-label="Active models"><h3>Active models<\/h3>\{loading \? <p className="state">Loading active models…<\/p> : active\.length \?/);
 });
 
+test("failed Research refreshes are distinguished from empty data", () => {
+  const panel = readFileSync(new URL("./research-models-panel.tsx", import.meta.url), "utf8");
+
+  assert.match(panel, /const \[hasLoadedData, setHasLoadedData\] = useState\(false\)/);
+  assert.match(panel, /catch \(err\) \{ if \(requestId === refreshId\.current\) setLoadError/);
+  assert.match(panel, /setHasLoadedData\(true\)/);
+  assert.match(panel, /Showing the last successful snapshot; it may be stale\./);
+  assert.match(panel, /No research data has been loaded yet\./);
+  assert.match(panel, /Unavailable until the first successful refresh\./);
+  assert.ok((panel.match(/researchDataEmptyState\(hasLoadedData, loadError,/g) ?? []).length >= 6);
+  assert.match(panel, /Loading training results…/);
+});
+
+test("reported model evaluation metrics stay labeled as unverified diagnostics", () => {
+  const panel = readFileSync(new URL("./research-models-panel.tsx", import.meta.url), "utf8");
+
+  assert.match(panel, /Reported validation MSE: \{imported\.validation_mse\} · unverified diagnostic/);
+  assert.match(panel, /Reported validation MSE: \{result\.validation_mse\} · metric unverified/);
+  assert.match(panel, /Reported selected validation MSE: \{run\.selected_validation_mse \?\? "Unavailable"\} · unverified diagnostic/);
+  assert.match(panel, /train rows \{result\.train_rows\} · validation rows \{result\.validation_rows\}/);
+});
+
 test("empty and oversized model bundles are rejected before import", () => {
   const panel = readFileSync(new URL("./research-models-panel.tsx", import.meta.url), "utf8");
   const validation = panel.indexOf("if (file.size === 0 || file.size > 20 * 1024 * 1024)");

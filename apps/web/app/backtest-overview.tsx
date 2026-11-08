@@ -12,7 +12,7 @@ import {
   PaperTradingAccountDetail,
 } from "./api-client";
 import { EquityChart } from "./backtesting-panel";
-import { latestCompletedBacktest, recentDashboardAlerts } from "./dashboard-backtest";
+import { dashboardAlertSummary, latestCompletedBacktest } from "./dashboard-backtest";
 import type { DashboardAlert } from "./dashboard-backtest";
 import SectionHeading from "./section-heading";
 
@@ -33,6 +33,7 @@ export default function BacktestOverview({ refreshKey }: { refreshKey: number })
   const [paperAccount, setPaperAccount] = useState<PaperTradingAccountDetail | null>(null);
   const [paperAccountLoading, setPaperAccountLoading] = useState(false);
   const [alerts, setAlerts] = useState<DashboardAlert[] | null>(null);
+  const [alertsIncomplete, setAlertsIncomplete] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [manualRefreshKey, setManualRefreshKey] = useState(0);
@@ -51,6 +52,7 @@ export default function BacktestOverview({ refreshKey }: { refreshKey: number })
     setPaperAccount(null);
     setPaperAccountLoading(false);
     setAlerts(null);
+    setAlertsIncomplete(false);
     Promise.allSettled([
       api.listBacktests(),
       latestCompletedBacktest(api.listBacktests),
@@ -77,11 +79,12 @@ export default function BacktestOverview({ refreshKey }: { refreshKey: number })
       setExperiments(experimentRows.status === "fulfilled" ? experimentRows.value : null);
       setTrainingResults(importedResults.status === "fulfilled" ? importedResults.value : null);
       setActiveModels(models.status === "fulfilled" ? models.value : null);
-      setAlerts(
-        failedBacktests.status === "fulfilled" && experimentRows.status === "fulfilled"
-          ? recentDashboardAlerts(failedBacktests.value, experimentRows.value)
-          : null,
+      const alertSummary = dashboardAlertSummary(
+        failedBacktests.status === "fulfilled" ? failedBacktests.value : null,
+        experimentRows.status === "fulfilled" ? experimentRows.value : null,
       );
+      setAlerts(alertSummary.alerts);
+      setAlertsIncomplete(alertSummary.incomplete);
       const latestCompleted = completedBacktests.status === "fulfilled"
         ? completedBacktests.value
         : undefined;
@@ -200,12 +203,17 @@ export default function BacktestOverview({ refreshKey }: { refreshKey: number })
         {loading ? <span>Loading recent alerts…</span> : alerts === null ? (
           <span role="alert">Alerts unavailable. Refresh to try again.</span>
         ) : alerts.length ? (
-          <ul className="overview-job-list" aria-label="Recent backtest and experiment failures">
-            {alerts.map(alert => <li key={alert.id}>
-              <a href={alert.href}>{alert.label}</a>
-              <time dateTime={alert.occurredAt}>{new Date(alert.occurredAt).toLocaleDateString()}</time>
-            </li>)}
-          </ul>
+          <>
+            {alertsIncomplete && <span role="alert">Some alert sources could not be loaded; listed failures may be incomplete. Refresh to try again.</span>}
+            <ul className="overview-job-list" aria-label="Recent backtest and experiment failures">
+              {alerts.map(alert => <li key={alert.id}>
+                <a href={alert.href}>{alert.label}</a>
+                <time dateTime={alert.occurredAt}>{new Date(alert.occurredAt).toLocaleDateString()}</time>
+              </li>)}
+            </ul>
+          </>
+        ) : alertsIncomplete ? (
+          <span role="alert">Some alert sources could not be loaded, so a complete failure summary is unavailable. Refresh to try again.</span>
         ) : <span>No recent backtest or model experiment failures.</span>}
       </div>
     </section>
