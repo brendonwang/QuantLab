@@ -2064,11 +2064,13 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         self.assertEqual(
             focused_flow.count("assert_completed_backtest_ui(page, job_id)"), 2
         )
+        retry_guard = focused_flow.index('if result_reads["count"] < 2')
         first_ui_check = focused_flow.index("assert_completed_backtest_ui(page, job_id)")
         restart = focused_flow.index("process = restart_smoke_api(")
         reload = focused_flow.index('page.reload(wait_until="domcontentloaded"')
         reselection = focused_flow.index('run_select.select_option(str(job_id))')
         second_ui_check = focused_flow.rindex("assert_completed_backtest_ui(page, job_id)")
+        self.assertLess(retry_guard, first_ui_check)
         self.assertLess(first_ui_check, restart)
         self.assertLess(restart, reload)
         self.assertLess(reload, reselection)
@@ -2077,6 +2079,8 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         self.assertIn('hashlib.sha256(export.body()).hexdigest()', focused_flow)
         self.assertIn('hashlib.sha256(result_response.body()).hexdigest()', focused_flow)
         self.assertIn("result_sha256 != export_sha256", focused_flow)
+        initial_hash_comparison = focused_flow.index("or result_sha256 != export_sha256")
+        self.assertLess(initial_hash_comparison, restart)
         restarted_result_hash = focused_flow.index(
             'hashlib.sha256(restarted_result.body()).hexdigest() != result_sha256'
         )
