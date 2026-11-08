@@ -595,9 +595,31 @@ def model_bundle_from_evidence_archive(path: str) -> bytes:
     return bundle
 
 
+def _unique_dataset_manifest_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("dataset manifest contains duplicate JSON keys")
+        result[key] = value
+    return result
+
+
+def _canonical_dataset_manifest_bytes(manifest: object) -> bytes:
+    return (
+        json.dumps(
+            manifest,
+            sort_keys=True,
+            separators=(",", ":"),
+            ensure_ascii=True,
+            allow_nan=False,
+        )
+        + "\n"
+    ).encode("utf-8")
+
+
 def source_bound_model_evidence_from_archive(
     path: str, expected_model_source_sha: str, expected_model_bundle_sha256: str
-) -> tuple[bytes, str, date, date]:
+) -> tuple[bytes, str, date, date, dict[str, object], str]:
     if not re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", expected_model_source_sha):
         raise ValueError("expected model source SHA must be a full lowercase commit SHA")
     if not re.fullmatch(r"[0-9a-f]{64}", expected_model_bundle_sha256):
@@ -611,6 +633,7 @@ def source_bound_model_evidence_from_archive(
         if len(names) != len(set(names)) or not {
             "model.qmodel",
             "smoke-result.json",
+            "dataset-manifest.json",
         }.issubset(names):
             raise ValueError("source-bound model archive is missing unique required members")
         members = {info.filename: info for info in infos}
@@ -618,11 +641,37 @@ def source_bound_model_evidence_from_archive(
             raise ValueError("model bundle exceeds the smoke import size limit")
         if members["smoke-result.json"].file_size > 1024 * 1024:
             raise ValueError("model smoke result exceeds the archive size limit")
+        if members["dataset-manifest.json"].file_size > 64 * 1024:
+            raise ValueError("dataset manifest exceeds the archive size limit")
         bundle = evidence.read(members["model.qmodel"])
         smoke_result = json.loads(evidence.read(members["smoke-result.json"]))
+        dataset_manifest_bytes = evidence.read(members["dataset-manifest.json"])
 
     if not isinstance(smoke_result, dict):
         raise ValueError("source-bound model smoke result must be an object")
+    try:
+        expected_dataset_manifest = json.loads(
+            dataset_manifest_bytes, object_pairs_hook=_unique_dataset_manifest_object
+        )
+        canonical_dataset_manifest = _canonical_dataset_manifest_bytes(
+            expected_dataset_manifest
+        )
+    except (RecursionError, TypeError, ValueError) as error:
+        raise ValueError("source-bound dataset manifest is invalid") from error
+    if not isinstance(expected_dataset_manifest, dict):
+        raise ValueError("source-bound dataset manifest must be an object")
+    expected_dataset_manifest_sha256 = hashlib.sha256(
+        canonical_dataset_manifest
+    ).hexdigest()
+    if (
+        dataset_manifest_bytes != canonical_dataset_manifest
+        or expected_dataset_manifest.get("provider") != "synthetic"
+        or expected_dataset_manifest_sha256 != smoke_result.get(
+            "synthetic_fixture_manifest_sha256"
+        )
+    ):
+        raise ValueError("source-bound dataset manifest canonical hash or provider is invalid")
+
     source_sha = smoke_result.get("source_sha")
     bundle_sha = smoke_result.get("model_bundle_sha256")
     fixture_sha = smoke_result.get("synthetic_fixture_manifest_sha256")
@@ -683,7 +732,7 @@ def source_bound_model_evidence_from_archive(
         or manifest.get("target") != "absolute_five_session_open_to_open_return"
         or manifest.get("source_revision") != source_sha
         or dataset.get("provider") != "synthetic"
-        or dataset.get("manifest_sha256") != fixture_sha
+        or dataset.get("manifest_sha256") != expected_dataset_manifest_sha256
     ):
         raise ValueError("source-bound model bundle provenance does not match its smoke result")
     try:
@@ -693,14 +742,21 @@ def source_bound_model_evidence_from_archive(
         raise ValueError("source-bound model holdout dates are invalid") from error
     if holdout_start > holdout_end:
         raise ValueError("source-bound model holdout dates are invalid")
-    return bundle, source_sha, holdout_start, holdout_end
+    return (
+        bundle,
+        source_sha,
+        holdout_start,
+        holdout_end,
+        expected_dataset_manifest,
+        expected_dataset_manifest_sha256,
+    )
 
 
 def run_registered_ridge_backtest(
     page,
     *,
     source_revision: str,
-    model_evidence: tuple[bytes, str, date, date],
+    model_evidence: tuple[bytes, str, date, date, dict[str, object], str],
     process,
     env: dict[str, str],
     log_path: Path,
@@ -708,7 +764,14 @@ def run_registered_ridge_backtest(
 ):
     from quantlab_core import next_xnys_session, weekly_rebalance_sessions
 
-    model_bundle, model_source_sha, holdout_start, holdout_end = model_evidence
+    (
+        model_bundle,
+        model_source_sha,
+        holdout_start,
+        holdout_end,
+        expected_dataset_manifest,
+        expected_dataset_manifest_sha256,
+    ) = model_evidence
     if not holdout_end < SMOKE_BACKTEST_START <= SMOKE_BACKTEST_END <= SMOKE_HOLDOUT_END:
         raise ValueError("registered Ridge smoke dates must run after the model holdout")
     first_rebalance_session = weekly_rebalance_sessions(
@@ -716,6 +779,22 @@ def run_registered_ridge_backtest(
     )[0]
     page.goto(BASE_URL, wait_until="domcontentloaded", timeout=30000)
     page.get_by_text("Connected", exact=True).wait_for(timeout=30000)
+    dataset_manifest_registration = page.request.post(
+        f"{BASE_URL}/api/training-dataset-manifests",
+        data=_canonical_dataset_manifest_bytes(expected_dataset_manifest),
+        headers={"content-type": "application/json"},
+        timeout=30000,
+    )
+    registration_body = (
+        dataset_manifest_registration.json()
+        if dataset_manifest_registration.status == 201
+        else None
+    )
+    if (
+        not isinstance(registration_body, dict)
+        or registration_body.get("sha256") != expected_dataset_manifest_sha256
+    ):
+        raise RuntimeError("Source-bound synthetic dataset manifest registration failed.")
     demo_response = page.request.post(
         f"{BASE_URL}/api/market-data/demo",
         params={
@@ -934,6 +1013,8 @@ def run_registered_ridge_backtest(
         holdout_start=holdout_start,
         holdout_end=holdout_end,
         require_post_holdout=True,
+        expected_dataset_manifest=expected_dataset_manifest,
+        expected_dataset_manifest_sha256=expected_dataset_manifest_sha256,
         eligible_symbols_by_session=saved_config.get("eligible_symbols_by_session", {}),
         bars=bars,
     )
@@ -1049,6 +1130,7 @@ def run_registered_ridge_backtest(
                 holdout_start,
                 holdout_end,
                 model_source_sha,
+                dataset_manifest_sha256=expected_dataset_manifest_sha256,
             ),
             sort_keys=True,
             separators=(",", ":"),
@@ -1369,8 +1451,9 @@ def model_backtest_receipt(
     holdout_start: date = SMOKE_HOLDOUT_START,
     holdout_end: date = SMOKE_HOLDOUT_END,
     bundle_source_sha: str | None = None,
+    dataset_manifest_sha256: str | None = None,
 ) -> dict[str, object]:
-    return {
+    receipt = {
         "source_sha": source_revision,
         "bundle_source_sha": (
             source_revision if bundle_source_sha is None else bundle_source_sha
@@ -1384,6 +1467,48 @@ def model_backtest_receipt(
         "synthetic_only": True,
         "performance_claim": False,
     }
+    if dataset_manifest_sha256 is not None:
+        receipt["dataset_manifest_sha256"] = dataset_manifest_sha256
+    return receipt
+
+
+def validate_model_dataset_lineage(
+    parameters: dict,
+    *,
+    expected_manifest: dict[str, object],
+    expected_manifest_sha256: str,
+) -> None:
+    if not isinstance(parameters, dict) or not isinstance(expected_manifest, dict):
+        raise RuntimeError("Registered model dataset lineage is invalid.")
+    try:
+        expected_bytes = _canonical_dataset_manifest_bytes(expected_manifest)
+        actual_manifest = parameters.get("model_dataset_manifest")
+        actual_bytes = (
+            _canonical_dataset_manifest_bytes(actual_manifest)
+            if isinstance(actual_manifest, dict)
+            else None
+        )
+        expected_review_bytes = _canonical_dataset_manifest_bytes(
+            expected_manifest.get("license_review")
+        )
+        actual_review_bytes = _canonical_dataset_manifest_bytes(
+            parameters.get("model_dataset_license_review")
+        )
+    except (RecursionError, TypeError, ValueError) as error:
+        raise RuntimeError("Registered model dataset lineage is invalid.") from error
+    expected_digest = hashlib.sha256(expected_bytes).hexdigest()
+    if (
+        expected_manifest.get("provider") != "synthetic"
+        or expected_digest != expected_manifest_sha256
+        or parameters.get("model_dataset_provider") != "synthetic"
+        or parameters.get("model_dataset_provider") != expected_manifest.get("provider")
+        or parameters.get("model_dataset_manifest_sha256") != expected_digest
+        or actual_bytes != expected_bytes
+        or "model_dataset_license_review" not in parameters
+        or actual_review_bytes != expected_review_bytes
+        or parameters.get("model_provenance_verified") is not False
+    ):
+        raise RuntimeError("Registered model dataset lineage is invalid.")
 
 
 def validate_model_backtest_artifact(
@@ -1397,6 +1522,8 @@ def validate_model_backtest_artifact(
     holdout_start: date = SMOKE_HOLDOUT_START,
     holdout_end: date = SMOKE_HOLDOUT_END,
     require_post_holdout: bool = False,
+    expected_dataset_manifest: dict[str, object] | None = None,
+    expected_dataset_manifest_sha256: str | None = None,
     eligible_symbols_by_session: dict[str, list[str]],
     bars: list[dict],
 ) -> None:
@@ -1445,6 +1572,16 @@ def validate_model_backtest_artifact(
         raise RuntimeError(
             "Model backtest source or registered-model metadata is invalid: "
             f"{json.dumps(metadata_mismatches, sort_keys=True)}"
+        )
+    if (expected_dataset_manifest is None) != (
+        expected_dataset_manifest_sha256 is None
+    ):
+        raise RuntimeError("Expected registered model dataset lineage is incomplete.")
+    if expected_dataset_manifest is not None:
+        validate_model_dataset_lineage(
+            parameters,
+            expected_manifest=expected_dataset_manifest,
+            expected_manifest_sha256=expected_dataset_manifest_sha256,
         )
     if (
         manifest.get("provider_labels") != ["synthetic"]

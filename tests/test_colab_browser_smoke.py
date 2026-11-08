@@ -523,7 +523,8 @@ class ColabBrowserSmokeTests(unittest.TestCase):
                     call.kwargs["env"]["QUANTLAB_DATA_DIR"], env["QUANTLAB_DATA_DIR"]
                 )
                 self.assertEqual(
-                    call.kwargs["env"]["QUANTLAB_STATIC_DIR"], str(packaged_static_dir)
+                    call.kwargs["env"]["QUANTLAB_STATIC_DIR"],
+                    str(packaged_static_dir.resolve()),
                 )
             urlopen.assert_called_once_with(
                 f"http://{SMOKE.HOST}:{SMOKE.PORT}/api/health", timeout=1
@@ -645,16 +646,47 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             archive_path = Path(temporary) / "source-bound-ridge.zip"
             source_sha = "a" * 40
-            fixture_sha = "b" * 64
+            dataset_manifest = {
+                "format": "quantlab-synthetic-training-dataset-v1",
+                "provider": "synthetic",
+                "eligibility_source": "all non-benchmark generated symbols per session",
+                "generator": {
+                    "name": "quantlab_core.synthetic_daily_bars",
+                    "seed": 42,
+                    "symbols": ["SPY", "XLF"],
+                    "sessions": ["2023-05-09", "2023-06-26"],
+                    "eligibility_policy": "all_non_benchmark_symbols_each_session",
+                },
+                "files": {"bars.parquet": "c" * 64, "eligibility.parquet": "d" * 64},
+            }
+            dataset_manifest_bytes = (
+                json.dumps(
+                    dataset_manifest, sort_keys=True, separators=(",", ":"), allow_nan=False
+                )
+                + "\n"
+            ).encode("utf-8")
+            fixture_sha = hashlib.sha256(dataset_manifest_bytes).hexdigest()
 
-            def write_archive(*, result_changes=None, corrupt_model_file=False):
+            def write_archive(
+                *,
+                result_changes=None,
+                corrupt_model_file=False,
+                archived_dataset_manifest=None,
+                omit_dataset_manifest=False,
+                training_manifest_sha=None,
+            ):
+                archived_dataset_manifest = (
+                    dataset_manifest_bytes
+                    if archived_dataset_manifest is None
+                    else archived_dataset_manifest
+                )
                 model_files = {
                     "training.json": json.dumps(
                         {
                             "training_job": {
                                 "dataset": {
                                     "provider": "synthetic",
-                                    "manifest_sha256": fixture_sha,
+                                    "manifest_sha256": training_manifest_sha or fixture_sha,
                                     "holdout_start": "2023-05-09",
                                     "holdout_end": "2023-06-26",
                                 }
@@ -699,10 +731,21 @@ class ColabBrowserSmokeTests(unittest.TestCase):
                 with SMOKE.zipfile.ZipFile(archive_path, "w") as evidence:
                     evidence.writestr("model.qmodel", bundle)
                     evidence.writestr("smoke-result.json", json.dumps(result))
+                    if not omit_dataset_manifest:
+                        evidence.writestr(
+                            "dataset-manifest.json", archived_dataset_manifest
+                        )
                 return result["model_bundle_sha256"]
 
             expected_bundle_sha256 = write_archive()
-            bundle, actual_source, holdout_start, holdout_end = (
+            (
+                bundle,
+                actual_source,
+                holdout_start,
+                holdout_end,
+                actual_dataset_manifest,
+                actual_fixture_sha,
+            ) = (
                 SMOKE.source_bound_model_evidence_from_archive(
                     str(archive_path), source_sha, expected_bundle_sha256
                 )
@@ -710,6 +753,8 @@ class ColabBrowserSmokeTests(unittest.TestCase):
             self.assertEqual(len(hashlib.sha256(bundle).hexdigest()), 64)
             self.assertEqual(actual_source, source_sha)
             self.assertEqual((holdout_start, holdout_end), (date(2023, 5, 9), date(2023, 6, 26)))
+            self.assertEqual(actual_dataset_manifest, dataset_manifest)
+            self.assertEqual(actual_fixture_sha, fixture_sha)
             receipt = SMOKE.model_backtest_receipt(
                 "c" * 40,
                 expected_bundle_sha256,
@@ -717,9 +762,11 @@ class ColabBrowserSmokeTests(unittest.TestCase):
                 "run-id",
                 "d" * 64,
                 bundle_source_sha=actual_source,
+                dataset_manifest_sha256=actual_fixture_sha,
             )
             self.assertEqual(receipt["source_sha"], "c" * 40)
             self.assertEqual(receipt["bundle_source_sha"], source_sha)
+            self.assertEqual(receipt["dataset_manifest_sha256"], fixture_sha)
 
             for changes, corrupt, expected_error in (
                 ({"source_sha": "c" * 40}, False, "provenance or bundle hash"),
@@ -737,6 +784,42 @@ class ColabBrowserSmokeTests(unittest.TestCase):
                             str(archive_path),
                             source_sha,
                             actual_bundle_sha256 if corrupt else expected_bundle_sha256,
+                        )
+
+            modified_dataset_manifest = {
+                **dataset_manifest,
+                "generator": {**dataset_manifest["generator"], "seed": 43},
+            }
+            modified_dataset_manifest_bytes = (
+                json.dumps(
+                    modified_dataset_manifest,
+                    sort_keys=True,
+                    separators=(",", ":"),
+                    allow_nan=False,
+                )
+                + "\n"
+            ).encode("utf-8")
+            for case, archive_changes in (
+                ("missing dataset manifest", {"omit_dataset_manifest": True}),
+                (
+                    "duplicate JSON key",
+                    {"archived_dataset_manifest": b'{"provider":"synthetic","provider":"other"}\n'},
+                ),
+                (
+                    "noncanonical JSON",
+                    {"archived_dataset_manifest": json.dumps(dataset_manifest).encode("utf-8")},
+                ),
+                (
+                    "modified manifest",
+                    {"archived_dataset_manifest": modified_dataset_manifest_bytes},
+                ),
+                ("training manifest SHA mismatch", {"training_manifest_sha": "e" * 64}),
+            ):
+                with self.subTest(case=case):
+                    actual_bundle_sha256 = write_archive(**archive_changes)
+                    with self.assertRaises(ValueError):
+                        SMOKE.source_bound_model_evidence_from_archive(
+                            str(archive_path), source_sha, actual_bundle_sha256
                         )
             write_archive()
             with self.assertRaisesRegex(ValueError, "provenance or bundle hash"):
@@ -912,7 +995,7 @@ class ColabBrowserSmokeTests(unittest.TestCase):
                 str(service_cli),
             ]
             parsed = SMOKE.parse_args(arguments, source_revision=app_source_sha)
-            self.assertEqual(parsed.service_cli, str(service_cli))
+            self.assertEqual(parsed.service_cli, str(service_cli.resolve()))
 
             checkout_cli_args = list(arguments)
             checkout_cli_args[-1] = str(SMOKE.ROOT / "scripts" / "quantlab")
@@ -950,6 +1033,13 @@ class ColabBrowserSmokeTests(unittest.TestCase):
             "from quantlab_core import next_xnys_session, weekly_rebalance_sessions",
             focused_flow,
         )
+        manifest_registration = focused_flow.index(
+            'f"{BASE_URL}/api/training-dataset-manifests"'
+        )
+        model_bundle_import = focused_flow.index('page.locator("#model-bundle")')
+        self.assertLess(manifest_registration, model_bundle_import)
+        self.assertIn("expected_dataset_manifest_sha256", focused_flow)
+        self.assertIn("validate_model_dataset_lineage(", source)
         self.assertIn(
             "inference.locator(\"#inference-date\").fill(first_rebalance_session.isoformat())",
             focused_flow,
@@ -1090,6 +1180,22 @@ class ColabBrowserSmokeTests(unittest.TestCase):
     def test_registered_model_backtest_acceptance_reconciles_provenance_ledger_and_costs(self):
         source_revision = "a" * 40
         model_id = "b" * 64
+        dataset_manifest = {
+            "format": "quantlab-synthetic-training-dataset-v1",
+            "provider": "synthetic",
+            "eligibility_source": "all non-benchmark generated symbols per session",
+            "generator": {
+                "name": "quantlab_core.synthetic_daily_bars",
+                "seed": 9,
+                "symbols": ["SPY", "TEST"],
+                "sessions": ["2024-01-02", "2024-01-03"],
+                "eligibility_policy": "all_non_benchmark_symbols_each_session",
+            },
+            "files": {"bars.parquet": "a" * 64, "eligibility.parquet": "b" * 64},
+        }
+        dataset_manifest_sha256 = hashlib.sha256(
+            SMOKE._canonical_dataset_manifest_bytes(dataset_manifest)
+        ).hexdigest()
         rebalance_sessions = weekly_rebalance_sessions(
             SMOKE.SMOKE_BACKTEST_START, SMOKE.SMOKE_BACKTEST_END
         )
@@ -1140,6 +1246,11 @@ class ColabBrowserSmokeTests(unittest.TestCase):
                     "model_registry_version": 1,
                     "model_bundle_version": "synthetic-ridge-comparison-20261021",
                     "benchmark_forecast_model": "momentum_baseline",
+                    "model_dataset_provider": "synthetic",
+                    "model_dataset_manifest_sha256": dataset_manifest_sha256,
+                    "model_dataset_manifest": dataset_manifest,
+                    "model_dataset_license_review": None,
+                    "model_provenance_verified": False,
                     "commission_bps": 1.0,
                     "slippage_bps": 5.0,
                     "participation_rate": 0.01,
@@ -1220,12 +1331,28 @@ class ColabBrowserSmokeTests(unittest.TestCase):
             "expected_bundle_version": "synthetic-ridge-comparison-20261021",
             "start": SMOKE.SMOKE_BACKTEST_START,
             "end": SMOKE.SMOKE_BACKTEST_END,
+            "expected_dataset_manifest": dataset_manifest,
+            "expected_dataset_manifest_sha256": dataset_manifest_sha256,
             "eligible_symbols_by_session": {
                 session.isoformat(): ["QLSMOKE"] for session in rebalance_sessions
             },
             "bars": bars,
         }
         SMOKE.validate_model_backtest_artifact(artifact, **kwargs)
+        for lineage_field in (
+            "model_dataset_manifest_sha256",
+            "model_dataset_manifest",
+            "model_dataset_license_review",
+        ):
+            corrupted = json.loads(json.dumps(artifact))
+            corrupted["manifest"]["parameters"].pop(lineage_field)
+            with self.subTest(missing_lineage_field=lineage_field):
+                with self.assertRaisesRegex(RuntimeError, "Registered model dataset lineage"):
+                    SMOKE.validate_model_backtest_artifact(corrupted, **kwargs)
+        corrupted_lineage = json.loads(json.dumps(artifact))
+        corrupted_lineage["manifest"]["parameters"]["model_dataset_manifest_sha256"] = "0" * 64
+        with self.assertRaisesRegex(RuntimeError, "Registered model dataset lineage"):
+            SMOKE.validate_model_backtest_artifact(corrupted_lineage, **kwargs)
         forecast_fields = (
             "expected_absolute_return_5d",
             "expected_benchmark_return_5d",
