@@ -1,0 +1,24 @@
+{
+  "command": "env -u TIINGO_API_TOKEN -u ALPACA_PAPER_API_KEY -u ALPACA_PAPER_SECRET_KEY -u TIINGO_RIGHTS_REVIEW_JSON -u ALPACA_MARKET_DATA_RIGHTS_REVIEW_JSON ./.venv/bin/python scripts/verify_macos_arm64.py --source-sha af603a33dd1217b00393085c4bd71d5315f8540a",
+  "date_utc": "2026-11-08",
+  "elapsed_note": "Command passed after scoped loopback permission; total permission and process wall time was about 20 seconds, not separated.",
+  "elapsed_seconds": null,
+  "platform": "macOS ARM64",
+  "provider_credentials_unset": true,
+  "provider_data_or_external_orders": false,
+  "python": "3.12",
+  "scope": [
+    "synthetic local paper risk lifecycle",
+    "optimizer",
+    "model loading and inference",
+    "shared-core functions",
+    "SQLite",
+    "DuckDB and Parquet",
+    "stored-market search",
+    "API startup",
+    "persistence",
+    "shutdown"
+  ],
+  "source_sha": "af603a33dd1217b00393085c4bd71d5315f8540a",
+  "status": "passed"
+}
