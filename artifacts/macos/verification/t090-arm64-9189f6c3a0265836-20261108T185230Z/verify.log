@@ -1,0 +1,10 @@
+QuantLab macOS ARM64 source-tree acceptance
+Run ID: t090-arm64-9189f6c3a0265836-20261108T185230Z
+Source SHA: 9189f6c3a02658366fe2b3d1125617e5405a1848
+Runtime: Darwin arm64; Python 3.12.10
+Elapsed wall time: 8.869847 seconds
+Exit code: 0
+Command: env -u TIINGO_API_TOKEN -u ALPACA_PAPER_API_KEY -u ALPACA_PAPER_SECRET_KEY -u TIINGO_RIGHTS_REVIEW_JSON -u ALPACA_MARKET_DATA_RIGHTS_REVIEW_JSON ./.venv/bin/python scripts/verify_macos_arm64.py --source-sha 9189f6c3a02658366fe2b3d1125617e5405a1848
+PASS: local paper lifecycle fixture=QLARM64 account=1383d051-b8c7-4f1d-8467-8b488d51b7c6 rejected=arm64-stop-before-restart,arm64-stop-after-restart accepted=arm64-accepted-next-session signal=2024-01-02 eligible=2024-01-03 data=2024-01-03 raw_open_fill=110.000000 position_mark=120.000000 cash=9890.000000 equity=10010.000000
+PASS: optimizer, model load/inference, shared core, SQLite, DuckDB/Parquet, stored-market search, API startup, persistence, and shutdown APP_SOURCE_SHA=9189f6c3a02658366fe2b3d1125617e5405a1848 BUNDLE_SOURCE_SHA=9189f6c3a02658366fe2b3d1125617e5405a1848
+Synthetic local-only compatibility fixture; provider credentials and review variables unset; no external provider/broker request or market-performance claim.
