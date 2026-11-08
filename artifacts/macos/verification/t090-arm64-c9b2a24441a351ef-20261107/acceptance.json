@@ -1,0 +1,26 @@
+{
+  "app_source_sha": "c9b2a24441a351ef0b70e2b309e2d6aa98c0a686",
+  "architecture": "arm64",
+  "bundle_source_sha": "c9b2a24441a351ef0b70e2b309e2d6aa98c0a686",
+  "checks": [
+    "paper lifecycle risk controls",
+    "portfolio optimizer",
+    "synthetic model load and inference",
+    "shared-core functions exercised",
+    "SQLite integrity",
+    "DuckDB and Parquet round-trip",
+    "stored-market search",
+    "API startup",
+    "persistence across restart",
+    "shutdown"
+  ],
+  "command": "env -u TIINGO_API_TOKEN -u ALPACA_PAPER_API_KEY -u ALPACA_PAPER_SECRET_KEY -u TIINGO_RIGHTS_REVIEW_JSON -u ALPACA_MARKET_DATA_RIGHTS_REVIEW_JSON ./.venv/bin/python scripts/verify_macos_arm64.py --source-sha c9b2a24441a351ef0b70e2b309e2d6aa98c0a686",
+  "execution_note": "Initial sandboxed loopback bind was denied; the unchanged verifier passed with scoped permission.",
+  "market_performance_claim": false,
+  "provider_data_used": false,
+  "scope": "source-tree acceptance; not packaged-release acceptance",
+  "source_sha": "c9b2a24441a351ef0b70e2b309e2d6aa98c0a686",
+  "status": "passed",
+  "synthetic_only": true,
+  "verify_log_sha256": "2477807cd9fd2ef80927a5150248f55670799e7cd59da46148ab47f7580ea232"
+}
