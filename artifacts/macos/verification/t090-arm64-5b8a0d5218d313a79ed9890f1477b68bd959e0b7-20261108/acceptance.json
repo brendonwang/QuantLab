@@ -1,0 +1,23 @@
+{
+  "check": "scripts/verify_macos_arm64.py",
+  "status": "passed",
+  "source_sha": "5b8a0d5218d313a79ed9890f1477b68bd959e0b7",
+  "platform": "macOS ARM64",
+  "command": "env -u TIINGO_API_TOKEN -u ALPACA_PAPER_API_KEY -u ALPACA_PAPER_SECRET_KEY -u TIINGO_RIGHTS_REVIEW_JSON -u ALPACA_MARKET_DATA_RIGHTS_REVIEW_JSON ./.venv/bin/python scripts/verify_macos_arm64.py --source-sha 5b8a0d5218d313a79ed9890f1477b68bd959e0b7",
+  "coverage": [
+    "synthetic local-paper risk lifecycle",
+    "portfolio optimizer",
+    "model load and inference",
+    "shared quantlab_core functions",
+    "SQLite integrity",
+    "DuckDB and Parquet round-trip",
+    "stored-market search",
+    "API startup",
+    "persistence across restart",
+    "shutdown"
+  ],
+  "provider_credentials_and_reviews_unset": true,
+  "external_provider_requests": 0,
+  "external_broker_orders": 0,
+  "record_note": "This record captures the verifier's terminal result; the verifier itself does not write an acceptance file."
+}
