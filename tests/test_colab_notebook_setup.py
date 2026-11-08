@@ -323,6 +323,44 @@ class ColabNotebookSetupTests(unittest.TestCase):
             ),
         )
 
+    def test_t090_registered_model_backtest_uses_same_run_bundle_and_source_sha(self):
+        notebook = json.loads(NOTEBOOK.read_text(encoding="utf-8"))
+        cell_id = "t090-registered-model-backtest-code"
+        self.assertEqual(
+            sum(cell.get("id") == cell_id for cell in notebook["cells"]), 1
+        )
+        cells = ["".join(cell.get("source", [])) for cell in notebook["cells"]]
+        export = next(
+            index for index, cell in enumerate(cells)
+            if '"focused-ridge-model-export"' in cell
+        )
+        guidance = next(
+            index for index, cell in enumerate(cells)
+            if "## T090 exact-SHA registered-model backtest vertical" in cell
+        )
+        check = notebook["cells"][guidance + 1]
+        source = "".join(check.get("source", []))
+
+        self.assertEqual(check.get("id"), cell_id)
+        self.assertEqual(cells.index(source), guidance + 1)
+        self.assertLess(export, guidance)
+        compile(source, "colab/00_setup.ipynb#t090-registered-model-backtest", "exec")
+        for expected in (
+            '"t090-registered-model-backtest"',
+            'model_smoke_archive',
+            't090_model_bundle_sha256 = hashlib.sha256(t090_model_bundle).hexdigest()',
+            't090_smoke_result.get("source_sha") != SOURCE_REVISION',
+            't090_model_archive_sha256 != model_smoke_sha',
+            '"--registered-ridge-backtest-only"',
+            '"--model-source-sha", SOURCE_REVISION',
+            '"--model-bundle-sha256", t090_model_bundle_sha256',
+            '"--model-backtest-bundle-archive", str(t090_model_archive)',
+            'run_verification_check(',
+        ):
+            self.assertIn(expected, source)
+        self.assertNotIn("t049_model_source_sha", source)
+        self.assertNotIn("88f4ab40ec9db695decddba078e445b6270d23d4", source)
+
     def test_t049_source_bound_ridge_backtest_cell_pins_distinct_model_and_app_shas(self):
         notebook = json.loads(NOTEBOOK.read_text(encoding="utf-8"))
         cells = ["".join(cell.get("source", [])) for cell in notebook["cells"]]

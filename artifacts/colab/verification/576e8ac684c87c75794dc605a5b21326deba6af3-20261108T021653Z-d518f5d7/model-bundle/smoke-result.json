@@ -1,0 +1,12 @@
+{
+  "format": "quantlab-synthetic-model-smoke-v1",
+  "model_bundle_sha256": "58e7484f314c5b38f0e3799b52e8a5484b77aec31a9b80d61d0c412f8e9e4680",
+  "model_type": "ridge",
+  "performance_claim": false,
+  "source_sha": "576e8ac684c87c75794dc605a5b21326deba6af3",
+  "synthetic_fixture_manifest_sha256": "d67f361b2790436088c0c778d5180d1129713d5e3a94c05f6f5e597db5cd6357",
+  "synthetic_only": true,
+  "target": "absolute_five_session_open_to_open_return",
+  "training_result_import": "not attempted by exporter; synthetic import remains unverified; provider-backed import remains rights-gated",
+  "training_result_sha256": "7531a45fea02a5eda357b493b099a72fd7e55ebe8dc4839ffe2748c23670ae2a"
+}
