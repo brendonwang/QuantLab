@@ -1,0 +1,20 @@
+SOURCE_SHA=893032c413ec691fa7b2f8c91974562d41006cea
+PLATFORM=Darwin arm64
+PROVIDER_CREDENTIAL_AND_REVIEW_ENV=unset
+DATA=mocked fixture only; temporary test database
+COMMAND=/Users/paul.wang/workspace/brendon/trading/.venv/bin/python -m pytest -q apps/api/tests/test_api.py::ApiTest::test_alpaca_market_data_requires_review_credentials_and_has_no_tiingo_fallback apps/api/tests/test_api.py::ApiTest::test_queued_alpaca_ingestion_persists_provider_mapped_actions
+ELAPSED_SECONDS=3.399
+EXIT_CODE=0
+..                                                                       [100%]
+=============================== warnings summary ===============================
+.venv/lib/python3.12/site-packages/exchange_calendars/exchange_calendar.py:65
+  /Users/paul.wang/workspace/brendon/trading/.venv/lib/python3.12/site-packages/exchange_calendars/exchange_calendar.py:65: DeprecationWarning: The 'generic' unit for NumPy timedelta is deprecated, and will raise an error in the future. This includes implicit conversion of bare integers (e.g. `+ 1`). Please use a specific unit instead.
+    ONE_HOUR = pd.Timedelta("1h")
+
+apps/api/tests/test_api.py::ApiTest::test_queued_alpaca_ingestion_persists_provider_mapped_actions
+apps/api/tests/test_api.py::ApiTest::test_queued_alpaca_ingestion_persists_provider_mapped_actions
+  /Users/paul.wang/workspace/brendon/trading/.venv/lib/python3.12/site-packages/exchange_calendars/utils/pandas_utils.py:60: DeprecationWarning: The 'generic' unit for NumPy timedelta is deprecated, and will raise an error in the future. This includes implicit conversion of bare integers (e.g. `+ 1`). Please use a specific unit instead.
+    delta = pd.Timedelta(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+2 passed, 3 warnings in 2.65s

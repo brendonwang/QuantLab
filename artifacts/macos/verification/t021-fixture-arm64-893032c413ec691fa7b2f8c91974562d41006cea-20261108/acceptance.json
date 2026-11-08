@@ -1,0 +1,34 @@
+{
+  "checks": [
+    {
+      "command": [
+        "/Users/paul.wang/workspace/brendon/trading/.venv/bin/python",
+        "-m",
+        "pytest",
+        "-q",
+        "apps/api/tests/test_api.py::ApiTest::test_alpaca_market_data_requires_review_credentials_and_has_no_tiingo_fallback",
+        "apps/api/tests/test_api.py::ApiTest::test_queued_alpaca_ingestion_persists_provider_mapped_actions"
+      ],
+      "elapsed_seconds": 3.399,
+      "exit_code": 0
+    }
+  ],
+  "data_status": "synthetic_mocked_only",
+  "format": "quantlab-t021-macos-fixture-acceptance-v1",
+  "limitations": [
+    "does not run the browser flow; scripts/verify_alpaca_fixture_vertical.py is explicitly Linux-only",
+    "does not establish provider rights or corporate-action completeness"
+  ],
+  "market_performance_claim": false,
+  "platform": {
+    "machine": "arm64",
+    "system": "Darwin"
+  },
+  "provider_credentials_used": false,
+  "provider_or_broker_requests": false,
+  "recorded_at_utc": "2026-11-08T02:38:01.518698+00:00",
+  "scope": "two focused API tests: review fail-closed behavior and mocked Alpaca action ingestion with DuckDB/Parquet readback",
+  "source_sha": "893032c413ec691fa7b2f8c91974562d41006cea",
+  "status": "passed",
+  "verify_log_sha256": "da2c100d349006941565e5b087b61b9dd5864879745c1fa2c108d66e38b429d4"
+}
