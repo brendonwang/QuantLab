@@ -737,7 +737,7 @@ class ColabWorkflowValidationTests(unittest.TestCase):
             "job_id": "run-1",
             "seed": 9,
             "model": {"type": "ridge"},
-            "dataset": {"provider": "tiingo"},
+            "dataset": {"provider": "synthetic"},
         }
 
         with tempfile.TemporaryDirectory() as temporary:
