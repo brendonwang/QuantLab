@@ -74,12 +74,13 @@ from quantlab_core import (
     previous_xnys_session,
     run_historical_backtest,
     simulate_market_order_fill,
-    synthetic_daily_bars,
+    verifiable_synthetic_daily_bars,
     weekly_rebalance_sessions,
     xnys_sessions,
 )
-from quantlab_core.market_data import _symbol
+from quantlab_core.market_data import _alpaca_provenance_label, _symbol
 from quantlab_core.risk import MAX_SYMBOL_WEIGHT
+from quantlab_core.synthetic import is_verified_synthetic_bar
 from quantlab_core.training_run import _load_dataset_manifest
 from sqlalchemy import (
     JSON,
@@ -224,7 +225,12 @@ class TrainingJobBundle(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
-def _register_training_job(session: Session, job: dict[str, Any]) -> TrainingJobBundle:
+def _register_training_job(
+    session: Session,
+    job: dict[str, Any],
+    *,
+    require_personal_research_v2: bool = False,
+) -> TrainingJobBundle:
     canonical_bytes = make_training_job_bundle(job)
     digest = hashlib.sha256(canonical_bytes).hexdigest()
     manifest_sha = job["dataset"]["manifest_sha256"]
@@ -235,7 +241,7 @@ def _register_training_job(session: Session, job: dict[str, Any]) -> TrainingJob
     if hashlib.sha256(manifest_bytes).hexdigest() != manifest_sha:
         raise HTTPException(status_code=500, detail="stored dataset manifest hash mismatch")
     try:
-        _load_dataset_manifest(
+        manifest = _load_dataset_manifest(
             manifest_bytes,
             {
                 "dataset": {
@@ -250,6 +256,21 @@ def _register_training_job(session: Session, job: dict[str, Any]) -> TrainingJob
         raise HTTPException(
             status_code=422, detail="training job does not match registered manifest"
         ) from None
+    if (
+        require_personal_research_v2
+        and job["dataset"]["provider"].casefold() != "synthetic"
+        and not _has_affirmative_v2_rights(
+            manifest.get("license_review"),
+            "personal_research_allowed",
+            "source_retention_allowed",
+            "derived_artifacts_allowed",
+            "cloud_processing_allowed",
+        )
+    ):
+        raise HTTPException(
+            status_code=422,
+            detail="provider training requires affirmative v2 personal-research, retention, derived-artifact, and cloud-processing attestations",
+        )
     canonical = canonical_bytes.decode("utf-8")
     row = session.get(TrainingJobBundle, digest)
     if row is None:
@@ -264,6 +285,95 @@ def _register_training_job(session: Session, job: dict[str, Any]) -> TrainingJob
     elif row.job_json != canonical or row.dataset_manifest_sha256 != manifest_sha:
         raise HTTPException(status_code=409, detail="training job hash collision")
     return row
+
+
+_V2_RIGHTS_BOOLEAN_FIELDS = (
+    "source_retention_allowed",
+    "derived_artifacts_allowed",
+    "cloud_processing_allowed",
+    "personal_research_allowed",
+    "local_visualization_allowed",
+    "redistribution_allowed",
+)
+
+
+def _has_affirmative_v2_rights(review: Any, *required_scopes: str) -> bool:
+    return (
+        isinstance(review, dict)
+        and type(review.get("rights_review_version")) is int
+        and review["rights_review_version"] == 2
+        and all(type(review.get(field)) is bool for field in _V2_RIGHTS_BOOLEAN_FIELDS)
+        and all(review.get(scope) is True for scope in required_scopes)
+    )
+
+
+def _load_model_dataset_manifest(
+    session: Session,
+    training_job: dict[str, Any],
+) -> dict[str, Any] | None:
+    dataset = training_job["dataset"]
+    provider = dataset["provider"].casefold()
+    if provider == "synthetic":
+        return None
+    dataset_sha = dataset["manifest_sha256"]
+    row = session.get(TrainingDatasetManifest, dataset_sha)
+    if row is None:
+        raise HTTPException(status_code=409, detail="register the matching dataset manifest first")
+    manifest_bytes = row.manifest_json.encode("utf-8")
+    if hashlib.sha256(manifest_bytes).hexdigest() != dataset_sha:
+        raise HTTPException(status_code=409, detail="stored dataset manifest hash mismatch")
+    try:
+        manifest = _load_dataset_manifest(manifest_bytes, training_job)
+    except (TypeError, ValueError):
+        raise HTTPException(
+            status_code=422, detail="model dataset manifest is invalid"
+        ) from None
+
+    return manifest
+
+
+def _require_model_dataset_scopes(
+    manifest: dict[str, Any] | None, *required_scopes: str
+) -> None:
+    if manifest is not None and not _has_affirmative_v2_rights(
+        manifest.get("license_review"), *required_scopes
+    ):
+        raise HTTPException(
+            status_code=422,
+            detail="provider model use requires affirmative v2 rights for this operation",
+        )
+
+
+def _rights_display_status(review: Any) -> str:
+    if (
+        not isinstance(review, dict)
+        or type(review.get("rights_review_version")) is not int
+        or review["rights_review_version"] != 2
+        or not all(type(review.get(field)) is bool for field in _V2_RIGHTS_BOOLEAN_FIELDS)
+    ):
+        return "incomplete"
+    return (
+        "affirmative"
+        if _has_affirmative_v2_rights(
+            review,
+            "personal_research_allowed",
+            "derived_artifacts_allowed",
+            "local_visualization_allowed",
+        )
+        else "nonaffirmative"
+    )
+
+
+def _model_dataset_rights_display_status(
+    session: Session, training_job: dict[str, Any]
+) -> str:
+    try:
+        manifest = _load_model_dataset_manifest(session, training_job)
+    except HTTPException:
+        return "incomplete"
+    if manifest is None:
+        return "synthetic_only_not_market_evidence"
+    return _rights_display_status(manifest.get("license_review"))
 
 
 class LocalPaperRiskSettings(Base):
@@ -690,7 +800,7 @@ class ModelComparisonReport(BaseModel):
         return self
 
 
-class ModelComparisonLicenseReview(BaseModel):
+class ModelComparisonLicenseReviewV1(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     provider_plan: str = Field(min_length=1, max_length=128, strict=True)
@@ -732,6 +842,16 @@ class ModelComparisonLicenseReview(BaseModel):
                 "retention and cloud-processing permissions must be affirmatively attested"
             )
         return self
+
+
+class ModelComparisonLicenseReviewV2(ModelComparisonLicenseReviewV1):
+    rights_review_version: int = Field(strict=True, ge=2, le=2)
+    personal_research_allowed: bool = Field(strict=True)
+    local_visualization_allowed: bool = Field(strict=True)
+    redistribution_allowed: bool = Field(strict=True)
+
+
+ModelComparisonLicenseReview = ModelComparisonLicenseReviewV1 | ModelComparisonLicenseReviewV2
 
 
 class ModelComparisonEnvelope(BaseModel):
@@ -978,6 +1098,9 @@ class ExperimentOut(BaseModel):
 
     verification_status: Literal["unverified"] = "unverified"
     data_status: Literal["synthetic_only_not_market_evidence"] | None = None
+    rights_status: Literal[
+        "affirmative", "incomplete", "nonaffirmative", "synthetic_only_not_market_evidence"
+    ] | None = None
     id: int
     status: ExperimentStatus
     model: ExperimentModel
@@ -1979,18 +2102,28 @@ def _execute_backtest(
         dataset_manifest = None
         dataset_manifest_sha256 = training_dataset["manifest_sha256"]
         with Session(_ensure_database(settings)) as session:
-            dataset_row = session.get(TrainingDatasetManifest, dataset_manifest_sha256)
-            if dataset_row is not None:
-                dataset_manifest_bytes = dataset_row.manifest_json.encode("utf-8")
-                if hashlib.sha256(dataset_manifest_bytes).hexdigest() != dataset_manifest_sha256:
-                    raise ValueError("stored dataset manifest hash mismatch")
-                dataset_manifest = _load_dataset_manifest(
-                    dataset_manifest_bytes,
-                    training_job,
-                    allow_synthetic=training_dataset["provider"] == "synthetic",
+            if training_dataset["provider"].casefold() == "synthetic":
+                dataset_row = session.get(TrainingDatasetManifest, dataset_manifest_sha256)
+                if dataset_row is not None:
+                    dataset_manifest_bytes = dataset_row.manifest_json.encode("utf-8")
+                    if (
+                        hashlib.sha256(dataset_manifest_bytes).hexdigest()
+                        != dataset_manifest_sha256
+                    ):
+                        raise ValueError("stored dataset manifest hash mismatch")
+                    dataset_manifest = _load_dataset_manifest(
+                        dataset_manifest_bytes, training_job, allow_synthetic=True
+                    )
+            else:
+                dataset_manifest = _load_model_dataset_manifest(
+                    session, training_job
                 )
-            elif training_dataset["provider"] != "synthetic":
-                raise ValueError("registered model dataset manifest is missing")
+                _require_model_dataset_scopes(
+                    dataset_manifest,
+                    "personal_research_allowed",
+                    "derived_artifacts_allowed",
+                    "local_visualization_allowed",
+                )
         if (
             model_registration.get("dataset_provider", training_dataset["provider"])
             != training_dataset["provider"]
@@ -2038,6 +2171,17 @@ def _execute_backtest(
     with ParquetMarketDataStore(settings.market_data_dir / "market.duckdb") as store:
         for symbol in sorted(symbols):
             bars.extend(store.get_daily(symbol, history_start, data_end))
+    if any(
+        not _stored_bar_allows_v2_scopes(
+            bar,
+            "personal_research_allowed",
+            "source_retention_allowed",
+            "derived_artifacts_allowed",
+            "local_visualization_allowed",
+        )
+        for bar in bars
+    ):
+        raise ValueError("backtest input data rights are not affirmative")
     by_symbol_session = {(bar.symbol, bar.session) for bar in bars}
     if any(
         (symbol, session) not in by_symbol_session
@@ -2565,6 +2709,24 @@ def _bar_payload(bar):
     }
 
 
+_RIGHTS_REVIEW_V2_FIELDS = {
+    "rights_review_version",
+    "personal_research_allowed",
+    "local_visualization_allowed",
+    "redistribution_allowed",
+}
+
+
+def _rights_review_version(review: Any, legacy_fields: set[str]) -> int | None:
+    if not isinstance(review, dict):
+        return None
+    if "rights_review_version" not in review:
+        return 1 if set(review) == legacy_fields else None
+    if type(review["rights_review_version"]) is not int or review["rights_review_version"] != 2:
+        return None
+    return 2 if set(review) == legacy_fields | _RIGHTS_REVIEW_V2_FIELDS else None
+
+
 def _unique_json_object(pairs):
     result = {}
     for key, value in pairs:
@@ -2586,11 +2748,12 @@ def _tiingo_rights_review() -> dict[str, Any] | None:
 
 
 def _valid_tiingo_rights_review(review: Any) -> bool:
-    required = {
+    legacy_fields = {
         "provider", "plan_tier", "terms_url", "reviewed_on",
         "local_retention_allowed", "derived_artifacts_allowed", "cloud_processing_allowed",
     }
-    if not isinstance(review, dict) or set(review) != required:
+    review_version = _rights_review_version(review, legacy_fields)
+    if review_version is None:
         return False
     tier = review["plan_tier"]
     terms_url = review["terms_url"]
@@ -2601,9 +2764,15 @@ def _valid_tiingo_rights_review(review: Any) -> bool:
         or re.search(r"\b(starter|trial)\b", tier, re.IGNORECASE)
         or not isinstance(terms_url, str)
         or not isinstance(reviewed_on, str)
-        or not all(isinstance(review[key], bool) for key in (
+        or not all(type(review[key]) is bool for key in (
             "local_retention_allowed", "derived_artifacts_allowed", "cloud_processing_allowed"
         ))
+        or (
+            review_version == 2
+            and not all(type(review[key]) is bool for key in (
+                "personal_research_allowed", "local_visualization_allowed", "redistribution_allowed"
+            ))
+        )
         or review["local_retention_allowed"] is not True
     ):
         return False
@@ -2644,11 +2813,12 @@ def _alpaca_rights_review() -> dict[str, Any] | None:
 
 
 def _valid_alpaca_rights_review(review: Any) -> bool:
-    required = {
+    legacy_fields = {
         "provider", "plan_tier", "feed", "terms_url", "reviewed_on",
         "local_retention_allowed", "derived_artifacts_allowed", "cloud_processing_allowed",
     }
-    if not isinstance(review, dict) or set(review) != required:
+    review_version = _rights_review_version(review, legacy_fields)
+    if review_version is None:
         return False
     tier, feed = review["plan_tier"], review["feed"]
     terms_url, reviewed_on = review["terms_url"], review["reviewed_on"]
@@ -2658,9 +2828,15 @@ def _valid_alpaca_rights_review(review: Any) -> bool:
         or not isinstance(feed, str) or feed not in _ALPACA_MARKET_DATA_FEEDS
         or not isinstance(terms_url, str)
         or not isinstance(reviewed_on, str)
-        or not all(isinstance(review[key], bool) for key in (
+        or not all(type(review[key]) is bool for key in (
             "local_retention_allowed", "derived_artifacts_allowed", "cloud_processing_allowed"
         ))
+        or (
+            review_version == 2
+            and not all(type(review[key]) is bool for key in (
+                "personal_research_allowed", "local_visualization_allowed", "redistribution_allowed"
+            ))
+        )
         or review["local_retention_allowed"] is not True
     ):
         return False
@@ -2687,11 +2863,77 @@ def _alpaca_rights_review_is_current(review: Any) -> bool:
     return _valid_alpaca_rights_review(review) and review == _alpaca_rights_review()
 
 
+def _stored_bar_allows_v2_scopes(bar: Any, *required_scopes: str) -> bool:
+    if bar.provider == "synthetic" and bar.data_origin == "synthetic_generated":
+        return is_verified_synthetic_bar(bar)
+    if bar.rights_review_json is None:
+        return False
+    try:
+        review = json.loads(bar.rights_review_json)
+    except (TypeError, ValueError):
+        return False
+    if not isinstance(review, dict) or review.get("provider") != bar.provider:
+        return False
+    if bar.provider == "Tiingo":
+        valid = _valid_tiingo_rights_review(review)
+        legacy_fields = {
+            "provider", "plan_tier", "terms_url", "reviewed_on",
+            "local_retention_allowed", "derived_artifacts_allowed", "cloud_processing_allowed",
+        }
+    elif bar.provider == "Alpaca":
+        valid = _valid_alpaca_rights_review(review)
+        legacy_fields = {
+            "provider", "plan_tier", "feed", "terms_url", "reviewed_on",
+            "local_retention_allowed", "derived_artifacts_allowed", "cloud_processing_allowed",
+        }
+        if valid and bar.license != _alpaca_provenance_label(review["feed"], "all"):
+            return False
+    else:
+        return False
+    if not valid or _rights_review_version(review, legacy_fields) != 2:
+        return False
+    scope_fields = {
+        "source_retention_allowed": "local_retention_allowed",
+        "derived_artifacts_allowed": "derived_artifacts_allowed",
+        "cloud_processing_allowed": "cloud_processing_allowed",
+        "personal_research_allowed": "personal_research_allowed",
+        "local_visualization_allowed": "local_visualization_allowed",
+        "redistribution_allowed": "redistribution_allowed",
+    }
+    return all(review.get(scope_fields.get(scope, scope)) is True for scope in required_scopes)
+
+
 @app.get("/api/market-data/search")
 def search_market_data_instruments(q: str = Query(min_length=1, max_length=16)):
     try:
         with ParquetMarketDataStore(Settings.from_env().market_data_dir / "market.duckdb") as store:
-            return store.search_instruments(q)
+            matches = store.search_instruments(q)
+            visible = []
+            for match in matches:
+                bars = store.get_daily(
+                    match["symbol"],
+                    date.fromisoformat(match["first_session"]),
+                    date.fromisoformat(match["last_session"]),
+                )
+                allowed = [
+                    bar
+                    for bar in bars
+                    if _stored_bar_allows_v2_scopes(
+                        bar,
+                        "derived_artifacts_allowed",
+                        "local_visualization_allowed",
+                    )
+                ]
+                if allowed:
+                    visible.append(
+                        {
+                            "symbol": match["symbol"],
+                            "first_session": min(bar.session for bar in allowed),
+                            "last_session": max(bar.session for bar in allowed),
+                            "bar_count": len(allowed),
+                        }
+                    )
+            return visible
     except ValueError as error:
         raise HTTPException(status_code=422, detail=str(error)) from None
 
@@ -2704,7 +2946,16 @@ def get_market_data(symbol: str, start: date, end: date):
         if len(ticker) > 16:
             raise ValueError("symbol must be at most 16 characters")
         with ParquetMarketDataStore(settings.market_data_dir / "market.duckdb") as store:
-            return [_bar_payload(bar) for bar in store.get_daily(ticker, start, end)]
+            bars = store.get_daily(ticker, start, end)
+        for bar in bars:
+            if not _stored_bar_allows_v2_scopes(bar, "local_visualization_allowed"):
+                raise HTTPException(
+                    status_code=403,
+                    detail="market-data review does not affirm local visualization",
+                )
+        return [_bar_payload(bar) for bar in bars]
+    except HTTPException:
+        raise
     except ValueError as error:
         raise HTTPException(status_code=422, detail=str(error)) from None
 
@@ -2736,7 +2987,9 @@ def create_synthetic_market_data_demo(symbol: str, start: date, end: date):
                 adjusted_close=bar.close,
                 adjusted_volume=bar.volume,
             )
-            for bar in synthetic_daily_bars({ticker, "SPY"}, generated_sessions, seed=2026)
+            for bar in verifiable_synthetic_daily_bars(
+                {ticker, "SPY"}, generated_sessions, seed=2026
+            )
         )
         membership = {session.isoformat(): [ticker] for session in generated_sessions}
         config = {
@@ -2810,6 +3063,16 @@ def get_market_data_quality(symbol: str, start: date, end: date):
         settings = Settings.from_env()
         with ParquetMarketDataStore(settings.market_data_dir / "market.duckdb") as store:
             bars = store.get_daily(ticker, start, end)
+        if any(
+            not _stored_bar_allows_v2_scopes(
+                bar, "derived_artifacts_allowed", "local_visualization_allowed"
+            )
+            for bar in bars
+        ):
+            raise HTTPException(
+                status_code=403,
+                detail="market-data review does not affirm local quality analysis",
+            )
         report = check_daily_data_quality(bars, expected)
         return {
             "symbol": ticker,
@@ -2894,6 +3157,7 @@ async def import_market_data_csv(
     end: date,
     provider: str = Query(min_length=1, max_length=128),
     license_label: str = Query(alias="license", min_length=1, max_length=512),
+    feed: str | None = Query(default=None, min_length=1, max_length=32),
 ):
     if start > end:
         raise HTTPException(status_code=422, detail="start must be on or before end")
@@ -2914,12 +3178,51 @@ async def import_market_data_csv(
         ticker = _symbol(symbol)
         if len(ticker) > 16:
             raise ValueError("symbol must be at most 16 characters")
-        provider = provider.strip()
+        provider = provider.strip().casefold()
+        provider = {"tiingo": "Tiingo", "alpaca": "Alpaca"}.get(provider, "")
         license_label = license_label.strip()
-        if not provider or not license_label:
-            raise ValueError("provider and license labels must not be blank")
+        if not provider:
+            raise ValueError("provider must be Tiingo or Alpaca")
+        if not license_label:
+            raise ValueError("license label must not be blank")
     except ValueError as error:
         raise HTTPException(status_code=422, detail=str(error)) from None
+
+    if provider == "Tiingo":
+        review = _tiingo_rights_review()
+        valid_review = _valid_tiingo_rights_review(review)
+    else:
+        review = _alpaca_rights_review()
+        valid_review = _valid_alpaca_rights_review(review)
+    if (
+        not valid_review
+        or not isinstance(review, dict)
+        or type(review.get("rights_review_version")) is not int
+        or review["rights_review_version"] != 2
+    ):
+        raise HTTPException(
+            status_code=503,
+            detail="configured provider review must permit persistent market-data retention",
+        )
+    if license_label != review["plan_tier"].strip():
+        raise HTTPException(
+            status_code=422,
+            detail="license label must match the configured provider review plan tier",
+        )
+    if provider == "Alpaca":
+        if feed is None or feed.strip() != review["feed"]:
+            raise HTTPException(
+                status_code=422,
+                detail="Alpaca CSV import feed must match the configured provider review",
+            )
+    elif feed is not None:
+        raise HTTPException(status_code=422, detail="feed is only valid for Alpaca CSV imports")
+    rights_review_json = json.dumps(review, sort_keys=True, separators=(",", ":"))
+    stored_license = (
+        _alpaca_provenance_label(review["feed"], "all")
+        if provider == "Alpaca"
+        else license_label
+    )
 
     settings = Settings.from_env()
     try:
@@ -2945,16 +3248,19 @@ async def import_market_data_csv(
                 upload.write(chunk)
 
         try:
-            bars = CsvDailyMarketDataProvider(
-                upload_path, provider=provider, license=license_label
+            parsed_bars = CsvDailyMarketDataProvider(
+                upload_path, provider=provider, license=stored_license
             ).get_daily(ticker, start, end)
         except ValueError:
             raise HTTPException(status_code=422, detail="invalid daily-bars CSV") from None
-        if not bars:
+        if not parsed_bars:
             raise HTTPException(
                 status_code=422,
                 detail="CSV contains no bars for the selected symbol and date range",
             )
+        bars = tuple(
+            replace(bar, rights_review_json=rights_review_json) for bar in parsed_bars
+        )
         try:
             with _market_data_write_lock:
                 with ParquetMarketDataStore(
@@ -3315,7 +3621,19 @@ def _paper_orders(session: Session, account_id: str):
 
 def _paper_market_bars(symbol: str, start: date, end: date):
     with ParquetMarketDataStore(Settings.from_env().market_data_dir / "market.duckdb") as store:
-        return store.get_daily(symbol, start, end)
+        bars = store.get_daily(symbol, start, end)
+    if any(
+        not _stored_bar_allows_v2_scopes(
+            bar,
+            "personal_research_allowed",
+            "source_retention_allowed",
+            "derived_artifacts_allowed",
+            "local_visualization_allowed",
+        )
+        for bar in bars
+    ):
+        raise HTTPException(status_code=403, detail="paper market-data review does not affirm local use")
+    return bars
 
 
 def _paper_session_cutoff(now: datetime | None = None) -> date:
@@ -4349,6 +4667,13 @@ def _supervised_model_snapshot(
         or manifest["feature_columns"] != list(FEATURE_COLUMNS)
     ):
         raise ValueError("selected model is invalid")
+    model_dataset_manifest = _load_model_dataset_manifest(session, manifest["training_job"])
+    _require_model_dataset_scopes(
+        model_dataset_manifest,
+        "personal_research_allowed",
+        "derived_artifacts_allowed",
+        "local_visualization_allowed",
+    )
     return {
         "artifact_id": registration.artifact_id,
         "target": registration.target,
@@ -4412,6 +4737,30 @@ def _build_supervised_session_orders(
     with ParquetMarketDataStore(settings.market_data_dir / "market.duckdb") as store:
         for symbol in sorted(symbols):
             bars.extend(store.get_daily(symbol, history_start, signal_session))
+    if any(
+        not _stored_bar_allows_v2_scopes(
+            bar,
+            "personal_research_allowed",
+            "source_retention_allowed",
+            "derived_artifacts_allowed",
+            "local_visualization_allowed",
+        )
+        for bar in bars
+    ):
+        raise ValueError("paper input market data rights are not affirmative")
+    if supervised.model_registration is not None:
+        _, model_manifest = ModelBundleStore(settings.models_dir).load(
+            supervised.model_registration["artifact_id"]
+        )
+        model_dataset_manifest = _load_model_dataset_manifest(
+            session, model_manifest["training_job"]
+        )
+        _require_model_dataset_scopes(
+            model_dataset_manifest,
+            "personal_research_allowed",
+            "derived_artifacts_allowed",
+            "local_visualization_allowed",
+        )
     feature_start = min(feature_sessions)
     feature_bars = tuple(
         bar for bar in bars if feature_start <= bar.session <= signal_session
@@ -5077,8 +5426,24 @@ def create_experiment(payload: ExperimentCreate, session: Session = Depends(get_
             != job_row.dataset_manifest_sha256
         ):
             raise ValueError("stored job hash mismatch")
+        manifest = _load_dataset_manifest(
+            manifest_row.manifest_json.encode("utf-8"),
+            job,
+            allow_synthetic=job["dataset"]["provider"].casefold() == "synthetic",
+        )
     except (TypeError, ValueError):
         raise HTTPException(status_code=500, detail="stored training job is invalid") from None
+    if job["dataset"]["provider"].casefold() != "synthetic" and not _has_affirmative_v2_rights(
+        manifest.get("license_review"),
+        "personal_research_allowed",
+        "source_retention_allowed",
+        "derived_artifacts_allowed",
+        "cloud_processing_allowed",
+    ):
+        raise HTTPException(
+            status_code=422,
+            detail="provider experiments require affirmative v2 training rights",
+        )
     if (
         payload.target != job["target"]["name"]
         or payload.seed != job["seed"]
@@ -5098,7 +5463,20 @@ def create_experiment(payload: ExperimentCreate, session: Session = Depends(get_
     session.add(experiment)
     session.commit()
     session.refresh(experiment)
-    return experiment
+    result = ExperimentOut.model_validate(experiment).model_dump()
+    provider = job["dataset"]["provider"].casefold()
+    rights_status = (
+        "synthetic_only_not_market_evidence"
+        if provider == "synthetic"
+        else _rights_display_status(manifest.get("license_review"))
+    )
+    result["rights_status"] = rights_status
+    if provider == "synthetic":
+        result["data_status"] = "synthetic_only_not_market_evidence"
+    elif rights_status != "affirmative":
+        result["trials"] = []
+        result["selected_validation_mse"] = None
+    return result
 
 
 @app.post(
@@ -5207,6 +5585,14 @@ async def import_hyperparameter_search(
         job["dataset"]["provider"].casefold() != "synthetic"
         if is_synthetic
         else job["dataset"]["provider"].casefold() == "synthetic"
+        or not _has_affirmative_v2_rights(
+            payload.license_review.model_dump(mode="json"),
+            "personal_research_allowed",
+            "local_visualization_allowed",
+            "source_retention_allowed",
+            "derived_artifacts_allowed",
+            "cloud_processing_allowed",
+        )
         or payload.license_review.model_dump(mode="json") != manifest.get("license_review")
     )
     if shared_mismatch or provider_mismatch:
@@ -5294,6 +5680,9 @@ async def import_hyperparameter_search(
                 result["data_status"] = (
                     "synthetic_only_not_market_evidence" if is_synthetic else None
                 )
+                result["rights_status"] = (
+                    "synthetic_only_not_market_evidence" if is_synthetic else "affirmative"
+                )
                 return result
 
         experiment = ExperimentRun(
@@ -5320,6 +5709,9 @@ async def import_hyperparameter_search(
         session.refresh(experiment)
         result = ExperimentOut.model_validate(experiment).model_dump()
         result["data_status"] = "synthetic_only_not_market_evidence" if is_synthetic else None
+        result["rights_status"] = (
+            "synthetic_only_not_market_evidence" if is_synthetic else "affirmative"
+        )
         return result
 
 
@@ -5416,7 +5808,7 @@ async def register_training_job_bundle(request: Request, session: Session = Depe
     except (RecursionError, TypeError, ValueError):
         raise HTTPException(status_code=422, detail="invalid training job") from None
     with _training_result_lock:
-        row = _register_training_job(session, job)
+        row = _register_training_job(session, job, require_personal_research_v2=True)
         digest, created_at = row.sha256, row.created_at
         session.commit()
     return {"sha256": digest, "created_at": created_at, "verification_status": "unverified"}
@@ -5490,6 +5882,17 @@ async def import_training_result(
         raise HTTPException(
             status_code=422, detail="training result file hashes do not match manifest"
         )
+    if data_provider != "synthetic" and not _has_affirmative_v2_rights(
+        manifest.get("license_review"),
+        "personal_research_allowed",
+        "source_retention_allowed",
+        "derived_artifacts_allowed",
+        "cloud_processing_allowed",
+    ):
+        raise HTTPException(
+            status_code=422,
+            detail="provider training-result imports require a v2 personal-research attestation",
+        )
 
     record = {
         "verification_status": "unverified",
@@ -5515,6 +5918,20 @@ async def import_training_result(
                 result.model_dump(mode="json"), sort_keys=True, separators=(",", ":")
             ).encode("utf-8")
         ).hexdigest(),
+    }
+    rights_status = (
+        "synthetic_only_not_market_evidence"
+        if data_provider == "synthetic"
+        else _rights_display_status(manifest.get("license_review"))
+    )
+    response_record = {
+        **record,
+        "validation_mse": (
+            record["validation_mse"]
+            if rights_status in {"affirmative", "synthetic_only_not_market_evidence"}
+            else None
+        ),
+        "rights_status": rights_status,
     }
     serialized = json.dumps(record, sort_keys=True, separators=(",", ":"), allow_nan=False)
 
@@ -5569,7 +5986,7 @@ async def import_training_result(
             add_experiment_history(imported_at)
             session.commit()
             return {
-                **record,
+                **response_record,
                 "data_provider": data_provider,
                 "imported_at": imported_at,
             }
@@ -5584,7 +6001,11 @@ async def import_training_result(
         )
         add_experiment_history(imported_at)
         session.commit()
-    return {**record, "data_provider": data_provider, "imported_at": imported_at}
+    return {
+        **response_record,
+        "data_provider": data_provider,
+        "imported_at": imported_at,
+    }
 
 
 @app.get("/api/training-results")
@@ -5600,11 +6021,29 @@ def list_training_results(
     for row in rows:
         record = json.loads(row.record_json)
         manifest = session.get(TrainingDatasetManifest, row.dataset_manifest_sha256)
-        record["data_provider"] = (
-            json.loads(manifest.manifest_json).get("provider", "").casefold()
-            if manifest is not None
-            else None
-        )
+        rights_status = "incomplete"
+        data_provider = None
+        if manifest is not None:
+            try:
+                manifest_payload = json.loads(manifest.manifest_json)
+                data_provider = manifest_payload.get("provider", "").casefold()
+                _, bundle = ModelBundleStore(Settings.from_env().models_dir).load(
+                    row.artifact_id
+                )
+                training_job = bundle["training_job"]
+                if (
+                    hashlib.sha256(manifest.manifest_json.encode("utf-8")).hexdigest()
+                    == row.dataset_manifest_sha256
+                    and training_job["dataset"]["manifest_sha256"]
+                    == row.dataset_manifest_sha256
+                ):
+                    rights_status = _model_dataset_rights_display_status(session, training_job)
+            except (OSError, KeyError, TypeError, ValueError, HTTPException):
+                rights_status = "incomplete"
+        record["data_provider"] = data_provider
+        record["rights_status"] = rights_status
+        if rights_status not in {"affirmative", "synthetic_only_not_market_evidence"}:
+            record["validation_mse"] = None
         record["imported_at"] = (
             row.imported_at
             if row.imported_at.tzinfo is not None
@@ -5636,29 +6075,40 @@ def list_experiments(
     results = []
     for run, job_json, manifest_sha256, manifest_json in rows:
         result = ExperimentOut.model_validate(run).model_dump()
+        rights_status = "incomplete"
         if job_json is not None and manifest_json is not None:
             try:
                 job = load_training_job_bundle(job_json.encode("utf-8"))
                 if (
-                    job["dataset"]["provider"].casefold() == "synthetic"
-                    and hashlib.sha256(make_training_job_bundle(job)).hexdigest()
+                    hashlib.sha256(make_training_job_bundle(job)).hexdigest()
                     == run.training_job_sha256
                     and job["dataset"]["manifest_sha256"] == manifest_sha256
+                    and hashlib.sha256(manifest_json.encode("utf-8")).hexdigest()
+                    == manifest_sha256
                 ):
-                    _load_dataset_manifest(
-                        manifest_json.encode("utf-8"),
-                        {
-                            "dataset": {
-                                "manifest_sha256": manifest_sha256,
-                                "provider": job["dataset"]["provider"],
-                                "market_data": job["dataset"].get("market_data"),
-                            }
-                        },
-                        allow_synthetic=True,
-                    )
-                    result["data_status"] = "synthetic_only_not_market_evidence"
+                    provider = job["dataset"]["provider"].casefold()
+                    if provider == "synthetic":
+                        _load_dataset_manifest(
+                            manifest_json.encode("utf-8"),
+                            {
+                                "dataset": {
+                                    "manifest_sha256": manifest_sha256,
+                                    "provider": job["dataset"]["provider"],
+                                    "market_data": job["dataset"].get("market_data"),
+                                }
+                            },
+                            allow_synthetic=True,
+                        )
+                        rights_status = "synthetic_only_not_market_evidence"
+                        result["data_status"] = "synthetic_only_not_market_evidence"
+                    else:
+                        rights_status = _model_dataset_rights_display_status(session, job)
             except (RecursionError, TypeError, ValueError):
                 pass
+        result["rights_status"] = rights_status
+        if rights_status not in {"affirmative", "synthetic_only_not_market_evidence"}:
+            result["trials"] = []
+            result["selected_validation_mse"] = None
         results.append(result)
     return results
 
@@ -5699,19 +6149,33 @@ def submit_backtest(payload: BacktestCreate, session: Session = Depends(get_sess
                 raise ValueError("model registration does not match bundle")
             training_job = manifest["training_job"]
             training_dataset = training_job["dataset"]
-            dataset_row = session.get(
-                TrainingDatasetManifest, training_dataset["manifest_sha256"]
-            )
-            dataset_license_review = None
-            if dataset_row is not None:
-                registered_dataset_manifest = _load_dataset_manifest(
-                    dataset_row.manifest_json.encode("utf-8"),
-                    training_job,
-                    allow_synthetic=training_dataset["provider"] == "synthetic",
+            if training_dataset["provider"].casefold() == "synthetic":
+                dataset_row = session.get(
+                    TrainingDatasetManifest, training_dataset["manifest_sha256"]
+                )
+                registered_dataset_manifest = None
+                if dataset_row is not None:
+                    registered_dataset_manifest = _load_dataset_manifest(
+                        dataset_row.manifest_json.encode("utf-8"),
+                        training_job,
+                        allow_synthetic=True,
+                    )
+                dataset_license_review = (
+                    registered_dataset_manifest.get("license_review")
+                    if registered_dataset_manifest is not None
+                    else None
+                )
+            else:
+                registered_dataset_manifest = _load_model_dataset_manifest(
+                    session, training_job
+                )
+                _require_model_dataset_scopes(
+                    registered_dataset_manifest,
+                    "personal_research_allowed",
+                    "derived_artifacts_allowed",
+                    "local_visualization_allowed",
                 )
                 dataset_license_review = registered_dataset_manifest.get("license_review")
-            if training_dataset["provider"] != "synthetic" and dataset_license_review is None:
-                raise ValueError("model dataset rights review is not registered")
             holdout_end = date.fromisoformat(training_dataset["holdout_end"])
             if payload.start <= holdout_end:
                 raise ValueError("backtest must start strictly after model final holdout")
@@ -5765,6 +6229,8 @@ def compare_backtests(payload: BacktestCompare, session: Session = Depends(get_s
     if any(job.status != "completed" or job.artifact_id is None for job in jobs):
         raise HTTPException(status_code=409, detail="all compared runs must be completed")
     artifacts = [_completed_backtest_artifact(job) for job in jobs]
+    for artifact in artifacts:
+        _require_backtest_artifact_rights(artifact)
     try:
         baseline = artifacts[0]
         manifest = baseline["manifest"]
@@ -5946,12 +6412,173 @@ def _completed_backtest_artifact(job: BacktestJob) -> dict[str, object]:
         raise HTTPException(status_code=500, detail="backtest result is unavailable") from None
 
 
+def _backtest_model_dataset_rights_status(
+    parameters: Any, *, require_redistribution: bool = False
+) -> str | None:
+    if not isinstance(parameters, dict):
+        return "incomplete"
+    model_fields = {
+        "prediction_model",
+        "model_artifact_id",
+        "model_target",
+        "model_type",
+        "model_bundle_version",
+        "model_feature_columns",
+        "model_registry_version",
+        "model_provenance_verified",
+        "benchmark_forecast_model",
+        "model_dataset_provider",
+        "model_dataset_manifest_sha256",
+        "model_dataset_manifest",
+        "model_dataset_license_review",
+    }
+    if "prediction_model" not in parameters:
+        return "incomplete" if model_fields.intersection(parameters) else None
+    if parameters.get("prediction_model") != "registered" or not model_fields <= set(parameters):
+        return "incomplete"
+
+    provider = parameters.get("model_dataset_provider")
+    review = parameters.get("model_dataset_license_review")
+    dataset_manifest = parameters.get("model_dataset_manifest")
+    manifest_sha = parameters.get("model_dataset_manifest_sha256")
+    if (
+        not isinstance(provider, str)
+        or provider not in {"tiingo", "alpaca", "synthetic"}
+        or not isinstance(manifest_sha, str)
+        or not re.fullmatch(r"[0-9a-f]{64}", manifest_sha)
+    ):
+        return "incomplete"
+    if provider == "synthetic":
+        if review is not None:
+            return "incomplete"
+        if dataset_manifest is not None:
+            if (
+                not isinstance(dataset_manifest, dict)
+                or not isinstance(dataset_manifest.get("provider"), str)
+                or dataset_manifest["provider"].casefold() != "synthetic"
+            ):
+                return "incomplete"
+            canonical = json.dumps(
+                dataset_manifest, sort_keys=True, separators=(",", ":"), allow_nan=False
+            ) + "\n"
+            if hashlib.sha256(canonical.encode("utf-8")).hexdigest() != manifest_sha:
+                return "incomplete"
+        return "synthetic_only_not_market_evidence"
+
+    if not isinstance(dataset_manifest, dict):
+        return "incomplete"
+    dataset_provider = dataset_manifest.get("provider")
+    if (
+        not isinstance(dataset_provider, str)
+        or dataset_provider.casefold() != provider
+        or dataset_manifest.get("license_review") != review
+        or not isinstance(review, dict)
+    ):
+        return "incomplete"
+    canonical = json.dumps(
+        dataset_manifest, sort_keys=True, separators=(",", ":"), allow_nan=False
+    ) + "\n"
+    if hashlib.sha256(canonical.encode("utf-8")).hexdigest() != manifest_sha:
+        return "incomplete"
+    status = _rights_display_status(review)
+    if status != "affirmative":
+        return status
+    if require_redistribution and review["redistribution_allowed"] is not True:
+        return "nonaffirmative"
+    return "affirmative"
+
+
+def _backtest_artifact_rights_status(
+    artifact: dict[str, Any], *, require_redistribution: bool = False
+) -> str:
+    manifest = artifact.get("manifest")
+    if not isinstance(manifest, dict):
+        return "incomplete"
+    providers = manifest.get("provider_labels")
+    origins = manifest.get("data_origins")
+    attestations = manifest.get("operator_rights_attestations")
+    parameters = manifest.get("parameters")
+    if not isinstance(providers, list) or not isinstance(origins, list):
+        return "incomplete"
+    if any(not isinstance(provider, str) for provider in providers) or any(
+        not isinstance(origin, str) for origin in origins
+    ):
+        return "incomplete"
+    if not isinstance(attestations, list):
+        return "incomplete"
+    synthetic_bars_only = (
+        providers == ["synthetic"]
+        and origins == ["synthetic_generated"]
+        and attestations == []
+    )
+    provider_labels = {provider for provider in providers if provider != "synthetic"}
+    if "synthetic" in providers and "synthetic_generated" not in origins:
+        return "incomplete"
+    if not provider_labels and not synthetic_bars_only:
+        return "incomplete"
+    review_providers = set()
+    reviews = []
+    for attestation in attestations:
+        if not isinstance(attestation, dict) or attestation.get("status") != "unverified":
+            return "incomplete"
+        review = attestation.get("review")
+        if not isinstance(review, dict):
+            return "incomplete"
+        provider = review.get("provider")
+        if provider == "Tiingo":
+            valid = _valid_tiingo_rights_review(review)
+        elif provider == "Alpaca":
+            valid = _valid_alpaca_rights_review(review)
+        else:
+            return "incomplete"
+        if not valid or _rights_display_status(review) == "incomplete":
+            return "incomplete"
+        review_providers.add(provider)
+        reviews.append(review)
+    if provider_labels != review_providers:
+        return "incomplete"
+    for review in reviews:
+        status = _rights_display_status(review)
+        if status != "affirmative":
+            return status
+        if require_redistribution and review["redistribution_allowed"] is not True:
+            return "nonaffirmative"
+    model_status = _backtest_model_dataset_rights_status(
+        parameters, require_redistribution=require_redistribution
+    )
+    if model_status not in {None, "affirmative", "synthetic_only_not_market_evidence"}:
+        return model_status
+    if synthetic_bars_only and model_status in {
+        None,
+        "synthetic_only_not_market_evidence",
+    }:
+        return "synthetic_only_not_market_evidence"
+    return "affirmative"
+
+
+def _require_backtest_artifact_rights(
+    artifact: dict[str, Any], *, require_redistribution: bool = False
+) -> None:
+    status = _backtest_artifact_rights_status(
+        artifact, require_redistribution=require_redistribution
+    )
+    if status not in {"affirmative", "synthetic_only_not_market_evidence"}:
+        detail = (
+            "backtest export rights are not affirmative"
+            if require_redistribution
+            else "backtest result rights are not affirmative"
+        )
+        raise HTTPException(status_code=403, detail=detail)
+
+
 @app.get("/api/backtests/{job_id}/result")
 def get_backtest_result(job_id: int, session: Session = Depends(get_session)):
     job = session.get(BacktestJob, job_id)
     if job is None:
         raise HTTPException(status_code=404, detail="backtest job not found")
-    return _completed_backtest_artifact(job)
+    artifact = _completed_backtest_artifact(job)
+    _require_backtest_artifact_rights(artifact)
+    return artifact
 
 
 @app.get("/api/backtests/{job_id}/export")
@@ -5959,8 +6586,10 @@ def export_backtest(job_id: int, session: Session = Depends(get_session)):
     job = session.get(BacktestJob, job_id)
     if job is None:
         raise HTTPException(status_code=404, detail="backtest job not found")
+    artifact = _completed_backtest_artifact(job)
+    _require_backtest_artifact_rights(artifact, require_redistribution=True)
     return JSONResponse(
-        content=_completed_backtest_artifact(job),
+        content=artifact,
         headers={"Content-Disposition": f'attachment; filename="quantlab-backtest-{job.id}.json"'},
     )
 
@@ -6015,6 +6644,52 @@ def _model_comparison_artifact_id(report: ModelComparisonImportEnvelope) -> str:
         report.model_dump(mode="json"), sort_keys=True, separators=(",", ":"), allow_nan=False
     ).encode("utf-8")
     return hashlib.sha256(canonical).hexdigest()
+
+
+def _model_comparison_rights_status(
+    session: Session, item: ImportedModelComparison
+) -> str:
+    report = item.report
+    is_synthetic_report = isinstance(report, SyntheticModelComparisonEnvelope)
+    report_review = (
+        None if is_synthetic_report else report.license_review.model_dump(mode="json")
+    )
+    if report_review is not None and _rights_display_status(report_review) == "incomplete":
+        return "incomplete"
+    manifest_row = session.get(TrainingDatasetManifest, report.dataset_manifest_sha256)
+    if (
+        manifest_row is None
+        or hashlib.sha256(manifest_row.manifest_json.encode("utf-8")).hexdigest()
+        != report.dataset_manifest_sha256
+    ):
+        return "incomplete"
+    try:
+        registered_manifest = json.loads(manifest_row.manifest_json)
+        provider = registered_manifest["provider"]
+        if not isinstance(provider, str):
+            return "incomplete"
+        if is_synthetic_report != (provider.casefold() == "synthetic"):
+            return "incomplete"
+        manifest = _load_dataset_manifest(
+            manifest_row.manifest_json.encode("utf-8"),
+            {
+                "dataset": {
+                    "manifest_sha256": report.dataset_manifest_sha256,
+                    "provider": provider.casefold(),
+                    "market_data": registered_manifest.get("market_data"),
+                }
+            },
+            allow_synthetic=is_synthetic_report,
+        )
+    except (KeyError, TypeError, ValueError):
+        return "incomplete"
+    if report.input_files_sha256 != manifest.get("files"):
+        return "incomplete"
+    if is_synthetic_report:
+        return "synthetic_only_not_market_evidence"
+    if report_review != manifest.get("license_review"):
+        return "incomplete"
+    return _rights_display_status(manifest.get("license_review"))
 
 
 @app.post("/api/model-comparisons/import", status_code=201)
@@ -6091,10 +6766,23 @@ async def import_model_comparison(request: Request, session: Session = Depends(g
         raise HTTPException(
             status_code=422, detail="model comparison file hashes do not match manifest"
         )
-    if not is_synthetic_report and report.license_review.model_dump() != manifest["license_review"]:
-        raise HTTPException(
-            status_code=422, detail="model comparison review does not match registered manifest"
-        )
+    if not is_synthetic_report:
+        report_review = report.license_review.model_dump(mode="json")
+        if (
+            not _has_affirmative_v2_rights(
+                report_review,
+                "personal_research_allowed",
+                "local_visualization_allowed",
+                "source_retention_allowed",
+                "derived_artifacts_allowed",
+                "cloud_processing_allowed",
+            )
+            or report_review != manifest["license_review"]
+        ):
+            raise HTTPException(
+                status_code=422,
+                detail="provider model comparison requires a matching v2 personal-research and local-visualization review",
+            )
 
     artifact_id = _model_comparison_artifact_id(report)
     destination = _model_comparison_path(artifact_id)
@@ -6140,7 +6828,7 @@ async def import_model_comparison(request: Request, session: Session = Depends(g
 
 
 @app.get("/api/model-comparisons")
-def list_model_comparisons():
+def list_model_comparisons(session: Session = Depends(get_session)):
     reports = []
     for path in Settings.from_env().reports_dir.glob("model-comparison-*.json"):
         if path.is_symlink() or not re.fullmatch(r"model-comparison-[0-9a-f]{64}\.json", path.name):
@@ -6153,7 +6841,23 @@ def list_model_comparisons():
         except (OSError, ValueError):
             continue
     reports.sort(key=lambda item: (item.imported_at, item.artifact_id), reverse=True)
-    return {"reports": [item.model_dump(mode="json") for item in reports]}
+    visible = []
+    for item in reports:
+        rights_status = _model_comparison_rights_status(session, item)
+        if rights_status in {"affirmative", "synthetic_only_not_market_evidence"}:
+            visible.append(
+                {**item.model_dump(mode="json"), "rights_status": rights_status}
+            )
+        else:
+            visible.append(
+                {
+                    "artifact_id": item.artifact_id,
+                    "imported_at": item.imported_at,
+                    "rights_status": rights_status,
+                    "report": None,
+                }
+            )
+    return {"reports": visible}
 
 
 @app.post("/api/models/import", status_code=201)
@@ -6185,36 +6889,40 @@ async def import_model_bundle(request: Request, session: Session = Depends(get_s
     except (TypeError, ValueError):
         raise HTTPException(status_code=422, detail="invalid model bundle") from None
     training_job = manifest["training_job"]
-    dataset = training_job["dataset"]
-    if dataset["provider"] != "synthetic":
-        dataset_row = session.get(TrainingDatasetManifest, dataset["manifest_sha256"])
-        if dataset_row is None:
-            raise HTTPException(
-                status_code=409, detail="register the matching dataset manifest first"
-            )
-        try:
-            _load_dataset_manifest(dataset_row.manifest_json.encode("utf-8"), training_job)
-        except (TypeError, ValueError):
-            raise HTTPException(
-                status_code=422,
-                detail="model dataset manifest does not match its provider or rights review",
-            ) from None
+    dataset_manifest = _load_model_dataset_manifest(session, training_job)
+    _require_model_dataset_scopes(
+        dataset_manifest,
+        "personal_research_allowed",
+        "source_retention_allowed",
+        "derived_artifacts_allowed",
+        "cloud_processing_allowed",
+    )
     try:
         artifact_id, manifest = ModelBundleStore(Settings.from_env().models_dir).import_bundle(
             bundle_bytes
         )
     except (TypeError, ValueError):
         raise HTTPException(status_code=422, detail="invalid model bundle") from None
+    rights_status = (
+        "synthetic_only_not_market_evidence"
+        if dataset_manifest is None
+        else _rights_display_status(dataset_manifest.get("license_review"))
+    )
     return {
         "artifact_id": artifact_id,
         "model_type": manifest["model_type"],
         "model_version": manifest["model_version"],
         "target": manifest["target"],
         "feature_columns": manifest["feature_columns"],
-        "validation_mse": manifest["validation_mse"],
+        "validation_mse": (
+            manifest["validation_mse"]
+            if rights_status in {"affirmative", "synthetic_only_not_market_evidence"}
+            else None
+        ),
         "training_job_id": manifest["training_job"]["job_id"],
         "integrity_validated": True,
         "provenance_verified": False,
+        "rights_status": rights_status,
     }
 
 
@@ -6222,6 +6930,18 @@ async def import_model_bundle(request: Request, session: Session = Depends(get_s
 def register_model(artifact_id: str, response: Response, session: Session = Depends(get_session)):
     _, manifest = _load_registered_bundle(artifact_id)
     target = manifest["target"]
+    dataset_manifest = _load_model_dataset_manifest(session, manifest["training_job"])
+    _require_model_dataset_scopes(
+        dataset_manifest,
+        "personal_research_allowed",
+        "derived_artifacts_allowed",
+        "local_visualization_allowed",
+    )
+    rights_status = (
+        _rights_display_status(dataset_manifest.get("license_review"))
+        if dataset_manifest is not None
+        else "synthetic_only_not_market_evidence"
+    )
     with _model_registry_lock:
         existing = session.get(ModelRegistration, artifact_id)
         if existing is not None:
@@ -6230,7 +6950,7 @@ def register_model(artifact_id: str, response: Response, session: Session = Depe
                     status_code=409, detail="registered model metadata does not match"
                 )
             response.status_code = 200
-            return _model_registration_payload(existing)
+            return {**_model_registration_payload(existing), "rights_status": rights_status}
         version = (
             session.scalar(
                 select(func.max(ModelRegistration.registry_version)).where(
@@ -6254,7 +6974,7 @@ def register_model(artifact_id: str, response: Response, session: Session = Depe
         session.commit()
         session.refresh(registration)
     response.status_code = 201
-    return _model_registration_payload(registration)
+    return {**_model_registration_payload(registration), "rights_status": rights_status}
 
 
 @app.get("/api/models")
@@ -6271,7 +6991,11 @@ def list_registered_models(
         _, manifest = _load_registered_bundle(registration.artifact_id)
         if not _model_registration_matches_manifest(registration, manifest):
             raise HTTPException(status_code=409, detail="registered model metadata does not match")
-        models.append(_model_registration_payload(registration))
+        rights_status = _model_dataset_rights_display_status(session, manifest["training_job"])
+        payload = {**_model_registration_payload(registration), "rights_status": rights_status}
+        if rights_status not in {"affirmative", "synthetic_only_not_market_evidence"}:
+            payload["validation_mse"] = None
+        models.append(payload)
     return models
 
 
@@ -6283,6 +7007,13 @@ def get_model_importance(artifact_id: str, session: Session = Depends(get_sessio
     model, manifest = _load_registered_bundle(artifact_id)
     if not _model_registration_matches_manifest(registration, manifest):
         raise HTTPException(status_code=409, detail="registered model metadata does not match")
+    dataset_manifest = _load_model_dataset_manifest(session, manifest["training_job"])
+    _require_model_dataset_scopes(
+        dataset_manifest,
+        "personal_research_allowed",
+        "derived_artifacts_allowed",
+        "local_visualization_allowed",
+    )
     try:
         method, features = model_feature_importance(model)
     except (RuntimeError, TypeError, ValueError, OverflowError):
@@ -6306,6 +7037,8 @@ def get_model_importance(artifact_id: str, session: Session = Depends(get_sessio
 @app.post("/api/models/{artifact_id}/activate")
 def activate_model(artifact_id: str, session: Session = Depends(get_session)):
     _, manifest = _load_registered_bundle(artifact_id)
+    dataset_manifest = _load_model_dataset_manifest(session, manifest["training_job"])
+    _require_model_dataset_scopes(dataset_manifest, "personal_research_allowed")
     with _model_registry_lock:
         registration = session.get(ModelRegistration, artifact_id)
         if registration is None:
@@ -6358,6 +7091,7 @@ def list_active_models(session: Session = Depends(get_session)):
             registration, manifest
         ):
             raise HTTPException(status_code=409, detail="registered model metadata does not match")
+        rights_status = _model_dataset_rights_display_status(session, manifest["training_job"])
         active_models.append(
             {
                 "target": activation.target,
@@ -6366,6 +7100,7 @@ def list_active_models(session: Session = Depends(get_session)):
                 "model_type": registration.model_type,
                 "bundle_version": registration.bundle_version,
                 "provenance_verified": False,
+                "rights_status": rights_status,
                 "activated_at": activation.created_at,
             }
         )
@@ -6384,6 +7119,13 @@ def predict_with_model(
     model, manifest = _load_registered_bundle(artifact_id)
     if not _model_registration_matches_manifest(registration, manifest):
         raise HTTPException(status_code=409, detail="registered model metadata does not match")
+    model_dataset_manifest = _load_model_dataset_manifest(session, manifest["training_job"])
+    _require_model_dataset_scopes(
+        model_dataset_manifest,
+        "personal_research_allowed",
+        "derived_artifacts_allowed",
+        "local_visualization_allowed",
+    )
 
     try:
         market_symbol = _symbol(manifest["training_job"]["strategy"]["market_symbol"])
@@ -6396,6 +7138,20 @@ def predict_with_model(
         with ParquetMarketDataStore(Settings.from_env().market_data_dir / "market.duckdb") as store:
             for symbol in symbols:
                 bars.extend(store.get_daily(symbol, history_start, payload.as_of))
+        if any(
+            not _stored_bar_allows_v2_scopes(
+                bar,
+                "personal_research_allowed",
+                "source_retention_allowed",
+                "derived_artifacts_allowed",
+                "local_visualization_allowed",
+            )
+            for bar in bars
+        ):
+            raise HTTPException(
+                status_code=403,
+                detail="input market data does not affirm local personal research",
+            )
         predictions = infer_five_session_returns(
             model,
             bars,

@@ -27,6 +27,15 @@ test("active models show a loading state while refresh is pending", () => {
   assert.match(panel, /aria-label="Active models"><h3>Active models<\/h3>\{loading \? <p className="state">Loading active models…<\/p> : active\.length \?/);
 });
 
+test("historical models with incomplete rights stay out of new local-use actions", () => {
+  const panel = readFileSync(new URL("./research-models-panel.tsx", import.meta.url), "utf8");
+
+  assert.match(panel, /const modelUseAllowed = model\.rights_status === "affirmative" \|\| model\.rights_status === "synthetic_only_not_market_evidence"/);
+  assert.match(panel, /!modelUseAllowed \|\| active\.some/);
+  assert.match(panel, /!modelImportance && modelUseAllowed/);
+  assert.match(panel, /disabled=\{model\.rights_status !== "affirmative" && model\.rights_status !== "synthetic_only_not_market_evidence"\}/);
+});
+
 test("Research / Models announces refresh outcomes and marks its region busy", () => {
   const panel = readFileSync(new URL("./research-models-panel.tsx", import.meta.url), "utf8");
   const status = panel.indexOf('<p className="sr-only" role="status" aria-live="polite" aria-atomic="true">');
@@ -53,10 +62,22 @@ test("failed Research refreshes are distinguished from empty data", () => {
 test("reported model evaluation metrics stay labeled as unverified diagnostics", () => {
   const panel = readFileSync(new URL("./research-models-panel.tsx", import.meta.url), "utf8");
 
-  assert.match(panel, /Reported validation MSE: \{imported\.validation_mse\} · unverified diagnostic/);
-  assert.match(panel, /Reported validation MSE: \{result\.validation_mse\} · metric unverified/);
-  assert.match(panel, /Reported selected validation MSE: \{run\.selected_validation_mse \?\? "Unavailable"\} · unverified diagnostic/);
+  assert.match(panel, /Validation MSE: \{validationMetric\(imported\.validation_mse, imported\.rights_status\)\}/);
+  assert.match(panel, /imported\.rights_status !== "affirmative" && imported\.rights_status !== "synthetic_only_not_market_evidence"/);
+  assert.match(panel, /Validation MSE: \{validationMetric\(result\.validation_mse, result\.rights_status\)\}/);
+  assert.match(panel, /Selected validation MSE: \{validationMetric\(run\.selected_validation_mse, run\.rights_status\)\}/);
+  assert.match(panel, /rightsReviewNote\(result\.rights_status\)/);
+  assert.match(panel, /rightsReviewNote\(run\.rights_status\)/);
+  assert.match(panel, /model\.validation_mse === null \? `Withheld · \$\{model\.rights_status\}`/);
   assert.match(panel, /train rows \{result\.train_rows\} · validation rows \{result\.validation_rows\}/);
+});
+
+test("historical reports with redacted metrics render without dereferencing a missing report", () => {
+  const panel = readFileSync(new URL("./research-models-panel.tsx", import.meta.url), "utf8");
+  const client = readFileSync(new URL("./api-client.ts", import.meta.url), "utf8");
+
+  assert.match(panel, /const report = record\.report;[\s\S]*?if \(!report\) return <article[\s\S]*?metrics withheld[\s\S]*?rightsReviewNote\(record\.rights_status\)/);
+  assert.match(client, /export type ImportedModelComparison = \{[^}]*report: ModelComparisonEnvelope \| SyntheticModelComparisonEnvelope \| null/);
 });
 
 test("empty and oversized model bundles are rejected before import", () => {
@@ -92,7 +113,23 @@ test("synthetic comparison reports are labeled as diagnostics without provider r
   assert.match(panel, /Generated synthetic data[\s\S]*?no market evidence or provider-rights attestation/);
   assert.match(panel, /quantlab-synthetic-training-dataset-v1/);
   assert.match(panel, /quantlab_core\.synthetic_daily_bars/);
-  assert.match(panel, /Choose a valid strict synthetic manifest or a Tiingo v2\/Alpaca v3 manifest with file digests and affirmative provider rights attestations/);
+  assert.match(panel, /Choose a valid strict synthetic manifest or a Tiingo v2\/Alpaca v3 manifest with file digests, a v2 rights review, and affirmative personal-research, retention, derived-artifact, and cloud-processing attestations/);
+});
+
+test("provider rights types and strict manifests distinguish incomplete v1 from exact v2", () => {
+  const panel = readFileSync(new URL("./research-models-panel.tsx", import.meta.url), "utf8");
+  const client = readFileSync(new URL("./api-client.ts", import.meta.url), "utf8");
+
+  assert.match(client, /export type ModelComparisonLicenseReviewV1 = \{[\s\S]*rights_review_version\?: undefined;[\s\S]*personal_research_allowed\?: undefined;[\s\S]*local_visualization_allowed\?: undefined;[\s\S]*redistribution_allowed\?: undefined/);
+  assert.match(client, /export type ModelComparisonLicenseReviewV2 = \{[\s\S]*rights_review_version: 2;[\s\S]*source_retention_allowed: boolean;[\s\S]*derived_artifacts_allowed: boolean;[\s\S]*cloud_processing_allowed: boolean;[\s\S]*personal_research_allowed: boolean;[\s\S]*local_visualization_allowed: boolean;[\s\S]*redistribution_allowed: boolean/);
+  assert.match(panel, /function isStrictDatasetRightsReview\(value: unknown\)/);
+  assert.match(panel, /if \(exactKeys\(review, legacyRightsReviewFields\)\)/);
+  assert.doesNotMatch(panel, /legacyRightsReviewVersionedFields|rights_review_version === 1/);
+  assert.match(panel, /review\.rights_review_version === 2[\s\S]*Number\.isSafeInteger\(review\.rights_review_version\)/);
+  assert.match(panel, /personal_research_allowed", "local_visualization_allowed", "redistribution_allowed/);
+  assert.match(panel, /review\.rights_review_version !== 2 \|\| review\.personal_research_allowed !== true/);
+  assert.match(panel, /Legacy rights review v1 is incomplete: personal research, local visualization, and redistribution were not recorded and remain unknown/);
+  assert.match(panel, /modelComparisonRightsSummary\(record\.report\.license_review\)/);
 });
 
 test("synthetic training jobs use the shared-core retrieval contract", () => {

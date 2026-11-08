@@ -72,7 +72,11 @@ from .ridge import RidgeRegressor
 from .risk import PendingOrder, PreTradeRiskContext, evaluate_pretrade_risk
 from .storage import ParquetMarketDataStore
 from .strategies import momentum_baseline_predictions
-from .synthetic import synthetic_daily_bars
+from .synthetic import (
+    is_verified_synthetic_bar,
+    synthetic_daily_bars,
+    verifiable_synthetic_daily_bars,
+)
 from .temporal_split import (
     LABEL_PURGE_SESSIONS,
     MIN_TRAIN_TO_VALIDATION_SIGNAL_INDEX_DISTANCE,
@@ -137,6 +141,8 @@ __all__ = [
     "TiingoMarketDataProvider",
     "ParquetMarketDataStore",
     "synthetic_daily_bars",
+    "is_verified_synthetic_bar",
+    "verifiable_synthetic_daily_bars",
     "Universe",
     "five_session_forward_return",
     "check_daily_data_quality",

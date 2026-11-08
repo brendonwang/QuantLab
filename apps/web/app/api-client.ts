@@ -45,7 +45,27 @@ export type AlpacaPaperOrder = Omit<PaperTradingOrder, "mode"> & { mode: "alpaca
 export type AlpacaPaperSnapshot = { account: { mode: "alpaca_paper"; account_id: string; currency: "USD"; cash_usd: number; equity_usd: number }; positions: { mode: "alpaca_paper"; symbol: string; quantity: number; market_value_usd: number }[]; orders: AlpacaPaperOrder[] };
 export type AlpacaPaperIntent = { broker_account_id: string; client_order_id: string; status: "intent" | "unknown" | "submitted" | "rejected"; request: Pick<PaperTradingOrder, "client_order_id" | "symbol" | "side" | "quantity" | "signal_session">; snapshot: AlpacaPaperOrder | null };
 export type AlpacaPaperSnapshotResponse = { status: "connected"; snapshot: AlpacaPaperSnapshot; intents: AlpacaPaperIntent[]; emergency_stopped_account_ids: string[] } | { status: "not_configured" | "misconfigured" | "unavailable"; snapshot: null; intents: AlpacaPaperIntent[]; emergency_stopped_account_ids: string[] };
-export type RightsReview = { provider: string; plan_tier: string; feed?: string; terms_url: string; reviewed_on: string; local_retention_allowed: boolean; derived_artifacts_allowed: boolean; cloud_processing_allowed: boolean };
+/** Legacy v1 records omit the three newer scopes; those permissions are unknown. */
+export type RightsReviewV1 = {
+  rights_review_version?: undefined;
+  local_retention_allowed: boolean;
+  derived_artifacts_allowed: boolean;
+  cloud_processing_allowed: boolean;
+  personal_research_allowed?: undefined;
+  local_visualization_allowed?: undefined;
+  redistribution_allowed?: undefined;
+};
+export type RightsReviewV2 = {
+  rights_review_version: 2;
+  local_retention_allowed: boolean;
+  derived_artifacts_allowed: boolean;
+  cloud_processing_allowed: boolean;
+  personal_research_allowed: boolean;
+  local_visualization_allowed: boolean;
+  redistribution_allowed: boolean;
+};
+export type RightsReview = { provider: string; plan_tier: string; feed?: string; terms_url: string; reviewed_on: string } & (RightsReviewV1 | RightsReviewV2);
+export type RightsDisplayStatus = "affirmative" | "incomplete" | "nonaffirmative" | "synthetic_only_not_market_evidence";
 export type Diagnostics = { status: "ok" | "degraded"; workers: { backtest: "alive" | "unavailable"; supervised_paper_sessions: "alive" | "unavailable" }; app_version: string; code_revision: string; market_data_provider: { provider: string; token_configured: boolean; token_environment_override: boolean; rights_review_configured: boolean; rights_review: RightsReview | null }; alpaca_market_data: { api_key_configured: boolean; secret_key_configured: boolean; rights_review_configured: boolean; rights_review: RightsReview | null }; broker_credentials: { alpaca_api_key_configured: boolean; alpaca_secret_key_configured: boolean; environment_override: boolean }; risk_limits: { local_paper_max_symbol_weight: number | null }; data_dir: string; storage: { total_bytes: number; free_bytes: number }; storage_paths: Record<string, { path: string; exists: boolean }>; log: { name: string; size_bytes: number; lines: string[] } };
 export type StorageUsage = { areas: Record<string, number>; total_bytes: number };
 export type MarketDataQuality = {
@@ -65,21 +85,47 @@ export type MarketDataIngestion = {
 export type MarketDataIngestionRequest = Pick<MarketDataIngestion, "id" | "symbol" | "start" | "end" | "refresh_existing"> & { status: "queued" };
 export type HistoricalDataProvider = "tiingo" | "alpaca";
 export type CsvMarketDataImport = { symbol: string; start: string; end: string; row_count: number; provider: string; license: string };
-export type Experiment = { verification_status: "unverified"; data_status: "synthetic_only_not_market_evidence" | null; id: number; status: "completed" | "failed"; model: "momentum_baseline" | "ridge" | "lightgbm"; target: "absolute_five_session_open_to_open_return"; train_start: string; train_end: string; validation_start: string; validation_end: string; seed: number; model_settings: Record<string, unknown>; trials: { settings: Record<string, unknown>; validation_mse: number }[]; selected_validation_mse: number | null; code_revision: string; shared_core_version: string; artifact_id: string | null; training_job_sha256: string | null; failure_code: "data_unavailable" | "insufficient_samples" | "training_error" | "validation_error" | null; created_at: string };
+export type AlpacaMarketDataFeed = "iex" | "sip" | "boats" | "overnight";
+export type Experiment = { verification_status: "unverified"; data_status: "synthetic_only_not_market_evidence" | null; rights_status: RightsDisplayStatus; id: number; status: "completed" | "failed"; model: "momentum_baseline" | "ridge" | "lightgbm"; target: "absolute_five_session_open_to_open_return"; train_start: string; train_end: string; validation_start: string; validation_end: string; seed: number; model_settings: Record<string, unknown>; trials: { settings: Record<string, unknown>; validation_mse: number }[]; selected_validation_mse: number | null; code_revision: string; shared_core_version: string; artifact_id: string | null; training_job_sha256: string | null; failure_code: "data_unavailable" | "insufficient_samples" | "training_error" | "validation_error" | null; created_at: string };
 export type RegisteredTrainingDatasetManifest = { verification_status: "unverified"; sha256: string; created_at: string };
-export type ImportedTrainingResult = { verification_status: "unverified"; artifact_id: string; job_id: string; target: string; model_type: string; model_settings: Record<string, unknown>; seed: number; train_start: string; train_end: string; validation_start: string; validation_end: string; train_rows: number; validation_rows: number; validation_mse: number; shared_core_version: string; source_revision?: string | null; dataset_manifest_sha256: string; input_files_sha256: Record<string, string>; result_sha256: string; data_provider: "tiingo" | "alpaca" | "synthetic" | null; imported_at: string };
-export type ImportedModel = { artifact_id: string; model_type: string; model_version: string; target: string; feature_columns: string[]; validation_mse: number; training_job_id: string; integrity_validated: true; provenance_verified: false };
-export type RegisteredModel = { artifact_id: string; target: string; model_type: string; bundle_version: string; feature_columns: string[]; validation_mse: number; registry_version: number; provenance_verified: false; created_at: string };
+export type ImportedTrainingResult = { verification_status: "unverified"; rights_status: RightsDisplayStatus; artifact_id: string; job_id: string; target: string; model_type: string; model_settings: Record<string, unknown>; seed: number; train_start: string; train_end: string; validation_start: string; validation_end: string; train_rows: number; validation_rows: number; validation_mse: number | null; shared_core_version: string; source_revision?: string | null; dataset_manifest_sha256: string; input_files_sha256: Record<string, string>; result_sha256: string; data_provider: "tiingo" | "alpaca" | "synthetic" | null; imported_at: string };
+export type ImportedModel = { artifact_id: string; model_type: string; model_version: string; target: string; feature_columns: string[]; validation_mse: number | null; rights_status: RightsDisplayStatus; training_job_id: string; integrity_validated: true; provenance_verified: false };
+export type RegisteredModel = { artifact_id: string; target: string; model_type: string; bundle_version: string; feature_columns: string[]; validation_mse: number | null; registry_version: number; provenance_verified: false; rights_status: RightsDisplayStatus; created_at: string };
 export type ModelImportance = { artifact_id: string; target: string; model_type: string; provenance_verified: false; method: "ridge_standardized_coefficient" | "lightgbm_gain"; features: { feature: string; value: number; importance: number; share: number }[] };
-export type ActiveModel = { target: string; artifact_id: string; registry_version: number; model_type: string; bundle_version: string; provenance_verified: false; activated_at: string };
+export type ActiveModel = { target: string; artifact_id: string; registry_version: number; model_type: string; bundle_version: string; provenance_verified: false; rights_status: RightsDisplayStatus; activated_at: string };
 export type ModelInference = { artifact_id: string; model_type: string; model_version: string; target: string; signal_session: string; market_symbol: string; eligibility_source: string; eligibility_source_verified: false; data_freshness_verified: false; provenance_verified: false; forecast_only: true; orders_created: false; predictions: { symbol: string; expected_absolute_return_5d: number }[] };
 export type ModelComparisonFold = { fold: number; validation_start: string; validation_end: string; sample_count: number; mse: number; mae: number; mse_delta_vs_momentum_baseline: number };
 export type ModelComparisonSummary = { model: string; sample_count: number; pooled_mse: number; pooled_mae: number; best_fold_mse: number; median_fold_mse: number; worst_fold_mse: number; fold_mse_range: number; pooled_mse_delta_vs_momentum_baseline: number; folds: ModelComparisonFold[] };
-export type ModelComparisonLicenseReview = { provider_plan: string; reviewed_on: string; terms_url: string; source_retention_allowed: boolean; derived_artifacts_allowed: boolean; cloud_processing_allowed: boolean };
+/** Legacy v1 reviews have no recorded value for personal research, local visualization, or redistribution. */
+export type ModelComparisonLicenseReviewV1 = {
+  rights_review_version?: undefined;
+  provider_plan: string;
+  reviewed_on: string;
+  terms_url: string;
+  source_retention_allowed: boolean;
+  derived_artifacts_allowed: boolean;
+  cloud_processing_allowed: boolean;
+  personal_research_allowed?: undefined;
+  local_visualization_allowed?: undefined;
+  redistribution_allowed?: undefined;
+};
+export type ModelComparisonLicenseReviewV2 = {
+  rights_review_version: 2;
+  provider_plan: string;
+  reviewed_on: string;
+  terms_url: string;
+  source_retention_allowed: boolean;
+  derived_artifacts_allowed: boolean;
+  cloud_processing_allowed: boolean;
+  personal_research_allowed: boolean;
+  local_visualization_allowed: boolean;
+  redistribution_allowed: boolean;
+};
+export type ModelComparisonLicenseReview = ModelComparisonLicenseReviewV1 | ModelComparisonLicenseReviewV2;
 export type ModelComparisonMetrics = { target: string; verification_status: "unverified"; baseline_model: string; models: ModelComparisonSummary[] };
 export type ModelComparisonEnvelope = { format: "quantlab-model-comparison-v2"; job_id: string; dataset_manifest_sha256: string; input_files_sha256: Record<string, string>; license_review: ModelComparisonLicenseReview; report: ModelComparisonMetrics };
 export type SyntheticModelComparisonEnvelope = { format: "quantlab-model-comparison-synthetic-v1"; data_status: "synthetic_only_not_market_evidence"; job_id: string; dataset_manifest_sha256: string; input_files_sha256: Record<string, string>; report: ModelComparisonMetrics };
-export type ImportedModelComparison = { artifact_id: string; imported_at: string; report: ModelComparisonEnvelope | SyntheticModelComparisonEnvelope };
+export type ImportedModelComparison = { artifact_id: string; imported_at: string; rights_status?: RightsDisplayStatus; report: ModelComparisonEnvelope | SyntheticModelComparisonEnvelope | null };
 export type TrainingDatasetManifest =
   | { format: "quantlab-training-dataset-v2"; provider: "tiingo"; eligibility_source: string; files: Record<"bars.parquet" | "eligibility.parquet", string>; license_review: ModelComparisonLicenseReview }
   | { format: "quantlab-training-dataset-v3"; provider: "Alpaca"; eligibility_source: string; files: Record<"bars.parquet" | "eligibility.parquet", string>; market_data: { feed: "iex" | "sip" | "boats" | "overnight"; adjustment: "all" }; license_review: ModelComparisonLicenseReview }
@@ -133,8 +179,14 @@ export const api = {
     request<SyntheticDemo>(`/api/market-data/demo?symbol=${encodeURIComponent(symbol)}&start=${start}&end=${end}`, { method: "POST" }),
   getMarketDataQuality: (symbol: string, start: string, end: string) =>
     request<MarketDataQuality>(`/api/market-data/${encodeURIComponent(symbol)}/quality?start=${start}&end=${end}`),
-  importMarketDataCsv: (symbol: string, start: string, end: string, provider: string, license: string, file: File) => {
-    const query = new URLSearchParams({ start, end, provider, license });
+  importMarketDataCsv: (symbol: string, start: string, end: string, provider: HistoricalDataProvider, license: string, file: File, feed?: AlpacaMarketDataFeed) => {
+    const query = new URLSearchParams({
+      start,
+      end,
+      provider: provider === "tiingo" ? "Tiingo" : "Alpaca",
+      license,
+      ...(provider === "alpaca" && feed ? { feed } : {}),
+    });
     return request<CsvMarketDataImport>(`/api/market-data/${encodeURIComponent(symbol)}/import-csv?${query}`, {
       method: "POST",
       headers: { "Content-Type": "text/csv" },

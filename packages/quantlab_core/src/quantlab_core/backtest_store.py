@@ -21,6 +21,7 @@ from .events import OptimizerDiagnostics, RebalanceEvent
 from .features import FEATURE_COLUMNS
 from .market_data import DailyOHLCV, _symbol
 from .performance import BacktestPerformance, analyze_backtest
+from .synthetic import is_verified_synthetic_bar
 
 
 def _canonical(value: object) -> bytes:
@@ -144,36 +145,62 @@ def _run_parameters(parameters: Mapping[str, object]) -> dict[str, object]:
                 raise ValueError("registered model dataset manifest is invalid")
             output["model_dataset_manifest"] = normalized_manifest
         review = parameters["model_dataset_license_review"]
-        review_fields = {
+        review_fields_base = {
             "provider_plan",
             "terms_url",
             "reviewed_on",
+        }
+        review_permission_fields_v2 = {
             "source_retention_allowed",
             "derived_artifacts_allowed",
             "cloud_processing_allowed",
+            "personal_research_allowed",
+            "local_visualization_allowed",
+            "redistribution_allowed",
+        }
+        review_fields_v2 = review_fields_base | review_permission_fields_v2 | {
+            "rights_review_version",
         }
         if review is not None:
+            review_is_v2 = isinstance(review, Mapping) and set(review) == review_fields_v2
+            review_permissions_valid = (
+                review_is_v2
+                and type(review["rights_review_version"]) is int
+                and review["rights_review_version"] == 2
+                and all(
+                    type(review[key]) is bool for key in review_permission_fields_v2
+                )
+                and all(
+                    review[key] is True
+                    for key in (
+                        "source_retention_allowed",
+                        "derived_artifacts_allowed",
+                        "personal_research_allowed",
+                        "local_visualization_allowed",
+                    )
+                )
+            )
             if (
                 parameters["model_dataset_provider"] == "synthetic"
                 or not isinstance(review, Mapping)
-                or set(review) != review_fields
+                or not review_permissions_valid
                 or not isinstance(review["provider_plan"], str)
                 or not review["provider_plan"].strip()
                 or len(review["provider_plan"]) > 256
                 or "\n" in review["provider_plan"]
                 or "\r" in review["provider_plan"]
+                or (
+                    parameters["model_dataset_provider"] == "tiingo"
+                    and re.search(
+                        r"\b(starter|trial)\b",
+                        review["provider_plan"],
+                        re.IGNORECASE,
+                    )
+                )
                 or not isinstance(review["terms_url"], str)
                 or len(review["terms_url"]) > 2048
                 or any(character.isspace() for character in review["terms_url"])
                 or not isinstance(review["reviewed_on"], str)
-                or any(
-                    review[key] is not True
-                    for key in (
-                        "source_retention_allowed",
-                        "derived_artifacts_allowed",
-                        "cloud_processing_allowed",
-                    )
-                )
             ):
                 raise ValueError("registered model dataset review is invalid")
             provider_domain = {
@@ -316,6 +343,8 @@ def _bar_data(bar: DailyOHLCV) -> dict[str, object]:
             and value is not None
         ):
             value = float(value)
+        elif item.name == "synthetic_provenance_json" and value is None:
+            continue
         result[item.name] = value
     return result
 
@@ -516,12 +545,118 @@ class BacktestArtifactStore:
         rights_reviews = sorted(
             {bar.rights_review_json for bar in bars if bar.rights_review_json is not None}
         )
-        parsed_reviews = [json.loads(review) for review in rights_reviews]
+        try:
+            parsed_reviews = [json.loads(review) for review in rights_reviews]
+        except (TypeError, ValueError):
+            raise ValueError("data rights review is invalid") from None
+        if any(not isinstance(review, dict) for review in parsed_reviews):
+            raise ValueError("data rights review is invalid")
         if any(
-            isinstance(review, dict) and review.get("derived_artifacts_allowed") is False
+            review.get("derived_artifacts_allowed") is False
             for review in parsed_reviews
         ):
             raise ValueError("data rights review disallows retained derived artifacts")
+        review_by_json = dict(zip(rights_reviews, parsed_reviews, strict=True))
+        review_fields_v2 = {
+            "rights_review_version",
+            "provider",
+            "plan_tier",
+            "terms_url",
+            "reviewed_on",
+            "local_retention_allowed",
+            "derived_artifacts_allowed",
+            "cloud_processing_allowed",
+            "personal_research_allowed",
+            "local_visualization_allowed",
+            "redistribution_allowed",
+        }
+        review_permission_fields_v2 = {
+            "local_retention_allowed",
+            "derived_artifacts_allowed",
+            "cloud_processing_allowed",
+            "personal_research_allowed",
+            "local_visualization_allowed",
+            "redistribution_allowed",
+        }
+        alpaca_feeds = {"iex", "sip", "boats", "overnight"}
+        for bar in bars:
+            if bar.provider == "synthetic" and bar.data_origin == "synthetic_generated":
+                if not is_verified_synthetic_bar(bar):
+                    raise ValueError("synthetic generated bar provenance is invalid")
+                continue
+            review = review_by_json.get(bar.rights_review_json)
+            provider = review.get("provider") if isinstance(review, dict) else None
+            is_alpaca = provider == "Alpaca"
+            is_tiingo = provider == "Tiingo"
+            alpaca_feed = review.get("feed") if isinstance(review, dict) else None
+            bar_feed = None
+            if is_alpaca and isinstance(bar.license, str):
+                feed_match = re.fullmatch(
+                    r"Alpaca historical bars feed=(iex|sip|boats|overnight); "
+                    r"adjustment=(?:raw|all); rights unverified",
+                    bar.license,
+                )
+                if feed_match is not None:
+                    bar_feed = feed_match.group(1)
+            expected_review_fields = review_fields_v2 | ({"feed"} if is_alpaca else set())
+            if (
+                not isinstance(review, dict)
+                or set(review) != expected_review_fields
+                or type(review.get("rights_review_version")) is not int
+                or review["rights_review_version"] != 2
+                or not isinstance(provider, str)
+                or not provider.strip()
+                or provider not in {"Tiingo", "Alpaca"}
+                or provider != bar.provider
+                or not isinstance(review.get("plan_tier"), str)
+                or not review["plan_tier"].strip()
+                or (
+                    is_tiingo
+                    and re.search(r"\b(starter|trial)\b", review["plan_tier"], re.IGNORECASE)
+                )
+                or not isinstance(review.get("terms_url"), str)
+                or not review["terms_url"].strip()
+                or not isinstance(review.get("reviewed_on"), str)
+                or not review["reviewed_on"].strip()
+                or any(
+                    type(review.get(key)) is not bool
+                    for key in review_permission_fields_v2
+                )
+                or any(
+                    review[key] is not True
+                    for key in (
+                        "local_retention_allowed",
+                        "personal_research_allowed",
+                        "derived_artifacts_allowed",
+                        "local_visualization_allowed",
+                    )
+                )
+                or (is_alpaca and not isinstance(alpaca_feed, str))
+                or (is_alpaca and alpaca_feed not in alpaca_feeds)
+                or (is_alpaca and bar_feed != alpaca_feed)
+            ):
+                raise ValueError("data rights review does not affirm required backtest uses")
+            provider_domain = "alpaca.markets" if is_alpaca else "tiingo.com"
+            try:
+                parsed_terms_url = urlsplit(review["terms_url"])
+                parsed_terms_url.port
+                review_date = date.fromisoformat(review["reviewed_on"])
+            except ValueError:
+                raise ValueError("data rights review is invalid") from None
+            if (
+                parsed_terms_url.scheme != "https"
+                or not parsed_terms_url.hostname
+                or not (
+                    parsed_terms_url.hostname.casefold() == provider_domain
+                    or parsed_terms_url.hostname.casefold().endswith(f".{provider_domain}")
+                )
+                or parsed_terms_url.username
+                or parsed_terms_url.password
+                or any(character.isspace() for character in review["terms_url"])
+                or review_date.isoformat() != review["reviewed_on"]
+                or review_date > date.today()
+            ):
+                raise ValueError("data rights review is invalid")
         fingerprint = input_bars_sha256(bars)
         expected_performance = analyze_backtest(
             result, (bar for bar in bars if bar.symbol == "SPY")

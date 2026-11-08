@@ -1,9 +1,16 @@
+from dataclasses import replace
 from datetime import date
 from unittest.mock import patch
 
 import duckdb
 import pytest
-from quantlab_core import CorporateActionEvent, DailyOHLCV, ParquetMarketDataStore
+from quantlab_core import (
+    CorporateActionEvent,
+    DailyOHLCV,
+    ParquetMarketDataStore,
+    is_verified_synthetic_bar,
+    verifiable_synthetic_daily_bars,
+)
 
 
 def test_parquet_store_round_trips_metadata_and_rejects_provenance_conflicts(tmp_path):
@@ -49,6 +56,40 @@ def test_parquet_store_round_trips_metadata_and_rejects_provenance_conflicts(tmp
     database.unlink()
     with ParquetMarketDataStore(database) as store:
         assert store.get_daily("SPY", bar.session, bar.session) == (bar,)
+
+
+def test_synthetic_generator_provenance_round_trips_and_cannot_be_backfilled(tmp_path):
+    database = tmp_path / "market.duckdb"
+    bar = verifiable_synthetic_daily_bars(
+        ("SPY",), (date(2024, 1, 2),), seed=31
+    )[0]
+    other_provenance = verifiable_synthetic_daily_bars(
+        ("SPY",), (date(2024, 1, 2),), seed=32
+    )[0].synthetic_provenance_json
+    assert is_verified_synthetic_bar(bar)
+    with ParquetMarketDataStore(database) as store:
+        store.put([bar])
+        assert store.get_daily("SPY", bar.session, bar.session) == (bar,)
+        assert is_verified_synthetic_bar(store.get_daily("SPY", bar.session, bar.session)[0])
+        with pytest.raises(ValueError, match="conflicts"):
+            store.put([replace(bar, synthetic_provenance_json=None)])
+        with pytest.raises(ValueError, match="conflicts"):
+            store.put([replace(bar, synthetic_provenance_json=other_provenance)])
+    database.unlink()
+    with ParquetMarketDataStore(database) as store:
+        recovered = store.get_daily("SPY", bar.session, bar.session)[0]
+        assert recovered == bar
+        assert is_verified_synthetic_bar(recovered)
+
+    legacy_database = tmp_path / "legacy-synthetic.duckdb"
+    with ParquetMarketDataStore(legacy_database) as store:
+        store.put([replace(bar, synthetic_provenance_json=None)])
+    with ParquetMarketDataStore(legacy_database) as store:
+        old_row = store.get_daily("SPY", bar.session, bar.session)[0]
+        assert old_row.synthetic_provenance_json is None
+        assert not is_verified_synthetic_bar(old_row)
+        with pytest.raises(ValueError, match="conflicts"):
+            store.put([bar])
 
 
 def test_rights_review_is_preserved_on_partial_updates_and_replaced_explicitly(tmp_path):
@@ -190,6 +231,7 @@ def test_migrates_legacy_database_and_parquet_snapshot(tmp_path):
         assert recovered.data_origin == "unspecified"
         assert recovered.corporate_actions_status == "unknown"
         assert recovered.corporate_action_events == ()
+        assert recovered.synthetic_provenance_json is None
 
 
 def test_parquet_store_rejects_duplicate_batch_keys(tmp_path):

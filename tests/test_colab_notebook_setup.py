@@ -511,6 +511,9 @@ class ColabNotebookSetupTests(unittest.TestCase):
         search_guidance = next(
             cell for cell in cells if "Optional bounded hyperparameter search" in cell
         )
+        training_guidance = next(
+            cell for cell in cells if "Load the job and reviewed data manifest" in cell
+        )
         backtest = next(cell for cell in cells if '"synthetic-backtest"' in cell)
 
         command_cells = (
@@ -526,6 +529,24 @@ class ColabNotebookSetupTests(unittest.TestCase):
         self.assertIn('"--dataset-manifest"', helper)
         self.assertIn("synthetic_only_not_market_evidence", search_guidance)
         self.assertIn("with no rights fields", search_guidance)
+        for required_scope in (
+            "personal_research_allowed",
+            "source_retention_allowed",
+            "derived_artifacts_allowed",
+            "cloud_processing_allowed",
+            "local_visualization_allowed",
+            "redistribution_allowed",
+        ):
+            self.assertIn(required_scope, training_guidance)
+            self.assertIn(required_scope.replace("_allowed", ""), search_guidance)
+        self.assertIn("rights_review_version: 2", training_guidance)
+        self.assertIn("strict JSON booleans", training_guidance)
+        self.assertIn("first four scopes must be `true`", training_guidance)
+        self.assertIn("do not gate Colab training or search", training_guidance)
+        self.assertIn("rights_review_version: 2", search_guidance)
+        self.assertIn("strict booleans for all six review scopes", search_guidance)
+        self.assertIn("Legacy provider reports remain readable as incomplete", search_guidance)
+        self.assertIn("missing scopes are never inferred", search_guidance)
         self.assertIn('"--python"', backtest)
         self.assertIn('"3.12.10"', backtest)
         self.assertIn('"--project"', backtest)

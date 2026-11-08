@@ -49,6 +49,20 @@ from quantlab_core.training_job import SYNTHETIC_RETRIEVAL
 
 _SHA = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})\Z")
 ROOT = Path(__file__).resolve().parents[1]
+_RIGHTS_REVIEW_BOOLEAN_FIELDS = (
+    "personal_research_allowed",
+    "source_retention_allowed",
+    "derived_artifacts_allowed",
+    "cloud_processing_allowed",
+    "local_visualization_allowed",
+    "redistribution_allowed",
+)
+_COLAB_REQUIRED_RIGHTS_REVIEW_FIELDS = (
+    "personal_research_allowed",
+    "source_retention_allowed",
+    "derived_artifacts_allowed",
+    "cloud_processing_allowed",
+)
 
 
 def _read(path: Path) -> bytes:
@@ -72,6 +86,43 @@ def _load_json(data: bytes) -> Any:
         object_pairs_hook=_unique_json_object,
         parse_constant=_reject_json_constant,
     )
+
+
+def _has_complete_colab_rights_review(review: Any) -> bool:
+    return (
+        isinstance(review, dict)
+        and type(review.get("rights_review_version")) is int
+        and review["rights_review_version"] == 2
+        and all(
+            type(review.get(field)) is bool for field in _RIGHTS_REVIEW_BOOLEAN_FIELDS
+        )
+        and all(
+            review[field] is True for field in _COLAB_REQUIRED_RIGHTS_REVIEW_FIELDS
+        )
+    )
+
+
+def _require_colab_rights_review(
+    job: dict[str, Any], manifest_bytes: bytes, workflow: str
+) -> None:
+    if job["dataset"]["provider"].casefold() == "synthetic":
+        return
+    manifest = _load_json(manifest_bytes)
+    if not _has_complete_colab_rights_review(manifest.get("license_review")):
+        raise ValueError(
+            f"Colab {workflow} requires rights_review_version=2, strict booleans for all rights "
+            "scopes, and true personal research, source retention, derived artifacts, and cloud "
+            "processing permissions."
+        )
+
+
+def _provider_review_is_readable(review: Any, manifest_review: Any) -> bool:
+    if not isinstance(review, dict) or review != manifest_review:
+        return False
+    # Keep pre-v2 provider reports readable exactly as recorded, without inferring scopes.
+    if "rights_review_version" not in review:
+        return True
+    return _has_complete_colab_rights_review(review)
 
 
 def _inputs(args: argparse.Namespace) -> tuple[bytes, bytes, dict[str, Any]]:
@@ -260,9 +311,8 @@ def _validate_training_outputs(
         or (synthetic and comparison["data_status"] != "synthetic_only_not_market_evidence")
         or (
             not synthetic
-            and (
-                comparison["license_review"] != manifest.get("license_review")
-                or comparison["license_review"].get("cloud_processing_allowed") is not True
+            and not _provider_review_is_readable(
+                comparison["license_review"], manifest.get("license_review")
             )
         )
         or not isinstance(comparison["report"], dict)
@@ -288,6 +338,7 @@ def _publish_directory(stage: Path, destination: Path) -> None:
 def train(args: argparse.Namespace) -> dict[str, Any]:
     source_revision = _require_clean_source_revision(args.source_revision)
     job_bundle, dataset_manifest, job = _inputs(args)
+    _require_colab_rights_review(job, dataset_manifest, "training")
     output_root = args.output_root
     output_directory = output_root / job["job_id"]
     if output_directory.exists():
@@ -457,7 +508,17 @@ def _validate_search(
         if "license_review" in report:
             raise ValueError("Synthetic search reports cannot include provider rights review.")
     else:
-        expected["license_review"] = manifest["license_review"]
+        review = manifest.get("license_review")
+        report_review = report.get("license_review")
+        if (
+            not _has_complete_colab_rights_review(review)
+            or not _has_complete_colab_rights_review(report_review)
+            or report_review != review
+        ):
+            raise ValueError(
+                "Search report requires rights_review_version=2 and affirmative provider rights."
+            )
+        expected["license_review"] = report_review
     if any(report.get(key) != value for key, value in expected.items()):
         raise ValueError("Search report provenance/status is invalid.")
     trials = report.get("trials")
@@ -481,6 +542,7 @@ def _validate_search(
 def search(args: argparse.Namespace) -> dict[str, Any]:
     source_revision = _require_clean_source_revision(args.source_revision)
     job_bundle, dataset_manifest, job = _inputs(args)
+    _require_colab_rights_review(job, dataset_manifest, "search")
     run_directory = args.run_directory
     required_outputs = {
         "model.qmodel",

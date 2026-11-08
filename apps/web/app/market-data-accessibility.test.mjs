@@ -98,13 +98,30 @@ test("operator-review coverage counts attested and legacy bars without a rights 
   assert.match(source, /This metadata does not establish legal clearance/);
 });
 
+test("operator rights v2 shows all six unverified scopes and legacy v1 stays incomplete", () => {
+  assert.match(apiClient, /export type RightsReviewV1 = \{[\s\S]*rights_review_version\?: undefined;[\s\S]*personal_research_allowed\?: undefined;[\s\S]*local_visualization_allowed\?: undefined;[\s\S]*redistribution_allowed\?: undefined/);
+  assert.match(apiClient, /export type RightsReviewV2 = \{\s*rights_review_version: 2;[\s\S]*personal_research_allowed: boolean;[\s\S]*local_visualization_allowed: boolean;[\s\S]*redistribution_allowed: boolean/);
+  assert.match(source, /function rightsReviewSummary\(review: RightsReview\)/);
+  assert.match(source, /review\.rights_review_version === 2/);
+  for (const scope of ["local retention", "derived artifacts", "cloud processing", "personal research", "local visualization", "redistribution"]) {
+    assert.ok(source.includes(scope), `missing displayed scope: ${scope}`);
+  }
+  assert.match(source, /legacy rights review v1 is incomplete[\s\S]*remain unknown/);
+  assert.match(source, /unknown \(not recorded\)/);
+  assert.match(source, /Unverified operator attestation\. This does not establish legal clearance\./);
+});
+
 test("CSV import exposes provenance labels and the local retention boundary", () => {
   assert.match(source, /aria-label="Daily market data CSV" type="file" accept="\.csv,text\/csv"/);
-  assert.match(source, /aria-label="CSV provider label"/);
+  assert.match(source, /aria-label="CSV provider"/);
   assert.match(source, /aria-label="CSV license label"/);
-  assert.match(source, /Import only data you have permission to retain and process locally/);
-  assert.match(source, /labels are operator supplied and do not establish legal clearance/);
+  assert.match(source, /Import requires a configured v2 Tiingo or Alpaca review with local retention allowed/);
+  assert.match(source, /plan-tier label must match that review/);
+  assert.match(source, /select its reviewed feed/);
+  assert.match(source, /operator attestation, not independent proof of provider rights/);
+  assert.match(source, /csvProvider === "alpaca" \? csvFeed : undefined/);
   assert.match(source, /api\.importMarketDataCsv\(/);
+  assert.match(apiClient, /importMarketDataCsv:[\s\S]*feed\?: AlpacaMarketDataFeed[\s\S]*provider === "alpaca" && feed/);
 });
 
 test("data origin uses persisted path metadata rather than operator labels", () => {

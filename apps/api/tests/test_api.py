@@ -52,9 +52,11 @@ from quantlab_core import (
     previous_xnys_session,
     run_training_job,
     synthetic_daily_bars,
+    verifiable_synthetic_daily_bars,
     xnys_sessions,
 )
 from quantlab_core.training_job import ALPACA_RETRIEVAL
+from quantlab_core.market_data import _alpaca_provenance_label
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
@@ -100,6 +102,67 @@ ALPACA_REVIEW = json.dumps({
     "reviewed_on": date.today().isoformat(), "local_retention_allowed": True,
     "derived_artifacts_allowed": False, "cloud_processing_allowed": False,
 })
+
+
+def _versioned_rights_review(
+    review: dict,
+    *,
+    personal_research_allowed: bool = True,
+    local_visualization_allowed: bool = True,
+    redistribution_allowed: bool = True,
+    source_retention_allowed: bool | None = None,
+    derived_artifacts_allowed: bool | None = None,
+    cloud_processing_allowed: bool | None = None,
+) -> dict:
+    versioned = {
+        **review,
+        "rights_review_version": 2,
+        "personal_research_allowed": personal_research_allowed,
+        "local_visualization_allowed": local_visualization_allowed,
+        "redistribution_allowed": redistribution_allowed,
+    }
+    for field, value in (
+        ("source_retention_allowed", source_retention_allowed),
+        ("derived_artifacts_allowed", derived_artifacts_allowed),
+        ("cloud_processing_allowed", cloud_processing_allowed),
+    ):
+        if value is not None:
+            versioned[field] = value
+    return versioned
+
+
+def _reviewed_tiingo_bar(
+    symbol: str,
+    session: date,
+    open_: float = 10,
+    high: float = 12,
+    low: float = 9,
+    close: float = 11,
+    volume: float = 100,
+    *,
+    review: dict | None = None,
+    **kwargs,
+) -> DailyOHLCV:
+    versioned_review = review or _versioned_rights_review(json.loads(TIINGO_REVIEW))
+    return DailyOHLCV(
+        symbol,
+        session,
+        open_,
+        high,
+        low,
+        close,
+        volume,
+        "Tiingo",
+        "fixture",
+        rights_review_json=json.dumps(
+            versioned_review, sort_keys=True, separators=(",", ":")
+        ),
+        data_origin="provider_api",
+        **kwargs,
+    )
+
+
+ALPACA_REVIEW_V2 = json.dumps(_versioned_rights_review(json.loads(ALPACA_REVIEW)))
 
 
 def _valid_model_bundle(
@@ -1398,6 +1461,16 @@ class ApiTest(unittest.TestCase):
         }
 
     @classmethod
+    def _dataset_manifest_v2(cls):
+        manifest = cls._dataset_manifest()
+        manifest["license_review"] = _versioned_rights_review(
+            manifest["license_review"],
+            local_visualization_allowed=False,
+            redistribution_allowed=False,
+        )
+        return manifest
+
+    @classmethod
     def _alpaca_dataset_manifest(cls):
         manifest = cls._dataset_manifest()
         manifest["format"] = "quantlab-training-dataset-v3"
@@ -1442,6 +1515,16 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(
             imported.json()["report"]["data_status"], "synthetic_only_not_market_evidence"
         )
+        listed = self.client.get("/api/model-comparisons")
+        self.assertEqual(listed.status_code, 200, listed.text)
+        self.assertEqual(
+            listed.json()["reports"][0]["rights_status"],
+            "synthetic_only_not_market_evidence",
+        )
+        self.assertEqual(
+            listed.json()["reports"][0]["report"]["data_status"],
+            "synthetic_only_not_market_evidence",
+        )
 
         unregistered = dict(payload, dataset_manifest_sha256="0" * 64)
         self.assertEqual(
@@ -1475,6 +1558,33 @@ class ApiTest(unittest.TestCase):
             self.client.post("/api/model-comparisons/import", json=mismatched_provider).status_code,
             422,
         )
+
+        engine = _engines[str((Path(self.temp_dir.name) / "quantlab.db").resolve())]
+        manifest_sha = registered.json()["sha256"]
+        with Session(engine) as session:
+            stored_manifest = session.get(main.TrainingDatasetManifest, manifest_sha)
+            self.assertIsNotNone(stored_manifest)
+            stored_manifest.manifest_json = json.dumps(
+                {**manifest, "files": {**manifest["files"], "bars.parquet": "c" * 64}},
+                sort_keys=True,
+                separators=(",", ":"),
+            ) + "\n"
+            session.commit()
+
+        tampered = self.client.get("/api/model-comparisons")
+        self.assertEqual(tampered.status_code, 200, tampered.text)
+        self.assertEqual(tampered.json()["reports"][0]["rights_status"], "incomplete")
+        self.assertIsNone(tampered.json()["reports"][0]["report"])
+
+        with Session(engine) as session:
+            stored_manifest = session.get(main.TrainingDatasetManifest, manifest_sha)
+            session.delete(stored_manifest)
+            session.commit()
+
+        missing = self.client.get("/api/model-comparisons")
+        self.assertEqual(missing.status_code, 200, missing.text)
+        self.assertEqual(missing.json()["reports"][0]["rights_status"], "incomplete")
+        self.assertIsNone(missing.json()["reports"][0]["report"])
 
     def test_synthetic_job_registration_requires_exact_registered_manifest(self):
         manifest = self._synthetic_dataset_manifest()
@@ -1547,8 +1657,46 @@ class ApiTest(unittest.TestCase):
         rejected = self.client.post("/api/training-dataset-manifests", json=invalid)
         self.assertEqual(rejected.status_code, 422)
 
+    def test_training_dataset_manifest_accepts_exact_v2_and_rejects_invalid_reviews(self):
+        manifest = self._dataset_manifest_v2()
+        accepted = self.client.post("/api/training-dataset-manifests", json=manifest)
+        self.assertEqual(accepted.status_code, 201, accepted.text)
+        self.assertEqual(accepted.json()["verification_status"], "unverified")
+
+        invalid_reviews = []
+        unknown_version = dict(manifest["license_review"], rights_review_version=3)
+        invalid_reviews.append(unknown_version)
+        missing_scope = dict(manifest["license_review"])
+        missing_scope.pop("redistribution_allowed")
+        invalid_reviews.append(missing_scope)
+        non_boolean_scope = dict(manifest["license_review"], local_visualization_allowed=1)
+        invalid_reviews.append(non_boolean_scope)
+        boolean_version = dict(manifest["license_review"], rights_review_version=True)
+        invalid_reviews.append(boolean_version)
+
+        for review in invalid_reviews:
+            with self.subTest(review=review):
+                invalid = dict(manifest, license_review=review)
+                response = self.client.post("/api/training-dataset-manifests", json=invalid)
+                self.assertEqual(response.status_code, 422, response.text)
+
+        encoded = json.dumps(manifest, sort_keys=True, separators=(",", ":"))
+        needle = '"redistribution_allowed":false'
+        duplicate_key = encoded.replace(
+            needle, needle + ',"redistribution_allowed":false', 1
+        )
+        response = self.client.post(
+            "/api/training-dataset-manifests",
+            content=duplicate_key,
+            headers={"content-type": "application/json"},
+        )
+        self.assertEqual(response.status_code, 422)
+
     def test_alpaca_model_comparison_import_matches_registered_manifest(self):
         manifest = self._alpaca_dataset_manifest()
+        manifest["license_review"] = _versioned_rights_review(
+            manifest["license_review"], local_visualization_allowed=True
+        )
         registered = self.client.post("/api/training-dataset-manifests", json=manifest)
         self.assertEqual(registered.status_code, 201, registered.text)
         payload = _model_comparison_payload()
@@ -1568,6 +1716,113 @@ class ApiTest(unittest.TestCase):
         }
         rejected = self.client.post("/api/model-comparisons/import", json=mismatched_review)
         self.assertEqual(rejected.status_code, 422)
+
+    def test_model_comparison_import_round_trips_v2_rights_review(self):
+        manifest = self._dataset_manifest_v2()
+        manifest["license_review"]["local_visualization_allowed"] = True
+        registered = self.client.post("/api/training-dataset-manifests", json=manifest)
+        self.assertEqual(registered.status_code, 201, registered.text)
+        payload = _model_comparison_payload()
+        payload["dataset_manifest_sha256"] = registered.json()["sha256"]
+        payload["input_files_sha256"] = manifest["files"]
+        payload["license_review"] = manifest["license_review"]
+
+        imported = self.client.post("/api/model-comparisons/import", json=payload)
+        self.assertEqual(imported.status_code, 201, imported.text)
+        self.assertEqual(imported.json()["report"]["license_review"], manifest["license_review"])
+        listed = self.client.get("/api/model-comparisons")
+        self.assertEqual(listed.status_code, 200)
+        self.assertEqual(listed.json()["reports"][0]["rights_status"], "affirmative")
+        self.assertEqual(
+            listed.json()["reports"][0]["report"]["license_review"],
+            manifest["license_review"],
+        )
+
+    def test_model_comparison_import_requires_affirmative_v2_scopes_without_writing(self):
+        reviews = [self._dataset_manifest()["license_review"]]
+        for scope in (
+            "personal_research_allowed",
+            "source_retention_allowed",
+            "derived_artifacts_allowed",
+            "cloud_processing_allowed",
+            "local_visualization_allowed",
+        ):
+            reviews.append(
+                _versioned_rights_review(
+                    self._dataset_manifest()["license_review"], **{scope: False}
+                )
+            )
+        reports_dir = Path(self.temp_dir.name) / "reports"
+        for review in reviews:
+            with self.subTest(review=review):
+                manifest = self._dataset_manifest()
+                manifest["license_review"] = review
+                registered = self.client.post("/api/training-dataset-manifests", json=manifest)
+                self.assertEqual(registered.status_code, 201, registered.text)
+                payload = _model_comparison_payload()
+                payload["dataset_manifest_sha256"] = registered.json()["sha256"]
+                payload["input_files_sha256"] = manifest["files"]
+                payload["license_review"] = review
+
+                rejected = self.client.post("/api/model-comparisons/import", json=payload)
+
+                self.assertEqual(rejected.status_code, 422, rejected.text)
+                self.assertEqual(self.client.get("/api/model-comparisons").json(), {"reports": []})
+                self.assertEqual(list(reports_dir.glob("model-comparison-*.json")), [])
+
+    def test_stored_legacy_model_comparison_remains_unmodified_and_listable(self):
+        payload = _model_comparison_payload()
+        report = main.ModelComparisonEnvelope.model_validate(payload)
+        artifact_id = main._model_comparison_artifact_id(report)
+        stored = main.ImportedModelComparison(
+            artifact_id=artifact_id,
+            imported_at=datetime.now(timezone.utc),
+            report=report,
+        )
+        report_path = Path(self.temp_dir.name) / "reports" / f"model-comparison-{artifact_id}.json"
+        report_path.parent.mkdir(parents=True, exist_ok=True)
+        report_path.write_text(
+            json.dumps(stored.model_dump(mode="json"), sort_keys=True, separators=(",", ":"))
+        )
+
+        current_manifest = self._dataset_manifest_v2()
+        current_manifest["license_review"]["local_visualization_allowed"] = True
+        registered = self.client.post(
+            "/api/training-dataset-manifests", json=current_manifest
+        )
+        self.assertEqual(registered.status_code, 201, registered.text)
+        current_payload = _model_comparison_payload()
+        current_payload["dataset_manifest_sha256"] = registered.json()["sha256"]
+        current_payload["input_files_sha256"] = current_manifest["files"]
+        current_payload["license_review"] = current_manifest["license_review"]
+        imported_v2 = self.client.post("/api/model-comparisons/import", json=current_payload)
+        self.assertEqual(imported_v2.status_code, 201, imported_v2.text)
+
+        listed = self.client.get("/api/model-comparisons")
+        self.assertEqual(listed.status_code, 200)
+        legacy_record = next(
+            record for record in listed.json()["reports"] if record["artifact_id"] == artifact_id
+        )
+        self.assertEqual(legacy_record["rights_status"], "incomplete")
+        self.assertIsNone(legacy_record["report"])
+        v2_record = next(
+            record
+            for record in listed.json()["reports"]
+            if record["artifact_id"] == imported_v2.json()["artifact_id"]
+        )
+        self.assertEqual(v2_record["rights_status"], "affirmative")
+        self.assertEqual(
+            v2_record["report"]["report"]["models"], current_payload["report"]["models"]
+        )
+        self.assertNotIn("pooled_mse", json.dumps(legacy_record))
+        self.assertEqual(
+            listed.json()["reports"][0]["rights_status"],
+            "affirmative",
+        )
+        self.assertEqual(
+            json.loads(report_path.read_text())["report"]["license_review"],
+            payload["license_review"],
+        )
 
     def test_training_job_validation_uses_shared_xnys_calendar(self):
         _, metadata = load_model_bundle(_valid_model_bundle(provider="synthetic"))
@@ -1605,7 +1860,7 @@ class ApiTest(unittest.TestCase):
             headers={"Content-Type": "application/json"},
         )
         self.assertEqual(oversized.status_code, 413)
-        manifest = self._dataset_manifest()
+        manifest = self._dataset_manifest_v2()
         manifest_sha = self.client.post("/api/training-dataset-manifests", json=manifest).json()[
             "sha256"
         ]
@@ -1638,6 +1893,100 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(duplicate.status_code, 201)
         self.assertEqual(duplicate.json()["sha256"], first.json()["sha256"])
 
+    def test_provider_training_registration_requires_all_four_v2_scopes_without_creating_job(self):
+        cases = [("legacy v1", self._dataset_manifest())]
+        for scope in (
+            "personal_research_allowed",
+            "source_retention_allowed",
+            "derived_artifacts_allowed",
+            "cloud_processing_allowed",
+        ):
+            manifest = self._dataset_manifest()
+            manifest["license_review"] = _versioned_rights_review(
+                manifest["license_review"], **{scope: False}
+            )
+            cases.append((f"v2 {scope} denied", manifest))
+
+        for label, manifest in cases:
+            with self.subTest(review=label):
+                registered = self.client.post("/api/training-dataset-manifests", json=manifest)
+                self.assertEqual(registered.status_code, 201, registered.text)
+                manifest_sha = registered.json()["sha256"]
+                job = load_model_bundle(
+                    _valid_model_bundle(manifest_sha, provider="tiingo")
+                )[1]["training_job"]
+
+                rejected = self.client.post("/api/training-jobs/register", json=job)
+                self.assertEqual(rejected.status_code, 422, rejected.text)
+
+                engine = _engines[str((Path(self.temp_dir.name) / "quantlab.db").resolve())]
+                with Session(engine) as session:
+                    manifest_row = session.get(main.TrainingDatasetManifest, manifest_sha)
+                    jobs = session.scalars(
+                        select(main.TrainingJobBundle).where(
+                            main.TrainingJobBundle.dataset_manifest_sha256 == manifest_sha
+                        )
+                    ).all()
+                self.assertEqual(
+                    json.loads(manifest_row.manifest_json)["license_review"],
+                    manifest["license_review"],
+                )
+                self.assertEqual(jobs, [])
+
+    def test_legacy_registered_job_cannot_create_provider_experiment(self):
+        manifest = self._dataset_manifest()
+        registered_manifest = self.client.post(
+            "/api/training-dataset-manifests", json=manifest
+        )
+        self.assertEqual(registered_manifest.status_code, 201, registered_manifest.text)
+        bundle = _valid_model_bundle(registered_manifest.json()["sha256"], provider="tiingo")
+        job = load_model_bundle(bundle)[1]["training_job"]
+        job_bytes = make_training_job_bundle(job)
+        job_sha256 = hashlib.sha256(job_bytes).hexdigest()
+
+        engine = _engines[str((Path(self.temp_dir.name) / "quantlab.db").resolve())]
+        with Session(engine) as session:
+            session.add(
+                main.TrainingJobBundle(
+                    sha256=job_sha256,
+                    job_json=job_bytes.decode("utf-8"),
+                    dataset_manifest_sha256=registered_manifest.json()["sha256"],
+                    created_at=datetime.now(timezone.utc),
+                )
+            )
+            session.commit()
+
+        settings = {key: value for key, value in job["model"].items() if key != "type"}
+        payload = {
+            "status": "completed",
+            "model": job["model"]["type"],
+            "target": job["target"]["name"],
+            "train_start": job["split"]["train_start"],
+            "train_end": job["split"]["train_end"],
+            "validation_start": job["split"]["validation_start"],
+            "validation_end": job["split"]["validation_end"],
+            "seed": job["seed"],
+            "model_settings": settings,
+            "trials": [{"settings": settings, "validation_mse": 0.01}],
+            "selected_validation_mse": 0.01,
+            "code_revision": "a" * 40,
+            "shared_core_version": "0.1.0",
+            "artifact_id": "b" * 64,
+            "training_job_sha256": job_sha256,
+        }
+
+        rejected = self.client.post("/api/experiments", json=payload)
+
+        self.assertEqual(rejected.status_code, 422, rejected.text)
+        self.assertEqual(self.client.get("/api/experiments").json(), [])
+        with Session(engine) as session:
+            self.assertEqual(session.scalars(select(ExperimentRun)).all(), [])
+            stored_job = session.get(main.TrainingJobBundle, job_sha256)
+            self.assertIsNotNone(stored_job)
+            self.assertEqual(
+                stored_job.dataset_manifest_sha256, registered_manifest.json()["sha256"]
+            )
+
     def _training_result_fixture(
         self,
         source_revision: str | None = None,
@@ -1645,6 +1994,12 @@ class ApiTest(unittest.TestCase):
         provider: str = "tiingo",
         model_type: str = "ridge",
         ridge_alpha: float = 0.5,
+        rights_review_v2: bool = True,
+        personal_research_allowed: bool = True,
+        local_visualization_allowed: bool = True,
+        source_retention_allowed: bool = True,
+        derived_artifacts_allowed: bool = True,
+        cloud_processing_allowed: bool = True,
     ):
         manifest = (
             self._alpaca_dataset_manifest()
@@ -1653,6 +2008,16 @@ class ApiTest(unittest.TestCase):
             if provider == "synthetic"
             else self._dataset_manifest()
         )
+        if rights_review_v2 and provider != "synthetic":
+            manifest["license_review"] = _versioned_rights_review(
+                manifest["license_review"],
+                personal_research_allowed=personal_research_allowed,
+                local_visualization_allowed=local_visualization_allowed,
+                source_retention_allowed=source_retention_allowed,
+                derived_artifacts_allowed=derived_artifacts_allowed,
+                cloud_processing_allowed=cloud_processing_allowed,
+                redistribution_allowed=False,
+            )
         registered = self.client.post("/api/training-dataset-manifests", json=manifest).json()
         bundle = _valid_model_bundle(
             registered["sha256"],
@@ -1715,6 +2080,87 @@ class ApiTest(unittest.TestCase):
         )
         self.assertEqual(conflicting.status_code, 409)
         self.assertEqual(self.client.get("/api/training-results").json(), [first.json()])
+
+    def test_training_result_list_redacts_legacy_metrics_per_record(self):
+        _, current_bundle, current_result = self._training_result_fixture()
+        current_imported_bundle = self.client.post(
+            "/api/models/import",
+            content=current_bundle,
+            headers={"Content-Type": "application/octet-stream"},
+        )
+        self.assertEqual(current_imported_bundle.status_code, 201)
+        current_imported_result = self.client.post(
+            "/api/training-results/import", json=current_result
+        )
+        self.assertEqual(current_imported_result.status_code, 201)
+
+        _, legacy_bundle, legacy_result = self._training_result_fixture(
+            rights_review_v2=False
+        )
+        artifact_id, legacy_manifest = main.ModelBundleStore(
+            Settings.from_env().models_dir
+        ).import_bundle(legacy_bundle)
+        legacy_record = {
+            "artifact_id": artifact_id,
+            "job_id": legacy_manifest["training_job"]["job_id"],
+            "model_type": legacy_result["model_type"],
+            "validation_mse": legacy_result["validation_mse"],
+            "dataset_manifest_sha256": legacy_result["dataset_manifest_sha256"],
+        }
+        engine = _engines[str((Path(self.temp_dir.name) / "quantlab.db").resolve())]
+        imported_at = datetime(2020, 1, 1, tzinfo=timezone.utc)
+        with Session(engine) as session:
+            session.add(
+                main.ImportedTrainingResult(
+                    artifact_id=artifact_id,
+                    dataset_manifest_sha256=legacy_result["dataset_manifest_sha256"],
+                    record_json=json.dumps(legacy_record, sort_keys=True),
+                    imported_at=imported_at,
+                )
+            )
+            session.commit()
+
+        listed = self.client.get("/api/training-results")
+        self.assertEqual(listed.status_code, 200, listed.text)
+        by_artifact = {item["artifact_id"]: item for item in listed.json()}
+        self.assertEqual(by_artifact[artifact_id]["rights_status"], "incomplete")
+        self.assertIsNone(by_artifact[artifact_id]["validation_mse"])
+        self.assertEqual(
+            by_artifact[current_imported_bundle.json()["artifact_id"]]["rights_status"],
+            "affirmative",
+        )
+        self.assertEqual(
+            by_artifact[current_imported_bundle.json()["artifact_id"]]["validation_mse"],
+            current_result["validation_mse"],
+        )
+        with Session(engine) as session:
+            stored_legacy = session.get(main.ImportedTrainingResult, artifact_id)
+        self.assertEqual(json.loads(stored_legacy.record_json)["validation_mse"], legacy_result["validation_mse"])
+
+    def test_provider_training_result_import_rejects_incomplete_rights_without_experiment(self):
+        cases = [("legacy v1", {"rights_review_v2": False})]
+        for scope in (
+            "personal_research_allowed",
+            "source_retention_allowed",
+            "derived_artifacts_allowed",
+            "cloud_processing_allowed",
+        ):
+            cases.append((f"v2 {scope} denied", {scope: False}))
+        for label, fixture_options in cases:
+            with self.subTest(review=label):
+                _, bundle, result = self._training_result_fixture(**fixture_options)
+                main.ModelBundleStore(Settings.from_env().models_dir).import_bundle(bundle)
+
+                rejected = self.client.post("/api/training-results/import", json=result)
+
+                self.assertEqual(rejected.status_code, 422, rejected.text)
+                self.assertEqual(self.client.get("/api/training-results").json(), [])
+                self.assertEqual(self.client.get("/api/experiments").json(), [])
+                engine = _engines[str((Path(self.temp_dir.name) / "quantlab.db").resolve())]
+                with Session(engine) as session:
+                    self.assertEqual(session.scalars(select(main.TrainingJobBundle)).all(), [])
+                    self.assertEqual(session.scalars(select(main.ImportedTrainingResult)).all(), [])
+                    self.assertEqual(session.scalars(select(main.ExperimentRun)).all(), [])
 
     def test_concurrent_training_result_imports_register_job_once(self):
         _, bundle, result = self._training_result_fixture(source_revision="c" * 40)
@@ -1850,6 +2296,9 @@ class ApiTest(unittest.TestCase):
             source_retention_allowed=True,
             derived_artifacts_allowed=True,
             cloud_processing_allowed=True,
+            personal_research_allowed=True,
+            local_visualization_allowed=True,
+            redistribution_allowed=True,
             feed="iex",
         )
         job = load_model_bundle(
@@ -1918,7 +2367,7 @@ class ApiTest(unittest.TestCase):
         # Keep inference inputs strictly after the training fixture's holdout.
         inference_session = sessions[700]
         self.assertGreater(inference_session, sessions[370])
-        inference_bars = synthetic_daily_bars(
+        inference_bars = verifiable_synthetic_daily_bars(
             ("SPY", "AAA", "BBB"), sessions[371:701], seed=24
         )
         market_data = Path(self.temp_dir.name) / "market-data" / "market.duckdb"
@@ -2034,16 +2483,19 @@ class ApiTest(unittest.TestCase):
 
     def test_model_comparison_import_is_content_addressed_and_listed(self):
         payload = _model_comparison_payload()
-        manifest = self._dataset_manifest()
+        manifest = self._dataset_manifest_v2()
+        manifest["license_review"]["local_visualization_allowed"] = True
         registered = self.client.post("/api/training-dataset-manifests", json=manifest)
         payload["dataset_manifest_sha256"] = registered.json()["sha256"]
         payload["input_files_sha256"] = manifest["files"]
+        payload["license_review"] = manifest["license_review"]
         imported = self.client.post("/api/model-comparisons/import", json=payload)
         self.assertEqual(imported.status_code, 201)
         result = imported.json()
         self.assertEqual(len(result["artifact_id"]), 64)
         self.assertEqual(result["report"]["report"]["verification_status"], "unverified")
         self.assertIs(result["report"]["license_review"]["cloud_processing_allowed"], True)
+        self.assertEqual(result["report"]["license_review"], manifest["license_review"])
         report_path = (
             Path(self.temp_dir.name)
             / "reports"
@@ -2054,7 +2506,11 @@ class ApiTest(unittest.TestCase):
         duplicate = self.client.post("/api/model-comparisons/import", json=payload)
         self.assertEqual(duplicate.status_code, 201)
         self.assertEqual(duplicate.json(), result)
-        self.assertEqual(self.client.get("/api/model-comparisons").json(), {"reports": [result]})
+        listed = self.client.get("/api/model-comparisons").json()["reports"]
+        self.assertEqual(len(listed), 1)
+        self.assertEqual(listed[0]["artifact_id"], result["artifact_id"])
+        self.assertEqual(listed[0]["rights_status"], "affirmative")
+        self.assertEqual(listed[0]["report"], result["report"])
 
     def test_model_comparison_import_requires_registered_manifest(self):
         payload = _model_comparison_payload()
@@ -2088,6 +2544,31 @@ class ApiTest(unittest.TestCase):
         payload["license_review"]["cloud_processing_allowed"] = False
         invalid_cloud_attestation = self.client.post("/api/model-comparisons/import", json=payload)
         self.assertEqual(invalid_cloud_attestation.status_code, 422)
+
+        versioned = _versioned_rights_review(_model_comparison_payload()["license_review"])
+        for review in (
+            dict(versioned, rights_review_version=3),
+            {key: value for key, value in versioned.items() if key != "redistribution_allowed"},
+            dict(versioned, personal_research_allowed=1),
+            dict(versioned, rights_review_version=True),
+        ):
+            with self.subTest(review=review):
+                malformed_review = _model_comparison_payload()
+                malformed_review["license_review"] = review
+                rejected = self.client.post("/api/model-comparisons/import", json=malformed_review)
+                self.assertEqual(rejected.status_code, 422, rejected.text)
+
+        duplicate_review = _model_comparison_payload()
+        duplicate_review["license_review"] = versioned
+        encoded = json.dumps(duplicate_review, sort_keys=True, separators=(",", ":"))
+        needle = '"redistribution_allowed":true'
+        duplicate_body = encoded.replace(needle, needle + ',"redistribution_allowed":true', 1)
+        duplicate_response = self.client.post(
+            "/api/model-comparisons/import",
+            content=duplicate_body,
+            headers={"content-type": "application/json"},
+        )
+        self.assertEqual(duplicate_response.status_code, 422)
 
         oversized = self.client.post(
             "/api/model-comparisons/import",
@@ -2985,6 +3466,107 @@ class ApiTest(unittest.TestCase):
                 (intent.status, intent.snapshot["rejection_reason"]),
                 ("rejected", "missing_exact_signal_bar"),
             )
+
+    def test_local_paper_order_rejects_provider_bars_without_all_local_scopes(self):
+        reviews = {
+            "personal": _versioned_rights_review(
+                json.loads(TIINGO_REVIEW), personal_research_allowed=False
+            ),
+            "source_retention": _versioned_rights_review(
+                {
+                    **json.loads(TIINGO_REVIEW),
+                    "local_retention_allowed": False,
+                }
+            ),
+            "derived": _versioned_rights_review(
+                json.loads(TIINGO_REVIEW), derived_artifacts_allowed=False
+            ),
+            "local_visualization": _versioned_rights_review(
+                json.loads(TIINGO_REVIEW), local_visualization_allowed=False
+            ),
+        }
+        symbols = {"personal": "PERS", "source_retention": "SRCE", "derived": "DERI", "local_visualization": "VISI"}
+        bars = tuple(
+            _reviewed_tiingo_bar(
+                symbol,
+                date(2025, 1, 2),
+                review=reviews[scope],
+            )
+            for scope, symbol in symbols.items()
+        )
+        with ParquetMarketDataStore(
+            Path(self.temp_dir.name) / "market-data" / "market.duckdb"
+        ) as store:
+            store.put(bars)
+        account = self.client.post(
+            "/api/paper-trading/accounts", json={"initial_cash_usd": 10000}
+        ).json()
+
+        for scope, symbol in symbols.items():
+            with self.subTest(scope=scope):
+                response = self.client.post(
+                    f"/api/paper-trading/accounts/{account['id']}/orders",
+                    json={
+                        "client_order_id": f"denied-{scope}",
+                        "symbol": symbol,
+                        "side": "buy",
+                        "quantity": 1.0,
+                        "signal_session": "2025-01-02",
+                    },
+                )
+                self.assertEqual(response.status_code, 403, response.text)
+                self.assertNotIn("close", response.text)
+
+        engine = _engines[str((Path(self.temp_dir.name) / "quantlab.db").resolve())]
+        with Session(engine) as session:
+            self.assertEqual(_paper_orders(session, account["id"]), [])
+
+    def test_baseline_supervised_session_checks_market_rights_before_features(self):
+        signal_session = next(
+            day
+            for day in xnys_sessions(date(2025, 1, 1), date(2025, 2, 1))
+            if main.weekly_rebalance_sessions(day, day) == (day,)
+        )
+        feature_sessions = (
+            *xnys_sessions(
+                previous_xnys_session(signal_session) - timedelta(days=365),
+                signal_session - timedelta(days=1),
+            )[-200:],
+            signal_session,
+        )
+        config = {
+            "eligible_symbols_by_session": {day.isoformat(): [] for day in feature_sessions},
+            "allocation_method": "equal_weight",
+        }
+        bar = DailyOHLCV(
+            "SPY", signal_session, 10, 12, 9, 11, 100, "Tiingo", "legacy",
+            data_origin="provider_api",
+        )
+        settings = Settings(Path(self.temp_dir.name))
+        with ParquetMarketDataStore(settings.market_data_dir / "market.duckdb") as store:
+            store.put((bar,))
+
+        class FakeSession:
+            def get(self, _model, account_id):
+                return SimpleNamespace(id=account_id)
+
+        supervised = SimpleNamespace(
+            account_id="baseline-account",
+            strategy_config={},
+            model_registration=None,
+        )
+        with (
+            patch("app.main._paper_orders", return_value=[]),
+            patch("app.main._validated_strategy_config", return_value=config),
+            patch("app.main.build_point_in_time_features") as build_features,
+            self.assertRaisesRegex(
+                ValueError, "paper input market data rights are not affirmative"
+            ),
+        ):
+            main._build_supervised_session_orders(
+                FakeSession(), supervised, signal_session, settings
+            )
+        build_features.assert_not_called()
 
     def test_paper_risk_rejection_is_persisted_and_idempotent(self):
         signal = DailyOHLCV(
@@ -4216,6 +4798,7 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(created.json()["config"], {})
 
     def test_market_data_read_round_trip_and_validation(self):
+        review = _versioned_rights_review(json.loads(TIINGO_REVIEW))
         action = CorporateActionEvent(
             "00000000-0000-0000-0000-000000000001",
             "cash_dividends",
@@ -4231,8 +4814,8 @@ class ApiTest(unittest.TestCase):
             9,
             11,
             100,
-            "Fixture",
-            "local only",
+            "Tiingo",
+            "fixture",
             9.5,
             11.5,
             8.5,
@@ -4242,6 +4825,8 @@ class ApiTest(unittest.TestCase):
             2,
             corporate_actions_status="snapshot",
             corporate_action_events=(action,),
+            rights_review_json=json.dumps(review, sort_keys=True, separators=(",", ":")),
+            data_origin="provider_api",
         )
         database = Path(self.temp_dir.name) / "market-data" / "market.duckdb"
         with ParquetMarketDataStore(database) as store:
@@ -4260,9 +4845,9 @@ class ApiTest(unittest.TestCase):
                     "low": 9,
                     "close": 11,
                     "volume": 100,
-                    "provider": "Fixture",
-                    "license": "local only",
-                    "data_origin": "unspecified",
+                    "provider": "Tiingo",
+                    "license": "fixture",
+                    "data_origin": "provider_api",
                     "adjusted_open": 9.5,
                     "adjusted_high": 11.5,
                     "adjusted_low": 8.5,
@@ -4280,7 +4865,7 @@ class ApiTest(unittest.TestCase):
                             "record_sha256": "a" * 64,
                         }
                     ],
-                    "operator_rights_attestation": None,
+                    "operator_rights_attestation": review,
                 }
             ],
         )
@@ -4302,23 +4887,28 @@ class ApiTest(unittest.TestCase):
         )
 
     def test_market_data_csv_import_persists_labels_and_quality(self):
+        review = _versioned_rights_review(json.loads(TIINGO_REVIEW))
         csv_body = (
             "session,symbol,open,high,low,close,volume,adjusted_open,adjusted_high,"
             "adjusted_low,adjusted_close,adjusted_volume,dividend_cash,split_factor\n"
             "2024-01-02,SPY,10,12,9,11,100,9.5,11.5,8.5,10.5,95,0.25,1\n"
             "2024-01-03,SPY,11,13,10,12,110,10.5,12.5,9.5,11.5,105,0,2\n"
         )
-        response = self.client.post(
-            "/api/market-data/spy/import-csv",
-            params={
-                "start": "2024-01-02",
-                "end": "2024-01-03",
-                "provider": "Tiingo",
-                "license": "Personal data",
-            },
-            content=csv_body.encode(),
-            headers={"content-type": "text/csv"},
-        )
+        with patch.dict(
+            os.environ,
+            {"TIINGO_RIGHTS_REVIEW_JSON": json.dumps(review)},
+        ):
+            response = self.client.post(
+                "/api/market-data/spy/import-csv",
+                params={
+                    "start": "2024-01-02",
+                    "end": "2024-01-03",
+                    "provider": "Tiingo",
+                    "license": "Professional",
+                },
+                content=csv_body.encode(),
+                headers={"content-type": "text/csv"},
+            )
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(
             response.json(),
@@ -4328,23 +4918,36 @@ class ApiTest(unittest.TestCase):
                 "end": "2024-01-03",
                 "row_count": 2,
                 "provider": "Tiingo",
-                "license": "Personal data",
+                "license": "Professional",
             },
         )
-        stored = self.client.get(
+        displayed = self.client.get(
             "/api/market-data/SPY?start=2024-01-02&end=2024-01-03"
-        ).json()
-        self.assertEqual([row["session"] for row in stored], ["2024-01-02", "2024-01-03"])
-        self.assertTrue(all(row["provider"] == "Tiingo" for row in stored))
-        self.assertTrue(all(row["data_origin"] == "operator_csv" for row in stored))
-        self.assertTrue(all(row["license"] == "Personal data" for row in stored))
-        self.assertEqual(stored[0]["adjusted_close"], 10.5)
-        self.assertEqual(stored[0]["dividend_cash"], 0.25)
-        self.assertEqual(stored[1]["split_factor"], 2)
-        self.assertTrue(all(row["operator_rights_attestation"] is None for row in stored))
+        )
+        self.assertEqual(displayed.status_code, 200, displayed.text)
+        with ParquetMarketDataStore(
+            Path(self.temp_dir.name) / "market-data" / "market.duckdb"
+        ) as store:
+            stored = store.get_daily("SPY", date(2024, 1, 2), date(2024, 1, 3))
+        self.assertEqual([bar.session for bar in stored], [date(2024, 1, 2), date(2024, 1, 3)])
+        self.assertTrue(all(bar.provider == "Tiingo" for bar in stored))
+        self.assertTrue(all(bar.data_origin == "operator_csv" for bar in stored))
+        self.assertTrue(all(bar.license == "Professional" for bar in stored))
+        self.assertEqual(stored[0].adjusted_close, 10.5)
+        self.assertEqual(stored[0].dividend_cash, 0.25)
+        self.assertEqual(stored[1].split_factor, 2)
+        self.assertTrue(
+            all(
+                json.loads(bar.rights_review_json) == review
+                and bar.data_origin == "operator_csv"
+                for bar in stored
+            )
+        )
         quality = self.client.get(
             "/api/market-data/SPY/quality?start=2024-01-02&end=2024-01-03"
-        ).json()
+        )
+        self.assertEqual(quality.status_code, 200, quality.text)
+        quality = quality.json()
         self.assertTrue(quality["valid"])
         self.assertEqual(quality["observed_sessions"], 2)
         imports_dir = Path(self.temp_dir.name) / "imports"
@@ -4376,6 +4979,126 @@ class ApiTest(unittest.TestCase):
             list((Path(self.temp_dir.name) / "imports").glob(".market-data-*.csv")), []
         )
 
+        review = _versioned_rights_review(json.loads(TIINGO_REVIEW))
+        with patch.dict(
+            os.environ,
+            {"QUANTLAB_DATA_DIR": self.temp_dir.name, "TIINGO_RIGHTS_REVIEW_JSON": json.dumps(review)},
+            clear=True,
+        ):
+            mismatched_label = self.client.post(
+                "/api/market-data/SPY/import-csv",
+                params={
+                    "start": "2024-01-02",
+                    "end": "2024-01-03",
+                    "provider": "Tiingo",
+                    "license": "Personal data",
+                },
+                content=csv_body.encode(),
+                headers={"content-type": "text/csv"},
+            )
+        self.assertEqual(mismatched_label.status_code, 422)
+        self.assertFalse((Path(self.temp_dir.name) / "imports").exists())
+        with ParquetMarketDataStore(
+            Path(self.temp_dir.name) / "market-data" / "market.duckdb"
+        ) as store:
+            self.assertEqual(store.get_daily("SPY", date(2024, 1, 2), date(2024, 1, 3)), ())
+
+    def test_market_data_csv_import_requires_configured_v2_review_and_alpaca_feed(self):
+        csv_body = b"session,symbol,open,high,low,close,volume\n2024-01-02,SPY,10,12,9,11,100\n"
+        tiingo_params = {
+            "start": "2024-01-02",
+            "end": "2024-01-02",
+            "provider": "Tiingo",
+            "license": "Professional",
+        }
+        legacy_review = json.loads(TIINGO_REVIEW)
+        with patch.dict(
+            os.environ,
+            {
+                "QUANTLAB_DATA_DIR": self.temp_dir.name,
+                "TIINGO_RIGHTS_REVIEW_JSON": json.dumps(legacy_review),
+            },
+            clear=True,
+        ):
+            legacy = self.client.post(
+                "/api/market-data/SPY/import-csv",
+                params=tiingo_params,
+                content=csv_body,
+                headers={"content-type": "text/csv"},
+            )
+        self.assertEqual(legacy.status_code, 503)
+        imports_dir = Path(self.temp_dir.name) / "imports"
+        self.assertFalse(imports_dir.exists())
+        with ParquetMarketDataStore(
+            Path(self.temp_dir.name) / "market-data" / "market.duckdb"
+        ) as store:
+            self.assertEqual(store.get_daily("SPY", date(2024, 1, 2), date(2024, 1, 2)), ())
+
+        alpaca_review = _versioned_rights_review(json.loads(ALPACA_REVIEW))
+        with patch.dict(
+            os.environ,
+            {
+                "QUANTLAB_DATA_DIR": self.temp_dir.name,
+                "ALPACA_MARKET_DATA_RIGHTS_REVIEW_JSON": json.dumps(alpaca_review),
+            },
+            clear=True,
+        ):
+            missing_feed = self.client.post(
+                "/api/market-data/SPY/import-csv",
+                params={**tiingo_params, "provider": "Alpaca", "license": "Basic"},
+                content=csv_body,
+                headers={"content-type": "text/csv"},
+            )
+            mismatched_feed = self.client.post(
+                "/api/market-data/SPY/import-csv",
+                params={
+                    **tiingo_params,
+                    "provider": "Alpaca",
+                    "license": "Basic",
+                    "feed": "sip",
+                },
+                content=csv_body,
+                headers={"content-type": "text/csv"},
+            )
+        self.assertEqual(missing_feed.status_code, 422)
+        self.assertEqual(mismatched_feed.status_code, 422)
+        self.assertFalse(imports_dir.exists())
+        with ParquetMarketDataStore(
+            Path(self.temp_dir.name) / "market-data" / "market.duckdb"
+        ) as store:
+            self.assertEqual(store.get_daily("SPY", date(2024, 1, 2), date(2024, 1, 2)), ())
+
+        with patch.dict(
+            os.environ,
+            {
+                "QUANTLAB_DATA_DIR": self.temp_dir.name,
+                "ALPACA_MARKET_DATA_RIGHTS_REVIEW_JSON": json.dumps(alpaca_review),
+            },
+            clear=True,
+        ):
+            valid_feed = self.client.post(
+                "/api/market-data/SPY/import-csv",
+                params={
+                    **tiingo_params,
+                    "provider": "Alpaca",
+                    "license": "Basic",
+                    "feed": "iex",
+                },
+                content=csv_body,
+                headers={"content-type": "text/csv"},
+            )
+        self.assertEqual(valid_feed.status_code, 200, valid_feed.text)
+        with ParquetMarketDataStore(
+            Path(self.temp_dir.name) / "market-data" / "market.duckdb"
+        ) as store:
+            imported = store.get_daily("SPY", date(2024, 1, 2), date(2024, 1, 2))
+        self.assertEqual(len(imported), 1)
+        self.assertEqual(imported[0].provider, "Alpaca")
+        self.assertEqual(imported[0].data_origin, "operator_csv")
+        self.assertEqual(imported[0].license, _alpaca_provenance_label("iex", "all"))
+        self.assertEqual(json.loads(imported[0].rights_review_json), alpaca_review)
+        self.assertEqual(list(imports_dir.glob(".market-data-*.csv")), [])
+
     def test_market_data_csv_import_rejects_conflicting_provenance(self):
         original = DailyOHLCV(
             "SPY", date(2024, 1, 2), 10, 12, 9, 11, 100, "Fixture", "local only"
@@ -4384,27 +5107,138 @@ class ApiTest(unittest.TestCase):
             Path(self.temp_dir.name) / "market-data" / "market.duckdb"
         ) as store:
             store.put((original,))
-        response = self.client.post(
-            "/api/market-data/SPY/import-csv",
-            params={
-                "start": "2024-01-02",
-                "end": "2024-01-02",
-                "provider": "Another source",
-                "license": "local only",
-            },
-            content=b"session,symbol,open,high,low,close,volume\n2024-01-02,SPY,10,12,9,11,100\n",
-            headers={"content-type": "text/csv"},
-        )
+        with patch.dict(
+            os.environ,
+            {"TIINGO_RIGHTS_REVIEW_JSON": json.dumps(_versioned_rights_review(json.loads(TIINGO_REVIEW)))},
+        ):
+            response = self.client.post(
+                "/api/market-data/SPY/import-csv",
+                params={
+                    "start": "2024-01-02",
+                    "end": "2024-01-02",
+                    "provider": "Tiingo",
+                    "license": "Professional",
+                },
+                content=b"session,symbol,open,high,low,close,volume\n2024-01-02,SPY,10,12,9,11,100\n",
+                headers={"content-type": "text/csv"},
+            )
         self.assertEqual(response.status_code, 409)
-        preserved = self.client.get(
+        withheld = self.client.get(
             "/api/market-data/SPY?start=2024-01-02&end=2024-01-02"
-        ).json()
+        )
+        self.assertEqual(withheld.status_code, 403)
+        with ParquetMarketDataStore(
+            Path(self.temp_dir.name) / "market-data" / "market.duckdb"
+        ) as store:
+            preserved = store.get_daily("SPY", date(2024, 1, 2), date(2024, 1, 2))
         self.assertEqual(len(preserved), 1)
-        self.assertEqual(preserved[0]["provider"], "Fixture")
-        self.assertEqual(preserved[0]["close"], 11)
+        self.assertEqual(preserved[0].provider, "Fixture")
+        self.assertEqual(preserved[0].close, 11)
         self.assertEqual(
             list((Path(self.temp_dir.name) / "imports").glob(".market-data-*.csv")), []
         )
+
+    def test_market_data_get_withholds_v2_bars_when_local_visualization_is_denied(self):
+        review = _versioned_rights_review(
+            json.loads(TIINGO_REVIEW), local_visualization_allowed=False
+        )
+        bar = DailyOHLCV(
+            "SPY",
+            date(2024, 1, 2),
+            10,
+            12,
+            9,
+            11,
+            100,
+            "Tiingo",
+            "fixture",
+            rights_review_json=json.dumps(review, sort_keys=True, separators=(",", ":")),
+            data_origin="provider_api",
+        )
+        with ParquetMarketDataStore(
+            Path(self.temp_dir.name) / "market-data" / "market.duckdb"
+        ) as store:
+            store.put((bar,))
+
+        response = self.client.get(
+            "/api/market-data/SPY?start=2024-01-02&end=2024-01-02"
+        )
+        self.assertEqual(response.status_code, 403)
+        self.assertNotIn("close", response.text)
+
+    def test_market_data_get_withholds_legacy_unreviewed_and_misprovenanced_bars(self):
+        legacy = DailyOHLCV(
+            "AAA",
+            date(2024, 1, 2),
+            10,
+            12,
+            9,
+            11,
+            100,
+            "Tiingo",
+            "fixture",
+            rights_review_json=TIINGO_REVIEW,
+            data_origin="provider_api",
+        )
+        unreviewed = DailyOHLCV(
+            "BBB", date(2024, 1, 2), 10, 12, 9, 11, 100, "Tiingo", "fixture",
+            data_origin="provider_api",
+        )
+        misprovenanced_synthetic = DailyOHLCV(
+            "CCC", date(2024, 1, 2), 10, 12, 9, 11, 100, "synthetic", "generated",
+            data_origin="provider_api",
+        )
+        database = Path(self.temp_dir.name) / "market-data" / "market.duckdb"
+        with ParquetMarketDataStore(database) as store:
+            store.put((legacy, unreviewed, misprovenanced_synthetic))
+
+        for symbol in ("AAA", "BBB", "CCC"):
+            with self.subTest(symbol=symbol):
+                response = self.client.get(
+                    f"/api/market-data/{symbol}?start=2024-01-02&end=2024-01-02"
+                )
+                self.assertEqual(response.status_code, 403, response.text)
+                self.assertNotIn("close", response.text)
+
+        with ParquetMarketDataStore(database) as store:
+            preserved = [
+                store.get_daily(symbol, date(2024, 1, 2), date(2024, 1, 2))[0]
+                for symbol in ("AAA", "BBB", "CCC")
+            ]
+        self.assertEqual(preserved, [legacy, unreviewed, misprovenanced_synthetic])
+
+    def test_alpaca_bar_feed_label_must_match_attached_review_before_read(self):
+        review = _versioned_rights_review(
+            json.loads(ALPACA_REVIEW), derived_artifacts_allowed=True
+        )
+        mismatched = DailyOHLCV(
+            "SPY",
+            date(2024, 1, 2),
+            10,
+            12,
+            9,
+            11,
+            100,
+            "Alpaca",
+            _alpaca_provenance_label("sip", "all"),
+            rights_review_json=json.dumps(review, sort_keys=True, separators=(",", ":")),
+            data_origin="provider_api",
+        )
+        database = Path(self.temp_dir.name) / "market-data" / "market.duckdb"
+        with ParquetMarketDataStore(database) as store:
+            store.put((mismatched,))
+
+        response = self.client.get(
+            "/api/market-data/SPY?start=2024-01-02&end=2024-01-02"
+        )
+        self.assertEqual(response.status_code, 403)
+        self.assertNotIn("close", response.text)
+        self.assertEqual(self.client.get("/api/market-data/search?q=sp").json(), [])
+        with ParquetMarketDataStore(database) as store:
+            self.assertEqual(
+                store.get_daily("SPY", date(2024, 1, 2), date(2024, 1, 2)),
+                (mismatched,),
+            )
 
     def test_market_data_csv_import_rejects_wrong_type_and_oversize(self):
         params = {
@@ -4434,9 +5268,23 @@ class ApiTest(unittest.TestCase):
 
     def test_market_data_search_returns_only_stored_symbol_coverage(self):
         database = Path(self.temp_dir.name) / "market-data" / "market.duckdb"
-        bars = tuple(
-            DailyOHLCV(symbol, date(2024, 1, day), 10, 12, 9, 11, 100, "Fixture", "local only")
-            for symbol, day in (("SPY", 2), ("SPY", 3), ("SPY.A", 4), ("QQQ", 5))
+        denied_review = _versioned_rights_review(
+            json.loads(TIINGO_REVIEW), local_visualization_allowed=False
+        )
+        derived_denied_review = _versioned_rights_review(
+            json.loads(TIINGO_REVIEW), derived_artifacts_allowed=False
+        )
+        bars = (
+            _reviewed_tiingo_bar("SPY", date(2024, 1, 2)),
+            _reviewed_tiingo_bar("SPY", date(2024, 1, 3)),
+            _reviewed_tiingo_bar("SPY", date(2024, 1, 4), review=denied_review),
+            _reviewed_tiingo_bar("SPY.A", date(2024, 1, 4)),
+            _reviewed_tiingo_bar("SPN", date(2024, 1, 4), review=derived_denied_review),
+            DailyOHLCV(
+                "SPZ", date(2024, 1, 5), 10, 12, 9, 11, 100, "Tiingo", "legacy",
+                data_origin="provider_api",
+            ),
+            _reviewed_tiingo_bar("QQQ", date(2024, 1, 5)),
         )
         with ParquetMarketDataStore(database) as store:
             store.put(bars)
@@ -4501,7 +5349,41 @@ class ApiTest(unittest.TestCase):
             )
             self.assertEqual(retention_blocked.status_code, 503)
 
-            local_only_review = json.loads(TIINGO_REVIEW)
+            valid_v2_review = _versioned_rights_review(json.loads(TIINGO_REVIEW))
+            invalid_v2_reviews = (
+                dict(valid_v2_review, rights_review_version=3),
+                {key: value for key, value in valid_v2_review.items() if key != "redistribution_allowed"},
+                dict(valid_v2_review, personal_research_allowed=1),
+                dict(valid_v2_review, rights_review_version=True),
+            )
+            for invalid_review in invalid_v2_reviews:
+                with self.subTest(review=invalid_review):
+                    os.environ["TIINGO_RIGHTS_REVIEW_JSON"] = json.dumps(invalid_review)
+                    rejected = self.client.post(
+                        "/api/market-data/SPY/ingest?start=2024-01-01&end=2024-01-03&provider=tiingo"
+                    )
+                    self.assertEqual(rejected.status_code, 503)
+
+            duplicate_review = json.dumps(valid_v2_review, sort_keys=True, separators=(",", ":"))
+            duplicate_review = duplicate_review.replace(
+                '"redistribution_allowed":true',
+                '"redistribution_allowed":true,"redistribution_allowed":true',
+                1,
+            )
+            os.environ["TIINGO_RIGHTS_REVIEW_JSON"] = duplicate_review
+            self.assertEqual(
+                self.client.post(
+                    "/api/market-data/SPY/ingest?start=2024-01-01&end=2024-01-03&provider=tiingo"
+                ).status_code,
+                503,
+            )
+
+            local_only_review = _versioned_rights_review(
+                json.loads(TIINGO_REVIEW),
+                personal_research_allowed=False,
+                local_visualization_allowed=True,
+                redistribution_allowed=False,
+            )
             local_only_review["derived_artifacts_allowed"] = False
             local_only_review["cloud_processing_allowed"] = False
             os.environ["TIINGO_RIGHTS_REVIEW_JSON"] = json.dumps(local_only_review)
@@ -4680,7 +5562,7 @@ class ApiTest(unittest.TestCase):
 
     def test_alpaca_ingestion_pins_feed_and_persists_raw_and_adjusted_bars(self):
         api_key, secret_key = "alpaca-data-test-key", "alpaca-data-test-secret"
-        review = json.loads(ALPACA_REVIEW)
+        review = json.loads(ALPACA_REVIEW_V2)
         bar = DailyOHLCV(
             "SPY", date(2024, 1, 2), 10, 12, 9, 11, 100,
             "Alpaca", "Alpaca historical bars feed=iex; adjustment=all; rights unverified",
@@ -4696,7 +5578,7 @@ class ApiTest(unittest.TestCase):
                     "QUANTLAB_DATA_DIR": self.temp_dir.name,
                     "ALPACA_PAPER_API_KEY": api_key,
                     "ALPACA_PAPER_SECRET_KEY": secret_key,
-                    "ALPACA_MARKET_DATA_RIGHTS_REVIEW_JSON": ALPACA_REVIEW,
+                    "ALPACA_MARKET_DATA_RIGHTS_REVIEW_JSON": ALPACA_REVIEW_V2,
                 },
                 clear=True,
             ),
@@ -4801,7 +5683,7 @@ class ApiTest(unittest.TestCase):
                     "QUANTLAB_DATA_DIR": self.temp_dir.name,
                     "ALPACA_PAPER_API_KEY": api_key,
                     "ALPACA_PAPER_SECRET_KEY": secret_key,
-                    "ALPACA_MARKET_DATA_RIGHTS_REVIEW_JSON": ALPACA_REVIEW,
+                    "ALPACA_MARKET_DATA_RIGHTS_REVIEW_JSON": ALPACA_REVIEW_V2,
                 },
                 clear=True,
             ),
@@ -4812,7 +5694,7 @@ class ApiTest(unittest.TestCase):
             )
             self.assertEqual(response.status_code, 202, response.text)
             queued = response.json()
-            self.assertEqual(queued["rights_review"], json.loads(ALPACA_REVIEW))
+            self.assertEqual(queued["rights_review"], json.loads(ALPACA_REVIEW_V2))
             deadline = time.monotonic() + 5
             while time.monotonic() < deadline:
                 completed = self.client.get(f"/api/market-data/ingestions/{queued['id']}")
@@ -4851,7 +5733,7 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(stored["dividend_cash"], 0.3)
         self.assertEqual(stored["split_factor"], 0.25)
         self.assertEqual(stored["corporate_actions_status"], "snapshot")
-        self.assertEqual(stored["operator_rights_attestation"], json.loads(ALPACA_REVIEW))
+        self.assertEqual(stored["operator_rights_attestation"], json.loads(ALPACA_REVIEW_V2))
         expected_action_events = [
             {
                 "event_id": action["id"],
@@ -4979,7 +5861,7 @@ class ApiTest(unittest.TestCase):
                     "QUANTLAB_DATA_DIR": self.temp_dir.name,
                     "ALPACA_PAPER_API_KEY": api_key,
                     "ALPACA_PAPER_SECRET_KEY": secret_key,
-                    "ALPACA_MARKET_DATA_RIGHTS_REVIEW_JSON": ALPACA_REVIEW,
+                    "ALPACA_MARKET_DATA_RIGHTS_REVIEW_JSON": ALPACA_REVIEW_V2,
                 },
                 clear=True,
             ),
@@ -5018,7 +5900,7 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(stored[1]["corporate_actions_status"], "snapshot")
         self.assertTrue(
             all(
-                bar["operator_rights_attestation"] == json.loads(ALPACA_REVIEW)
+                bar["operator_rights_attestation"] == json.loads(ALPACA_REVIEW_V2)
                 for bar in stored
             )
         )
@@ -5098,7 +5980,7 @@ class ApiTest(unittest.TestCase):
                     "QUANTLAB_DATA_DIR": self.temp_dir.name,
                     "ALPACA_PAPER_API_KEY": api_key,
                     "ALPACA_PAPER_SECRET_KEY": secret_key,
-                    "ALPACA_MARKET_DATA_RIGHTS_REVIEW_JSON": ALPACA_REVIEW,
+                    "ALPACA_MARKET_DATA_RIGHTS_REVIEW_JSON": ALPACA_REVIEW_V2,
                 },
                 clear=True,
             ),
@@ -5332,8 +6214,8 @@ class ApiTest(unittest.TestCase):
 
     def test_market_data_quality_reports_missing_sessions_and_snapshot_fingerprint(self):
         bars = (
-            DailyOHLCV(
-                "SPY", date(2024, 1, 2), 10, 12, 9, 11, 100, "Fixture", "local",
+            _reviewed_tiingo_bar(
+                "SPY", date(2024, 1, 2),
                 corporate_actions_status="snapshot",
                 corporate_action_events=(CorporateActionEvent(
                     "00000000-0000-0000-0000-000000000001",
@@ -5343,7 +6225,7 @@ class ApiTest(unittest.TestCase):
                     "b" * 64,
                 ),),
             ),
-            DailyOHLCV("SPY", date(2024, 1, 4), 11, 13, 10, 12, 110, "Fixture", "local"),
+            _reviewed_tiingo_bar("SPY", date(2024, 1, 4), 11, 13, 10, 12, 110),
         )
         database = Path(self.temp_dir.name) / "market-data" / "market.duckdb"
         with ParquetMarketDataStore(database) as store:
@@ -5362,8 +6244,8 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(report["unexpected_sessions"], [])
         self.assertEqual(report["snapshot_sha256"], input_bars_sha256(bars))
         without_events = (
-            DailyOHLCV(
-                "SPY", date(2024, 1, 2), 10, 12, 9, 11, 100, "Fixture", "local",
+            _reviewed_tiingo_bar(
+                "SPY", date(2024, 1, 2),
                 corporate_actions_status="snapshot",
             ),
             bars[1],
@@ -5379,7 +6261,7 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(empty["missing_sessions"], ["2024-01-02", "2024-01-03", "2024-01-04"])
         self.assertIsNone(empty["snapshot_sha256"])
 
-        added = DailyOHLCV("SPY", date(2024, 1, 3), 10.5, 12.5, 9.5, 11.5, 105, "Fixture", "local")
+        added = _reviewed_tiingo_bar("SPY", date(2024, 1, 3), 10.5, 12.5, 9.5, 11.5, 105)
         with ParquetMarketDataStore(database) as store:
             store.put((added,))
         complete = self.client.get(url).json()
@@ -5397,8 +6279,8 @@ class ApiTest(unittest.TestCase):
 
     def test_market_data_quality_reports_non_session_bars(self):
         bars = (
-            DailyOHLCV("SPY", date(2024, 1, 2), 10, 12, 9, 11, 100, "Fixture", "local"),
-            DailyOHLCV("SPY", date(2024, 1, 6), 11, 13, 10, 12, 110, "Fixture", "local"),
+            _reviewed_tiingo_bar("SPY", date(2024, 1, 2)),
+            _reviewed_tiingo_bar("SPY", date(2024, 1, 6), 11, 13, 10, 12, 110),
         )
         database = Path(self.temp_dir.name) / "market-data" / "market.duckdb"
         with ParquetMarketDataStore(database) as store:
@@ -5413,13 +6295,13 @@ class ApiTest(unittest.TestCase):
 
     def test_market_data_quality_counts_corporate_action_statuses(self):
         bars = (
-            DailyOHLCV("SPY", date(2024, 1, 2), 10, 12, 9, 11, 100, "Fixture", "local"),
-            DailyOHLCV(
-                "SPY", date(2024, 1, 3), 10, 12, 9, 11, 100, "Fixture", "local",
+            _reviewed_tiingo_bar("SPY", date(2024, 1, 2)),
+            _reviewed_tiingo_bar(
+                "SPY", date(2024, 1, 3),
                 corporate_actions_status="snapshot",
             ),
-            DailyOHLCV(
-                "SPY", date(2024, 1, 4), 10, 12, 9, 11, 100, "Fixture", "local",
+            _reviewed_tiingo_bar(
+                "SPY", date(2024, 1, 4),
                 corporate_actions_status="verified",
             ),
         )
@@ -5437,6 +6319,36 @@ class ApiTest(unittest.TestCase):
             report["corporate_actions_status_counts"],
             {"unknown": 1, "snapshot": 1, "verified": 1},
         )
+
+    def test_market_data_quality_withholds_unapproved_local_diagnostics(self):
+        reviews = (
+            _versioned_rights_review(
+                json.loads(TIINGO_REVIEW), local_visualization_allowed=False
+            ),
+            _versioned_rights_review(
+                json.loads(TIINGO_REVIEW), derived_artifacts_allowed=False
+            ),
+        )
+        bars = tuple(
+            _reviewed_tiingo_bar(
+                symbol,
+                date(2024, 1, 2),
+                review=review,
+            )
+            for symbol, review in zip(("AAA", "BBB"), reviews, strict=True)
+        )
+        with ParquetMarketDataStore(
+            Path(self.temp_dir.name) / "market-data" / "market.duckdb"
+        ) as store:
+            store.put(bars)
+
+        for symbol in ("AAA", "BBB"):
+            with self.subTest(symbol=symbol):
+                response = self.client.get(
+                    f"/api/market-data/{symbol}/quality?start=2024-01-02&end=2024-01-02"
+                )
+                self.assertEqual(response.status_code, 403, response.text)
+                self.assertNotIn("snapshot_sha256", response.text)
 
     def test_synthetic_demo_is_idempotent_and_returns_complete_pit_strategy(self):
         url = "/api/market-data/demo?symbol=QQQ&start=2024-01-08&end=2024-01-12"
@@ -5620,7 +6532,7 @@ class ApiTest(unittest.TestCase):
                 adjusted_close=bar.close,
                 adjusted_volume=bar.volume,
             )
-            for bar in synthetic_daily_bars(("AAA", "SPY"), all_sessions, seed=12)
+            for bar in verifiable_synthetic_daily_bars(("AAA", "SPY"), all_sessions, seed=12)
         )
         with ParquetMarketDataStore(
             Settings(Path(self.temp_dir.name)).market_data_dir / "market.duckdb"
@@ -5851,6 +6763,47 @@ class ApiTest(unittest.TestCase):
                 [],
             )
 
+    def test_baseline_backtest_checks_market_rights_before_features_and_artifacts(self):
+        start, end = date(2025, 1, 2), date(2025, 1, 3)
+        feature_sessions = (
+            *xnys_sessions(
+                previous_xnys_session(start) - timedelta(days=365), start - timedelta(days=1)
+            )[-200:],
+            *xnys_sessions(start, end),
+        )
+        config = {
+            "eligibility_source": "fixture",
+            "eligible_symbols_by_session": {
+                session.isoformat(): [] for session in feature_sessions
+            },
+            "allocation_method": "equal_weight",
+        }
+        settings = Settings(Path(self.temp_dir.name))
+        unreviewed = DailyOHLCV(
+            "SPY", start, 10, 12, 9, 11, 100, "Tiingo", "legacy",
+            data_origin="provider_api",
+        )
+        with ParquetMarketDataStore(settings.market_data_dir / "market.duckdb") as store:
+            store.put((unreviewed,))
+        artifacts_before = set(settings.backtests_dir.glob("*")) if settings.backtests_dir.exists() else set()
+
+        snapshot = {
+            "parameters": {"start": start.isoformat(), "end": end.isoformat()},
+            "strategy_config": config,
+        }
+        with (
+            patch("app.main._validated_strategy_config", return_value=config),
+            patch("app.main.build_point_in_time_features") as build_features,
+            self.assertRaisesRegex(
+                ValueError, "backtest input data rights are not affirmative"
+            ),
+        ):
+            _execute_backtest(snapshot, settings)
+
+        build_features.assert_not_called()
+        artifacts_after = set(settings.backtests_dir.glob("*")) if settings.backtests_dir.exists() else set()
+        self.assertEqual(artifacts_after, artifacts_before)
+
     def test_backtest_api_rejects_incomplete_corporate_action_snapshot(self):
         start, end = date(2024, 4, 1), date(2024, 4, 11)
         feature_sessions = (
@@ -5870,7 +6823,7 @@ class ApiTest(unittest.TestCase):
                 adjusted_volume=bar.volume,
                 corporate_actions_status="snapshot",
             )
-            for bar in synthetic_daily_bars(("AAA", "SPY"), all_sessions, seed=12)
+            for bar in verifiable_synthetic_daily_bars(("AAA", "SPY"), all_sessions, seed=12)
         ]
         settings = Settings(Path(self.temp_dir.name))
         with ParquetMarketDataStore(settings.market_data_dir / "market.duckdb") as store:
@@ -5961,8 +6914,114 @@ class ApiTest(unittest.TestCase):
                 self.assertEqual(response.status_code, 422)
                 self.assertNotIn("must not be copied", response.text)
 
+    def test_model_backtest_rechecks_v1_rights_and_keeps_local_scope_action_specific(self):
+        def stored_model(manifest, registry_version, *, create_registration=True):
+            registered_manifest = self.client.post(
+                "/api/training-dataset-manifests", json=manifest
+            )
+            self.assertEqual(registered_manifest.status_code, 201, registered_manifest.text)
+            bundle = _valid_model_bundle(registered_manifest.json()["sha256"], provider="tiingo")
+            artifact_id, bundle_manifest = main.ModelBundleStore(
+                Settings.from_env().models_dir
+            ).import_bundle(bundle)
+            engine = _engines[str((Path(self.temp_dir.name) / "quantlab.db").resolve())]
+            if create_registration:
+                with Session(engine) as session:
+                    session.add(
+                        ModelRegistration(
+                            artifact_id=artifact_id,
+                            target=bundle_manifest["target"],
+                            model_type=bundle_manifest["model_type"],
+                            bundle_version=bundle_manifest["model_version"],
+                            feature_columns=bundle_manifest["feature_columns"],
+                            validation_mse=bundle_manifest["validation_mse"],
+                            registry_version=registry_version,
+                            provenance_verified=False,
+                            created_at=datetime.now(timezone.utc),
+                        )
+                    )
+                    session.commit()
+            return artifact_id, bundle_manifest
+
+        def submit(artifact_id, name):
+            strategy = self.client.post(
+                "/api/strategies",
+                json={
+                    "name": name,
+                    "config": {
+                        "eligibility_source": "fixture",
+                        "eligible_symbols_by_session": {},
+                        "threshold": -1,
+                        "model_artifact_id": artifact_id,
+                    },
+                },
+            )
+            self.assertEqual(strategy.status_code, 201, strategy.text)
+            return self.client.post(
+                "/api/backtests",
+                json={
+                    "strategy_id": strategy.json()["id"],
+                    "start": "2025-07-01",
+                    "end": "2025-07-07",
+                    "initial_cash": 10000,
+                    "participation_rate": 0.01,
+                    "commission_bps": 0,
+                    "slippage_bps": 0,
+                },
+            )
+
+        legacy_id, legacy_manifest = stored_model(self._dataset_manifest(), 1)
+        self.assertEqual(
+            self.client.post(f"/api/models/{legacy_id}/register").status_code, 200
+        )
+        rejected = submit(legacy_id, "Legacy model backtest")
+        self.assertEqual(rejected.status_code, 422, rejected.text)
+        legacy_snapshot = {
+            "parameters": {"start": "2025-07-01", "end": "2025-07-07"},
+            "strategy_config": {
+                "eligibility_source": "fixture",
+                "eligible_symbols_by_session": {},
+                "threshold": -1,
+                "model_artifact_id": legacy_id,
+            },
+            "model_registration": {
+                "artifact_id": legacy_id,
+                "target": legacy_manifest["target"],
+                "model_type": legacy_manifest["model_type"],
+                "bundle_version": legacy_manifest["model_version"],
+                "feature_columns": legacy_manifest["feature_columns"],
+                "registry_version": 1,
+                "dataset_provider": "tiingo",
+                "dataset_manifest_sha256": legacy_manifest["training_job"]["dataset"][
+                    "manifest_sha256"
+                ],
+                "dataset_license_review": legacy_manifest["training_job"]["dataset"].get(
+                    "license_review"
+                ),
+            },
+        }
+        with self.assertRaises(main.HTTPException) as caught:
+            _execute_backtest(legacy_snapshot, Settings(Path(self.temp_dir.name)))
+        self.assertEqual(caught.exception.status_code, 422)
+        engine = _engines[str((Path(self.temp_dir.name) / "quantlab.db").resolve())]
+        with Session(engine) as session:
+            self.assertEqual(session.query(BacktestJob).count(), 0)
+
+        local_manifest = self._dataset_manifest_v2()
+        local_manifest["license_review"]["local_visualization_allowed"] = True
+        local_manifest["license_review"]["cloud_processing_allowed"] = False
+        local_id, _ = stored_model(local_manifest, 2, create_registration=False)
+        local_registration = self.client.post(f"/api/models/{local_id}/register")
+        self.assertEqual(local_registration.status_code, 201, local_registration.text)
+        self.assertEqual(local_registration.json()["registry_version"], 2)
+        accepted = submit(local_id, "Local model backtest")
+        self.assertEqual(accepted.status_code, 202, accepted.text)
+        with Session(engine) as session:
+            self.assertEqual(session.query(BacktestJob).count(), 1)
+
     def test_registered_model_backtest_is_exact_and_out_of_sample(self):
-        training_manifest = self._dataset_manifest()
+        training_manifest = self._dataset_manifest_v2()
+        training_manifest["license_review"]["local_visualization_allowed"] = True
         dataset_manifest_sha256 = hashlib.sha256(
             (json.dumps(training_manifest, sort_keys=True, separators=(",", ":")) + "\n").encode()
         ).hexdigest()
@@ -6061,30 +7120,19 @@ class ApiTest(unittest.TestCase):
         )
         membership = {session.isoformat(): ["AAA"] for session in feature_sessions}
         all_sessions = xnys_sessions(min(feature_sessions), next_xnys_session(end))
-        bars = []
-        for symbol, multiplier in (("AAA", 0.02), ("SPY", 0.01)):
-            for index, session in enumerate(all_sessions):
-                close = 100 + index * multiplier
-                bars.append(
-                    DailyOHLCV(
-                        symbol,
-                        session,
-                        close,
-                        close * 1.01,
-                        close * 0.99,
-                        close,
-                        100_000,
-                        "synthetic",
-                        "local only",
-                        close,
-                        close * 1.01,
-                        close * 0.99,
-                        close,
-                        adjusted_volume=100_000,
-                        data_origin="synthetic_generated",
-                        corporate_actions_status="verified",
-                    )
-                )
+        bars = tuple(
+            replace(
+                bar,
+                adjusted_open=bar.open,
+                adjusted_high=bar.high,
+                adjusted_low=bar.low,
+                adjusted_close=bar.close,
+                adjusted_volume=bar.volume,
+            )
+            for bar in verifiable_synthetic_daily_bars(
+                ("AAA", "SPY"), all_sessions, seed=12
+            )
+        )
         settings = Settings(Path(self.temp_dir.name))
         with ParquetMarketDataStore(settings.market_data_dir / "market.duckdb") as store:
             store.put(bars)
@@ -6165,8 +7213,11 @@ class ApiTest(unittest.TestCase):
         )
 
         alpaca_manifest = self._alpaca_dataset_manifest()
-        # Fixture-only review fields exercise metadata propagation, not provider rights.
-        alpaca_manifest["license_review"]["provider_plan"] = "test fixture; no rights claim"
+        alpaca_manifest["license_review"] = _versioned_rights_review(
+            alpaca_manifest["license_review"], local_visualization_allowed=True
+        )
+        # Fixture-only provider labels exercise metadata propagation, not provenance claims.
+        alpaca_manifest["license_review"]["provider_plan"] = "test fixture; no provenance claim"
         alpaca_manifest_sha256 = hashlib.sha256(
             (json.dumps(alpaca_manifest, sort_keys=True, separators=(",", ":")) + "\n").encode()
         ).hexdigest()
@@ -6254,48 +7305,25 @@ class ApiTest(unittest.TestCase):
             )
             eligible = {session.isoformat(): ["AAA"] for session in feature_sessions}
             all_sessions = xnys_sessions(min(feature_sessions), next_xnys_session(end))
-            bars = []
-            for symbol, multiplier in (("AAA", 0.02), ("SPY", 0.01)):
-                for index, session in enumerate(all_sessions):
-                    close = 100 + index * multiplier
-                    bars.append(
-                        DailyOHLCV(
-                            symbol,
-                            session,
-                            close,
-                            close * 1.01,
-                            close * 0.99,
-                            close,
-                            100_000,
-                            "Fixture",
-                            "local only",
-                            close,
-                            close * 1.01,
-                            close * 0.99,
-                            close,
-                            data_origin="synthetic_generated",
-                            corporate_actions_status="verified",
-                        )
-                    )
-            unused_history_bar = DailyOHLCV(
-                "AAA",
-                date(2017, 1, 3),
-                90,
-                91,
-                89,
-                90,
-                100_000,
-                "Fixture",
-                "local only",
-                90,
-                91,
-                89,
-                90,
-                data_origin="synthetic_generated",
-                corporate_actions_status="verified",
+            generated_sessions = tuple(
+                sorted(set(all_sessions) | {date(2017, 1, 3), date(2017, 1, 4)})
             )
-            used_history_bar = replace(unused_history_bar, session=date(2017, 1, 4))
-            bars.extend((unused_history_bar, used_history_bar))
+            bars = tuple(
+                replace(
+                    bar,
+                    adjusted_open=bar.open,
+                    adjusted_high=bar.high,
+                    adjusted_low=bar.low,
+                    adjusted_close=bar.close,
+                    adjusted_volume=bar.volume,
+                )
+                for bar in verifiable_synthetic_daily_bars(
+                    ("AAA", "SPY"), generated_sessions, seed=12
+                )
+            )
+            by_symbol_session = {(bar.symbol, bar.session): bar for bar in bars}
+            unused_history_bar = by_symbol_session[("AAA", date(2017, 1, 3))]
+            used_history_bar = by_symbol_session[("AAA", date(2017, 1, 4))]
             with ParquetMarketDataStore(settings.market_data_dir / "market.duckdb") as store:
                 store.put(bars)
             snapshot = {
@@ -6827,7 +7855,7 @@ class ApiTest(unittest.TestCase):
                 adjusted_close=bar.close,
                 adjusted_volume=bar.volume,
             )
-            for bar in synthetic_daily_bars(("AAA", "SPY"), all_sessions, seed=12)
+            for bar in verifiable_synthetic_daily_bars(("AAA", "SPY"), all_sessions, seed=12)
         )
         with ParquetMarketDataStore(
             Settings(Path(self.temp_dir.name)).market_data_dir / "market.duckdb"
@@ -6934,6 +7962,9 @@ class ApiTest(unittest.TestCase):
                 "input_bars_sha256": "a" * 64,
                 "code_revision": "b" * 40,
                 "shared_core_version": "1.0",
+                "provider_labels": ["synthetic"],
+                "data_origins": ["synthetic_generated"],
+                "operator_rights_attestations": [],
                 "parameters": params.copy(),
             }
             manifest.update(changes.pop("manifest", {}))
@@ -7013,8 +8044,235 @@ class ApiTest(unittest.TestCase):
         )
         self.assertEqual(too_few.status_code, 422)
 
+    def test_backtest_reads_require_local_rights_and_export_redistribution(self):
+        engine = _engines[str((Path(self.temp_dir.name) / "quantlab.db").resolve())]
+        review = _versioned_rights_review(
+            json.loads(TIINGO_REVIEW),
+            cloud_processing_allowed=False,
+            redistribution_allowed=False,
+        )
+        parameters = {
+            "initial_cash": 1000.0,
+            "participation_rate": 0.1,
+            "commission_bps": 1.0,
+            "slippage_bps": 2.0,
+            "threshold": 0.01,
+        }
+
+        def artifact(run_id, rights_review):
+            return {
+                "run_id": run_id,
+                "manifest": {
+                    "input_bars_sha256": "a" * 64,
+                    "code_revision": "b" * 40,
+                    "shared_core_version": "1.0",
+                    "provider_labels": ["Tiingo"],
+                    "data_origins": ["provider_api"],
+                    "operator_rights_attestations": [
+                        {"status": "unverified", "review": rights_review}
+                    ],
+                    "parameters": parameters.copy(),
+                },
+                "result": {"daily": [{"session": "2024-01-02"}]},
+                "performance": {
+                    "benchmark_equity": [{"session": "2024-01-02"}],
+                    "strategy": {"total_return": 0.1},
+                    "benchmark_relative_return": 0.02,
+                    "tracking_error": 0.1,
+                    "information_ratio": 0.2,
+                },
+            }
+
+        legacy = artifact("a" * 64, json.loads(TIINGO_REVIEW))
+        cloud_denied = artifact("b" * 64, review)
+        cloud_denied_second = artifact("c" * 64, review)
+        artifacts = {
+            artifact_value["run_id"]: artifact_value
+            for artifact_value in (legacy, cloud_denied, cloud_denied_second)
+        }
+        with Session(engine) as session:
+            jobs = [
+                BacktestJob(
+                    status="completed",
+                    snapshot={},
+                    created_at=datetime.now(timezone.utc),
+                    artifact_id=artifact_id,
+                )
+                for artifact_id in artifacts
+            ]
+            session.add_all(jobs)
+            session.commit()
+            job_ids = {job.artifact_id: job.id for job in jobs}
+
+        with patch(
+            "app.main._completed_backtest_artifact",
+            side_effect=lambda job: artifacts[job.artifact_id],
+        ):
+            withheld = self.client.get(
+                f"/api/backtests/{job_ids[legacy['run_id']]}/result"
+            )
+            withheld_export = self.client.get(
+                f"/api/backtests/{job_ids[legacy['run_id']]}/export"
+            )
+            visible = self.client.get(
+                f"/api/backtests/{job_ids[cloud_denied['run_id']]}/result"
+            )
+            export = self.client.get(
+                f"/api/backtests/{job_ids[cloud_denied['run_id']]}/export"
+            )
+            comparison = self.client.post(
+                "/api/backtests/compare",
+                json={
+                    "run_ids": [
+                        job_ids[cloud_denied["run_id"]],
+                        job_ids[cloud_denied_second["run_id"]],
+                    ]
+                },
+            )
+            denied_comparison = self.client.post(
+                "/api/backtests/compare",
+                json={
+                    "run_ids": [
+                        job_ids[legacy["run_id"]],
+                        job_ids[cloud_denied["run_id"]],
+                    ]
+                },
+            )
+
+        self.assertEqual(withheld.status_code, 403)
+        self.assertNotIn("total_return", withheld.text)
+        self.assertEqual(withheld_export.status_code, 403)
+        self.assertEqual(visible.status_code, 200, visible.text)
+        self.assertEqual(export.status_code, 403)
+        self.assertEqual(comparison.status_code, 200, comparison.text)
+        self.assertEqual(denied_comparison.status_code, 403)
+        with Session(engine) as session:
+            self.assertEqual(len(session.scalars(select(BacktestJob)).all()), 3)
+
+    def test_synthetic_bar_model_backtest_reads_require_model_dataset_rights(self):
+        engine = _engines[str((Path(self.temp_dir.name) / "quantlab.db").resolve())]
+        base_parameters = {
+            "initial_cash": 1000.0,
+            "participation_rate": 0.1,
+            "commission_bps": 1.0,
+            "slippage_bps": 2.0,
+        }
+
+        def model_parameters(provider, dataset_manifest, review):
+            canonical = json.dumps(
+                dataset_manifest, sort_keys=True, separators=(",", ":")
+            ) + "\n"
+            return {
+                **base_parameters,
+                "prediction_model": "registered",
+                "model_artifact_id": "d" * 64,
+                "model_target": "absolute_five_session_open_to_open_return",
+                "model_type": "ridge",
+                "model_bundle_version": "1.0.0",
+                "model_feature_columns": list(FEATURE_COLUMNS),
+                "model_registry_version": 1,
+                "model_provenance_verified": False,
+                "benchmark_forecast_model": "momentum_baseline",
+                "model_dataset_provider": provider,
+                "model_dataset_manifest_sha256": hashlib.sha256(
+                    canonical.encode("utf-8")
+                ).hexdigest(),
+                "model_dataset_manifest": dataset_manifest,
+                "model_dataset_license_review": review,
+            }
+
+        legacy_manifest = self._dataset_manifest()
+        legacy_review = legacy_manifest["license_review"]
+        affirmative_manifest = self._dataset_manifest()
+        affirmative_review = _versioned_rights_review(
+            affirmative_manifest["license_review"],
+            cloud_processing_allowed=False,
+            redistribution_allowed=False,
+        )
+        affirmative_manifest["license_review"] = affirmative_review
+        synthetic_manifest = self._synthetic_dataset_manifest()
+
+        def artifact(run_id, parameters):
+            return {
+                "run_id": run_id,
+                "manifest": {
+                    "input_bars_sha256": "a" * 64,
+                    "code_revision": "b" * 40,
+                    "shared_core_version": "1.0",
+                    "provider_labels": ["synthetic"],
+                    "data_origins": ["synthetic_generated"],
+                    "operator_rights_attestations": [],
+                    "parameters": parameters,
+                },
+                "result": {"daily": []},
+                "performance": {},
+            }
+
+        legacy_model = artifact(
+            "a" * 64,
+            model_parameters("tiingo", legacy_manifest, legacy_review),
+        )
+        provider_model = artifact(
+            "b" * 64,
+            model_parameters("tiingo", affirmative_manifest, affirmative_review),
+        )
+        synthetic_model = artifact(
+            "c" * 64,
+            model_parameters("synthetic", synthetic_manifest, None),
+        )
+        artifacts = {
+            item["run_id"]: item for item in (legacy_model, provider_model, synthetic_model)
+        }
+        with Session(engine) as session:
+            jobs = [
+                BacktestJob(
+                    status="completed",
+                    snapshot={},
+                    created_at=datetime.now(timezone.utc),
+                    artifact_id=artifact_id,
+                )
+                for artifact_id in artifacts
+            ]
+            session.add_all(jobs)
+            session.commit()
+            job_ids = {job.artifact_id: job.id for job in jobs}
+
+        with patch(
+            "app.main._completed_backtest_artifact",
+            side_effect=lambda job: artifacts[job.artifact_id],
+        ):
+            legacy_result = self.client.get(
+                f"/api/backtests/{job_ids[legacy_model['run_id']]}/result"
+            )
+            legacy_export = self.client.get(
+                f"/api/backtests/{job_ids[legacy_model['run_id']]}/export"
+            )
+            provider_result = self.client.get(
+                f"/api/backtests/{job_ids[provider_model['run_id']]}/result"
+            )
+            provider_export = self.client.get(
+                f"/api/backtests/{job_ids[provider_model['run_id']]}/export"
+            )
+            synthetic_result = self.client.get(
+                f"/api/backtests/{job_ids[synthetic_model['run_id']]}/result"
+            )
+            synthetic_export = self.client.get(
+                f"/api/backtests/{job_ids[synthetic_model['run_id']]}/export"
+            )
+
+        self.assertEqual(legacy_result.status_code, 403)
+        self.assertEqual(legacy_export.status_code, 403)
+        self.assertEqual(provider_result.status_code, 200, provider_result.text)
+        self.assertEqual(provider_export.status_code, 403)
+        self.assertEqual(synthetic_result.status_code, 200, synthetic_result.text)
+        self.assertEqual(synthetic_export.status_code, 200, synthetic_export.text)
+
     def _experiment_payload(self, **changes):
-        manifest = self._dataset_manifest()
+        manifest = self._dataset_manifest_v2()
+        local_visualization_allowed = changes.pop("local_visualization_allowed", True)
+        manifest["license_review"]["local_visualization_allowed"] = (
+            local_visualization_allowed
+        )
         manifest_response = self.client.post("/api/training-dataset-manifests", json=manifest)
         job = load_model_bundle(
             _valid_model_bundle(manifest_response.json()["sha256"], provider="tiingo")
@@ -7072,6 +8330,105 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(second.json()["target"], "absolute_five_session_open_to_open_return")
         self.assertNotIn("path", str(first.json()).lower())
         self.assertNotIn("traceback", str(history.json()).lower())
+
+    def test_experiment_create_redacts_metrics_when_local_visualization_is_denied(self):
+        response = self.client.post(
+            "/api/experiments",
+            json=self._experiment_payload(local_visualization_allowed=False),
+        )
+        self.assertEqual(response.status_code, 201, response.text)
+        self.assertEqual(response.json()["rights_status"], "nonaffirmative")
+        self.assertEqual(response.json()["trials"], [])
+        self.assertIsNone(response.json()["selected_validation_mse"])
+        engine = _engines[str((Path(self.temp_dir.name) / "quantlab.db").resolve())]
+        with Session(engine) as session:
+            stored = session.get(main.ExperimentRun, response.json()["id"])
+        self.assertEqual(stored.selected_validation_mse, 0.01)
+        self.assertEqual(len(stored.trials), 1)
+
+    def test_experiment_list_redacts_legacy_metrics_per_record(self):
+        _, current_bundle, current_result = self._training_result_fixture(
+            source_revision="c" * 40
+        )
+        imported_bundle = self.client.post(
+            "/api/models/import",
+            content=current_bundle,
+            headers={"Content-Type": "application/octet-stream"},
+        )
+        self.assertEqual(imported_bundle.status_code, 201, imported_bundle.text)
+        imported_result = self.client.post(
+            "/api/training-results/import", json=current_result
+        )
+        self.assertEqual(imported_result.status_code, 201, imported_result.text)
+
+        _, legacy_bundle, legacy_result = self._training_result_fixture(
+            source_revision="d" * 40, rights_review_v2=False
+        )
+        legacy_bundle_manifest = load_model_bundle(legacy_bundle)[1]
+        legacy_job = legacy_bundle_manifest["training_job"]
+        legacy_job_bytes = make_training_job_bundle(legacy_job)
+        legacy_job_sha = hashlib.sha256(legacy_job_bytes).hexdigest()
+        engine = _engines[str((Path(self.temp_dir.name) / "quantlab.db").resolve())]
+        with Session(engine) as session:
+            session.add(
+                main.TrainingJobBundle(
+                    sha256=legacy_job_sha,
+                    job_json=legacy_job_bytes.decode("utf-8"),
+                    dataset_manifest_sha256=legacy_result["dataset_manifest_sha256"],
+                    created_at=datetime.now(timezone.utc),
+                )
+            )
+            session.add(
+                main.ExperimentRun(
+                    status="completed",
+                    model=legacy_job["model"]["type"],
+                    target=legacy_job["target"]["name"],
+                    train_start=date.fromisoformat(legacy_job["split"]["train_start"]),
+                    train_end=date.fromisoformat(legacy_job["split"]["train_end"]),
+                    validation_start=date.fromisoformat(
+                        legacy_job["split"]["validation_start"]
+                    ),
+                    validation_end=date.fromisoformat(
+                        legacy_job["split"]["validation_end"]
+                    ),
+                    seed=legacy_job["seed"],
+                    model_settings={
+                        key: value
+                        for key, value in legacy_job["model"].items()
+                        if key != "type"
+                    },
+                    trials=[
+                        {
+                            "settings": {
+                                key: value
+                                for key, value in legacy_job["model"].items()
+                                if key != "type"
+                            },
+                            "validation_mse": legacy_result["validation_mse"],
+                        }
+                    ],
+                    selected_validation_mse=legacy_result["validation_mse"],
+                    code_revision="d" * 40,
+                    shared_core_version=legacy_bundle_manifest["software"]["quantlab-core"],
+                    artifact_id=hashlib.sha256(legacy_bundle).hexdigest(),
+                    training_job_sha256=legacy_job_sha,
+                    failure_code=None,
+                    created_at=datetime.now(timezone.utc),
+                )
+            )
+            session.commit()
+
+        listed = self.client.get("/api/experiments")
+        self.assertEqual(listed.status_code, 200, listed.text)
+        by_artifact = {run["artifact_id"]: run for run in listed.json()}
+        legacy = by_artifact[hashlib.sha256(legacy_bundle).hexdigest()]
+        current = by_artifact[imported_bundle.json()["artifact_id"]]
+        self.assertEqual(legacy["rights_status"], "incomplete")
+        self.assertEqual(legacy["trials"], [])
+        self.assertIsNone(legacy["selected_validation_mse"])
+        self.assertEqual(current["rights_status"], "affirmative")
+        self.assertTrue(current["trials"])
+        self.assertEqual(current["selected_validation_mse"], current_result["validation_mse"])
 
     def test_experiment_requires_registered_job_and_exact_job_contract(self):
         payload = self._experiment_payload()
@@ -7236,6 +8593,138 @@ class ApiTest(unittest.TestCase):
             json=invalid_selection,
         )
         self.assertEqual(rejected.status_code, 422)
+
+    def test_hyperparameter_search_import_accepts_v2_review_without_normalizing_it(self):
+        manifest, bundle, result = self._training_result_fixture(
+            source_revision="c" * 40, rights_review_v2=True
+        )
+        imported_bundle = self.client.post(
+            "/api/models/import",
+            content=bundle,
+            headers={"Content-Type": "application/octet-stream"},
+        )
+        self.assertEqual(imported_bundle.status_code, 201, imported_bundle.text)
+        imported_result = self.client.post("/api/training-results/import", json=result)
+        self.assertEqual(imported_result.status_code, 201, imported_result.text)
+        source = self.client.get("/api/experiments").json()[0]
+        job = load_model_bundle(bundle)[1]["training_job"]
+        settings = {key: value for key, value in job["model"].items() if key != "type"}
+        report = {
+            "format": "quantlab-hyperparameter-search-v1",
+            "job_id": job["job_id"],
+            "training_job_sha256": source["training_job_sha256"],
+            "dataset_manifest_sha256": result["dataset_manifest_sha256"],
+            "input_files_sha256": manifest["files"],
+            "license_review": manifest["license_review"],
+            "seed": job["seed"],
+            "source_revision": source["code_revision"],
+            "shared_core_version": source["shared_core_version"],
+            "best_settings": settings,
+            "best_validation_mse": result["validation_mse"],
+            "trials": [{"settings": settings, "validation_mse": result["validation_mse"]}],
+            "verification_status": "unverified",
+        }
+        imported = self.client.post(
+            f"/api/experiments/{source['id']}/hyperparameter-search/import", json=report
+        )
+        self.assertEqual(imported.status_code, 201, imported.text)
+        self.assertEqual(imported.json()["verification_status"], "unverified")
+
+        mismatched_review = dict(
+            report,
+            license_review=dict(manifest["license_review"], redistribution_allowed=True),
+        )
+        rejected = self.client.post(
+            f"/api/experiments/{source['id']}/hyperparameter-search/import",
+            json=mismatched_review,
+        )
+        self.assertEqual(rejected.status_code, 422)
+
+    def test_hyperparameter_search_import_rejects_local_visualization_denial_without_write(self):
+        manifest, bundle, result = self._training_result_fixture(
+            source_revision="d" * 40,
+            rights_review_v2=True,
+            local_visualization_allowed=False,
+        )
+        imported_bundle = self.client.post(
+            "/api/models/import",
+            content=bundle,
+            headers={"Content-Type": "application/octet-stream"},
+        )
+        self.assertEqual(imported_bundle.status_code, 201, imported_bundle.text)
+        self.assertIsNone(imported_bundle.json()["validation_mse"])
+        self.assertEqual(imported_bundle.json()["rights_status"], "nonaffirmative")
+        imported_result = self.client.post("/api/training-results/import", json=result)
+        self.assertEqual(imported_result.status_code, 201, imported_result.text)
+        self.assertIsNone(imported_result.json()["validation_mse"])
+        self.assertEqual(imported_result.json()["rights_status"], "nonaffirmative")
+        source = self.client.get("/api/experiments").json()[0]
+        self.assertEqual(source["rights_status"], "nonaffirmative")
+        self.assertEqual(source["trials"], [])
+        self.assertIsNone(source["selected_validation_mse"])
+        engine = _engines[str((Path(self.temp_dir.name) / "quantlab.db").resolve())]
+        with Session(engine) as session:
+            stored_manifest = session.get(
+                main.TrainingDatasetManifest, result["dataset_manifest_sha256"]
+            )
+            stored_result = session.get(
+                main.ImportedTrainingResult, imported_result.json()["artifact_id"]
+            )
+        self.assertFalse(
+            json.loads(stored_manifest.manifest_json)["license_review"][
+                "local_visualization_allowed"
+            ]
+        )
+        self.assertEqual(
+            json.loads(stored_result.record_json)["validation_mse"], result["validation_mse"]
+        )
+        job = load_model_bundle(bundle)[1]["training_job"]
+        settings = {key: value for key, value in job["model"].items() if key != "type"}
+        report = {
+            "format": "quantlab-hyperparameter-search-v1",
+            "job_id": job["job_id"],
+            "training_job_sha256": source["training_job_sha256"],
+            "dataset_manifest_sha256": result["dataset_manifest_sha256"],
+            "input_files_sha256": manifest["files"],
+            "license_review": manifest["license_review"],
+            "seed": job["seed"],
+            "source_revision": source["code_revision"],
+            "shared_core_version": source["shared_core_version"],
+            "best_settings": settings,
+            "best_validation_mse": result["validation_mse"],
+            "trials": [{"settings": settings, "validation_mse": result["validation_mse"]}],
+            "verification_status": "unverified",
+        }
+
+        rejected = self.client.post(
+            f"/api/experiments/{source['id']}/hyperparameter-search/import", json=report
+        )
+
+        self.assertEqual(rejected.status_code, 422, rejected.text)
+        self.assertEqual(len(self.client.get("/api/experiments").json()), 1)
+
+        denied_reviews = [self._dataset_manifest()["license_review"]]
+        for scope in (
+            "personal_research_allowed",
+            "source_retention_allowed",
+            "derived_artifacts_allowed",
+            "cloud_processing_allowed",
+        ):
+            denied_reviews.append(
+                _versioned_rights_review(
+                    self._dataset_manifest()["license_review"],
+                    local_visualization_allowed=True,
+                    **{scope: False},
+                )
+            )
+        for denied_review in denied_reviews:
+            with self.subTest(review=denied_review):
+                rejected = self.client.post(
+                    f"/api/experiments/{source['id']}/hyperparameter-search/import",
+                    json={**report, "license_review": denied_review},
+                )
+                self.assertEqual(rejected.status_code, 422, rejected.text)
+                self.assertEqual(len(self.client.get("/api/experiments").json()), 1)
 
     def test_synthetic_hyperparameter_search_import_is_rights_free_and_manifest_bound(self):
         manifest, bundle, result = self._training_result_fixture(
@@ -7468,7 +8957,7 @@ class ApiTest(unittest.TestCase):
             )
 
         model_dir = Path(self.temp_dir.name) / "models"
-        valid_manifest = self._dataset_manifest()
+        valid_manifest = self._dataset_manifest_v2()
         valid_sha, _ = manifest_sha(valid_manifest)
         valid_bundle = _valid_model_bundle(valid_sha, provider="tiingo")
         valid_artifact_id = hashlib.sha256(valid_bundle).hexdigest()
@@ -7476,7 +8965,36 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(missing.status_code, 409, missing.text)
         self.assertFalse((model_dir / f"{valid_artifact_id}.qmodel").exists())
 
-        rejected_manifest = self._dataset_manifest()
+        incomplete_cases = [("legacy v1", self._dataset_manifest())]
+        for scope in (
+            "personal_research_allowed",
+            "source_retention_allowed",
+            "derived_artifacts_allowed",
+            "cloud_processing_allowed",
+        ):
+            incomplete_manifest = self._dataset_manifest_v2()
+            incomplete_manifest["license_review"] = _versioned_rights_review(
+                incomplete_manifest["license_review"],
+                local_visualization_allowed=True,
+                **{scope: False},
+            )
+            incomplete_cases.append((f"v2 {scope} denied", incomplete_manifest))
+
+        for label, incomplete_manifest in incomplete_cases:
+            with self.subTest(review=label):
+                registered_incomplete = self.client.post(
+                    "/api/training-dataset-manifests", json=incomplete_manifest
+                )
+                self.assertEqual(registered_incomplete.status_code, 201)
+                incomplete_bundle = _valid_model_bundle(
+                    registered_incomplete.json()["sha256"], provider="tiingo"
+                )
+                incomplete_artifact_id = hashlib.sha256(incomplete_bundle).hexdigest()
+                rejected_incomplete = import_bundle(incomplete_bundle)
+                self.assertEqual(rejected_incomplete.status_code, 422, rejected_incomplete.text)
+                self.assertFalse((model_dir / f"{incomplete_artifact_id}.qmodel").exists())
+
+        rejected_manifest = self._dataset_manifest_v2()
         rejected_manifest["license_review"]["derived_artifacts_allowed"] = False
         rejected_sha, rejected_json = manifest_sha(rejected_manifest)
         engine = _engines[str((Path(self.temp_dir.name) / "quantlab.db").resolve())]
@@ -7496,6 +9014,9 @@ class ApiTest(unittest.TestCase):
         self.assertFalse((model_dir / f"{rejected_artifact_id}.qmodel").exists())
 
         alpaca_manifest = self._alpaca_dataset_manifest()
+        alpaca_manifest["license_review"] = _versioned_rights_review(
+            alpaca_manifest["license_review"], local_visualization_allowed=True
+        )
         alpaca_registered = self.client.post(
             "/api/training-dataset-manifests", json=alpaca_manifest
         )
@@ -7513,7 +9034,101 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(registered.json()["sha256"], valid_sha)
         imported = import_bundle(valid_bundle)
         self.assertEqual(imported.status_code, 201, imported.text)
+        self.assertIsNone(imported.json()["validation_mse"])
+        self.assertEqual(imported.json()["rights_status"], "nonaffirmative")
         self.assertTrue((model_dir / f"{valid_artifact_id}.qmodel").is_file())
+
+    def test_stored_legacy_provider_model_cannot_be_activated_or_predicted(self):
+        manifest = self._dataset_manifest()
+        registered_manifest = self.client.post(
+            "/api/training-dataset-manifests", json=manifest
+        )
+        self.assertEqual(registered_manifest.status_code, 201, registered_manifest.text)
+        model_dir = Path(self.temp_dir.name) / "models"
+        bundle = _valid_model_bundle(
+            registered_manifest.json()["sha256"], provider="tiingo"
+        )
+        artifact_id, _ = main.ModelBundleStore(Settings.from_env().models_dir).import_bundle(
+            bundle
+        )
+        rejected_registration = self.client.post(f"/api/models/{artifact_id}/register")
+        self.assertEqual(rejected_registration.status_code, 422, rejected_registration.text)
+        self.assertEqual(self.client.get("/api/models").json(), [])
+
+        _, bundle_manifest = load_model_bundle(bundle)
+        engine = _engines[str((Path(self.temp_dir.name) / "quantlab.db").resolve())]
+        with Session(engine) as session:
+            session.add(
+                ModelRegistration(
+                    artifact_id=artifact_id,
+                    target=bundle_manifest["target"],
+                    model_type=bundle_manifest["model_type"],
+                    bundle_version=bundle_manifest["model_version"],
+                    feature_columns=bundle_manifest["feature_columns"],
+                    validation_mse=bundle_manifest["validation_mse"],
+                    registry_version=1,
+                    provenance_verified=False,
+                    created_at=datetime.now(timezone.utc),
+                )
+            )
+            session.commit()
+
+        denied_duplicate = self.client.post(f"/api/models/{artifact_id}/register")
+        self.assertEqual(denied_duplicate.status_code, 422, denied_duplicate.text)
+        _, affirmative_bundle, _ = self._training_result_fixture()
+        affirmative_import = self.client.post(
+            "/api/models/import",
+            content=affirmative_bundle,
+            headers={"Content-Type": "application/octet-stream"},
+        )
+        self.assertEqual(affirmative_import.status_code, 201, affirmative_import.text)
+        affirmative_artifact_id = affirmative_import.json()["artifact_id"]
+        affirmative_registration = self.client.post(
+            f"/api/models/{affirmative_artifact_id}/register"
+        )
+        self.assertEqual(affirmative_registration.status_code, 201, affirmative_registration.text)
+
+        with patch("app.main.infer_five_session_returns") as infer:
+            with patch("app.main.model_feature_importance") as importance:
+                activation = self.client.post(f"/api/models/{artifact_id}/activate")
+                prediction = self.client.post(
+                    f"/api/models/{artifact_id}/predict",
+                    json={
+                        "as_of": "2025-01-31",
+                        "eligible_symbols": ["AAA"],
+                        "eligibility_source": "legacy-model fixture",
+                    },
+                )
+                importance_response = self.client.get(
+                    f"/api/models/{artifact_id}/importance"
+                )
+        self.assertEqual(activation.status_code, 422, activation.text)
+        self.assertEqual(prediction.status_code, 422, prediction.text)
+        self.assertEqual(importance_response.status_code, 422, importance_response.text)
+        infer.assert_not_called()
+        importance.assert_not_called()
+        self.assertEqual(self.client.get("/api/models/active").json(), [])
+        listed = self.client.get("/api/models").json()
+        self.assertEqual(listed[0]["artifact_id"], artifact_id)
+        self.assertFalse(listed[0]["provenance_verified"])
+        self.assertEqual(listed[0]["rights_status"], "incomplete")
+        self.assertIsNone(listed[0]["validation_mse"])
+        affirmative_record = next(
+            record for record in listed if record["artifact_id"] == affirmative_artifact_id
+        )
+        self.assertEqual(affirmative_record["rights_status"], "affirmative")
+        self.assertIsInstance(affirmative_record["validation_mse"], float)
+        self.assertEqual((model_dir / f"{artifact_id}.qmodel").read_bytes(), bundle)
+        with Session(engine) as session:
+            self.assertEqual(session.scalars(select(ModelActivation)).all(), [])
+            self.assertIsNotNone(session.get(ModelRegistration, artifact_id))
+            stored_manifest = session.get(
+                main.TrainingDatasetManifest, registered_manifest.json()["sha256"]
+            )
+            self.assertEqual(
+                json.loads(stored_manifest.manifest_json)["license_review"],
+                manifest["license_review"],
+            )
 
     def test_model_import_rejects_corrupt_deflate_stream(self):
         malformed = _corrupt_model_bundle_deflate(_valid_model_bundle(), "manifest.json")
@@ -7736,25 +9351,7 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(registration.status_code, 201, registration.text)
 
         sessions = xnys_sessions(date(2024, 1, 2), date(2025, 2, 1))[-220:]
-        bars = []
-        for symbol, growth in (("SPY", 0.001), ("AAA", 0.002), ("BBB", -0.001)):
-            for index, session in enumerate(sessions):
-                close = 100 * (1 + growth) ** index
-                bars.append(
-                    DailyOHLCV(
-                        symbol,
-                        session,
-                        close,
-                        close + 1,
-                        close - 1,
-                        close,
-                        1000,
-                        provider="synthetic",
-                        license="fixture",
-                        data_origin="synthetic_generated",
-                        corporate_actions_status="verified",
-                    )
-                )
+        bars = verifiable_synthetic_daily_bars(("SPY", "AAA", "BBB"), sessions, seed=12)
         database = Path(self.temp_dir.name) / "market-data" / "market.duckdb"
         with ParquetMarketDataStore(database) as store:
             store.put(bars)
@@ -7786,6 +9383,81 @@ class ApiTest(unittest.TestCase):
             json={**inference_payload, "as_of": sessions[-1].isoformat()},
         )
         self.assertEqual(mismatch.status_code, 409, mismatch.text)
+
+    def test_provider_inference_rejects_consumed_bars_without_v2_local_scopes(self):
+        manifest = self._dataset_manifest_v2()
+        registered_manifest = self.client.post(
+            "/api/training-dataset-manifests", json=manifest
+        )
+        self.assertEqual(registered_manifest.status_code, 201, registered_manifest.text)
+        bundle = _valid_model_bundle(registered_manifest.json()["sha256"], provider="tiingo")
+        imported = self.client.post(
+            "/api/models/import",
+            content=bundle,
+            headers={"Content-Type": "application/octet-stream"},
+        )
+        self.assertEqual(imported.status_code, 201, imported.text)
+        artifact_id = imported.json()["artifact_id"]
+        registered = self.client.post(f"/api/models/{artifact_id}/register")
+        self.assertEqual(registered.status_code, 201, registered.text)
+
+        database = Path(self.temp_dir.name) / "market-data" / "market.duckdb"
+        bars = []
+        for symbol, personal, local, retention, derived in (
+            ("AAA", False, True, True, True),
+            ("BBB", True, False, True, True),
+            ("CCC", True, True, False, True),
+            ("DDD", True, True, True, False),
+        ):
+            review = _versioned_rights_review(
+                json.loads(TIINGO_REVIEW),
+                personal_research_allowed=personal,
+                local_visualization_allowed=local,
+                derived_artifacts_allowed=derived,
+            )
+            if not retention:
+                review["local_retention_allowed"] = False
+            bars.append(
+                DailyOHLCV(
+                    symbol,
+                    date(2024, 6, 3),
+                    10,
+                    12,
+                    9,
+                    11,
+                    100,
+                    "Tiingo",
+                    "fixture",
+                    rights_review_json=json.dumps(
+                        review, sort_keys=True, separators=(",", ":")
+                    ),
+                    data_origin="provider_api",
+                )
+            )
+        with ParquetMarketDataStore(database) as store:
+            store.put(bars)
+
+        for symbol in ("AAA", "BBB", "CCC", "DDD"):
+            with self.subTest(symbol=symbol), patch(
+                "app.main.infer_five_session_returns"
+            ) as infer:
+                rejected = self.client.post(
+                    f"/api/models/{artifact_id}/predict",
+                    json={
+                        "as_of": "2025-01-31",
+                        "eligible_symbols": [symbol],
+                        "eligibility_source": "provider-rights fixture",
+                    },
+                )
+                self.assertEqual(rejected.status_code, 403, rejected.text)
+                infer.assert_not_called()
+
+        with ParquetMarketDataStore(database) as store:
+            for index, symbol in enumerate(("AAA", "BBB", "CCC", "DDD")):
+                self.assertEqual(
+                    store.get_daily(symbol, date(2024, 6, 3), date(2024, 6, 3)),
+                    (bars[index],),
+                )
 
     def test_local_inference_rejects_invalid_dates_duplicates_and_missing_model(self):
         payload = {

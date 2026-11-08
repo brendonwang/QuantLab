@@ -1,6 +1,8 @@
 import unittest
+from dataclasses import replace
 from datetime import date, datetime
 
+from quantlab_core import is_verified_synthetic_bar, verifiable_synthetic_daily_bars
 from quantlab_core.market_data import DailyOHLCV
 from quantlab_core.synthetic import synthetic_daily_bars
 
@@ -24,6 +26,7 @@ class SyntheticDailyBarsTests(unittest.TestCase):
         self.assertTrue(
             all((bar.provider, bar.license) == ("synthetic", "generated") for bar in bars)
         )
+        self.assertTrue(all(bar.synthetic_provenance_json is None for bar in bars))
         self.assertTrue(
             all(
                 bar.open > 0
@@ -49,6 +52,28 @@ class SyntheticDailyBarsTests(unittest.TestCase):
                 self.assertRaises(ValueError),
             ):
                 synthetic_daily_bars(symbols, sessions, seed)
+
+    def test_stateless_generated_provenance_verifies_sparse_sessions_independently(self):
+        sessions = (date(2024, 1, 2), date(2024, 4, 1))
+        bars = verifiable_synthetic_daily_bars(("SPY", "QQQ"), sessions, seed=12)
+        self.assertTrue(all(is_verified_synthetic_bar(bar) for bar in bars))
+        changed = replace(
+            bars[-1],
+            high=bars[-1].high + 1,
+            close=bars[-1].close + 1,
+        )
+        self.assertFalse(is_verified_synthetic_bar(changed))
+
+    def test_verifiable_generator_has_varied_open_to_open_returns(self):
+        sessions = tuple(
+            date(2024, 1, day) for day in (2, 3, 4, 5, 8)
+        )
+        bars = verifiable_synthetic_daily_bars(("SPY",), sessions, seed=12)
+        opens = [bar.open for bar in bars]
+        returns = [current / previous - 1 for previous, current in zip(opens, opens[1:])]
+        self.assertTrue(all(is_verified_synthetic_bar(bar) for bar in bars))
+        self.assertTrue(any(value != 0 for value in returns))
+        self.assertGreater(len(set(returns)), 1)
 
 
 if __name__ == "__main__":

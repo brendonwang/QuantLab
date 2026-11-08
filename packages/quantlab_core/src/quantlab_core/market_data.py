@@ -59,6 +59,24 @@ def _validate_rights_review_json(value: str | None) -> str | None:
     return value
 
 
+def _validate_synthetic_provenance_json(value: str | None) -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, str) or not value or len(value.encode("utf-8")) > 4096:
+        raise ValueError("synthetic provenance must be canonical JSON no larger than 4 KiB")
+    try:
+        provenance = json.loads(value)
+        canonical = json.dumps(
+            provenance, sort_keys=True, separators=(",", ":"), ensure_ascii=True,
+            allow_nan=False,
+        )
+    except (json.JSONDecodeError, TypeError, ValueError) as error:
+        raise ValueError("synthetic provenance must be canonical JSON") from error
+    if not isinstance(provenance, dict) or canonical != value:
+        raise ValueError("synthetic provenance must be canonical JSON")
+    return value
+
+
 @dataclass(frozen=True)
 class Instrument:
     symbol: str
@@ -141,6 +159,7 @@ class DailyOHLCV:
     data_origin: str = "unspecified"
     corporate_actions_status: str = "unknown"
     corporate_action_events: tuple[CorporateActionEvent, ...] = ()
+    synthetic_provenance_json: str | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "symbol", _symbol(self.symbol))
@@ -189,6 +208,7 @@ class DailyOHLCV:
             raise ValueError("corporate_action_events must contain CorporateActionEvent records")
         if any(event.effective_date != self.session for event in self.corporate_action_events):
             raise ValueError("corporate action events must match the bar session")
+        _validate_synthetic_provenance_json(self.synthetic_provenance_json)
         event_ids = [event.event_id for event in self.corporate_action_events]
         if len(event_ids) != len(set(event_ids)):
             raise ValueError("corporate action event ids must be unique per bar")

@@ -132,10 +132,210 @@ class TrainingRunTests(unittest.TestCase):
             source_retention_allowed=True,
             derived_artifacts_allowed=True,
             cloud_processing_allowed=True,
+            personal_research_allowed=True,
+            local_visualization_allowed=True,
+            redistribution_allowed=True,
         )
 
     def tearDown(self):
         self.temporary.cleanup()
+
+    def test_manifest_writer_emits_rights_review_v2_with_explicit_scopes(self):
+        review = json.loads(self.manifest)["license_review"]
+        self.assertEqual(
+            {key: value for key, value in review.items() if key != "reviewed_on"},
+            {
+                "rights_review_version": 2,
+                "provider_plan": "eligible test plan",
+                "terms_url": "https://app.tiingo.com/tos/",
+                "source_retention_allowed": True,
+                "derived_artifacts_allowed": True,
+                "cloud_processing_allowed": True,
+                "personal_research_allowed": True,
+                "local_visualization_allowed": True,
+                "redistribution_allowed": True,
+            },
+        )
+        self.assertEqual(
+            date.fromisoformat(review["reviewed_on"]).isoformat(), review["reviewed_on"]
+        )
+
+    def test_manifest_writer_rejects_non_boolean_new_rights_scopes(self):
+        base = {
+            "provider": "tiingo",
+            "provider_plan": "eligible test plan",
+            "eligibility_source": "point-in-time fixture membership",
+            "terms_url": "https://app.tiingo.com/tos/",
+            "reviewed_on": date.today(),
+            "source_retention_allowed": True,
+            "derived_artifacts_allowed": True,
+            "cloud_processing_allowed": True,
+            "personal_research_allowed": True,
+            "local_visualization_allowed": True,
+            "redistribution_allowed": True,
+        }
+        for field in (
+            "personal_research_allowed",
+            "local_visualization_allowed",
+            "redistribution_allowed",
+        ):
+            with self.subTest(field=field):
+                arguments = {**base, field: 1}
+                with self.assertRaisesRegex(ValueError, "permissions must be boolean"):
+                    make_training_dataset_manifest(self.directory, **arguments)
+
+    def test_manifest_loader_requires_strict_version_and_boolean_new_scopes(self):
+        for field, value in (
+            ("rights_review_version", True),
+            ("personal_research_allowed", 1),
+            ("local_visualization_allowed", "true"),
+            ("redistribution_allowed", None),
+        ):
+            with self.subTest(field=field):
+                manifest = json.loads(self.manifest)
+                manifest["license_review"][field] = value
+                encoded = (
+                    json.dumps(manifest, sort_keys=True, separators=(",", ":")) + "\n"
+                ).encode()
+                with self.assertRaisesRegex(ValueError, "license review fields are invalid"):
+                    _load_dataset_manifest(encoded, json.loads(_job(encoded)))
+
+    def test_tiingo_starter_and_trial_plans_are_rejected_on_create_and_load(self):
+        create_arguments = {
+            "provider": "tiingo",
+            "provider_plan": "eligible test plan",
+            "eligibility_source": "point-in-time fixture membership",
+            "terms_url": "https://app.tiingo.com/tos/",
+            "reviewed_on": date.today(),
+            "source_retention_allowed": True,
+            "derived_artifacts_allowed": True,
+            "cloud_processing_allowed": True,
+            "personal_research_allowed": True,
+            "local_visualization_allowed": True,
+            "redistribution_allowed": True,
+        }
+        for plan in ("Starter subscription", "FREE Trial account"):
+            with self.subTest(plan=plan):
+                with self.assertRaisesRegex(ValueError, "Tiingo Starter/trial"):
+                    make_training_dataset_manifest(
+                        self.directory,
+                        **{**create_arguments, "provider_plan": plan},
+                    )
+
+                manifest = json.loads(self.manifest)
+                manifest["license_review"]["provider_plan"] = plan
+                encoded = (
+                    json.dumps(manifest, sort_keys=True, separators=(",", ":")) + "\n"
+                ).encode()
+                with self.assertRaisesRegex(ValueError, "Tiingo Starter/trial"):
+                    _load_dataset_manifest(encoded, json.loads(_job(encoded)))
+
+    def test_legacy_rights_review_is_readable_but_cannot_authorize_training(self):
+        manifest = json.loads(self.manifest)
+        review = manifest["license_review"]
+        review["provider_plan"] = "Starter plan, historical metadata"
+        for field in (
+            "rights_review_version",
+            "personal_research_allowed",
+            "local_visualization_allowed",
+            "redistribution_allowed",
+        ):
+            review.pop(field)
+        legacy_manifest = (
+            json.dumps(manifest, sort_keys=True, separators=(",", ":")) + "\n"
+        ).encode()
+        job_bundle = _job(legacy_manifest)
+
+        loaded = _load_dataset_manifest(legacy_manifest, json.loads(job_bundle))
+        self.assertEqual(loaded, manifest)
+        self.assertNotIn("personal_research_allowed", loaded["license_review"])
+
+        training_work = (
+            (
+                "training",
+                run_training_job,
+                (job_bundle, legacy_manifest, self.directory),
+            ),
+            (
+                "hyperparameter search",
+                run_hyperparameter_search,
+                (job_bundle, legacy_manifest, self.directory, [{"alpha": 1.0}]),
+            ),
+            (
+                "walk-forward comparison",
+                run_walk_forward_comparison,
+                (job_bundle, legacy_manifest, self.directory),
+            ),
+        )
+        for name, operation, arguments in training_work:
+            with self.subTest(operation=name), self.assertRaisesRegex(
+                ValueError, "complete version 2 rights review"
+            ):
+                operation(*arguments)
+
+    def test_training_requires_personal_research_but_not_unused_local_scopes(self):
+        manifest = json.loads(self.manifest)
+        manifest["license_review"]["local_visualization_allowed"] = False
+        manifest["license_review"]["redistribution_allowed"] = False
+        manifest_bytes = (
+            json.dumps(manifest, sort_keys=True, separators=(",", ":")) + "\n"
+        ).encode()
+        _, loaded, _, _ = _load_training_inputs(
+            _job(manifest_bytes), manifest_bytes, self.directory
+        )
+        self.assertIs(loaded["license_review"]["local_visualization_allowed"], False)
+        self.assertIs(loaded["license_review"]["redistribution_allowed"], False)
+
+        manifest["license_review"]["personal_research_allowed"] = False
+        denied_bytes = (
+            json.dumps(manifest, sort_keys=True, separators=(",", ":")) + "\n"
+        ).encode()
+        with self.assertRaisesRegex(ValueError, "personal-research permission"):
+            run_training_job(_job(denied_bytes), denied_bytes, self.directory)
+
+    def test_manifest_parse_is_action_neutral_but_training_requires_all_four_scopes(self):
+        training_scopes = {
+            "personal_research_allowed": "personal-research permission",
+            "source_retention_allowed": "source-retention permission",
+            "derived_artifacts_allowed": "derived-artifact permission",
+            "cloud_processing_allowed": "cloud-processing permission",
+        }
+        for field, error in training_scopes.items():
+            with self.subTest(field=field):
+                permissions = {
+                    "personal_research_allowed": True,
+                    "source_retention_allowed": True,
+                    "derived_artifacts_allowed": True,
+                    "cloud_processing_allowed": True,
+                    "local_visualization_allowed": True,
+                    "redistribution_allowed": True,
+                }
+                permissions[field] = False
+                manifest_bytes = make_training_dataset_manifest(
+                    self.directory,
+                    provider="tiingo",
+                    provider_plan="eligible test plan",
+                    eligibility_source="point-in-time fixture membership",
+                    terms_url="https://app.tiingo.com/tos/",
+                    reviewed_on=date.today(),
+                    **permissions,
+                )
+                manifest = json.loads(manifest_bytes)
+                job_bundle = _job(manifest_bytes)
+
+                loaded = _load_dataset_manifest(manifest_bytes, json.loads(job_bundle))
+                self.assertEqual(loaded, manifest)
+                self.assertEqual(
+                    manifest_bytes,
+                    (
+                        json.dumps(
+                            loaded, sort_keys=True, separators=(",", ":"), allow_nan=False
+                        )
+                        + "\n"
+                    ).encode("utf-8"),
+                )
+                with self.assertRaisesRegex(ValueError, error):
+                    run_training_job(job_bundle, manifest_bytes, self.directory)
 
     def test_dataset_manifest_creation_rejects_synthetic_provider(self):
         with self.assertRaisesRegex(ValueError, "require Tiingo or Alpaca"):
@@ -149,6 +349,9 @@ class TrainingRunTests(unittest.TestCase):
                 source_retention_allowed=False,
                 derived_artifacts_allowed=False,
                 cloud_processing_allowed=False,
+                personal_research_allowed=True,
+                local_visualization_allowed=True,
+                redistribution_allowed=True,
             )
 
     def test_dataset_manifest_terms_url_must_match_provider_domain(self):
@@ -171,6 +374,9 @@ class TrainingRunTests(unittest.TestCase):
                     source_retention_allowed=True,
                     derived_artifacts_allowed=True,
                     cloud_processing_allowed=True,
+                    personal_research_allowed=True,
+                    local_visualization_allowed=True,
+                    redistribution_allowed=True,
                 )
 
     def test_trains_exports_only_train_validation_and_hashes_result(self):
@@ -270,6 +476,9 @@ class TrainingRunTests(unittest.TestCase):
             source_retention_allowed=True,
             derived_artifacts_allowed=True,
             cloud_processing_allowed=True,
+            personal_research_allowed=True,
+            local_visualization_allowed=True,
+            redistribution_allowed=True,
             feed="iex",
         )
         bundle, result_bytes = run_training_job(
@@ -327,6 +536,9 @@ class TrainingRunTests(unittest.TestCase):
             source_retention_allowed=True,
             derived_artifacts_allowed=True,
             cloud_processing_allowed=True,
+            personal_research_allowed=True,
+            local_visualization_allowed=True,
+            redistribution_allowed=True,
             feed="iex",
         )
         with self.assertRaisesRegex(ValueError, "adjustment=all OHLCV"):
@@ -377,6 +589,9 @@ class TrainingRunTests(unittest.TestCase):
                 source_retention_allowed=True,
                 derived_artifacts_allowed=True,
                 cloud_processing_allowed=True,
+                personal_research_allowed=True,
+                local_visualization_allowed=True,
+                redistribution_allowed=True,
             )
             _, _, bars, _ = _load_training_inputs(_job(manifest), manifest, self.directory)
             self.assertTrue(bars)
@@ -403,6 +618,9 @@ class TrainingRunTests(unittest.TestCase):
             source_retention_allowed=True,
             derived_artifacts_allowed=True,
             cloud_processing_allowed=True,
+            personal_research_allowed=True,
+            local_visualization_allowed=True,
+            redistribution_allowed=True,
         )
         _, _, bars, _ = _load_training_inputs(_job(manifest), manifest, self.directory)
         self.assertTrue(bars)
@@ -422,6 +640,9 @@ class TrainingRunTests(unittest.TestCase):
             source_retention_allowed=True,
             derived_artifacts_allowed=True,
             cloud_processing_allowed=True,
+            personal_research_allowed=True,
+            local_visualization_allowed=True,
+            redistribution_allowed=True,
         )
         with self.assertRaisesRegex(ValueError, "invalid OHLCV records"):
             _load_training_inputs(_job(invalid_manifest), invalid_manifest, self.directory)
@@ -904,6 +1125,9 @@ class TrainingRunTests(unittest.TestCase):
             source_retention_allowed=True,
             derived_artifacts_allowed=True,
             cloud_processing_allowed=True,
+            personal_research_allowed=True,
+            local_visualization_allowed=True,
+            redistribution_allowed=True,
         )
         with self.assertRaisesRegex(ValueError, "schema does not match"):
             run_training_job(_job(manifest), manifest, self.directory)
@@ -925,6 +1149,9 @@ class TrainingRunTests(unittest.TestCase):
             source_retention_allowed=True,
             derived_artifacts_allowed=True,
             cloud_processing_allowed=True,
+            personal_research_allowed=True,
+            local_visualization_allowed=True,
+            redistribution_allowed=True,
         )
         with self.assertRaisesRegex(ValueError, "gapped AAA history"):
             run_training_job(_job(manifest), manifest, self.directory)
@@ -954,6 +1181,9 @@ class TrainingRunTests(unittest.TestCase):
             source_retention_allowed=True,
             derived_artifacts_allowed=True,
             cloud_processing_allowed=True,
+            personal_research_allowed=True,
+            local_visualization_allowed=True,
+            redistribution_allowed=True,
         )
         with self.assertRaisesRegex(ValueError, "complete forward label"):
             run_training_job(_job(manifest), manifest, self.directory)
@@ -979,6 +1209,9 @@ class TrainingRunTests(unittest.TestCase):
             source_retention_allowed=True,
             derived_artifacts_allowed=False,
             cloud_processing_allowed=True,
+            personal_research_allowed=True,
+            local_visualization_allowed=True,
+            redistribution_allowed=True,
         )
         with self.assertRaisesRegex(ValueError, "derived artifacts"):
             run_training_job(_job(denied), denied, self.directory)
@@ -995,6 +1228,9 @@ class TrainingRunTests(unittest.TestCase):
             source_retention_allowed=True,
             derived_artifacts_allowed=True,
             cloud_processing_allowed=False,
+            personal_research_allowed=True,
+            local_visualization_allowed=True,
+            redistribution_allowed=True,
         )
         with self.assertRaisesRegex(ValueError, "cloud-processing"):
             run_training_job(_job(cloud_denied), cloud_denied, self.directory)
@@ -1045,6 +1281,9 @@ class TrainingRunTests(unittest.TestCase):
             source_retention_allowed=True,
             derived_artifacts_allowed=True,
             cloud_processing_allowed=True,
+            personal_research_allowed=True,
+            local_visualization_allowed=True,
+            redistribution_allowed=True,
         )
         with self.assertRaisesRegex(ValueError, "final-holdout observations"):
             run_training_job(_job(includes_holdout), includes_holdout, self.directory)

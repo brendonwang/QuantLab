@@ -42,8 +42,32 @@ _HEX = re.compile(r"^[0-9a-f]{64}$")
 _MANIFEST_FORMAT = "quantlab-training-dataset-v2"
 _ALPACA_MANIFEST_FORMAT = "quantlab-training-dataset-v3"
 _SYNTHETIC_MANIFEST_FORMAT = "quantlab-synthetic-training-dataset-v1"
+_RIGHTS_REVIEW_VERSION = 2
+_LEGACY_RIGHTS_REVIEW_FIELDS = {
+    "provider_plan",
+    "terms_url",
+    "reviewed_on",
+    "source_retention_allowed",
+    "derived_artifacts_allowed",
+    "cloud_processing_allowed",
+}
+_RIGHTS_REVIEW_V2_FIELDS = _LEGACY_RIGHTS_REVIEW_FIELDS | {
+    "rights_review_version",
+    "personal_research_allowed",
+    "local_visualization_allowed",
+    "redistribution_allowed",
+}
+_RIGHTS_REVIEW_V2_SCOPES = (
+    "personal_research_allowed",
+    "local_visualization_allowed",
+    "redistribution_allowed",
+)
 _SYNTHETIC_GENERATOR = "quantlab_core.synthetic_daily_bars"
-_BAR_FIELDS = {field.name for field in fields(DailyOHLCV)} - {"corporate_action_events"}
+_BAR_FIELDS = {field.name for field in fields(DailyOHLCV)} - {
+    "corporate_action_events",
+    "synthetic_provenance_json",
+}
+_BAR_OPTIONAL_FIELDS = {"synthetic_provenance_json"}
 _BAR_METADATA_DEFAULTS = {
     "rights_review_json": None,
     "data_origin": "unspecified",
@@ -98,6 +122,9 @@ def make_training_dataset_manifest(
     source_retention_allowed: bool,
     derived_artifacts_allowed: bool,
     cloud_processing_allowed: bool,
+    personal_research_allowed: bool,
+    local_visualization_allowed: bool,
+    redistribution_allowed: bool,
     feed: str | None = None,
 ) -> bytes:
     """Create a manifest for bars.parquet and eligibility.parquet.
@@ -115,10 +142,19 @@ def make_training_dataset_manifest(
             raise ValueError("Alpaca training requires a supported market-data feed")
     elif feed is not None:
         raise ValueError("feed is only supported for Alpaca training manifests")
-    _short_description(provider_plan, "provider_plan")
+    _validate_provider_plan(provider_name, provider_plan)
     _short_description(eligibility_source, "eligibility_source")
     if not isinstance(reviewed_on, date):
         raise ValueError("reviewed_on must be a date")
+    if any(
+        type(value) is not bool
+        for value in (
+            personal_research_allowed,
+            local_visualization_allowed,
+            redistribution_allowed,
+        )
+    ):
+        raise ValueError("rights-review permissions must be boolean values")
     _validate_terms_review(
         provider_name,
         terms_url,
@@ -135,12 +171,16 @@ def make_training_dataset_manifest(
             name: _sha256_file(root / name) for name in ("bars.parquet", "eligibility.parquet")
         },
         "license_review": {
+            "rights_review_version": _RIGHTS_REVIEW_VERSION,
             "provider_plan": provider_plan.strip(),
             "terms_url": terms_url,
             "reviewed_on": reviewed_on.isoformat(),
             "source_retention_allowed": source_retention_allowed,
             "derived_artifacts_allowed": derived_artifacts_allowed,
             "cloud_processing_allowed": cloud_processing_allowed,
+            "personal_research_allowed": personal_research_allowed,
+            "local_visualization_allowed": local_visualization_allowed,
+            "redistribution_allowed": redistribution_allowed,
         },
     }
     if provider_name == "alpaca":
@@ -464,6 +504,21 @@ def _load_training_inputs(
     manifest = _load_dataset_manifest(
         job_manifest, job, allow_synthetic=job["dataset"]["provider"] == "synthetic"
     )
+    if job["dataset"]["provider"] != "synthetic":
+        review = manifest["license_review"]
+        if (
+            type(review.get("rights_review_version")) is not int
+            or review["rights_review_version"] != _RIGHTS_REVIEW_VERSION
+        ):
+            raise ValueError("training requires a complete version 2 rights review")
+        if review["personal_research_allowed"] is not True:
+            raise ValueError("training requires affirmative personal-research permission")
+        if review["source_retention_allowed"] is not True:
+            raise ValueError("training requires affirmative source-retention permission")
+        if review["derived_artifacts_allowed"] is not True:
+            raise ValueError("training requires affirmative derived-artifact permission")
+        if review["cloud_processing_allowed"] is not True:
+            raise ValueError("training requires affirmative cloud-processing permission")
     root = _data_directory(dataset_directory)
     bars_bytes = _read_hashed_file(root / "bars.parquet", manifest["files"]["bars.parquet"])
     eligibility_bytes = _read_hashed_file(
@@ -476,7 +531,10 @@ def _load_training_inputs(
         raise ValueError("training dataset Parquet files are invalid") from exc
     bar_columns = set(bars_frame.columns)
     missing_fields = _BAR_FIELDS - bar_columns
-    if not bar_columns <= _BAR_FIELDS or not missing_fields <= _BAR_METADATA_DEFAULTS.keys():
+    if (
+        not bar_columns <= (_BAR_FIELDS | _BAR_OPTIONAL_FIELDS)
+        or not missing_fields <= _BAR_METADATA_DEFAULTS.keys()
+    ):
         raise ValueError("bars.parquet schema does not match DailyOHLCV")
     for name, default in _BAR_METADATA_DEFAULTS.items():
         if name not in bar_columns:
@@ -718,14 +776,17 @@ def _load_dataset_manifest(
             raise ValueError("Alpaca training requires a matching feed and adjustment=all manifest")
     _validate_manifest_file_hashes(manifest["files"])
     review = manifest["license_review"]
-    if not isinstance(review, dict) or set(review) != {
-        "provider_plan",
-        "terms_url",
-        "reviewed_on",
-        "source_retention_allowed",
-        "derived_artifacts_allowed",
-        "cloud_processing_allowed",
-    }:
+    if not isinstance(review, dict):
+        raise ValueError("dataset license review fields are invalid")
+    if "rights_review_version" not in review:
+        if set(review) != _LEGACY_RIGHTS_REVIEW_FIELDS:
+            raise ValueError("dataset license review fields are invalid")
+    elif (
+        type(review["rights_review_version"]) is not int
+        or review["rights_review_version"] != _RIGHTS_REVIEW_VERSION
+        or set(review) != _RIGHTS_REVIEW_V2_FIELDS
+        or any(type(review[field]) is not bool for field in _RIGHTS_REVIEW_V2_SCOPES)
+    ):
         raise ValueError("dataset license review fields are invalid")
     _validate_terms_review(
         provider,
@@ -735,14 +796,10 @@ def _load_dataset_manifest(
         review["derived_artifacts_allowed"],
         review["cloud_processing_allowed"],
     )
-    if (
-        review["source_retention_allowed"] is not True
-        or review["derived_artifacts_allowed"] is not True
-    ):
-        raise ValueError("training requires permission to retain source data and derived artifacts")
-    if review["cloud_processing_allowed"] is not True:
-        raise ValueError("training requires an affirmative cloud-processing attestation")
-    _short_description(review["provider_plan"], "provider_plan")
+    if "rights_review_version" in review:
+        _validate_provider_plan(provider, review["provider_plan"])
+    else:
+        _short_description(review["provider_plan"], "provider_plan")
     return manifest
 
 
@@ -800,7 +857,7 @@ def _validate_terms_review(
     if review_date.isoformat() != reviewed_on or review_date > date.today():
         raise ValueError("reviewed_on must be a valid date no later than today")
     if not all(
-        isinstance(value, bool)
+        type(value) is bool
         for value in (
             source_retention_allowed,
             derived_artifacts_allowed,
@@ -826,6 +883,14 @@ def _short_description(value: Any, name: str) -> None:
         or "\r" in value
     ):
         raise ValueError(f"{name} must be a short nonempty string")
+
+
+def _validate_provider_plan(provider: str, provider_plan: Any) -> None:
+    _short_description(provider_plan, "provider_plan")
+    if provider == "tiingo" and re.search(
+        r"\b(starter|trial)\b", provider_plan, re.IGNORECASE
+    ):
+        raise ValueError("Tiingo Starter/trial plans are not supported for training manifests")
 
 
 def _read_hashed_file(path: Path, expected_sha256: str) -> bytes:

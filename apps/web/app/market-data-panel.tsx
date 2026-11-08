@@ -1,7 +1,7 @@
 "use client";
 
 import { FormEvent, useEffect, useRef, useState } from "react";
-import { api, BackgroundJobStatus, DailyBar, HistoricalDataProvider, MarketDataIngestion, MarketDataQuality, RightsReview, StoredInstrument, Strategy } from "./api-client";
+import { api, AlpacaMarketDataFeed, BackgroundJobStatus, DailyBar, HistoricalDataProvider, MarketDataIngestion, MarketDataQuality, RightsReview, StoredInstrument, Strategy } from "./api-client";
 import { clearPendingIngestion, readPendingIngestion, savePendingIngestion } from "./market-data-pending.mjs";
 import { waitForIngestion } from "./market-data-polling.mjs";
 import { operatorRightsReviewCoverage } from "./market-data-provenance.mjs";
@@ -31,6 +31,34 @@ function dataOrigin(bar: DailyBar) {
   if (bar.data_origin === "provider_api") return "Provider API path (source and rights not independently validated)";
   if (bar.data_origin === "synthetic_generated") return "Synthetic / test data";
   return "Origin unspecified";
+}
+
+function rightsValue(value: boolean | undefined) {
+  if (value === true) return "yes in operator review (unverified)";
+  if (value === false) return "no in operator review (unverified)";
+  return "unknown (not recorded)";
+}
+
+function rightsReviewSummary(review: RightsReview) {
+  const scopes = [
+    `local retention: ${rightsValue(review.local_retention_allowed)}`,
+    `derived artifacts: ${rightsValue(review.derived_artifacts_allowed)}`,
+    `cloud processing: ${rightsValue(review.cloud_processing_allowed)}`,
+  ];
+  if (review.rights_review_version === 2) {
+    scopes.push(
+      `personal research: ${rightsValue(review.personal_research_allowed)}`,
+      `local visualization: ${rightsValue(review.local_visualization_allowed)}`,
+      `redistribution: ${rightsValue(review.redistribution_allowed)}`,
+    );
+  } else if (review.rights_review_version === undefined) {
+    scopes.push(
+      "legacy rights review v1 is incomplete: personal research, local visualization, and redistribution were not recorded and remain unknown",
+    );
+  } else {
+    scopes.push("unrecognized rights review version; personal research, local visualization, and redistribution remain unknown");
+  }
+  return scopes.join(" · ");
 }
 
 function priceChart(bars: DailyBar[]) {
@@ -91,8 +119,9 @@ export default function MarketDataPanel({ onDemoCreated }: { onDemoCreated: (str
   const [pendingRecoverySaved, setPendingRecoverySaved] = useState(true);
   const [refreshExisting, setRefreshExisting] = useState(false);
   const [csvFile, setCsvFile] = useState<File | null>(null);
-  const [csvProvider, setCsvProvider] = useState("");
+  const [csvProvider, setCsvProvider] = useState<HistoricalDataProvider>("tiingo");
   const [csvLicense, setCsvLicense] = useState("");
+  const [csvFeed, setCsvFeed] = useState<AlpacaMarketDataFeed>("iex");
   const [instrumentQuery, setInstrumentQuery] = useState("");
   const [storedInstruments, setStoredInstruments] = useState<StoredInstrument[]>([]);
   const [searchError, setSearchError] = useState("");
@@ -282,8 +311,8 @@ export default function MarketDataPanel({ onDemoCreated }: { onDemoCreated: (str
       setError("Enter a symbol and a valid date range.");
       return;
     }
-    if (!csvFile || !csvProvider.trim() || !csvLicense.trim()) {
-      setError("Choose a CSV file and enter its provider and license labels.");
+    if (!csvFile || !csvLicense.trim()) {
+      setError("Choose a CSV file and enter the plan-tier label from its configured provider review.");
       return;
     }
     const query = { symbol: symbol.trim(), start, end };
@@ -295,12 +324,13 @@ export default function MarketDataPanel({ onDemoCreated }: { onDemoCreated: (str
         query.symbol,
         query.start,
         query.end,
-        csvProvider.trim(),
+        csvProvider,
         csvLicense.trim(),
         csvFile,
+        csvProvider === "alpaca" ? csvFeed : undefined,
       );
       setIngestionStatus(
-        `Imported ${imported.row_count} bars for ${imported.symbol} (${imported.start} to ${imported.end}) with operator-supplied provider and license labels. These labels do not establish legal clearance.`,
+        `Imported ${imported.row_count} bars for ${imported.symbol} (${imported.start} to ${imported.end}) using the configured ${imported.provider} review. The attached review is an operator attestation, not independent proof of provider rights.`,
       );
       try {
         await loadStoredData(query);
@@ -375,11 +405,12 @@ export default function MarketDataPanel({ onDemoCreated }: { onDemoCreated: (str
           <h3 id="market-csv-title" className={styles.workflowTitle}>Import a local CSV</h3>
       <form className="market-controls" onSubmit={importCsv}>
         <label>DAILY BARS CSV<input aria-label="Daily market data CSV" type="file" accept=".csv,text/csv" required disabled={!!busy} onChange={(event) => setCsvFile(event.target.files?.[0] ?? null)} /></label>
-        <label>PROVIDER LABEL<input aria-label="CSV provider label" value={csvProvider} onChange={(event) => setCsvProvider(event.target.value)} maxLength={128} required disabled={!!busy} /></label>
-        <label>LICENSE LABEL<input aria-label="CSV license label" value={csvLicense} onChange={(event) => setCsvLicense(event.target.value)} maxLength={512} required disabled={!!busy} /></label>
+        <label>CSV PROVIDER<select aria-label="CSV provider" value={csvProvider} onChange={(event) => setCsvProvider(event.target.value as HistoricalDataProvider)} required disabled={!!busy}><option value="tiingo">Tiingo</option><option value="alpaca">Alpaca</option></select></label>
+        <label>PLAN TIER LABEL<input aria-label="CSV license label" value={csvLicense} onChange={(event) => setCsvLicense(event.target.value)} maxLength={512} placeholder="Must match the configured review" required disabled={!!busy} /></label>
+        {csvProvider === "alpaca" && <label>ALPACA FEED<select aria-label="Alpaca CSV feed" value={csvFeed} onChange={(event) => setCsvFeed(event.target.value as AlpacaMarketDataFeed)} required disabled={!!busy}><option value="iex">IEX</option><option value="sip">SIP</option><option value="boats">BOATS</option><option value="overnight">Overnight</option></select></label>}
         <button className="market-button secondary" type="submit" disabled={!!busy || !!pendingIngestion}>{busy === "import" ? "Importing…" : "Import CSV locally"}</button>
       </form>
-      <p className="market-help">CSV needs session, symbol, open, high, low, close, and volume columns. You may add adjusted prices, adjusted volume, dividend_cash, split_factor, and corporate_actions_status (unknown, snapshot, or verified). Missing status defaults to unknown. Mark a row verified only as an operator attestation that its corporate-action data is complete for the intended interval; the label is not independent proof. Choose one symbol and date range above. Import only data you have permission to retain and process locally; provider and license labels are operator supplied and do not establish legal clearance.</p>
+      <p className="market-help">CSV needs session, symbol, open, high, low, close, and volume columns. You may add adjusted prices, adjusted volume, dividend_cash, split_factor, and corporate_actions_status (unknown, snapshot, or verified). Missing status defaults to unknown. Mark a row verified only as an operator attestation that its corporate-action data is complete for the intended interval; it is not independent proof. Choose one symbol and date range above. Import requires a configured v2 Tiingo or Alpaca review with local retention allowed. The plan-tier label must match that review; for Alpaca, select its reviewed feed. The attached review is an operator attestation, not independent proof of provider rights.</p>
         </section>
         <section className={styles.workflow} aria-labelledby="market-search-title">
           <h3 id="market-search-title" className={styles.workflowTitle}>Search stored symbols</h3>
@@ -407,7 +438,7 @@ export default function MarketDataPanel({ onDemoCreated }: { onDemoCreated: (str
         <div className="market-subhead">OPERATOR RIGHTS ATTESTATION</div>
         <p>Unverified operator attestation. This does not establish legal clearance.</p>
         <ul>{[...rightsReviews.values()].map((review) => <li key={JSON.stringify(review)}>
-          {review.provider} · {review.plan_tier} · reviewed {review.reviewed_on} · local retention {review.local_retention_allowed ? "permitted by operator review" : "not permitted by operator review"} · derived artifacts {review.derived_artifacts_allowed ? "permitted by operator review" : "not permitted by operator review"} · cloud processing {review.cloud_processing_allowed ? "permitted by operator review" : "not permitted by operator review"} · terms: {review.terms_url}
+          {review.provider} · {review.plan_tier} · reviewed {review.reviewed_on} · {rightsReviewSummary(review)} · terms: {review.terms_url}
         </li>)}</ul>
       </div>}
       {bars && bars.length > 0 && <div className="chart-wrap"><div className="market-subhead">DAILY OHLC · PRICE CURRENCY UNSPECIFIED · VOLUME (SHARES)</div>{priceChart(bars)}<details><summary>View daily OHLCV records</summary><div className="table-scroll" role="region" aria-label="Daily OHLCV records" tabIndex={0}><table><caption>Persisted daily bars · price currency unspecified · volume in shares</caption><thead><tr><th scope="col">Session</th><th scope="col">Open</th><th scope="col">High</th><th scope="col">Low</th><th scope="col">Close</th><th scope="col">Volume (shares)</th></tr></thead><tbody>{bars.map((bar) => <tr key={bar.session}><td>{bar.session}</td><td>{bar.open}</td><td>{bar.high}</td><td>{bar.low}</td><td>{bar.close}</td><td>{bar.volume}</td></tr>)}</tbody></table></div></details></div>}

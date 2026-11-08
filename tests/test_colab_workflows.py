@@ -40,6 +40,23 @@ def _optimizer_fill_entry(quantity):
     return LedgerEntry(fill, 0.0, 0.0)
 
 
+def _v2_provider_rights_review(**updates):
+    review = {
+        "rights_review_version": 2,
+        "provider_plan": "reviewed provider plan",
+        "terms_url": "https://example.com/terms",
+        "reviewed_on": "2026-01-01",
+        "personal_research_allowed": True,
+        "source_retention_allowed": True,
+        "derived_artifacts_allowed": True,
+        "cloud_processing_allowed": True,
+        "local_visualization_allowed": False,
+        "redistribution_allowed": False,
+    }
+    review.update(updates)
+    return review
+
+
 class ColabWorkflowValidationTests(unittest.TestCase):
     def test_source_revision_requires_matching_clean_checkout(self):
         revision = "a" * 40
@@ -92,6 +109,76 @@ class ColabWorkflowValidationTests(unittest.TestCase):
                         workflow(WORKFLOWS.argparse.Namespace(source_revision=revision))
                 check_revision.assert_called_once_with(revision)
                 load_inputs.assert_not_called()
+
+    def test_training_and_search_require_explicit_v2_colab_rights_before_work(self):
+        revision = "c" * 40
+        job = {"dataset": {"provider": "tiingo"}}
+        valid_manifest = json.dumps(
+            {"license_review": _v2_provider_rights_review()}
+        ).encode()
+        WORKFLOWS._require_colab_rights_review(job, valid_manifest, "training")
+
+        legacy = {
+            "source_retention_allowed": True,
+            "derived_artifacts_allowed": True,
+            "cloud_processing_allowed": True,
+        }
+        invalid_reviews = [(legacy, "missing v2 marker")]
+        invalid_reviews.append(
+            (_v2_provider_rights_review(rights_review_version=True), "non-integer version")
+        )
+        invalid_reviews.append(
+            (_v2_provider_rights_review(rights_review_version=1), "legacy version marker")
+        )
+        for field in WORKFLOWS._COLAB_REQUIRED_RIGHTS_REVIEW_FIELDS:
+            invalid_reviews.extend(
+                (
+                    (_v2_provider_rights_review(**{field: False}), f"{field} false"),
+                    (_v2_provider_rights_review(**{field: 1}), f"{field} non-boolean"),
+                )
+            )
+        for field in ("local_visualization_allowed", "redistribution_allowed"):
+            invalid_reviews.append(
+                (_v2_provider_rights_review(**{field: 1}), f"{field} non-boolean")
+            )
+        WORKFLOWS._require_colab_rights_review(
+            job,
+            json.dumps(
+                {"license_review": _v2_provider_rights_review(
+                    local_visualization_allowed=False, redistribution_allowed=False
+                )}
+            ).encode(),
+            "search",
+        )
+        for review, reason in invalid_reviews:
+            with self.subTest(reason=reason):
+                manifest_bytes = json.dumps({"license_review": review}).encode()
+                with self.assertRaisesRegex(ValueError, "rights_review_version=2"):
+                    WORKFLOWS._require_colab_rights_review(job, manifest_bytes, "training")
+
+        synthetic_job = {"dataset": {"provider": "synthetic"}}
+        WORKFLOWS._require_colab_rights_review(synthetic_job, b"{}", "training")
+        WORKFLOWS._require_colab_rights_review(synthetic_job, b"{}", "search")
+
+        legacy_manifest = json.dumps({"license_review": legacy}).encode()
+        args = WORKFLOWS.argparse.Namespace(
+            source_revision=revision,
+            output_root=Path("/tmp/colab-workflow-test-output"),
+            run_directory=Path("/tmp/colab-workflow-missing-run"),
+        )
+        for workflow, operation_name in (
+            (WORKFLOWS.train, "run_training_job"),
+            (WORKFLOWS.search, "run_hyperparameter_search"),
+        ):
+            with self.subTest(workflow=workflow.__name__):
+                with (
+                    patch.object(WORKFLOWS, "_require_clean_source_revision", return_value=revision),
+                    patch.object(WORKFLOWS, "_inputs", return_value=(b"job", legacy_manifest, job)),
+                    patch.object(WORKFLOWS, operation_name) as operation,
+                ):
+                    with self.assertRaisesRegex(ValueError, "rights_review_version=2"):
+                        workflow(args)
+                operation.assert_not_called()
 
     def test_synthetic_backtest_rejects_unpinned_or_dirty_source_before_generation(self):
         revision = "a" * 40
@@ -419,7 +506,7 @@ class ColabWorkflowValidationTests(unittest.TestCase):
         manifest = {
             "files": {"bars.parquet": "b" * 64},
             "provider": "tiingo",
-            "license_review": {"cloud_processing_allowed": True},
+            "license_review": _v2_provider_rights_review(),
         }
         manifest_bytes = json.dumps(manifest, sort_keys=True).encode()
         bundle = b"model bytes"
@@ -477,6 +564,19 @@ class ColabWorkflowValidationTests(unittest.TestCase):
             )
             self.assertEqual(validated_result, result)
             self.assertEqual(validated_comparison, comparison)
+            malformed_comparison = {
+                **comparison,
+                "license_review": _v2_provider_rights_review(derived_artifacts_allowed=1),
+            }
+            with self.assertRaisesRegex(ValueError, "model comparison"):
+                WORKFLOWS._validate_training_outputs(
+                    manifest_bytes,
+                    job,
+                    bundle,
+                    json.dumps(result).encode(),
+                    json.dumps(malformed_comparison).encode(),
+                    revision,
+                )
             duplicate_result_json = json.dumps(result).encode().replace(
                 b'"job_id": "run-1"', b'"job_id": "ignored", "job_id": "run-1"', 1
             )
@@ -564,6 +664,71 @@ class ColabWorkflowValidationTests(unittest.TestCase):
                     "c" * 40,
                 )
 
+    def test_legacy_provider_comparison_remains_readable_without_inferred_scopes(self):
+        legacy_review = {
+            "provider_plan": "legacy provider plan",
+            "terms_url": "https://example.com/terms",
+            "reviewed_on": "2026-01-01",
+            "source_retention_allowed": True,
+            "derived_artifacts_allowed": True,
+            "cloud_processing_allowed": True,
+        }
+        manifest = {
+            "files": {"bars.parquet": "b" * 64},
+            "provider": "tiingo",
+            "license_review": legacy_review,
+        }
+        manifest_bytes = json.dumps(manifest, sort_keys=True).encode()
+        manifest_hash = hashlib.sha256(manifest_bytes).hexdigest()
+        bundle = b"legacy model bytes"
+        revision = "a" * 40
+        job = {
+            "job_id": "legacy-run",
+            "dataset": {"provider": "tiingo", "manifest_sha256": manifest_hash},
+            "model": {"type": "ridge", "alpha": 1.0},
+            "output_schema": {
+                "required": [
+                    "job_id", "model_type", "settings", "validation_mse",
+                    "model_bundle_sha256", "dataset_manifest_sha256", "input_files_sha256",
+                ]
+            },
+        }
+        result = {
+            "job_id": job["job_id"],
+            "model_type": "ridge",
+            "settings": job["model"],
+            "validation_mse": 0.25,
+            "model_bundle_sha256": hashlib.sha256(bundle).hexdigest(),
+            "dataset_manifest_sha256": manifest_hash,
+            "input_files_sha256": manifest["files"],
+        }
+        comparison = {
+            "format": "quantlab-model-comparison-v2",
+            "job_id": job["job_id"],
+            "dataset_manifest_sha256": manifest_hash,
+            "input_files_sha256": manifest["files"],
+            "license_review": legacy_review,
+            "report": {"verification_status": "unverified"},
+        }
+        metadata = {
+            "training_job": job,
+            "validation_mse": result["validation_mse"],
+            "source_revision": revision,
+        }
+        with patch.object(WORKFLOWS, "load_model_bundle", return_value=(None, metadata)):
+            _, validated_comparison = WORKFLOWS._validate_training_outputs(
+                manifest_bytes,
+                job,
+                bundle,
+                json.dumps(result).encode(),
+                json.dumps(comparison).encode(),
+                revision,
+            )
+
+        self.assertEqual(validated_comparison["license_review"], legacy_review)
+        self.assertNotIn("rights_review_version", validated_comparison["license_review"])
+        self.assertNotIn("personal_research_allowed", validated_comparison["license_review"])
+
     def test_search_rejects_a_run_directory_with_different_job_or_manifest(self):
         revision = "c" * 40
         job_bundle = b"requested training job"
@@ -638,7 +803,7 @@ class ColabWorkflowValidationTests(unittest.TestCase):
     def test_search_output_checks_license_revision_inputs_and_candidate(self):
         manifest = {
             "files": {"bars.parquet": "b" * 64},
-            "license_review": {"cloud_processing_allowed": True},
+            "license_review": _v2_provider_rights_review(),
         }
         manifest_bytes = json.dumps(manifest, sort_keys=True).encode()
         candidate_bytes = b'[{"model": "ridge", "alpha": 0.5}]'
@@ -693,8 +858,19 @@ class ColabWorkflowValidationTests(unittest.TestCase):
                         source_revision,
                         job_sha256,
                     )
+        report["license_review"] = _v2_provider_rights_review(personal_research_allowed=1)
+        with self.assertRaisesRegex(ValueError, "rights_review_version=2"):
+            WORKFLOWS._validate_search(
+                report,
+                candidates,
+                candidate_bytes,
+                job,
+                manifest_bytes,
+                source_revision,
+                job_sha256,
+            )
         report["license_review"] = {"cloud_processing_allowed": False}
-        with self.assertRaisesRegex(ValueError, "provenance/status"):
+        with self.assertRaisesRegex(ValueError, "rights_review_version=2"):
             WORKFLOWS._validate_search(
                 report,
                 candidates,

@@ -3,6 +3,7 @@ import json
 import os
 import tempfile
 import unittest
+from dataclasses import replace
 from datetime import date
 from pathlib import Path
 
@@ -22,21 +23,52 @@ from quantlab_core import (
     SimulatedOrderFill,
     SymbolSignal,
     analyze_backtest,
+    is_verified_synthetic_bar,
     input_bars_sha256,
+    verifiable_synthetic_daily_bars,
 )
+from quantlab_core.backtest_store import _bar_data
+
+
+_AUTO_RIGHTS_REVIEW = object()
+
+
+def review_json_v2(provider="Tiingo", **overrides):
+    review = {
+        "rights_review_version": 2,
+        "provider": provider,
+        "plan_tier": "Test-only fixture",
+        "terms_url": {
+            "Tiingo": "https://www.tiingo.com/terms",
+            "Alpaca": "https://alpaca.markets/terms",
+        }.get(provider, "https://example.invalid/terms"),
+        "reviewed_on": "2024-01-02",
+        "local_retention_allowed": True,
+        "derived_artifacts_allowed": True,
+        "cloud_processing_allowed": True,
+        "personal_research_allowed": True,
+        "local_visualization_allowed": True,
+        "redistribution_allowed": False,
+    }
+    if provider == "Alpaca":
+        review["feed"] = "iex"
+    review.update(overrides)
+    return json.dumps(review, sort_keys=True, separators=(",", ":"))
 
 
 def bar(
     close=1234.5,
-    provider="fixture",
+    provider="Tiingo",
     license="internal",
     symbol="SPY",
     session=date(2024, 4, 1),
     data_origin="unspecified",
     corporate_actions_status="unknown",
     corporate_action_events=(),
-    rights_review_json=None,
+    rights_review_json=_AUTO_RIGHTS_REVIEW,
 ):
+    if rights_review_json is _AUTO_RIGHTS_REVIEW:
+        rights_review_json = review_json_v2(provider)
     return DailyOHLCV(
         symbol,
         session,
@@ -228,18 +260,22 @@ class BacktestArtifactStoreTests(unittest.TestCase):
             self.assertIsNone(persisted["tracking_error"])
             self.assertIsNone(persisted["information_ratio"])
 
-    def test_provider_label_with_key_substring_is_accepted(self):
+    def test_unsupported_provider_label_is_rejected_before_write(self):
         with tempfile.TemporaryDirectory() as temporary:
-            run_id = BacktestArtifactStore(temporary).write(
-                result(),
-                performance(),
-                code_revision=REVISION,
-                parameters=PARAMETERS,
-                events=(),
-                bars=[bar(provider="MonkeyData")],
-            )
-            manifest = json.loads((Path(temporary) / f"{run_id}.json").read_text())["manifest"]
-            self.assertEqual(manifest["provider_labels"], ["MonkeyData"])
+            store = BacktestArtifactStore(Path(temporary) / "store")
+            callback_ids = []
+            with self.assertRaisesRegex(ValueError, "does not affirm"):
+                store.write(
+                    result(),
+                    performance(),
+                    code_revision=REVISION,
+                    parameters=PARAMETERS,
+                    events=(),
+                    bars=[bar(provider="MonkeyData", data_origin="operator_csv")],
+                    on_run_id=callback_ids.append,
+                )
+            self.assertFalse(store.root.exists())
+            self.assertEqual(callback_ids, [])
 
     def test_tiingo_license_provenance_is_accepted(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -271,11 +307,7 @@ class BacktestArtifactStoreTests(unittest.TestCase):
             license_label = (
                 "Alpaca historical bars feed=overnight; adjustment=all; rights unverified"
             )
-            review = json.dumps(
-                {"provider": "Alpaca", "derived_artifacts_allowed": True},
-                sort_keys=True,
-                separators=(",", ":"),
-            )
+            review = review_json_v2(provider="Alpaca", feed="overnight")
             run_id = store.write(
                 result(),
                 performance(),
@@ -293,6 +325,30 @@ class BacktestArtifactStoreTests(unittest.TestCase):
             )
             manifest = json.loads((Path(temporary) / f"{run_id}.json").read_text())["manifest"]
             self.assertEqual(manifest["license_labels"], [license_label])
+
+    def test_alpaca_review_feed_must_match_bar_provenance_before_write(self):
+        review = review_json_v2(provider="Alpaca", feed="iex")
+        input_bar = bar(
+            provider="Alpaca",
+            license="Alpaca historical bars feed=overnight; adjustment=all; rights unverified",
+            data_origin="provider_api",
+            rights_review_json=review,
+        )
+        with tempfile.TemporaryDirectory() as temporary:
+            store = BacktestArtifactStore(Path(temporary) / "store")
+            callback_ids = []
+            with self.assertRaisesRegex(ValueError, "does not affirm"):
+                store.write(
+                    result(),
+                    analyze_backtest(result(), [input_bar]),
+                    code_revision=REVISION,
+                    parameters=PARAMETERS,
+                    events=(),
+                    bars=[input_bar],
+                    on_run_id=callback_ids.append,
+                )
+            self.assertFalse(store.root.exists())
+            self.assertEqual(callback_ids, [])
 
     def test_license_labels_reject_camel_case_credentials(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -360,8 +416,12 @@ class BacktestArtifactStoreTests(unittest.TestCase):
             self.assertNotEqual(unspecified["input_bars_sha256"], snapshot["input_bars_sha256"])
 
     def test_manifest_records_deduplicated_unverified_operator_attestations(self):
-        first_review = '{"plan_tier":"Team","provider":"Tiingo","reviewed_on":"2026-10-17"}'
-        second_review = '{"plan_tier":"Team","provider":"Tiingo","reviewed_on":"2026-10-18"}'
+        first_review = review_json_v2(
+            plan_tier="Team", provider="Tiingo", reviewed_on="2026-10-17"
+        )
+        second_review = review_json_v2(
+            plan_tier="Team", provider="Tiingo", reviewed_on="2026-10-18"
+        )
         with tempfile.TemporaryDirectory() as temporary:
             store = BacktestArtifactStore(temporary)
             base = bar(provider="Tiingo", license="reviewed")
@@ -461,6 +521,233 @@ class BacktestArtifactStoreTests(unittest.TestCase):
                 )
             self.assertFalse(store.root.exists())
 
+    def test_requires_v2_action_rights_before_retaining_non_synthetic_bars(self):
+        legacy_review = json.dumps(
+            {
+                "provider": "Tiingo",
+                "plan_tier": "Professional",
+                "terms_url": "https://app.tiingo.com/tos/",
+                "reviewed_on": "2026-10-17",
+                "local_retention_allowed": True,
+                "derived_artifacts_allowed": True,
+                "cloud_processing_allowed": True,
+            },
+            sort_keys=True,
+            separators=(",", ":"),
+        )
+        missing_alpaca_feed = json.loads(review_json_v2(provider="Alpaca"))
+        del missing_alpaca_feed["feed"]
+        missing_alpaca_feed_json = json.dumps(
+            missing_alpaca_feed, sort_keys=True, separators=(",", ":")
+        )
+        extra_field_review = json.loads(review_json_v2(provider="Tiingo"))
+        extra_field_review["operator_note"] = "reviewed"
+        extra_field_review_json = json.dumps(
+            extra_field_review, sort_keys=True, separators=(",", ":")
+        )
+        strict_bool_fields = (
+            "local_retention_allowed",
+            "derived_artifacts_allowed",
+            "cloud_processing_allowed",
+            "personal_research_allowed",
+            "local_visualization_allowed",
+            "redistribution_allowed",
+        )
+        denied_reviews = (
+            ("Tiingo", None),
+            ("", review_json_v2(provider="")),
+            ("Tiingo", legacy_review),
+            (
+                "Tiingo",
+                review_json_v2(provider="Tiingo", rights_review_version=True),
+            ),
+            ("Tiingo", review_json_v2(provider="OtherProvider")),
+            ("OtherProvider", review_json_v2(provider="OtherProvider")),
+            ("Tiingo", extra_field_review_json),
+            (
+                "Tiingo",
+                review_json_v2(provider="Tiingo", terms_url="https://example.com/terms"),
+            ),
+            (
+                "Alpaca",
+                review_json_v2(provider="Alpaca", terms_url="https://tiingo.com/terms"),
+            ),
+            ("Tiingo", review_json_v2(provider="Tiingo", plan_tier="Starter plan")),
+            ("Tiingo", review_json_v2(provider="Tiingo", plan_tier="free trial")),
+            (
+                "Tiingo",
+                review_json_v2(provider="Tiingo", local_retention_allowed=False),
+            ),
+            (
+                "Tiingo",
+                review_json_v2(provider="Tiingo", personal_research_allowed=False),
+            ),
+            (
+                "Tiingo",
+                review_json_v2(provider="Tiingo", derived_artifacts_allowed=False),
+            ),
+            (
+                "Tiingo",
+                review_json_v2(provider="Tiingo", local_visualization_allowed=False),
+            ),
+            ("Alpaca", review_json_v2(provider="Alpaca", feed="invalid")),
+            ("Alpaca", missing_alpaca_feed_json),
+            ("Tiingo", review_json_v2(provider="Tiingo", feed="iex")),
+            ("Tiingo", "null"),
+            ("Tiingo", "{"),
+        ) + tuple(
+            ("Tiingo", review_json_v2(provider="Tiingo", **{field: 1}))
+            for field in strict_bool_fields
+        ) + (
+            ("Alpaca", review_json_v2(provider="Alpaca", feed=["iex"])),
+            ("Alpaca", review_json_v2(provider="Alpaca", feed={"name": "iex"})),
+        )
+        for provider, review_json in denied_reviews:
+            with (
+                self.subTest(
+                    provider=provider,
+                    review_json=review_json,
+                ),
+                tempfile.TemporaryDirectory() as temporary,
+            ):
+                store = BacktestArtifactStore(Path(temporary) / "store")
+                license_label = "internal"
+                if (
+                    provider == "Alpaca"
+                    and isinstance(review_json, str)
+                    and review_json not in ("null", "{")
+                ):
+                    review_fields = json.loads(review_json)
+                    feed = review_fields.get("feed") if isinstance(review_fields, dict) else None
+                    if isinstance(feed, str) and feed in {"iex", "sip", "boats", "overnight"}:
+                        license_label = (
+                            f"Alpaca historical bars feed={feed}; adjustment=all; rights unverified"
+                        )
+                input_bar = bar(
+                    provider=provider,
+                    license=license_label,
+                    data_origin="operator_csv",
+                    rights_review_json=(
+                        None if review_json in ("null", "{") else review_json
+                    ),
+                )
+                callback_ids = []
+
+                if review_json in ("null", "{"):
+                    object.__setattr__(input_bar, "rights_review_json", review_json)
+
+                with self.assertRaises(ValueError):
+                    store.write(
+                        result(),
+                        performance(),
+                        code_revision=REVISION,
+                        parameters=PARAMETERS,
+                        events=(),
+                        bars=[input_bar],
+                        on_run_id=callback_ids.append,
+                    )
+
+                self.assertFalse(store.root.exists())
+                self.assertEqual(callback_ids, [])
+
+    def test_local_backtest_does_not_require_redistribution_rights(self):
+        review = review_json_v2(provider="Tiingo", redistribution_allowed=False)
+        with tempfile.TemporaryDirectory() as temporary:
+            store = BacktestArtifactStore(Path(temporary) / "store")
+            run_id = store.write(
+                result(),
+                performance(),
+                code_revision=REVISION,
+                parameters=PARAMETERS,
+                events=(),
+                bars=[bar(provider="Tiingo", rights_review_json=review)],
+            )
+            self.assertTrue((store.root / f"{run_id}.json").is_file())
+
+    def test_synthetic_provider_label_does_not_exempt_operator_csv_from_rights_review(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            store = BacktestArtifactStore(Path(temporary) / "store")
+            with self.assertRaisesRegex(ValueError, "does not affirm"):
+                store.write(
+                    result(),
+                    performance(),
+                    code_revision=REVISION,
+                    parameters=PARAMETERS,
+                    events=(),
+                    bars=[
+                        bar(
+                            provider="synthetic",
+                            data_origin="operator_csv",
+                            rights_review_json=None,
+                        )
+                    ],
+                )
+            self.assertFalse(store.root.exists())
+
+    def test_generated_synthetic_bars_remain_rights_free(self):
+        synthetic_bar = verifiable_synthetic_daily_bars(
+            ("SPY",), (date(2024, 4, 1),), seed=17
+        )[0]
+        synthetic_performance = analyze_backtest(result(), [synthetic_bar])
+        self.assertTrue(is_verified_synthetic_bar(synthetic_bar))
+        with tempfile.TemporaryDirectory() as temporary:
+            store = BacktestArtifactStore(Path(temporary) / "store")
+            run_id = store.write(
+                result(),
+                synthetic_performance,
+                code_revision=REVISION,
+                parameters=PARAMETERS,
+                events=(),
+                bars=[synthetic_bar],
+            )
+            self.assertTrue((store.root / f"{run_id}.json").is_file())
+
+    def test_synthetic_labels_without_valid_generator_provenance_fail_before_write(self):
+        generated = verifiable_synthetic_daily_bars(
+            ("SPY",), (date(2024, 4, 1),), seed=23
+        )[0]
+        changed_raw_value = replace(
+            generated,
+            high=generated.high + 1,
+            close=generated.close + 1,
+        )
+        invalid_version = replace(
+            generated,
+            synthetic_provenance_json=json.dumps(
+                {
+                    "generator_id": "quantlab_core.verifiable_synthetic_daily_bars",
+                    "generator_version": 2,
+                    "seed": 23,
+                },
+                sort_keys=True,
+                separators=(",", ":"),
+            ),
+        )
+        missing_provenance = bar(
+            provider="synthetic",
+            data_origin="synthetic_generated",
+            rights_review_json=None,
+        )
+        invalid_bars = (missing_provenance, changed_raw_value, invalid_version)
+        for input_bar in invalid_bars:
+            with self.subTest(input_bar=input_bar), tempfile.TemporaryDirectory() as temporary:
+                store = BacktestArtifactStore(Path(temporary) / "store")
+                callback_ids = []
+                with self.assertRaisesRegex(
+                    ValueError, "synthetic generated bar provenance is invalid"
+                ):
+                    store.write(
+                        result(),
+                        analyze_backtest(result(), [input_bar]),
+                        code_revision=REVISION,
+                        parameters=PARAMETERS,
+                        events=(),
+                        bars=[input_bar],
+                        on_run_id=callback_ids.append,
+                    )
+                self.assertFalse(store.root.exists())
+                self.assertEqual(callback_ids, [])
+
     def test_write_is_canonical_idempotent_and_never_persists_bars(self):
         with tempfile.TemporaryDirectory() as temporary:
             store = BacktestArtifactStore(temporary)
@@ -488,11 +775,22 @@ class BacktestArtifactStoreTests(unittest.TestCase):
             path = Path(temporary) / f"{run_id}.json"
             artifact_text = path.read_text()
             self.assertNotIn("1234.5", artifact_text)
-            self.assertEqual(json.loads(artifact_text)["manifest"]["provider_labels"], ["fixture"])
+            self.assertEqual(json.loads(artifact_text)["manifest"]["provider_labels"], ["Tiingo"])
             self.assertEqual(json.loads(artifact_text)["manifest"]["license_labels"], ["internal"])
             self.assertEqual(store.read(run_id, bars=bars)["run_id"], run_id)
             with self.assertRaisesRegex(ValueError, "fingerprint"):
                 store.read(run_id, bars=[bar(close=1234.6)])
+
+    def test_fingerprint_omits_absent_synthetic_provenance_for_legacy_bars(self):
+        ordinary_bar = bar()
+        generated_bar = verifiable_synthetic_daily_bars(
+            ("SPY",), (ordinary_bar.session,), seed=29
+        )[0]
+        self.assertNotIn("synthetic_provenance_json", _bar_data(ordinary_bar))
+        self.assertEqual(
+            _bar_data(generated_bar)["synthetic_provenance_json"],
+            generated_bar.synthetic_provenance_json,
+        )
 
     def test_conflicting_artifact_and_credential_metadata_are_rejected(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -524,12 +822,16 @@ class BacktestArtifactStoreTests(unittest.TestCase):
             "eligibility_source": "fixture",
             "files": {"bars.parquet": "a" * 64, "eligibility.parquet": "b" * 64},
             "license_review": {
+                "rights_review_version": 2,
                 "provider_plan": "retention-permitted plan",
                 "terms_url": "https://www.tiingo.com/terms",
                 "reviewed_on": "2024-01-02",
                 "source_retention_allowed": True,
                 "derived_artifacts_allowed": True,
-                "cloud_processing_allowed": True,
+                "cloud_processing_allowed": False,
+                "personal_research_allowed": True,
+                "local_visualization_allowed": True,
+                "redistribution_allowed": False,
             },
         }
         dataset_manifest_sha256 = hashlib.sha256(
@@ -575,6 +877,100 @@ class BacktestArtifactStoreTests(unittest.TestCase):
                 persisted_parameters["model_dataset_license_review"],
                 model_parameters["model_dataset_license_review"],
             )
+            legacy_review = {
+                key: value
+                for key, value in model_parameters[
+                    "model_dataset_license_review"
+                ].items()
+                if key
+                in {
+                    "provider_plan",
+                    "terms_url",
+                    "reviewed_on",
+                    "source_retention_allowed",
+                    "derived_artifacts_allowed",
+                    "cloud_processing_allowed",
+                }
+            }
+            legacy_manifest = {
+                **dataset_manifest,
+                "license_review": legacy_review,
+            }
+            legacy_manifest_sha256 = hashlib.sha256(
+                (
+                    json.dumps(
+                        legacy_manifest,
+                        sort_keys=True,
+                        separators=(",", ":"),
+                    )
+                    + "\n"
+                ).encode()
+            ).hexdigest()
+            with tempfile.TemporaryDirectory() as denied_temporary:
+                denied_store = BacktestArtifactStore(
+                    Path(denied_temporary) / "store"
+                )
+                callback_ids = []
+                with self.assertRaisesRegex(
+                    ValueError, "registered model dataset review"
+                ):
+                    denied_store.write(
+                        result(),
+                        performance(),
+                        code_revision=REVISION,
+                        parameters={
+                            **PARAMETERS,
+                            **model_parameters,
+                            "model_dataset_manifest": legacy_manifest,
+                            "model_dataset_manifest_sha256": legacy_manifest_sha256,
+                            "model_dataset_license_review": legacy_review,
+                        },
+                        events=(),
+                        bars=[bar()],
+                        on_run_id=callback_ids.append,
+                    )
+                self.assertFalse(denied_store.root.exists())
+                self.assertEqual(callback_ids, [])
+            trial_review = {
+                **model_parameters["model_dataset_license_review"],
+                "provider_plan": "Free trial plan",
+            }
+            trial_manifest = {**dataset_manifest, "license_review": trial_review}
+            trial_manifest_sha256 = hashlib.sha256(
+                (
+                    json.dumps(
+                        trial_manifest,
+                        sort_keys=True,
+                        separators=(",", ":"),
+                    )
+                    + "\n"
+                ).encode()
+            ).hexdigest()
+            with tempfile.TemporaryDirectory() as denied_temporary:
+                denied_store = BacktestArtifactStore(
+                    Path(denied_temporary) / "store"
+                )
+                callback_ids = []
+                with self.assertRaisesRegex(
+                    ValueError, "registered model dataset review"
+                ):
+                    denied_store.write(
+                        result(),
+                        performance(),
+                        code_revision=REVISION,
+                        parameters={
+                            **PARAMETERS,
+                            **model_parameters,
+                            "model_dataset_manifest": trial_manifest,
+                            "model_dataset_manifest_sha256": trial_manifest_sha256,
+                            "model_dataset_license_review": trial_review,
+                        },
+                        events=(),
+                        bars=[bar()],
+                        on_run_id=callback_ids.append,
+                    )
+                self.assertFalse(denied_store.root.exists())
+                self.assertEqual(callback_ids, [])
             with self.assertRaisesRegex(ValueError, "registered model dataset manifest"):
                 store.write(
                     result(),
@@ -622,6 +1018,10 @@ class BacktestArtifactStoreTests(unittest.TestCase):
                 )
             for invalid_review in (
                 None,
+                {
+                    **model_parameters["model_dataset_license_review"],
+                    "cloud_processing_allowed": 1,
+                },
                 {
                     **model_parameters["model_dataset_license_review"],
                     "derived_artifacts_allowed": False,
@@ -704,8 +1104,10 @@ class BacktestArtifactStoreTests(unittest.TestCase):
                 bars=[
                     bar(),
                     bar(
-                        provider="other",
-                        license="research",
+                        provider="Alpaca",
+                        license=(
+                            "Alpaca historical bars feed=iex; adjustment=all; rights unverified"
+                        ),
                         symbol="QQQ",
                         session=date(2024, 4, 2),
                     ),
@@ -713,13 +1115,20 @@ class BacktestArtifactStoreTests(unittest.TestCase):
                 **kwargs,
             )
             manifest = store.read(run_id)["manifest"]
-            self.assertEqual(manifest["provider_labels"], ["fixture", "other"])
-            self.assertEqual(manifest["license_labels"], ["internal", "research"])
-            with self.assertRaisesRegex(ValueError, "safe label"):
-                store.write(result(), performance(), bars=[bar(provider="")], **kwargs)
+            self.assertEqual(manifest["provider_labels"], ["Alpaca", "Tiingo"])
+            self.assertEqual(
+                manifest["license_labels"],
+                [
+                    "Alpaca historical bars feed=iex; adjustment=all; rights unverified",
+                    "internal",
+                ],
+            )
             with self.assertRaisesRegex(ValueError, "credential-like"):
                 store.write(
-                    result(), performance(), bars=[bar(provider="token=hidden")], **kwargs
+                    result(),
+                    performance(),
+                    bars=[bar(license="token=hidden")],
+                    **kwargs,
                 )
 
     def test_metrics_are_recomputed_and_events_are_canonical_unique(self):
