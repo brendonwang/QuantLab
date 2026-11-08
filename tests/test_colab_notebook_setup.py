@@ -823,6 +823,10 @@ class ColabNotebookSetupTests(unittest.TestCase):
             if '"release-clean-runtime-setup"' in cell
             and "COLAB_CLEAN_RUNTIME_SETUP=PASS" in cell
         )
+        self.assertIn(
+            '"locked uv toolchain": Path("/content/quantlab-tools/uv-0.11.14")',
+            preflight,
+        )
         self.assertIn("Playwright browser cache", preflight)
         self.assertIn("run_verification_check", clean_setup)
         self.assertIn("COLAB_CLEAN_RUNTIME_SETUP=PASS", clean_setup)
@@ -832,6 +836,7 @@ class ColabNotebookSetupTests(unittest.TestCase):
             if cell.get("id") == "clean-runtime-release-gate"
         )
         self.assertIn("setup-only gate", clean_gate)
+        self.assertIn("locked uv toolchain", clean_gate)
         self.assertIn("Record full-suite, Ruff, browser-smoke", clean_gate)
         self.assertIn("run the first code cell under Change-based verification tiers", clean_gate)
         clean_setup_instructions = next(

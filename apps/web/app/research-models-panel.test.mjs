@@ -77,6 +77,14 @@ test("Research / Models data tables expose explicit column headers", () => {
   assert.ok(headers.every(([, attributes]) => /\bscope="col"/.test(attributes)));
 });
 
+test("expanded model and experiment JSON wraps on narrow screens", () => {
+  const panel = readFileSync(new URL("./research-models-panel.tsx", import.meta.url), "utf8");
+  const preElements = [...panel.matchAll(/<pre\b([^>]*)>/g)];
+
+  assert.equal(preElements.length, 3);
+  assert.ok(preElements.every(([, attributes]) => /style=\{\{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" \}\}/.test(attributes)));
+});
+
 test("synthetic comparison reports are labeled as diagnostics without provider rights claims", () => {
   const panel = readFileSync(new URL("./research-models-panel.tsx", import.meta.url), "utf8");
 

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { horizontalNavigationScrollLeft, mobileNavigationScrollBehavior } from "./navigation-shell.mjs";
+import { documentNavigationScrollBehavior, horizontalNavigationScrollLeft, mobileNavigationScrollBehavior } from "./navigation-shell.mjs";
 
 test("mobile navigation scrolls a hash-selected tab into view", () => {
   assert.equal(horizontalNavigationScrollLeft({ currentScrollLeft: 0, viewportLeft: 10, viewportRight: 110, itemLeft: 120, itemRight: 160 }), 50);
@@ -12,6 +12,11 @@ test("mobile navigation scrolls a hash-selected tab into view", () => {
 test("mobile navigation respects reduced-motion preferences", () => {
   assert.equal(mobileNavigationScrollBehavior(true), "instant");
   assert.equal(mobileNavigationScrollBehavior(false), "smooth");
+});
+
+test("section navigation disables document smooth scrolling when reduced motion is preferred", () => {
+  assert.equal(documentNavigationScrollBehavior(true, "smooth"), "auto");
+  assert.equal(documentNavigationScrollBehavior(false, "smooth"), "smooth");
 });
 
 test("sidebar navigation remains reachable when its contents exceed viewport height", () => {

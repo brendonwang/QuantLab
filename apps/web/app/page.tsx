@@ -11,7 +11,7 @@ import PaperTradingPanel from "./paper-trading-panel";
 import SettingsPanel from "./settings-panel";
 import ResearchModelsPanel from "./research-models-panel";
 import SectionHeading from "./section-heading";
-import { horizontalNavigationScrollLeft, mobileNavigationScrollBehavior } from "./navigation-shell.mjs";
+import { documentNavigationScrollBehavior, horizontalNavigationScrollLeft, mobileNavigationScrollBehavior } from "./navigation-shell.mjs";
 
 export default function Home() {
   const [health, setHealth] = useState<"loading" | "online" | "offline">("loading");
@@ -47,6 +47,21 @@ export default function Home() {
     syncSection();
     window.addEventListener("hashchange", syncSection);
     return () => window.removeEventListener("hashchange", syncSection);
+  }, []);
+
+  useEffect(() => {
+    const documentElement = document.documentElement;
+    const previousBehavior = documentElement.style.scrollBehavior;
+    const motionPreference = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const syncScrollBehavior = () => {
+      documentElement.style.scrollBehavior = documentNavigationScrollBehavior(motionPreference.matches, previousBehavior);
+    };
+    syncScrollBehavior();
+    motionPreference.addEventListener("change", syncScrollBehavior);
+    return () => {
+      motionPreference.removeEventListener("change", syncScrollBehavior);
+      documentElement.style.scrollBehavior = previousBehavior;
+    };
   }, []);
 
   useEffect(() => {
@@ -219,6 +234,7 @@ export default function Home() {
     setOperationError("");
     try {
       await api.archiveStrategy(strategy.id);
+      setStrategies(current => current.filter(item => item.id !== strategy.id));
       if (editingId === strategy.id) resetStrategyForm();
       await loadStrategies();
     } catch (err) {

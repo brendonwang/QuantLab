@@ -5824,7 +5824,14 @@ def list_backtests(
     query = select(BacktestJob)
     if status is not None:
         query = query.where(BacktestJob.status == status)
-    jobs = session.scalars(query.order_by(BacktestJob.id.desc()).limit(limit)).all()
+    if status == "completed":
+        ordering = (
+            func.coalesce(BacktestJob.finished_at, BacktestJob.created_at).desc(),
+            BacktestJob.id.desc(),
+        )
+    else:
+        ordering = (BacktestJob.id.desc(),)
+    jobs = session.scalars(query.order_by(*ordering).limit(limit)).all()
     if status is None:
         active_jobs = session.scalars(
             select(BacktestJob)

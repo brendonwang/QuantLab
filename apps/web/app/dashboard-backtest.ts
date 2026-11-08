@@ -10,7 +10,14 @@ export type DashboardAlert = {
 export async function latestCompletedBacktest(
   listBacktests: (status?: BackgroundJobStatus) => Promise<BacktestJob[]>,
 ) {
-  return (await listBacktests("completed"))[0];
+  return (await listBacktests("completed")).reduce<BacktestJob | undefined>((latest, job) => {
+    if (!latest) return job;
+    const completedAt = Date.parse(job.finished_at ?? job.created_at);
+    const latestCompletedAt = Date.parse(latest.finished_at ?? latest.created_at);
+    return completedAt > latestCompletedAt || (completedAt === latestCompletedAt && job.id > latest.id)
+      ? job
+      : latest;
+  }, undefined);
 }
 
 export function recentDashboardAlerts(

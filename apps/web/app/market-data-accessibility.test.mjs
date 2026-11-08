@@ -80,6 +80,14 @@ test("empty results do not imply verified corporate-action coverage", () => {
   assert.match(source, /bars\.length === 0 \? "Corporate-action coverage cannot be assessed because no bars were returned\." : bars\.every\(\(bar\) => bar\.corporate_actions_status === "verified"\)/);
 });
 
+test("verified coverage does not claim no actions when provider event records are present", () => {
+  assert.match(source, /bars\.every\(\(bar\) => bar\.corporate_actions_status === "verified"\) \? actions\.length === 0 && actionEvents\.length === 0 \? "No action values or provider events are reported for rows marked verified\." : "Reported action values or provider events are shown for rows marked verified\."/);
+});
+
+test("unverified coverage wording distinguishes reported events from missing records", () => {
+  assert.match(source, /: actions\.length === 0 && actionEvents\.length === 0 \? "Corporate-action status is unverified for some or all rows\. No action values or provider events are reported, and their absence does not confirm that none occurred\." : "Corporate-action status is unverified for some or all rows\. Reported action values or provider events are shown, but coverage is unverified\."/);
+});
+
 test("operator-review coverage counts attested and legacy bars without a rights claim", () => {
   const coverage = operatorRightsReviewCoverage([
     { operator_rights_attestation: { provider: "fixture" } },

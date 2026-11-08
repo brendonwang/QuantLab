@@ -124,3 +124,17 @@ test("canceling strategy archive returns before the archive API call", () => {
   assert.match(archive, /saving \|\| actionBusy \|\| eligibilityImportBusy\.current \|\| !window\.confirm\(`Archive "\$\{strategy\.name\}"\?/);
   assert.ok(archive.indexOf("window.confirm") < archive.indexOf("api.archiveStrategy(strategy.id)"));
 });
+
+test("successful archive removes the strategy before a possibly failed list refresh", () => {
+  const page = readFileSync(new URL("./page.tsx", import.meta.url), "utf8");
+  const archive = page.match(/async function archiveStrategy\(strategy: Strategy\) \{([\s\S]*?)\n  \}/)?.[1];
+
+  assert.ok(archive);
+  const archiveSucceeded = archive.indexOf("await api.archiveStrategy(strategy.id)");
+  const localRemoval = archive.indexOf("setStrategies(current => current.filter(item => item.id !== strategy.id))");
+  const refresh = archive.indexOf("await loadStrategies()");
+
+  assert.ok(archiveSucceeded >= 0);
+  assert.ok(localRemoval > archiveSucceeded);
+  assert.ok(refresh > localRemoval);
+});

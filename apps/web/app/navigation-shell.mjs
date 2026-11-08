@@ -13,3 +13,7 @@ export function horizontalNavigationScrollLeft({
 export function mobileNavigationScrollBehavior(prefersReducedMotion) {
   return prefersReducedMotion ? "instant" : "smooth";
 }
+
+export function documentNavigationScrollBehavior(prefersReducedMotion, previousBehavior) {
+  return prefersReducedMotion ? "auto" : previousBehavior;
+}

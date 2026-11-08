@@ -3,18 +3,35 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { dashboardAlertSummary, latestCompletedBacktest, recentDashboardAlerts } from "./dashboard-backtest.ts";
 
-test("latest completed lookup filters before limiting away older completed jobs", async () => {
-  const queued = { id: 51, status: "queued" };
-  const completed = { id: 1, status: "completed" };
+test("latest completed lookup selects the most recently finished completed run", async () => {
+  const completedEarlier = {
+    id: 52,
+    status: "completed",
+    created_at: "2025-01-02T10:00:00Z",
+    finished_at: "2025-01-02T12:00:00Z",
+  };
+  const completedLater = {
+    id: 51,
+    status: "completed",
+    created_at: "2025-01-02T09:00:00Z",
+    finished_at: "2025-01-02T13:00:00Z",
+  };
   let requestedStatus;
   const latest = await latestCompletedBacktest(async status => {
     requestedStatus = status;
-    return [completed];
+    return [completedEarlier, completedLater];
   });
 
   assert.equal(requestedStatus, "completed");
-  assert.equal(latest, completed);
-  assert.notEqual(latest, queued);
+  assert.equal(latest, completedLater);
+});
+
+test("latest completed lookup falls back to creation time and uses ID to break ties", async () => {
+  const earlierId = { id: 51, status: "completed", created_at: "2025-01-02T09:00:00Z", finished_at: null };
+  const laterId = { id: 52, status: "completed", created_at: "2025-01-02T09:00:00Z", finished_at: null };
+  const latest = await latestCompletedBacktest(async () => [earlierId, laterId]);
+
+  assert.equal(latest, laterId);
 });
 
 test("dashboard strategy attribution uses the independently selected completed run", () => {

@@ -6557,6 +6557,37 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(active_job["status"], "running")
         self.assertEqual(len(self.client.get("/api/backtests?limit=10").json()), 20)
 
+    def test_completed_backtest_limit_keeps_latest_finish_visible(self):
+        engine = _engines[str((Path(self.temp_dir.name) / "quantlab.db").resolve())]
+        created_at = datetime(2024, 1, 1, tzinfo=timezone.utc)
+        with Session(engine) as session:
+            long_running = BacktestJob(
+                status="completed",
+                snapshot={},
+                created_at=created_at,
+                finished_at=created_at + timedelta(days=2),
+            )
+            session.add(long_running)
+            session.flush()
+            long_running_id = long_running.id
+            later_ids = []
+            for index in range(51):
+                job = BacktestJob(
+                    status="completed",
+                    snapshot={},
+                    created_at=created_at + timedelta(seconds=index + 1),
+                    finished_at=created_at + timedelta(days=1),
+                )
+                session.add(job)
+                session.flush()
+                later_ids.append(job.id)
+            session.commit()
+
+        latest_completed = self.client.get("/api/backtests?status=completed&limit=1").json()
+        self.assertEqual([job["id"] for job in latest_completed], [long_running_id])
+        recent_history = self.client.get("/api/backtests?limit=1").json()
+        self.assertEqual([job["id"] for job in recent_history], [later_ids[-1]])
+
     def test_backtest_history_and_result_export_hide_strategy_snapshot(self):
         engine = _engines[str((Path(self.temp_dir.name) / "quantlab.db").resolve())]
         artifact = {
