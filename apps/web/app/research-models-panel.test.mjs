@@ -132,7 +132,7 @@ test("provider rights types and strict manifests distinguish incomplete v1 from 
   assert.match(panel, /personal_research_allowed", "local_visualization_allowed", "redistribution_allowed/);
   assert.match(panel, /review\.rights_review_version !== 2 \|\| review\.personal_research_allowed !== true/);
   assert.match(panel, /Legacy rights review v1 is incomplete: personal research, local visualization, and redistribution were not recorded and remain unknown/);
-  assert.match(panel, /modelComparisonRightsSummary\(record\.report\.license_review\)/);
+  assert.match(panel, /modelComparisonRightsSummary\(report\.license_review\)/);
 });
 
 test("synthetic training jobs use the shared-core retrieval contract", () => {
