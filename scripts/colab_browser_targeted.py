@@ -1907,12 +1907,90 @@ def check_strategy_membership_csv_import(page) -> None:
         raise AssertionError("The imported membership strategy is not selectable for backtesting")
 
 
+def targeted_market_data_ui_fixtures() -> dict[str, object]:
+    symbol, start, end = "QLPOLL", "2024-01-02", "2024-01-02"
+    rights_review = {
+        "provider": "Synthetic fixture",
+        "plan_tier": "Synthetic test plan",
+        "terms_url": "https://example.invalid/terms",
+        "reviewed_on": "2026-10-17",
+        "local_retention_allowed": False,
+        "derived_artifacts_allowed": False,
+        "cloud_processing_allowed": False,
+    }
+    return {
+        "bars": [
+            {
+                "symbol": symbol,
+                "session": start,
+                "open": 10,
+                "high": 12,
+                "low": 9,
+                "close": 11,
+                "volume": 100,
+                "provider": "Synthetic fixture",
+                "license": "Generated synthetic data; test only",
+                "data_origin": "synthetic_generated",
+                "adjusted_open": 10,
+                "adjusted_high": 12,
+                "adjusted_low": 9,
+                "adjusted_close": 11,
+                "adjusted_volume": 100,
+                "dividend_cash": 0.25,
+                "split_factor": 1,
+                "corporate_actions_status": "snapshot",
+                "corporate_action_events": [],
+                "operator_rights_attestation": rights_review,
+            }
+        ],
+        "quality": {
+            "symbol": symbol,
+            "start": start,
+            "end": end,
+            "expected_sessions": 1,
+            "observed_sessions": 1,
+            "valid": True,
+            "missing_sessions": [],
+            "duplicate_sessions": [],
+            "unexpected_sessions": [],
+            "corporate_actions_status_counts": {
+                "unknown": 0,
+                "snapshot": 1,
+                "verified": 0,
+            },
+            "snapshot_sha256": "a" * 64,
+        },
+    }
+
+
 def mock_market_data_ingestion(page) -> dict[str, int | bool]:
-    state: dict[str, int | bool] = {"status_checks": 0, "completed": False}
+    state: dict[str, int | bool] = {
+        "status_checks": 0,
+        "completed": False,
+        "queue_requests": 0,
+        "bar_reads": 0,
+        "quality_reads": 0,
+    }
     symbol, start, end, job_id = "QLPOLL", "2024-01-02", "2024-01-02", 93
+    fixtures = targeted_market_data_ui_fixtures()
+
     def mock_market_data(route) -> None:
-        path = route.request.url.split("?", 1)[0]
+        parsed_url = urlsplit(route.request.url)
+        path = parsed_url.path
+        query = parse_qs(parsed_url.query)
         if path.endswith("/ingest") and route.request.method == "POST":
+            state["queue_requests"] += 1
+            if query != {
+                "start": [start],
+                "end": [end],
+                "refresh_existing": ["false"],
+                "provider": ["alpaca"],
+            }:
+                route.fulfill(
+                    status=400,
+                    json={"detail": "Unexpected synthetic ingestion request."},
+                )
+                return
             route.fulfill(
                 status=202,
                 json={
@@ -1924,6 +2002,27 @@ def mock_market_data_ingestion(page) -> dict[str, int | bool]:
                     "refresh_existing": False,
                 },
             )
+        elif path == f"/api/market-data/{symbol}" and route.request.method == "GET":
+            if query != {"start": [start], "end": [end]}:
+                route.fulfill(
+                    status=400,
+                    json={"detail": "Unexpected synthetic bar query."},
+                )
+                return
+            state["bar_reads"] += 1
+            route.fulfill(json=fixtures["bars"])
+        elif (
+            path == f"/api/market-data/{symbol}/quality"
+            and route.request.method == "GET"
+        ):
+            if query != {"start": [start], "end": [end]}:
+                route.fulfill(
+                    status=400,
+                    json={"detail": "Unexpected synthetic quality query."},
+                )
+                return
+            state["quality_reads"] += 1
+            route.fulfill(json=fixtures["quality"])
         else:
             route.continue_()
 
@@ -1988,8 +2087,14 @@ def check_market_data_ingestion(
         lambda response: response.url.split("?", 1)[0].endswith("/api/market-data/QLPOLL")
         and response.request.method == "GET",
         timeout=10000,
-    ):
+    ) as fixture_bars_response:
         section.get_by_role("button", name="Retrieve history").click()
+    fixture_bars = fixture_bars_response.value
+    if (
+        fixture_bars.status != 200
+        or fixture_bars.json() != targeted_market_data_ui_fixtures()["bars"]
+    ):
+        raise AssertionError("The market-data UI did not receive the deterministic bar fixture")
     bars_response = page.request.get(
         f"{base_url}/api/market-data/QLPOLL?start=2024-01-02&end=2024-01-02"
     )
@@ -2093,6 +2198,14 @@ def check_market_data_ingestion(
     if state["status_checks"] != 2:
         raise AssertionError(
             "The UI should poll once initially and once after the user resumes status checks"
+        )
+    if (
+        state["queue_requests"] != 1
+        or state["bar_reads"] != 2
+        or state["quality_reads"] != 2
+    ):
+        raise AssertionError(
+            "The mocked market-data UI flow missed a queue or result fixture"
         )
 
 
@@ -3691,12 +3804,16 @@ def check_research_models(
                 raise AssertionError("Synthetic forecast did not return a finite prediction")
             if not isclose(value, expected, rel_tol=1e-12, abs_tol=1e-12):
                 raise AssertionError("API forecast differs from quantlab_core inference")
-            result = inference.get_by_role("status")
-            result.get_by_text(
-                "Forecast only · provenance, eligibility, and freshness unverified"
+            status_text = inference.get_by_role("status").inner_text()
+            if not status_text.startswith("Forecast ready ·"):
+                raise AssertionError("Synthetic forecast omitted the live status announcement")
+            details = inference.locator(".bt-status")
+            details.get_by_text(
+                "Forecast only · provenance, eligibility, and freshness unverified",
+                exact=True,
             ).wait_for(timeout=30000)
-            result.get_by_text("no orders created", exact=False).wait_for()
-            if result.get_by_role("row").nth(1).inner_text().split()[0] != "QLTARGET":
+            details.get_by_text("no orders created", exact=False).wait_for()
+            if details.get_by_role("row").nth(1).inner_text().split()[0] != "QLTARGET":
                 raise AssertionError("Synthetic forecast did not return the eligible symbol")
             return value
 

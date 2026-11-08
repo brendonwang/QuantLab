@@ -1160,6 +1160,103 @@ class ApiTest(unittest.TestCase):
 
         self.assertEqual(progress_at_completion, [("simulating", 0, 20)])
 
+    def test_market_data_worker_rejects_stale_reviews_before_credential_lookup(self):
+        main._worker_stop.set()
+        main._worker.join()
+
+        class StopAfterIdle:
+            waits = 0
+
+            def is_set(self):
+                return self.waits >= 1
+
+            def wait(self, _timeout):
+                self.waits += 1
+
+        cases = (
+            (
+                "Tiingo",
+                json.loads(TIINGO_REVIEW),
+                "TIINGO_RIGHTS_REVIEW_JSON",
+                "_tiingo_rights_review_is_current",
+            ),
+            (
+                "Alpaca",
+                json.loads(ALPACA_REVIEW),
+                "ALPACA_MARKET_DATA_RIGHTS_REVIEW_JSON",
+                "_alpaca_rights_review_is_current",
+            ),
+        )
+        for provider, persisted_review, env_key, current_check in cases:
+            with self.subTest(provider=provider):
+                current_review = {**persisted_review, "plan_tier": "Reviewed updated plan"}
+                job = SimpleNamespace(
+                    id=1,
+                    status="queued",
+                    symbol="SPY",
+                    start=date(2024, 1, 2),
+                    end=date(2024, 1, 3),
+                    refresh_existing=False,
+                    rights_review=persisted_review,
+                    created_at=datetime.now(timezone.utc),
+                    started_at=None,
+                    finished_at=None,
+                    error=None,
+                    row_count=None,
+                )
+
+                class IngestionSession:
+                    scalar_calls = 0
+
+                    def __init__(self, _engine):
+                        pass
+
+                    def __enter__(self):
+                        return self
+
+                    def __exit__(self, *_args):
+                        return None
+
+                    def scalar(self, _query):
+                        type(self).scalar_calls += 1
+                        if type(self).scalar_calls == 2 and job.status == "queued":
+                            return job
+                        return None
+
+                    def get(self, _model, _job_id):
+                        return job
+
+                    def commit(self):
+                        return None
+
+                settings = SimpleNamespace(market_data_dir=Path(self.temp_dir.name))
+                with (
+                    patch.dict(
+                        os.environ,
+                        {
+                            "QUANTLAB_DATA_DIR": self.temp_dir.name,
+                            env_key: json.dumps(current_review),
+                        },
+                        clear=True,
+                    ),
+                    patch("app.main.Settings.from_env", return_value=settings),
+                    patch("app.main._ensure_database", return_value=object()),
+                    patch("app.main.Session", IngestionSession),
+                    patch("app.main.get_credential") as get_credential,
+                    patch("app.main.TiingoMarketDataProvider") as tiingo_provider,
+                    patch("app.main.AlpacaMarketDataProvider") as alpaca_provider,
+                ):
+                    self.assertFalse(getattr(main, current_check)(persisted_review))
+                    _backtest_worker(StopAfterIdle())
+
+                get_credential.assert_not_called()
+                tiingo_provider.assert_not_called()
+                alpaca_provider.assert_not_called()
+                self.assertEqual(
+                    (job.status, job.error, job.row_count),
+                    ("failed", "market-data ingestion failed", None),
+                )
+
     def test_backtest_worker_retries_transient_ingestion_finalization_failure(self):
         main._worker_stop.set()
         main._worker.join()
@@ -4319,7 +4416,10 @@ class ApiTest(unittest.TestCase):
         bar = DailyOHLCV("SPY", date(2024, 1, 2), 10, 12, 9, 11, 100, "Mock", "local")
         with patch.dict(os.environ, {"TIINGO_API_TOKEN": token}):
             os.environ.pop("TIINGO_RIGHTS_REVIEW_JSON", None)
-            with patch("app.main.TiingoMarketDataProvider") as blocked_provider:
+            with (
+                patch("app.main.TiingoMarketDataProvider") as blocked_provider,
+                patch("app.main.get_credential") as get_credential,
+            ):
                 invalid_symbol = self.client.post(
                     f"/api/market-data/{'x' * 17}/ingest?start=2024-01-01&end=2024-01-03"
                     "&provider=tiingo"
@@ -4329,6 +4429,7 @@ class ApiTest(unittest.TestCase):
                     "/api/market-data/SPY/ingest?start=2024-01-01&end=2024-01-03&provider=tiingo"
                 )
                 blocked_provider.assert_not_called()
+                get_credential.assert_not_called()
             self.assertEqual(blocked.status_code, 503)
             self.assertIn("must permit persistent", blocked.text)
 
@@ -5070,30 +5171,59 @@ class ApiTest(unittest.TestCase):
             self.assertEqual(store.get_daily("SPY", session, session), original_bars)
         self.assertEqual(parquet.read_bytes(), original_snapshot)
 
-    def test_alpaca_ingestion_missing_either_prerequisite_creates_no_job(self):
+    def test_alpaca_ingestion_requires_valid_review_and_credentials_before_queueing(self):
+        nonaffirmative_review = json.loads(ALPACA_REVIEW)
+        nonaffirmative_review["local_retention_allowed"] = False
         cases = (
             (
-                "rights review",
+                "missing review",
                 {
                     "ALPACA_PAPER_API_KEY": "fixture-key",
                     "ALPACA_PAPER_SECRET_KEY": "fixture-secret",
                 },
+                False,
             ),
-            ("credentials", {"ALPACA_MARKET_DATA_RIGHTS_REVIEW_JSON": ALPACA_REVIEW}),
+            (
+                "nonaffirmative retention review",
+                {
+                    "ALPACA_PAPER_API_KEY": "fixture-key",
+                    "ALPACA_PAPER_SECRET_KEY": "fixture-secret",
+                    "ALPACA_MARKET_DATA_RIGHTS_REVIEW_JSON": json.dumps(
+                        nonaffirmative_review
+                    ),
+                },
+                False,
+            ),
+            (
+                "credentials",
+                {"ALPACA_MARKET_DATA_RIGHTS_REVIEW_JSON": ALPACA_REVIEW},
+                True,
+            ),
         )
         engine = main._ensure_database(Settings(Path(self.temp_dir.name)))
-        for missing, env in cases:
-            with self.subTest(missing=missing):
-                with patch.dict(
-                    os.environ,
-                    {"QUANTLAB_DATA_DIR": self.temp_dir.name, **env},
-                    clear=True,
+        for case, env, needs_credential_lookup in cases:
+            with self.subTest(case=case):
+                with (
+                    patch.dict(
+                        os.environ,
+                        {"QUANTLAB_DATA_DIR": self.temp_dir.name, **env},
+                        clear=True,
+                    ),
+                    patch("app.main.get_credential", return_value=None) as get_credential,
+                    patch("app.main.AlpacaMarketDataProvider") as alpaca_provider,
+                    patch("app.main.TiingoMarketDataProvider") as tiingo_provider,
                 ):
                     response = self.client.post(
                         "/api/market-data/SPY/ingest?start=2024-01-02&end=2024-01-03"
                         "&provider=alpaca"
                     )
                 self.assertEqual(response.status_code, 503, response.text)
+                if needs_credential_lookup:
+                    self.assertEqual(get_credential.call_count, 2)
+                else:
+                    get_credential.assert_not_called()
+                alpaca_provider.assert_not_called()
+                tiingo_provider.assert_not_called()
                 with Session(engine) as session:
                     jobs = session.scalars(select(MarketDataIngestionJob)).all()
                 self.assertEqual(jobs, [])

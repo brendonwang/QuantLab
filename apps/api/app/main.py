@@ -2426,16 +2426,19 @@ def _backtest_worker(stop: Event) -> None:
                 review = job.rights_review if job is not None else None
             provider = review.get("provider") if isinstance(review, dict) else None
             if provider == "Tiingo":
+                if not _tiingo_rights_review_is_current(review):
+                    raise ValueError("provider unavailable")
                 token = get_credential("TIINGO_API_TOKEN")
-                if not _tiingo_rights_review_is_current(review) or not token or not token.strip():
+                if not token or not token.strip():
                     raise ValueError("provider unavailable")
                 data_provider = TiingoMarketDataProvider(token)
             elif provider == "Alpaca":
+                if not _alpaca_rights_review_is_current(review):
+                    raise ValueError("provider unavailable")
                 api_key = get_credential("ALPACA_PAPER_API_KEY")
                 secret_key = get_credential("ALPACA_PAPER_SECRET_KEY")
                 if (
-                    not _alpaca_rights_review_is_current(review)
-                    or not api_key
+                    not api_key
                     or not api_key.strip()
                     or not secret_key
                     or not secret_key.strip()
@@ -2809,19 +2812,17 @@ def ingest_market_data(
     if provider == "tiingo":
         review = _tiingo_rights_review()
         review_valid = _valid_tiingo_rights_review(review)
-        credentials = (get_credential("TIINGO_API_TOKEN"),)
+        credential_names = ("TIINGO_API_TOKEN",)
     else:
         review = _alpaca_rights_review()
         review_valid = _valid_alpaca_rights_review(review)
-        credentials = (
-            get_credential("ALPACA_PAPER_API_KEY"),
-            get_credential("ALPACA_PAPER_SECRET_KEY"),
-        )
+        credential_names = ("ALPACA_PAPER_API_KEY", "ALPACA_PAPER_SECRET_KEY")
     if not review_valid:
         raise HTTPException(
             status_code=503,
             detail="provider review must permit persistent market-data retention",
         )
+    credentials = tuple(get_credential(name) for name in credential_names)
     if any(not credential or not credential.strip() for credential in credentials):
         raise HTTPException(status_code=503, detail="market-data provider is not configured")
     with Session(_ensure_database(Settings.from_env())) as session:

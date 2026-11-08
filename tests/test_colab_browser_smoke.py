@@ -239,6 +239,10 @@ class ColabBrowserSmokeTests(unittest.TestCase):
             'len(payload.get("predictions", [])) != 1',
             'payload["predictions"][0].get("symbol") != "QLTARGET"',
             "isfinite(value)",
+            'status_text = inference.get_by_role("status").inner_text()',
+            'status_text.startswith("Forecast ready ·")',
+            'details = inference.locator(".bt-status")',
+            '"Forecast only · provenance, eligibility, and freshness unverified"',
             "infer_five_session_returns(",
             "isclose(value, expected, rel_tol=1e-12, abs_tol=1e-12)",
             (
@@ -2985,6 +2989,7 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         panel = SCRIPT.parents[1] / "apps" / "web" / "app" / "market-data-panel.tsx"
 
         self.assertIn("def mock_market_data_ingestion(page)", source)
+        self.assertIn("def targeted_market_data_ui_fixtures()", source)
         self.assertIn("def accelerate_market_data_timeout(page)", source)
         self.assertIn("def check_market_data_ingestion(", source)
         self.assertIn('Market data job #93 is still running.', source)
@@ -3029,8 +3034,31 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         self.assertIn('disabled={!!busy || provider === "alpaca"}', panel_source)
         self.assertIn("all-date corporate-action snapshot", panel_source)
         self.assertIn('path.endswith("/ingest") and route.request.method == "POST"', source)
+        self.assertIn('route.fulfill(json=fixtures["bars"])', source)
+        self.assertIn('route.fulfill(json=fixtures["quality"])', source)
+        self.assertIn('state["queue_requests"] != 1', source)
+        self.assertIn('state["quality_reads"] != 2', source)
+        self.assertIn("The market-data UI did not receive the deterministic bar fixture", source)
         self.assertIn("route.continue_()", source)
         self.assertNotIn('page.route("**/api/market-data/search**"', source)
+
+    def test_targeted_market_data_ui_fixture_is_deterministic_and_synthetic(self):
+        first = TARGETED.targeted_market_data_ui_fixtures()
+        second = TARGETED.targeted_market_data_ui_fixtures()
+
+        self.assertEqual(first, second)
+        bar = first["bars"][0]
+        self.assertEqual(bar["symbol"], "QLPOLL")
+        self.assertEqual(bar["data_origin"], "synthetic_generated")
+        self.assertEqual(bar["corporate_actions_status"], "snapshot")
+        rights_review = bar["operator_rights_attestation"]
+        self.assertEqual(rights_review["provider"], "Synthetic fixture")
+        self.assertEqual(rights_review["plan_tier"], "Synthetic test plan")
+        self.assertIs(rights_review["local_retention_allowed"], False)
+        self.assertIs(rights_review["derived_artifacts_allowed"], False)
+        self.assertIs(rights_review["cloud_processing_allowed"], False)
+        self.assertEqual(first["quality"]["observed_sessions"], 1)
+        self.assertEqual(first["quality"]["corporate_actions_status_counts"]["snapshot"], 1)
 
     def test_market_data_targeted_check_requires_one_computed_grid_column(self):
         class Controls:
