@@ -1,6 +1,6 @@
 # QuantLab
 
-QuantLab is a local-first quantitative research and paper-trading application. Source is developed in this Mac workspace; Google Colab handles substantial compute and Linux integration runs. The completed production application will run locally without Colab.
+QuantLab is a local-first quantitative research and paper-trading application. Production runs locally on the Mac: a Next.js static frontend served by FastAPI, SQLite for application state, and DuckDB/Parquet for local market data; inference, backtests, and paper trading also run locally. Free Google Colab is optional development and training compute, not the production host. Source is developed in this Mac workspace.
 
 ## Current development entrypoints
 

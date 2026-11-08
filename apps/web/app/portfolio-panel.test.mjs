@@ -22,6 +22,20 @@ test("portfolio displays the loaded artifact run identifier", () => {
   assert.match(source, /\{artifact\.run_id\}/);
 });
 
+test("portfolio table scroll regions have a visible keyboard focus style", () => {
+  const source = readFileSync(new URL("./portfolio-panel.tsx", import.meta.url), "utf8");
+  const styles = readFileSync(new URL("./globals.css", import.meta.url), "utf8");
+  const regions = [...source.matchAll(/<div className="table-scroll"([^>]*)>/g)];
+
+  assert.equal(regions.length, 2);
+  for (const [, attributes] of regions) {
+    assert.match(attributes, /role="region"/);
+    assert.match(attributes, /aria-label="[^"]+"/);
+    assert.match(attributes, /tabIndex=\{0\}/);
+  }
+  assert.match(styles, /\.portfolio-section \.table-scroll:focus-visible\{outline:2px solid var\(--green\);outline-offset:2px\}/);
+});
+
 test("portfolio marks invalid final cash percentages unavailable", () => {
   const source = readFileSync(new URL("./portfolio-panel.tsx", import.meta.url), "utf8");
 
