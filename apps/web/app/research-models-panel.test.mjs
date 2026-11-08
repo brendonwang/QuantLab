@@ -27,6 +27,16 @@ test("active models show a loading state while refresh is pending", () => {
   assert.match(panel, /aria-label="Active models"><h3>Active models<\/h3>\{loading \? <p className="state">Loading active models…<\/p> : active\.length \?/);
 });
 
+test("Research / Models announces refreshes and marks its region busy", () => {
+  const panel = readFileSync(new URL("./research-models-panel.tsx", import.meta.url), "utf8");
+  const status = panel.indexOf('<p className="sr-only" role="status" aria-live="polite" aria-atomic="true">');
+  const region = panel.indexOf('<section id="research-models"');
+
+  assert.match(panel, /<p className="sr-only" role="status" aria-live="polite" aria-atomic="true">\{loading \? "Refreshing Research \/ Models data\." : ""\}<\/p>/);
+  assert.ok(status >= 0 && status < region);
+  assert.match(panel, /aria-labelledby="research-models-title" aria-busy=\{loading\}/);
+});
+
 test("failed Research refreshes are distinguished from empty data", () => {
   const panel = readFileSync(new URL("./research-models-panel.tsx", import.meta.url), "utf8");
 

@@ -1219,6 +1219,23 @@ class ColabNotebookSetupTests(unittest.TestCase):
         self.assertLess(sync.index(clear_environment), sync.index("userdata.get("))
         self.assertLess(sync.index(clear_revision), sync.index("DEST = Path("))
 
+    def test_active_checkout_advance_reconciles_pnpm_in_ci_mode(self):
+        notebook = json.loads(NOTEBOOK.read_text(encoding="utf-8"))
+        advance = next(
+            "".join(cell.get("source", []))
+            for cell in notebook["cells"]
+            if cell.get("id") == "a1f58cdbff034a5f"
+        )
+
+        self.assertIn('frontend_env = os.environ.copy()', advance)
+        self.assertIn('frontend_env["CI"] = "true"', advance)
+        self.assertIn(
+            '["pnpm", "install", "--frozen-lockfile"],\n'
+            '        cwd=DEST, check=True, env=frontend_env,',
+            advance,
+        )
+        compile(advance, str(NOTEBOOK), "exec")
+
     def test_source_sync_supports_safe_side_by_side_checkout(self):
         notebook = json.loads(NOTEBOOK.read_text(encoding="utf-8"))
         sync = "".join(notebook["cells"][1].get("source", []))

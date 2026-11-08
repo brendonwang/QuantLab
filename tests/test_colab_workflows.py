@@ -477,6 +477,46 @@ class ColabWorkflowValidationTests(unittest.TestCase):
             )
             self.assertEqual(validated_result, result)
             self.assertEqual(validated_comparison, comparison)
+            duplicate_result_json = json.dumps(result).encode().replace(
+                b'"job_id": "run-1"', b'"job_id": "ignored", "job_id": "run-1"', 1
+            )
+            with self.assertRaisesRegex(ValueError, "duplicate JSON key"):
+                WORKFLOWS._validate_training_outputs(
+                    manifest_bytes,
+                    job,
+                    bundle,
+                    duplicate_result_json,
+                    json.dumps(comparison).encode(),
+                    revision,
+                )
+            duplicate_manifest_bytes = manifest_bytes.replace(
+                b'"provider": "tiingo"', b'"provider": "tiingo", "provider": "tiingo"', 1
+            )
+            self.assertNotEqual(duplicate_manifest_bytes, manifest_bytes)
+            with self.assertRaisesRegex(ValueError, "duplicate JSON key"):
+                WORKFLOWS._validate_training_outputs(
+                    duplicate_manifest_bytes,
+                    job,
+                    bundle,
+                    json.dumps(result).encode(),
+                    json.dumps(comparison).encode(),
+                    revision,
+                )
+            nonstandard_comparison_json = json.dumps(comparison).encode().replace(
+                b'"verification_status": "unverified"',
+                b'"extra_metric": NaN, "verification_status": "unverified"',
+                1,
+            )
+            self.assertNotEqual(nonstandard_comparison_json, json.dumps(comparison).encode())
+            with self.assertRaisesRegex(ValueError, "invalid JSON constant: NaN"):
+                WORKFLOWS._validate_training_outputs(
+                    manifest_bytes,
+                    job,
+                    bundle,
+                    json.dumps(result).encode(),
+                    nonstandard_comparison_json,
+                    revision,
+                )
             model_metadata["training_job"] = {**job, "seed": 99}
             with self.assertRaisesRegex(ValueError, "model metadata"):
                 WORKFLOWS._validate_training_outputs(

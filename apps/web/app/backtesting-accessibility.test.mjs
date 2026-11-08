@@ -17,3 +17,10 @@ test("backtest comparison and fill-history tables have captions and column heade
     assert.ok(headers.every(([, attributes]) => /\bscope="col"/.test(attributes)));
   }
 });
+
+test("comparison settings JSON wraps within the Backtesting content column", () => {
+  const styles = readFileSync(new URL("./globals.css", import.meta.url), "utf8");
+
+  assert.match(source, /<td><details><summary>View settings<\/summary><code>\{JSON\.stringify/);
+  assert.match(styles, /\.backtesting-section \.bt-results td code\{[^}]*display:block;[^}]*max-width:100%;[^}]*white-space:pre-wrap;[^}]*overflow-wrap:anywhere\}/);
+});

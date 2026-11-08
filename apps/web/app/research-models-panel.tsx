@@ -279,7 +279,9 @@ export default function ResearchModelsPanel() {
   const syntheticExperiments = experiments.filter(run => run.data_status === "synthetic_only_not_market_evidence");
   const experimentCard = (run: Experiment) => <article className="bt-status" key={run.id}><strong>{run.data_status === "synthetic_only_not_market_evidence" ? "Generated synthetic diagnostic · not market evidence" : `Experiment #${run.id} · ${run.status} · Unverified`}</strong><span>{run.model} · {run.target} · created {new Date(run.created_at).toLocaleString()}</span><span>Train {run.train_start} – {run.train_end} · validation {run.validation_start} – {run.validation_end} · seed {run.seed}</span><span>Code revision: <code>{run.code_revision}</code> · shared core {run.shared_core_version}</span><span>Training job SHA-256: <code>{run.training_job_sha256 ?? "Unavailable"}</code></span><span>Artifact ID: <code>{run.artifact_id ?? "Unavailable"}</code></span><span>Reported selected validation MSE: {run.selected_validation_mse ?? "Unavailable"} · unverified diagnostic{run.failure_code ? ` · failure ${run.failure_code}` : ""}</span><details><summary>Model settings and trials</summary><pre>{show({ model_settings: run.model_settings, trials: run.trials })}</pre></details></article>;
 
-  return <section id="research-models" className="research-models-section" aria-labelledby="research-models-title">
+  return <>
+    <p className="sr-only" role="status" aria-live="polite" aria-atomic="true">{loading ? "Refreshing Research / Models data." : ""}</p>
+    <section id="research-models" className="research-models-section" aria-labelledby="research-models-title" aria-busy={loading}>
     <SectionHeading index="08" title="Research / Models" titleId="research-models-title" aside={<button type="button" className="bt-refresh" onClick={() => void refresh()}>Refresh</button>} />
     <p className="market-help">Experiments and imported model artifacts are unverified for provenance. Bundle integrity validation confirms file contents match the bundle digest; it does not verify who produced them or how.</p>
     {loadError && <p className="bt-error" role="alert">{loadError} {hasLoadedData ? "Showing the last successful snapshot; it may be stale." : "No research data has been loaded yet."}</p>}
@@ -351,5 +353,6 @@ export default function ResearchModelsPanel() {
     </section>
     <section className="bt-results" aria-label="Experiment history"><h3>Experiment history</h3>{loading ? <p className="state">Loading experiments…</p> : providerExperiments.length ? providerExperiments.map(experimentCard) : researchDataEmptyState(hasLoadedData, loadError, "No provider-backed experiments.")}</section>
     <section className="bt-results" aria-label="Generated synthetic diagnostics"><h3>Generated synthetic diagnostics</h3><p className="market-help">These runs are labeled <code>synthetic_only_not_market_evidence</code> and are kept separate from provider-backed experiment history.</p>{loading ? <p className="state">Loading experiments…</p> : syntheticExperiments.length ? syntheticExperiments.map(experimentCard) : researchDataEmptyState(hasLoadedData, loadError, "No generated synthetic diagnostics.")}</section>
-  </section>;
+    </section>
+  </>;
 }

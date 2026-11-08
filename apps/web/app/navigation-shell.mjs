@@ -9,3 +9,7 @@ export function horizontalNavigationScrollLeft({
   if (itemRight > viewportRight) return currentScrollLeft + itemRight - viewportRight;
   return currentScrollLeft;
 }
+
+export function mobileNavigationScrollBehavior(prefersReducedMotion) {
+  return prefersReducedMotion ? "instant" : "smooth";
+}

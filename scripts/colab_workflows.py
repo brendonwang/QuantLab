@@ -55,6 +55,25 @@ def _read(path: Path) -> bytes:
     return path.read_bytes()
 
 
+def _unique_json_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError("duplicate JSON key")
+    return result
+
+
+def _reject_json_constant(value: str) -> None:
+    raise ValueError(f"invalid JSON constant: {value}")
+
+
+def _load_json(data: bytes) -> Any:
+    return json.loads(
+        data,
+        object_pairs_hook=_unique_json_object,
+        parse_constant=_reject_json_constant,
+    )
+
+
 def _inputs(args: argparse.Namespace) -> tuple[bytes, bytes, dict[str, Any]]:
     job_bundle = _read(args.job_bundle)
     manifest = _read(args.dataset_manifest)
@@ -196,9 +215,9 @@ def _validate_training_outputs(
     comparison_json: bytes,
     source_revision: str,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
-    result = json.loads(result_json)
-    comparison = json.loads(comparison_json)
-    manifest = json.loads(dataset_manifest)
+    result = _load_json(result_json)
+    comparison = _load_json(comparison_json)
+    manifest = _load_json(dataset_manifest)
     manifest_sha256 = hashlib.sha256(dataset_manifest).hexdigest()
     input_files_sha256 = manifest["files"]
     required = set(job["output_schema"]["required"])

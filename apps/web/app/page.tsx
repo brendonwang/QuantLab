@@ -11,7 +11,7 @@ import PaperTradingPanel from "./paper-trading-panel";
 import SettingsPanel from "./settings-panel";
 import ResearchModelsPanel from "./research-models-panel";
 import SectionHeading from "./section-heading";
-import { horizontalNavigationScrollLeft } from "./navigation-shell.mjs";
+import { horizontalNavigationScrollLeft, mobileNavigationScrollBehavior } from "./navigation-shell.mjs";
 
 export default function Home() {
   const [health, setHealth] = useState<"loading" | "online" | "offline">("loading");
@@ -62,7 +62,12 @@ export default function Home() {
       itemLeft: linkBounds.left,
       itemRight: linkBounds.right,
     });
-    if (scrollLeft !== navigation.scrollLeft) navigation.scrollTo({ left: scrollLeft, behavior: "smooth" });
+    if (scrollLeft !== navigation.scrollLeft) {
+      navigation.scrollTo({
+        left: scrollLeft,
+        behavior: mobileNavigationScrollBehavior(window.matchMedia("(prefers-reduced-motion: reduce)").matches),
+      });
+    }
   }, [activeSection]);
 
   const loadStrategies = useCallback(async () => {
