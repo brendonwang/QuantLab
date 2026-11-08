@@ -641,6 +641,12 @@ class ColabNotebookSetupTests(unittest.TestCase):
         self.assertIn('"skipped_checks_status": "pending"', recorder)
         self.assertIn('"macOS ARM64 acceptance"', recorder)
         self.assertIn("manifest_path", recorder)
+        self.assertIn(
+            'manifest_tmp_path = manifest_path.with_suffix(".json.tmp")', recorder
+        )
+        self.assertIn("manifest_tmp_path.write_text(", recorder)
+        self.assertIn("os.replace(manifest_tmp_path, manifest_path)", recorder)
+        self.assertNotIn("manifest_path.write_text(", recorder)
         self.assertIn('manifest.get("source_sha") != source_sha', persist_evidence)
         self.assertIn('archive.writestr(f"{source_sha}/{path.name}", content)', persist_evidence)
         self.assertNotIn("files.download", persist_evidence)

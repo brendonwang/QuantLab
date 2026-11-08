@@ -1,0 +1,26 @@
+{
+  "app_source_sha": "2d04015dadd1213fa8b2c3d84f0344ede291568b",
+  "architecture": "arm64",
+  "bundle_source_sha": "2d04015dadd1213fa8b2c3d84f0344ede291568b",
+  "checks": [
+    "paper lifecycle risk controls",
+    "portfolio optimizer",
+    "synthetic model load and inference",
+    "shared-core functions exercised",
+    "SQLite integrity",
+    "DuckDB and Parquet round-trip",
+    "stored-market search",
+    "API startup",
+    "persistence across restart",
+    "shutdown"
+  ],
+  "command": "env -u TIINGO_API_TOKEN -u ALPACA_PAPER_API_KEY -u ALPACA_PAPER_SECRET_KEY -u TIINGO_RIGHTS_REVIEW_JSON -u ALPACA_MARKET_DATA_RIGHTS_REVIEW_JSON ./.venv/bin/python scripts/verify_macos_arm64.py --source-sha 2d04015dadd1213fa8b2c3d84f0344ede291568b",
+  "created_at_utc": "2026-11-08T03:33:39.176940+00:00",
+  "market_performance_claim": false,
+  "provider_data_used": false,
+  "scope": "source-tree acceptance; not packaged-release acceptance",
+  "source_sha": "2d04015dadd1213fa8b2c3d84f0344ede291568b",
+  "status": "passed",
+  "synthetic_only": true,
+  "verify_log_sha256": "c27f7e555c35a38b590e52be994ad997ae5f6fb7b90bb7a9ec5e7c68e09623f4"
+}
