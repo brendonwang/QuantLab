@@ -17,6 +17,7 @@ archive_source = PACKAGE_HELPERS["archive_source"]
 blocked_path = PACKAGE_HELPERS["blocked_path"]
 copy_export_file = PACKAGE_HELPERS["copy_export_file"]
 resolve_output_path = PACKAGE_HELPERS["resolve_output_path"]
+validate_package = PACKAGE_HELPERS["validate_package"]
 
 
 class MacOSPackageTests(unittest.TestCase):
@@ -96,7 +97,9 @@ class MacOSPackageTests(unittest.TestCase):
             root = Path(directory)
             stage = root / "stage"
             stage.mkdir()
-            (stage / "file.txt").write_text("package", encoding="utf-8")
+            nested = stage / "nested"
+            nested.mkdir()
+            (nested / "file.txt").write_text("package", encoding="utf-8")
             output = root / "release.tar.gz"
             target = root / "protected.txt"
             target.write_text("keep", encoding="utf-8")
@@ -106,7 +109,9 @@ class MacOSPackageTests(unittest.TestCase):
 
             self.assertEqual(target.read_text(encoding="utf-8"), "keep")
             with tarfile.open(output, "r:gz") as archive:
-                self.assertEqual(archive.extractfile("QuantLab/file.txt").read(), b"package")
+                self.assertEqual(
+                    archive.extractfile("QuantLab/nested/file.txt").read(), b"package"
+                )
 
     def test_package_rejects_symlink_output_without_replacing_target(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -121,6 +126,30 @@ class MacOSPackageTests(unittest.TestCase):
 
             self.assertTrue(output.is_symlink())
             self.assertEqual(target.read_text(encoding="utf-8"), "keep")
+
+    def test_corrupt_package_is_not_replaced_and_temporary_is_removed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            stage = root / "stage"
+            stage.mkdir()
+            (stage / "file.txt").write_bytes(b"package")
+            output = root / "release.tar.gz"
+            output.write_bytes(b"existing release")
+
+            def corrupt_then_validate(staged, package):
+                with package.open("r+b") as archive:
+                    archive.seek(-8, 2)
+                    crc = archive.read(1)
+                    archive.seek(-8, 2)
+                    archive.write(bytes([crc[0] ^ 1]))
+                validate_package(staged, package)
+
+            with patch.dict(write_package.__globals__, {"validate_package": corrupt_then_validate}):
+                with self.assertRaises(OSError):
+                    write_package(stage, output, 1)
+
+            self.assertEqual(output.read_bytes(), b"existing release")
+            self.assertEqual(list(root.glob(f".{output.name}.*.tmp")), [])
 
     def test_cli_rejects_symlink_output_before_replacing_target(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -53,6 +53,84 @@ def add_file(archive: tarfile.TarFile, root: Path, path: Path, mtime: int) -> No
         archive.addfile(info, source)
 
 
+def validate_package(stage: Path, package: Path) -> None:
+    expected = {}
+    for path in stage.rglob("*"):
+        if path.is_symlink():
+            raise ValueError(f"staging directory contains a symlink: {path.relative_to(stage)}")
+        relative = path.relative_to(stage).as_posix()
+        if path.is_dir():
+            expected[f"QuantLab/{relative}/"] = ("directory", 0, None)
+        elif path.is_file():
+            digest = hashlib.sha256()
+            size = 0
+            with path.open("rb") as source:
+                while chunk := source.read(1024 * 1024):
+                    size += len(chunk)
+                    digest.update(chunk)
+            expected[f"QuantLab/{relative}"] = ("file", size, digest.digest())
+        else:
+            raise ValueError(f"staging directory contains an unsupported entry: {relative}")
+
+    seen = set()
+    with gzip.open(package, "rb") as compressed:
+        with tarfile.open(fileobj=compressed, mode="r|") as archive:
+            for member in archive:
+                if member.isdir():
+                    kind = "directory"
+                elif member.isfile():
+                    kind = "file"
+                else:
+                    raise ValueError(f"package contains an unsupported entry: {member.name}")
+
+                if kind == "file" and member.name.endswith("/"):
+                    raise ValueError(f"package entry has an invalid path: {member.name}")
+                relative = (
+                    member.name[:-1]
+                    if kind == "directory" and member.name.endswith("/")
+                    else member.name
+                )
+                path = PurePosixPath(relative)
+                if (
+                    path.is_absolute()
+                    or path.as_posix() != relative
+                    or len(path.parts) < 2
+                    or path.parts[0] != "QuantLab"
+                    or any(part in ("", ".", "..") for part in path.parts)
+                ):
+                    raise ValueError(f"package entry has an unsafe path: {member.name}")
+
+                name = relative + ("/" if kind == "directory" else "")
+                if name in seen:
+                    raise ValueError(f"package contains a duplicate entry: {name}")
+                seen.add(name)
+                staged = expected.get(name)
+                if staged is None or staged[0] != kind:
+                    raise ValueError(f"package entry does not match staging directory: {name}")
+                if member.size != staged[1]:
+                    raise ValueError(f"package entry has an unexpected size: {name}")
+                if kind == "file":
+                    packaged_digest = hashlib.sha256()
+                    packaged_size = 0
+                    source = archive.extractfile(member)
+                    if source is None:
+                        raise ValueError(f"cannot read package entry: {name}")
+                    with source:
+                        while chunk := source.read(1024 * 1024):
+                            packaged_size += len(chunk)
+                            packaged_digest.update(chunk)
+                    if packaged_size != staged[1] or packaged_digest.digest() != staged[2]:
+                        raise ValueError(
+                            f"package entry content differs from staging directory: {name}"
+                        )
+
+        while compressed.read(1024 * 1024):
+            pass
+
+    if seen != set(expected):
+        raise ValueError("package entries do not match staged files and directories")
+
+
 def write_package(stage: Path, output: Path, source_date: int) -> None:
     descriptor, temporary_name = tempfile.mkstemp(
         prefix=f".{output.name}.", suffix=".tmp", dir=output.parent
@@ -76,6 +154,7 @@ def write_package(stage: Path, output: Path, source_date: int) -> None:
                             archive.addfile(info)
                         else:
                             add_file(archive, stage, path, source_date)
+        validate_package(stage, temporary_output)
         temporary_output.replace(output)
     finally:
         temporary_output.unlink(missing_ok=True)
