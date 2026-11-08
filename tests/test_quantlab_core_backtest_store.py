@@ -23,12 +23,11 @@ from quantlab_core import (
     SimulatedOrderFill,
     SymbolSignal,
     analyze_backtest,
-    is_verified_synthetic_bar,
     input_bars_sha256,
+    is_verified_synthetic_bar,
     verifiable_synthetic_daily_bars,
 )
 from quantlab_core.backtest_store import _bar_data
-
 
 _AUTO_RIGHTS_REVIEW = object()
 

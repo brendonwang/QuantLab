@@ -55,8 +55,8 @@ from quantlab_core import (
     verifiable_synthetic_daily_bars,
     xnys_sessions,
 )
-from quantlab_core.training_job import ALPACA_RETRIEVAL
 from quantlab_core.market_data import _alpaca_provenance_label
+from quantlab_core.training_job import ALPACA_RETRIEVAL
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
@@ -67,6 +67,7 @@ with patch("app.credentials._keychain_read", return_value=None):
         BrokerEmergencyStop,
         BrokerOrderIntent,
         ExperimentOut,
+        ExperimentRun,
         LocalPaperRiskSettings,
         MarketDataIngestionJob,
         ModelActivation,
@@ -2135,7 +2136,10 @@ class ApiTest(unittest.TestCase):
         )
         with Session(engine) as session:
             stored_legacy = session.get(main.ImportedTrainingResult, artifact_id)
-        self.assertEqual(json.loads(stored_legacy.record_json)["validation_mse"], legacy_result["validation_mse"])
+        self.assertEqual(
+            json.loads(stored_legacy.record_json)["validation_mse"],
+            legacy_result["validation_mse"],
+        )
 
     def test_provider_training_result_import_rejects_incomplete_rights_without_experiment(self):
         cases = [("legacy v1", {"rights_review_v2": False})]
@@ -3485,7 +3489,12 @@ class ApiTest(unittest.TestCase):
                 json.loads(TIINGO_REVIEW), local_visualization_allowed=False
             ),
         }
-        symbols = {"personal": "PERS", "source_retention": "SRCE", "derived": "DERI", "local_visualization": "VISI"}
+        symbols = {
+            "personal": "PERS",
+            "source_retention": "SRCE",
+            "derived": "DERI",
+            "local_visualization": "VISI",
+        }
         bars = tuple(
             _reviewed_tiingo_bar(
                 symbol,
@@ -4982,7 +4991,10 @@ class ApiTest(unittest.TestCase):
         review = _versioned_rights_review(json.loads(TIINGO_REVIEW))
         with patch.dict(
             os.environ,
-            {"QUANTLAB_DATA_DIR": self.temp_dir.name, "TIINGO_RIGHTS_REVIEW_JSON": json.dumps(review)},
+            {
+                "QUANTLAB_DATA_DIR": self.temp_dir.name,
+                "TIINGO_RIGHTS_REVIEW_JSON": json.dumps(review),
+            },
             clear=True,
         ):
             mismatched_label = self.client.post(
@@ -5111,7 +5123,11 @@ class ApiTest(unittest.TestCase):
             store.put((original,))
         with patch.dict(
             os.environ,
-            {"TIINGO_RIGHTS_REVIEW_JSON": json.dumps(_versioned_rights_review(json.loads(TIINGO_REVIEW)))},
+            {
+                "TIINGO_RIGHTS_REVIEW_JSON": json.dumps(
+                    _versioned_rights_review(json.loads(TIINGO_REVIEW))
+                )
+            },
         ):
             response = self.client.post(
                 "/api/market-data/SPY/import-csv",
@@ -5354,7 +5370,11 @@ class ApiTest(unittest.TestCase):
             valid_v2_review = _versioned_rights_review(json.loads(TIINGO_REVIEW))
             invalid_v2_reviews = (
                 dict(valid_v2_review, rights_review_version=3),
-                {key: value for key, value in valid_v2_review.items() if key != "redistribution_allowed"},
+                {
+                    key: value
+                    for key, value in valid_v2_review.items()
+                    if key != "redistribution_allowed"
+                },
                 dict(valid_v2_review, personal_research_allowed=1),
                 dict(valid_v2_review, rights_review_version=True),
             )
@@ -6787,7 +6807,11 @@ class ApiTest(unittest.TestCase):
         )
         with ParquetMarketDataStore(settings.market_data_dir / "market.duckdb") as store:
             store.put((unreviewed,))
-        artifacts_before = set(settings.backtests_dir.glob("*")) if settings.backtests_dir.exists() else set()
+        artifacts_before = (
+            set(settings.backtests_dir.glob("*"))
+            if settings.backtests_dir.exists()
+            else set()
+        )
 
         snapshot = {
             "parameters": {"start": start.isoformat(), "end": end.isoformat()},
@@ -6803,7 +6827,11 @@ class ApiTest(unittest.TestCase):
             _execute_backtest(snapshot, settings)
 
         build_features.assert_not_called()
-        artifacts_after = set(settings.backtests_dir.glob("*")) if settings.backtests_dir.exists() else set()
+        artifacts_after = (
+            set(settings.backtests_dir.glob("*"))
+            if settings.backtests_dir.exists()
+            else set()
+        )
         self.assertEqual(artifacts_after, artifacts_before)
 
     def test_backtest_api_rejects_incomplete_corporate_action_snapshot(self):

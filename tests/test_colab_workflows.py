@@ -172,7 +172,9 @@ class ColabWorkflowValidationTests(unittest.TestCase):
         ):
             with self.subTest(workflow=workflow.__name__):
                 with (
-                    patch.object(WORKFLOWS, "_require_clean_source_revision", return_value=revision),
+                    patch.object(
+                        WORKFLOWS, "_require_clean_source_revision", return_value=revision
+                    ),
                     patch.object(WORKFLOWS, "_inputs", return_value=(b"job", legacy_manifest, job)),
                     patch.object(WORKFLOWS, operation_name) as operation,
                 ):

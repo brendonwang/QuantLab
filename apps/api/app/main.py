@@ -269,7 +269,10 @@ def _register_training_job(
     ):
         raise HTTPException(
             status_code=422,
-            detail="provider training requires affirmative v2 personal-research, retention, derived-artifact, and cloud-processing attestations",
+            detail=(
+                "provider training requires affirmative v2 personal-research, retention, "
+                "derived-artifact, and cloud-processing attestations"
+            ),
         )
     canonical = canonical_bytes.decode("utf-8")
     row = session.get(TrainingJobBundle, digest)
@@ -3653,7 +3656,10 @@ def _paper_market_bars(symbol: str, start: date, end: date):
         )
         for bar in bars
     ):
-        raise HTTPException(status_code=403, detail="paper market-data review does not affirm local use")
+        raise HTTPException(
+            status_code=403,
+            detail="paper market-data review does not affirm local use",
+        )
     return bars
 
 
@@ -6802,7 +6808,10 @@ async def import_model_comparison(request: Request, session: Session = Depends(g
         ):
             raise HTTPException(
                 status_code=422,
-                detail="provider model comparison requires a matching v2 personal-research and local-visualization review",
+                detail=(
+                    "provider model comparison requires a matching v2 personal-research "
+                    "and local-visualization review"
+                ),
             )
 
     artifact_id = _model_comparison_artifact_id(report)
