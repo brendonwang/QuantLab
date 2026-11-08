@@ -22,7 +22,6 @@ from quantlab_core import (
     FEATURE_COLUMNS,
     MAX_MODEL_BUNDLE_BYTES,
     CovarianceEstimate,
-    DailyOHLCV,
     ExpectedReturns,
     LightGBMRegressor,
     ParquetMarketDataStore,
@@ -31,6 +30,7 @@ from quantlab_core import (
     five_session_forward_return,
     load_model_bundle,
     optimize_portfolio,
+    verifiable_synthetic_daily_bars,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -244,31 +244,8 @@ def main() -> None:
             assert db.execute("pragma integrity_check").fetchone() == ("ok",)
 
         market_db = Path(data_dir) / "market-data" / "market.duckdb"
-        bars = (
-            DailyOHLCV(
-                "QLARM64",
-                date(2024, 1, 2),
-                100,
-                102,
-                99,
-                101,
-                100_000,
-                "synthetic",
-                "verifier",
-                corporate_actions_status="verified",
-            ),
-            DailyOHLCV(
-                "QLARM64",
-                date(2024, 1, 3),
-                110,
-                121,
-                109,
-                120,
-                100_000,
-                "synthetic",
-                "verifier",
-                corporate_actions_status="verified",
-            ),
+        bars = verifiable_synthetic_daily_bars(
+            ("QLARM64",), (date(2024, 1, 2), date(2024, 1, 3)), seed=20261108
         )
         with ParquetMarketDataStore(market_db) as store:
             store.put(bars)
