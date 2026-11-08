@@ -93,6 +93,40 @@ class ColabWorkflowValidationTests(unittest.TestCase):
                 check_revision.assert_called_once_with(revision)
                 load_inputs.assert_not_called()
 
+    def test_synthetic_backtest_rejects_unpinned_or_dirty_source_before_generation(self):
+        revision = "a" * 40
+
+        def result(command, stdout):
+            return subprocess.CompletedProcess(command, 0, stdout, "")
+
+        scenarios = (
+            (
+                [result(["git", "rev-parse", "HEAD"], "b" * 40)],
+                "does not match the checked-out HEAD",
+            ),
+            (
+                [
+                    result(["git", "rev-parse", "HEAD"], revision),
+                    result(["git", "status", "--porcelain"], " M scripts/file.py"),
+                ],
+                "tracked or untracked changes",
+            ),
+        )
+        for git_results, message in scenarios:
+            with self.subTest(message=message):
+                with (
+                    patch.object(WORKFLOWS.subprocess, "run", side_effect=git_results),
+                    patch.object(WORKFLOWS, "synthetic_daily_bars") as generate_bars,
+                ):
+                    with self.assertRaisesRegex(ValueError, message):
+                        WORKFLOWS.synthetic_backtest(
+                            WORKFLOWS.argparse.Namespace(
+                                source_revision=revision,
+                                output=Path("synthetic-backtest.json"),
+                            )
+                        )
+                    generate_bars.assert_not_called()
+
     def test_indexed_synthetic_liquidity_window_matches_full_history(self):
         signal = date(2024, 3, 28)
         sessions = xnys_sessions(date(2023, 1, 3), signal)

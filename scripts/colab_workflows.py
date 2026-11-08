@@ -515,7 +515,7 @@ def search(args: argparse.Namespace) -> dict[str, Any]:
 
 
 def synthetic_backtest(args: argparse.Namespace) -> dict[str, Any]:
-    source_revision = _validate_revision(args.source_revision)
+    source_revision = _require_clean_source_revision(args.source_revision)
     seed = 20261011
     symbols = ("SPY", *(f"QL{index:03d}" for index in range(40)))
     start_date = date(2011, 1, 3)
