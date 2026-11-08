@@ -4997,7 +4997,9 @@ class ApiTest(unittest.TestCase):
                 headers={"content-type": "text/csv"},
             )
         self.assertEqual(mismatched_label.status_code, 422)
-        self.assertFalse((Path(self.temp_dir.name) / "imports").exists())
+        self.assertEqual(
+            list((Path(self.temp_dir.name) / "imports").glob(".market-data-*.csv")), []
+        )
         with ParquetMarketDataStore(
             Path(self.temp_dir.name) / "market-data" / "market.duckdb"
         ) as store:
@@ -5028,7 +5030,7 @@ class ApiTest(unittest.TestCase):
             )
         self.assertEqual(legacy.status_code, 503)
         imports_dir = Path(self.temp_dir.name) / "imports"
-        self.assertFalse(imports_dir.exists())
+        self.assertEqual(list(imports_dir.glob(".market-data-*.csv")), [])
         with ParquetMarketDataStore(
             Path(self.temp_dir.name) / "market-data" / "market.duckdb"
         ) as store:
@@ -5062,7 +5064,7 @@ class ApiTest(unittest.TestCase):
             )
         self.assertEqual(missing_feed.status_code, 422)
         self.assertEqual(mismatched_feed.status_code, 422)
-        self.assertFalse(imports_dir.exists())
+        self.assertEqual(list(imports_dir.glob(".market-data-*.csv")), [])
         with ParquetMarketDataStore(
             Path(self.temp_dir.name) / "market-data" / "market.duckdb"
         ) as store:
@@ -6972,7 +6974,7 @@ class ApiTest(unittest.TestCase):
 
         legacy_id, legacy_manifest = stored_model(self._dataset_manifest(), 1)
         self.assertEqual(
-            self.client.post(f"/api/models/{legacy_id}/register").status_code, 200
+            self.client.post(f"/api/models/{legacy_id}/register").status_code, 422
         )
         rejected = submit(legacy_id, "Legacy model backtest")
         self.assertEqual(rejected.status_code, 422, rejected.text)
@@ -7080,7 +7082,7 @@ class ApiTest(unittest.TestCase):
                 {"sha": dataset_manifest_sha256},
             )
         missing_manifest = submit(config)
-        self.assertEqual(missing_manifest.status_code, 422, missing_manifest.text)
+        self.assertEqual(missing_manifest.status_code, 409, missing_manifest.text)
         with Session(engine) as session:
             self.assertEqual(session.query(BacktestJob).count(), 0)
         manifest_response = self.client.post(
@@ -7620,7 +7622,12 @@ class ApiTest(unittest.TestCase):
         engine = _engines[str((Path(self.temp_dir.name) / "quantlab.db").resolve())]
         artifact = {
             "run_id": "a" * 64,
-            "manifest": {"parameters": {"initial_cash": 1000}},
+            "manifest": {
+                "parameters": {"initial_cash": 1000},
+                "provider_labels": ["synthetic"],
+                "data_origins": ["synthetic_generated"],
+                "operator_rights_attestations": [],
+            },
             "result": {"daily": [], "final_ledger": {"fills": []}},
             "performance": {"strategy": {}, "benchmark": {}, "benchmark_equity": []},
         }

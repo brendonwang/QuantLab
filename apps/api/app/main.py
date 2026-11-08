@@ -364,6 +364,14 @@ def _rights_display_status(review: Any) -> str:
     )
 
 
+def _provider_rights_display_status(review: Any) -> str:
+    if not isinstance(review, dict):
+        return "incomplete"
+    display_review = dict(review)
+    display_review["source_retention_allowed"] = review.get("local_retention_allowed")
+    return _rights_display_status(display_review)
+
+
 def _model_dataset_rights_display_status(
     session: Session, training_job: dict[str, Any]
 ) -> str:
@@ -2910,10 +2918,23 @@ def search_market_data_instruments(q: str = Query(min_length=1, max_length=16)):
             matches = store.search_instruments(q)
             visible = []
             for match in matches:
+                first_session = match["first_session"]
+                last_session = match["last_session"]
+                if isinstance(first_session, str):
+                    first_session = date.fromisoformat(first_session)
+                if isinstance(last_session, str):
+                    last_session = date.fromisoformat(last_session)
+                if (
+                    not isinstance(first_session, date)
+                    or isinstance(first_session, datetime)
+                    or not isinstance(last_session, date)
+                    or isinstance(last_session, datetime)
+                ):
+                    raise ValueError("stored market-data session is invalid")
                 bars = store.get_daily(
                     match["symbol"],
-                    date.fromisoformat(match["first_session"]),
-                    date.fromisoformat(match["last_session"]),
+                    first_session,
+                    last_session,
                 )
                 allowed = [
                     bar
@@ -6531,14 +6552,14 @@ def _backtest_artifact_rights_status(
             valid = _valid_alpaca_rights_review(review)
         else:
             return "incomplete"
-        if not valid or _rights_display_status(review) == "incomplete":
+        if not valid or _provider_rights_display_status(review) == "incomplete":
             return "incomplete"
         review_providers.add(provider)
         reviews.append(review)
     if provider_labels != review_providers:
         return "incomplete"
     for review in reviews:
-        status = _rights_display_status(review)
+        status = _provider_rights_display_status(review)
         if status != "affirmative":
             return status
         if require_redistribution and review["redistribution_allowed"] is not True:
