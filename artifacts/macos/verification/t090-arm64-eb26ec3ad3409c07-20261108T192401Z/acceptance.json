@@ -1,0 +1,44 @@
+{
+  "acceptance": "macOS ARM64 source-tree compatibility smoke",
+  "checks": [
+    "synthetic local-paper risk lifecycle and emergency-stop persistence",
+    "portfolio optimization and model loading/inference",
+    "shared quantlab_core imports",
+    "SQLite integrity and DuckDB/Parquet round-trip",
+    "stored-market search",
+    "FastAPI startup, persistence across restart, and shutdown"
+  ],
+  "command": [
+    "env",
+    "-u",
+    "TIINGO_API_TOKEN",
+    "-u",
+    "ALPACA_PAPER_API_KEY",
+    "-u",
+    "ALPACA_PAPER_SECRET_KEY",
+    "-u",
+    "TIINGO_RIGHTS_REVIEW_JSON",
+    "-u",
+    "ALPACA_MARKET_DATA_RIGHTS_REVIEW_JSON",
+    "./.venv/bin/python",
+    "scripts/verify_macos_arm64.py",
+    "--source-sha",
+    "eb26ec3ad3409c07d2cfc1b4cb262d91b7205392"
+  ],
+  "elapsed_wall_seconds": 12.8,
+  "exit_code": 0,
+  "external_provider_or_broker_requests": false,
+  "performance_claim": false,
+  "provider_credentials_and_review_variables_unset": true,
+  "run_id": "t090-arm64-eb26ec3ad3409c07-20261108T192401Z",
+  "runtime": {
+    "machine": "arm64",
+    "python": "3.12.10",
+    "system": "Darwin"
+  },
+  "source_sha": "eb26ec3ad3409c07d2cfc1b4cb262d91b7205392",
+  "status": "passed",
+  "synthetic_only": true,
+  "verification_log": "verify.log",
+  "verification_log_sha256": "f889eec0a04ef03ad7699f31e40f79b908fb90e85927a732e8fb47716ffd2564"
+}
