@@ -41,3 +41,10 @@ test("malformed pending ingestion state is discarded", () => {
   assert.equal(readPendingIngestion(storage), null);
   assert.equal(storage.getItem("quantlab:market-data-ingestion:v1"), null);
 });
+
+test("pending ingestion reports when browser storage cannot save recovery state", () => {
+  const unavailableStorage = { setItem() { throw new Error("storage disabled"); } };
+  const pending = { id: 19, symbol: "SPY", start: "2025-01-01", end: "2025-12-31" };
+
+  assert.equal(savePendingIngestion(pending, unavailableStorage), false);
+});

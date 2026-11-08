@@ -23,6 +23,12 @@ test("a refreshed bar set does not retain its previous quality report", () => {
   assert.match(source.slice(start, end), /setBars\(retrieved\);\s*setQuality\(null\);[\s\S]*?api\.getMarketDataQuality/);
 });
 
+test("ingestion warns when browser storage cannot preserve recovery state", () => {
+  assert.match(source, /recoverySaved = savePendingIngestion\(activeIngestion\)/);
+  assert.match(source, /Browser storage could not save this job's recovery state; keep this page open to check status\./);
+  assert.match(source, /pollIngestion\(pending, recoverySaved\)/);
+});
+
 test("Market Data table headers declare their column scope", () => {
   const headers = [...source.matchAll(/<th\b([^>]*)>/g)];
   assert.ok(headers.length > 0);

@@ -168,3 +168,10 @@ test("the inference form rejects invalid eligibility sources before calling the 
   assert.ok(predict > validation);
   assert.match(panel.slice(validation, predict), /setInferenceError\([\s\S]*?\);\s*return;/);
 });
+
+test("inference announces a concise status without live-annotating prediction rows", () => {
+  const panel = readFileSync(new URL("./research-models-panel.tsx", import.meta.url), "utf8");
+
+  assert.match(panel, /\{inference && <><p role="status">Forecast ready · \{inference\.predictions\.length\} predictions · provenance, eligibility, and freshness unverified · no orders created\.<\/p><div className="bt-status">/);
+  assert.doesNotMatch(panel, /\{inference && <div className="bt-status" role="status">/);
+});

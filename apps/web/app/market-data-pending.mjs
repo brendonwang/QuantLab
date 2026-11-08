@@ -33,12 +33,14 @@ export function readPendingIngestion(storage) {
   return null;
 }
 
-/** @param {PendingIngestion} pending @param {Storage} [storage] */
+/** @param {PendingIngestion} pending @param {Storage} [storage] @returns {boolean} */
 export function savePendingIngestion(pending, storage) {
   try {
     (storage ?? globalThis.localStorage).setItem(storageKey, JSON.stringify(pending));
+    return true;
   } catch {
     // Keep the active request usable when browser storage is unavailable.
+    return false;
   }
 }
 

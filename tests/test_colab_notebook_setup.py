@@ -1373,6 +1373,56 @@ class ColabNotebookSetupTests(unittest.TestCase):
         self.assertIn('"source-revision.txt"', workflow_source)
         self.assertIn("write_text(source_revision +", workflow_source)
 
+    def test_t061_lightgbm_rejects_stale_inputs_before_creating_output_root(self):
+        notebook = json.loads(NOTEBOOK.read_text(encoding="utf-8"))
+        workflow = next(
+            "".join(cell.get("source", []))
+            for cell in notebook["cells"]
+            if '"t061-lightgbm-training-export"' in "".join(cell.get("source", []))
+        )
+        setup = workflow[:workflow.index('t061_lightgbm_dataset = t061_lightgbm_root / "dataset"')]
+        source_revision = "a" * 40
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            output = root / "t061-output"
+            dataset = output / "dataset"
+            dataset.mkdir(parents=True)
+            for name in ("dataset-manifest.json", "training-job.json"):
+                (output / name).write_text("{}", encoding="utf-8")
+            (output / "source-revision.txt").write_text("b" * 40 + "\n", encoding="ascii")
+            preflight_calls = []
+
+            def run_verification_check(check_name, command, *, cwd=None):
+                preflight_calls.append((check_name, command, cwd))
+
+            setup = setup.replace('Path("/content")', f"Path({str(root)!r})")
+            files_module = ModuleType("google.colab.files")
+            colab_module = ModuleType("google.colab")
+            colab_module.files = files_module
+            google_module = ModuleType("google")
+            google_module.colab = colab_module
+            namespace = {
+                "SOURCE_REVISION": source_revision,
+                "t061_output": output,
+                "DEST": root,
+                "run_verification_check": run_verification_check,
+            }
+            with patch.dict(
+                sys.modules,
+                {"google": google_module, "google.colab": colab_module},
+            ):
+                with self.assertRaisesRegex(
+                    ValueError, "T061 synthetic inputs belong to a different source revision"
+                ):
+                    exec(compile(setup, "<T061 LightGBM preflight>", "exec"), namespace)
+
+            self.assertEqual(
+                preflight_calls,
+                [("t061-lightgbm-hpo-source-preflight", ["git", "rev-parse", "HEAD"], root)],
+            )
+            self.assertFalse(namespace["t061_lightgbm_root"].exists())
+
     def test_t061_lightgbm_hpo_import_vertical_is_generated_only_and_appended(self):
         notebook = json.loads(NOTEBOOK.read_text(encoding="utf-8"))
         cells = notebook["cells"]
@@ -1401,6 +1451,10 @@ class ColabNotebookSetupTests(unittest.TestCase):
         self.assertIn('["git", "rev-parse", "HEAD"]', workflow)
         self.assertLess(
             workflow.index('"t061-lightgbm-hpo-source-preflight"'),
+            workflow.index("t061_lightgbm_root.mkdir()"),
+        )
+        self.assertLess(
+            workflow.index('read_text(encoding="ascii") != SOURCE_REVISION + "\\n"'),
             workflow.index("t061_lightgbm_root.mkdir()"),
         )
         child_programs = {}

@@ -1,0 +1,36 @@
+{
+  "evidence": "deterministic_synthetic_training_input_regeneration",
+  "files": {
+    "bars.parquet": {
+      "bytes": 22801,
+      "matches_manifest": true,
+      "path": "artifacts/colab/verification/t057-ridge-portability-750465ba4d59dfdadbb02f8bcfa3bcc41c4a0fec-20261107T214156Z-a50f2f80/bars.parquet",
+      "sha256": "ce943ba1bde4c7f226fd889672fd6e892d48dfd8b869de2f7f714f1e468cab00"
+    },
+    "eligibility.parquet": {
+      "bytes": 2091,
+      "matches_manifest": true,
+      "path": "artifacts/colab/verification/t057-ridge-portability-750465ba4d59dfdadbb02f8bcfa3bcc41c4a0fec-20261107T214156Z-a50f2f80/eligibility.parquet",
+      "sha256": "bc4754b3288cbfbd0aaeabd0b220eff1d4fca3b799d6ce1723fde9a59d2fe96b"
+    }
+  },
+  "generator": "quantlab_core.training_run.make_synthetic_training_dataset_manifest",
+  "generator_source_revision": "750465ba4d59dfdadbb02f8bcfa3bcc41c4a0fec",
+  "generator_source_unchanged_since_training_sha": true,
+  "limitations": [
+    "Parquet files were regenerated locally from the recorded deterministic manifest parameters; they were not recovered from the Colab runtime.",
+    "Hash reproduction validates deterministic fixture bytes but is not a provider-rights review, a performance claim, or a rerun of the Colab training job."
+  ],
+  "manifest": {
+    "canonical_bytes_reproduced_exactly": true,
+    "path": "artifacts/colab/verification/t057-ridge-portability-750465ba4d59dfdadbb02f8bcfa3bcc41c4a0fec-20261107T214156Z-a50f2f80/dataset-manifest.json",
+    "sha256": "d67f361b2790436088c0c778d5180d1129713d5e3a94c05f6f5e597db5cd6357"
+  },
+  "observed_at_utc": "2026-11-07T23:54:06.781059+00:00",
+  "platform": {
+    "machine": "arm64",
+    "python": "3.12.10",
+    "system": "Darwin"
+  },
+  "source_revision": "53ab20a68f0c6b62500b815de7adee31eae720f4"
+}

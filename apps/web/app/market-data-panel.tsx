@@ -12,6 +12,7 @@ type PendingIngestion = { id: number; symbol: string; start: string; end: string
 const INGESTION_WAIT_WINDOW_MS = 60_000;
 const INGESTION_POLL_INTERVAL_MS = 1_000;
 const INGESTION_STATUS_REQUEST_TIMEOUT_MS = 15_000;
+const INGESTION_RECOVERY_WARNING = "Browser storage could not save this job's recovery state; keep this page open to check status.";
 
 function marketDataErrorMessage(error: unknown, fallback: string) {
   if (error instanceof DOMException && error.name === "AbortError") {
@@ -86,6 +87,7 @@ export default function MarketDataPanel({ onDemoCreated }: { onDemoCreated: (str
   const [busy, setBusy] = useState<"read" | "ingest" | "demo" | "import" | "">("");
   const [ingestionStatus, setIngestionStatus] = useState("");
   const [pendingIngestion, setPendingIngestion] = useState<PendingIngestion | null>(null);
+  const [pendingRecoverySaved, setPendingRecoverySaved] = useState(true);
   const [refreshExisting, setRefreshExisting] = useState(false);
   const [csvFile, setCsvFile] = useState<File | null>(null);
   const [csvProvider, setCsvProvider] = useState("");
@@ -146,8 +148,9 @@ export default function MarketDataPanel({ onDemoCreated }: { onDemoCreated: (str
     }
   }
 
-  async function pollIngestion(pending: PendingIngestion): Promise<MarketDataIngestion | null> {
+  async function pollIngestion(pending: PendingIngestion, recoverySaved = true): Promise<MarketDataIngestion | null> {
     let latestStatus: BackgroundJobStatus = "queued";
+    const recoveryWarning = recoverySaved ? "" : ` ${INGESTION_RECOVERY_WARNING}`;
     const job = await waitForIngestion(
       pending.id,
       async (id) => {
@@ -164,7 +167,7 @@ export default function MarketDataPanel({ onDemoCreated }: { onDemoCreated: (str
       },
       (status) => {
         latestStatus = status;
-        setIngestionStatus(`Market data job #${pending.id} is ${status}.`);
+        setIngestionStatus(`Market data job #${pending.id} is ${status}.${recoveryWarning}`);
       },
       {
         timeoutMs: INGESTION_WAIT_WINDOW_MS,
@@ -173,7 +176,7 @@ export default function MarketDataPanel({ onDemoCreated }: { onDemoCreated: (str
     );
     if (!job) {
       setIngestionStatus(
-        `Market data job #${pending.id} is still ${latestStatus}. Waiting stopped after 60 seconds; check its status to continue.`,
+        `Market data job #${pending.id} is still ${latestStatus}. Waiting stopped after 60 seconds; check its status to continue.${recoveryWarning}`,
       );
     }
     return job;
@@ -187,6 +190,7 @@ export default function MarketDataPanel({ onDemoCreated }: { onDemoCreated: (str
     const query = { symbol: symbol.trim(), start, end };
     let activeIngestion: PendingIngestion | null = null;
     let ingestionResolved = false;
+    let recoverySaved = true;
     setBusy(ingest ? "ingest" : "read");
     clearLoadedData();
     if (ingest || !pendingIngestion) setIngestionStatus("");
@@ -200,13 +204,16 @@ export default function MarketDataPanel({ onDemoCreated }: { onDemoCreated: (str
           provider,
         );
         activeIngestion = { id: submitted.id, ...query };
-        savePendingIngestion(activeIngestion);
+        recoverySaved = savePendingIngestion(activeIngestion);
+        setPendingRecoverySaved(recoverySaved);
         setPendingIngestion(activeIngestion);
-        const job = await pollIngestion(activeIngestion);
+        if (!recoverySaved) setIngestionStatus(INGESTION_RECOVERY_WARNING);
+        const job = await pollIngestion(activeIngestion, recoverySaved);
         if (!job) return;
         ingestionResolved = true;
         clearPendingIngestion(activeIngestion.id);
         setPendingIngestion(null);
+        setPendingRecoverySaved(true);
         if (job.status === "failed") throw new Error(job.error || "Market data download failed.");
         setIngestionStatus("");
       }
@@ -215,7 +222,7 @@ export default function MarketDataPanel({ onDemoCreated }: { onDemoCreated: (str
       setError(marketDataErrorMessage(err, "Market data request failed."));
       if (activeIngestion && !ingestionResolved) {
         setIngestionStatus(
-          `Could not confirm the status of market data job #${activeIngestion.id}. It may still be active; check its status to continue.`,
+          `Could not confirm the status of market data job #${activeIngestion.id}. It may still be active; check its status to continue.${recoverySaved ? "" : ` ${INGESTION_RECOVERY_WARNING}`}`,
         );
       } else if (!pendingIngestion) {
         setIngestionStatus("");
@@ -228,16 +235,18 @@ export default function MarketDataPanel({ onDemoCreated }: { onDemoCreated: (str
   async function checkPendingIngestion() {
     if (!pendingIngestion) return;
     const pending = pendingIngestion;
+    const recoverySaved = pendingRecoverySaved;
     let ingestionResolved = false;
     setBusy("ingest");
     setError("");
     setQualityError("");
     try {
-      const job = await pollIngestion(pending);
+      const job = await pollIngestion(pending, recoverySaved);
       if (!job) return;
       ingestionResolved = true;
       clearPendingIngestion(pending.id);
       setPendingIngestion(null);
+      setPendingRecoverySaved(true);
       if (job.status === "failed") throw new Error(job.error || "Market data download failed.");
       setIngestionStatus("");
       if (symbol.trim() === pending.symbol && start === pending.start && end === pending.end) {
@@ -251,7 +260,7 @@ export default function MarketDataPanel({ onDemoCreated }: { onDemoCreated: (str
       setError(marketDataErrorMessage(err, "Market data status request failed."));
       if (!ingestionResolved) {
         setIngestionStatus(
-          `Could not confirm the status of market data job #${pending.id}. It may still be active; check its status to retry.`,
+          `Could not confirm the status of market data job #${pending.id}. It may still be active; check its status to retry.${recoverySaved ? "" : ` ${INGESTION_RECOVERY_WARNING}`}`,
         );
       } else {
         setIngestionStatus("");

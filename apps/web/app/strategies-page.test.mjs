@@ -48,11 +48,11 @@ test("strategy draft controls stay locked while a save is pending", () => {
 
   assert.ok(form);
   for (const id of ["strategy-name", "strategy-description", "strategy-eligibility-csv", "strategy-config"]) {
-    assert.match(form, new RegExp(`id="${id}"[\\s\\S]*?disabled=\\{saving\\}`));
+    assert.match(form, new RegExp(`id="${id}"[\\s\\S]*?disabled=\\{saving \\|\\| eligibilityImporting\\}`));
   }
-  assert.match(form, /id="strategy-model"[\s\S]*?disabled=\{saving \|\| models === null\}/);
-  assert.match(form, /className="cancel-edit"[\s\S]*?disabled=\{saving\}/);
-  assert.match(page, /aria-label=\{`Edit \$\{strategy\.name\}`\} disabled=\{saving\}/);
+  assert.match(form, /id="strategy-model"[\s\S]*?disabled=\{saving \|\| eligibilityImporting \|\| models === null\}/);
+  assert.match(form, /className="cancel-edit"[\s\S]*?disabled=\{saving \|\| eligibilityImporting\}/);
+  assert.match(page, /aria-label=\{`Edit \$\{strategy\.name\}`\} disabled=\{saving \|\| eligibilityImporting\}/);
 });
 
 test("decorative strategy glyphs are hidden from assistive technology", () => {
@@ -82,11 +82,25 @@ test("Strategies imports exact operator-supplied CSV membership into the draft c
   assert.match(page, /Imported \{Object\.values\(eligibilityPreview\)/);
 });
 
+test("eligibility CSV reads lock the current draft until import finishes", () => {
+  const page = readFileSync(new URL("./page.tsx", import.meta.url), "utf8");
+  const importer = page.match(/async function importEligibilityCsv\(event: ChangeEvent<HTMLInputElement>\) \{([\s\S]*?)\n  \}/)?.[1];
+
+  assert.ok(importer);
+  assert.match(importer, /eligibilityImportBusy\.current = true;[\s\S]*?await file\.text\(\)/);
+  assert.match(importer, /finally \{[\s\S]*?eligibilityImportBusy\.current = false;[\s\S]*?setEligibilityImporting\(false\);/);
+  assert.match(page, /async function saveStrategy\(event: FormEvent<HTMLFormElement>\) \{\s*event\.preventDefault\(\);\s*if \(eligibilityImportBusy\.current \|\| !name\.trim\(\)\) return;/);
+  assert.match(page, /async function archiveStrategy\(strategy: Strategy\) \{\s*if \(actionBusy \|\| eligibilityImportBusy\.current \|\| !window\.confirm/);
+  assert.match(page, /className="submit" type="submit" disabled=\{saving \|\| eligibilityImporting \|\| !name\.trim\(\)\}/);
+  assert.match(page, /aria-label=\{`Archive \$\{strategy\.name\}`\} disabled=\{actionBusy \|\| eligibilityImporting\}/);
+  assert.match(page, /role="status" aria-live="polite">Importing membership CSV…/);
+});
+
 test("canceling strategy archive returns before the archive API call", () => {
   const page = readFileSync(new URL("./page.tsx", import.meta.url), "utf8");
   const archive = page.match(/async function archiveStrategy\(strategy: Strategy\) \{([\s\S]*?)\n  \}/)?.[1];
 
   assert.ok(archive);
-  assert.match(archive, /actionBusy \|\| !window\.confirm\(`Archive "\$\{strategy\.name\}"\?/);
+  assert.match(archive, /actionBusy \|\| eligibilityImportBusy\.current \|\| !window\.confirm\(`Archive "\$\{strategy\.name\}"\?/);
   assert.ok(archive.indexOf("window.confirm") < archive.indexOf("api.archiveStrategy(strategy.id)"));
 });

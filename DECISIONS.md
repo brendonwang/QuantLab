@@ -583,3 +583,12 @@ Strategy backtests may pin a registered bundle by its exact SHA. Validate the re
 **Evidence:** The final free-Colab exact-SHA run at `95bb06f8189b86e18e27bba59d8dfd2bc9727876` passed the backend change plan, focused regression, static build/export validation, and targeted Overview flow (`20261102T212911Z-c174e65b`). Earlier exact-SHA failures at `eddf740ac0c4d5ede80edb091a27d1b53a1e2376` and `d36ab0a410cf7752d334d8576f1971c45ab4230b` remain recorded as failed diagnostic attempts under T042. The final manifest/log/T087/archive hashes and local-transfer status are in the T042 summary file and task record.
 
 **Reason:** The rendered heading and persisted API result were already correct. The smallest fix was to make the acceptance harness query the live region's text and read the full persisted-summary panel, preserving exact date and equity checks without changing product behavior.
+
+## D-077 — Make fixture-only Alpaca ingestion the next verification vertical
+
+**Status:** Accepted
+**Decision:** After the completed synthetic Ridge train/export/import/inference workflow and the registered-model backtest lifecycle, make the next bounded end-to-end deliverable the T021/T043 Alpaca-shaped ingestion path at one committed source SHA. Implement locally; run focused Linux integration, static frontend, and browser checks in free Colab; verify the same source revision on macOS ARM64. Exercise the Market Data request, queue, worker, status, DuckDB/Parquet persistence, and UI readback with fully mocked responses. The production request without a reviewed configuration must fail closed. The positive fixture path uses test-only review metadata and no real provider requests, credentials, data, or broker orders. After this vertical, continue T090 static-export and packaged-Mac browser acceptance.
+
+**Gate:** This demonstrates local data plumbing only. It does not establish Alpaca entitlement, durable-retention, derived-data, Colab-processing, or corporate-action completeness. Keep T021 and T026 open until those requirements are independently cleared. Preserve all 92 task IDs, the full release gates, and the no-paid-infrastructure rule.
+
+**Reason:** The UI and storage workflow can advance without pretending a free plan or a test review grants provider rights; the next work stays useful while the real-data gate remains unresolved.

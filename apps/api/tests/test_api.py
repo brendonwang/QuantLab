@@ -5913,6 +5913,51 @@ class ApiTest(unittest.TestCase):
             signal["expected_absolute_return_5d"] - signal["expected_benchmark_return_5d"],
         )
 
+        alpaca_manifest = self._alpaca_dataset_manifest()
+        # Fixture-only review fields exercise metadata propagation, not provider rights.
+        alpaca_manifest["license_review"]["provider_plan"] = "test fixture; no rights claim"
+        alpaca_manifest_sha256 = hashlib.sha256(
+            (json.dumps(alpaca_manifest, sort_keys=True, separators=(",", ":")) + "\n").encode()
+        ).hexdigest()
+        alpaca_registered_manifest = self.client.post(
+            "/api/training-dataset-manifests", json=alpaca_manifest
+        )
+        self.assertEqual(
+            alpaca_registered_manifest.status_code, 201, alpaca_registered_manifest.text
+        )
+        self.assertEqual(alpaca_registered_manifest.json()["sha256"], alpaca_manifest_sha256)
+        alpaca_bundle = _valid_model_bundle(alpaca_manifest_sha256, provider="alpaca")
+        alpaca_artifact_id = hashlib.sha256(alpaca_bundle).hexdigest()
+        alpaca_imported = self.client.post(
+            "/api/models/import",
+            content=alpaca_bundle,
+            headers={"Content-Type": "application/octet-stream"},
+        )
+        self.assertEqual(alpaca_imported.status_code, 201, alpaca_imported.text)
+        self.assertEqual(
+            self.client.post(f"/api/models/{alpaca_artifact_id}/register").status_code, 201
+        )
+        alpaca_config = {
+            **config,
+            "model_artifact_id": alpaca_artifact_id,
+            "eligible_symbols_by_session": membership,
+        }
+        alpaca_response = submit(alpaca_config)
+        self.assertEqual(alpaca_response.status_code, 202, alpaca_response.text)
+        with Session(engine) as session:
+            alpaca_snapshot = session.get(BacktestJob, alpaca_response.json()["id"]).snapshot
+        alpaca_backtest = _execute_backtest(alpaca_snapshot, settings)
+        alpaca_artifact = BacktestArtifactStore(settings.backtests_dir).read(
+            alpaca_backtest
+        )
+        alpaca_params = alpaca_artifact["manifest"]["parameters"]
+        self.assertEqual(alpaca_params["model_dataset_provider"], "alpaca")
+        self.assertEqual(alpaca_params["model_dataset_manifest_sha256"], alpaca_manifest_sha256)
+        self.assertEqual(
+            alpaca_params["model_dataset_license_review"], alpaca_manifest["license_review"]
+        )
+        self.assertFalse(alpaca_params["model_provenance_verified"])
+
     def test_backtest_rejects_boolean_financial_inputs(self):
         strategy = self.client.post(
             "/api/strategies",

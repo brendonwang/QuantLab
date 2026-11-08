@@ -21,7 +21,9 @@ test("dashboard strategy attribution uses the independently selected completed r
   const overview = readFileSync(new URL("./backtest-overview.tsx", import.meta.url), "utf8");
 
   assert.match(overview, /setLatestCompletedJob\(latestCompleted\)/);
+  assert.match(overview, /: !completedBacktestsLoaded \? <span>Completed backtest selection unavailable\.<\/span> : !latestCompletedJob \?/);
   assert.match(overview, /!latestCompletedJob \? <span>Each backtest selects/);
+  assert.doesNotMatch(overview, /error && !jobs\.length \? <span>Backtest history unavailable/);
   assert.doesNotMatch(overview, /jobs\.find\(job => job\.status === "completed"\)/);
 });
 
