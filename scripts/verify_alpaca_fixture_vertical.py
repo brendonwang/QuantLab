@@ -184,9 +184,15 @@ def assert_fixture_quality_report(quality: object, persisted_fingerprint: str) -
     return quality["snapshot_sha256"]
 
 
+def require_supported_browser_platform(system: str, machine: str) -> None:
+    if system != "Linux" and not (system == "Darwin" and machine == "arm64"):
+        raise SystemExit(
+            "This browser acceptance check is supported on Colab/Linux or macOS ARM64."
+        )
+
+
 def main() -> None:
-    if platform.system() != "Linux":
-        raise SystemExit("This browser acceptance check is restricted to Colab/Linux.")
+    require_supported_browser_platform(platform.system(), platform.machine())
     static_dir = ROOT / "apps" / "web" / "out"
     if not (static_dir / "index.html").is_file():
         raise SystemExit("Build the static frontend before running this check.")

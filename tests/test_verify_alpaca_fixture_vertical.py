@@ -1,7 +1,6 @@
 import importlib.util
-from pathlib import Path
 import unittest
-
+from pathlib import Path
 
 RUNNER_PATH = Path(__file__).resolve().parents[1] / "scripts" / "verify_alpaca_fixture_vertical.py"
 SPEC = importlib.util.spec_from_file_location("alpaca_fixture_vertical", RUNNER_PATH)
@@ -11,6 +10,16 @@ SPEC.loader.exec_module(RUNNER)
 
 
 class AlpacaFixtureVerticalTests(unittest.TestCase):
+    def test_browser_runner_supports_colab_linux_and_macos_arm64(self):
+        RUNNER.require_supported_browser_platform("Linux", "x86_64")
+        RUNNER.require_supported_browser_platform("Darwin", "arm64")
+
+    def test_browser_runner_rejects_unsupported_platforms(self):
+        for system, machine in (("Windows", "AMD64"), ("Darwin", "x86_64")):
+            with self.subTest(system=system, machine=machine):
+                with self.assertRaisesRegex(SystemExit, "Colab/Linux or macOS ARM64"):
+                    RUNNER.require_supported_browser_platform(system, machine)
+
     def test_quality_report_expects_the_deliberately_omitted_start_session(self):
         fingerprint = "a" * 64
         quality = {

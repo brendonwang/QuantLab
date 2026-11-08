@@ -564,6 +564,77 @@ class ColabWorkflowValidationTests(unittest.TestCase):
                     "c" * 40,
                 )
 
+    def test_search_rejects_a_run_directory_with_different_job_or_manifest(self):
+        revision = "c" * 40
+        job_bundle = b"requested training job"
+        dataset_manifest = b"requested dataset manifest"
+        job = {
+            "job_id": "run-1",
+            "seed": 9,
+            "model": {"type": "ridge"},
+            "dataset": {"provider": "tiingo"},
+        }
+
+        with tempfile.TemporaryDirectory() as temporary:
+            run_directory = Path(temporary) / "run-1"
+            run_directory.mkdir()
+            for filename in (
+                "model.qmodel",
+                "training-result.json",
+                "model-comparison.json",
+                "dataset-manifest.json",
+                "source-revision.txt",
+            ):
+                (run_directory / filename).write_bytes(b"placeholder")
+            (run_directory / "source-revision.txt").write_text(revision + "\n")
+            job_path = run_directory / "training-job.json"
+            job_path.write_bytes(b"previous training job")
+            args = WORKFLOWS.argparse.Namespace(
+                source_revision=revision,
+                job_bundle=Path(temporary) / "requested-job.json",
+                dataset_manifest=Path(temporary) / "requested-manifest.json",
+                run_directory=run_directory,
+                data_directory=Path(temporary),
+                candidates=Path(temporary) / "candidates.json",
+            )
+
+            with (
+                patch.object(WORKFLOWS, "_require_clean_source_revision", return_value=revision),
+                patch.object(
+                    WORKFLOWS,
+                    "_inputs",
+                    return_value=(job_bundle, dataset_manifest, job),
+                ),
+                patch.object(WORKFLOWS, "run_hyperparameter_search") as search_job,
+            ):
+                with self.assertRaisesRegex(ValueError, "different training job"):
+                    WORKFLOWS.search(args)
+
+                job_path.write_bytes(job_bundle)
+                manifest_path = run_directory / "dataset-manifest.json"
+                manifest_path.write_bytes(b"previous manifest")
+                with self.assertRaisesRegex(ValueError, "different dataset manifest"):
+                    WORKFLOWS.search(args)
+
+                manifest_path.write_bytes(dataset_manifest)
+                with patch.object(
+                    WORKFLOWS,
+                    "_validate_training_outputs",
+                    side_effect=ValueError("invalid saved result"),
+                ) as validate_outputs:
+                    with self.assertRaisesRegex(ValueError, "invalid saved result"):
+                        WORKFLOWS.search(args)
+                validate_outputs.assert_called_once_with(
+                    dataset_manifest,
+                    job,
+                    b"placeholder",
+                    b"placeholder",
+                    b"placeholder",
+                    revision,
+                )
+
+            search_job.assert_not_called()
+
     def test_search_output_checks_license_revision_inputs_and_candidate(self):
         manifest = {
             "files": {"bars.parquet": "b" * 64},

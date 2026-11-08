@@ -487,6 +487,7 @@ def search(args: argparse.Namespace) -> dict[str, Any]:
         "training-result.json",
         "model-comparison.json",
         "dataset-manifest.json",
+        "training-job.json",
         "source-revision.txt",
     }
     if not run_directory.is_dir() or not required_outputs <= {
@@ -497,6 +498,18 @@ def search(args: argparse.Namespace) -> dict[str, Any]:
         )
     if (run_directory / "source-revision.txt").read_text() != source_revision + "\n":
         raise ValueError("Training outputs belong to a different source revision.")
+    if _read(run_directory / "training-job.json") != job_bundle:
+        raise ValueError("Training outputs belong to a different training job.")
+    if _read(run_directory / "dataset-manifest.json") != dataset_manifest:
+        raise ValueError("Training outputs belong to a different dataset manifest.")
+    _validate_training_outputs(
+        dataset_manifest,
+        job,
+        _read(run_directory / "model.qmodel"),
+        _read(run_directory / "training-result.json"),
+        _read(run_directory / "model-comparison.json"),
+        source_revision,
+    )
     candidates_bytes = _read(args.candidates)
     if len(candidates_bytes) > 16 * 1024:
         raise ValueError("Candidate settings file must be at most 16 KiB.")

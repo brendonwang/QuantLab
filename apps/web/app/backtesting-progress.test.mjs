@@ -130,7 +130,7 @@ test("dense charts select the nearest session and retain the full data tables", 
   const source = readFileSync(new URL("./backtesting-panel.tsx", import.meta.url), "utf8");
 
   assert.match(source, /function nearestSessionIndex[\s\S]*?getScreenCTM\(\)[\s\S]*?Math\.round\(\(x - 12\) \* \(count - 1\) \/ 676\)/);
-  assert.equal((source.match(/onPointerMove=\{event => setHoverIndex\(nearestSessionIndex/g) ?? []).length, 2);
+  assert.equal((source.match(/onPointerMove=\{event => \{ setKeyboardIndex\(null\); setHoverIndex\(nearestSessionIndex/g) ?? []).length, 2);
   assert.equal((source.match(/onPointerLeave=\{\(\) => setHoverIndex\(null\)\}/g) ?? []).length, 2);
   assert.equal((source.match(/className="chart-hit-area"/g) ?? []).length, 2);
   assert.equal((source.match(/className="chart-hover-label"/g) ?? []).length, 2);

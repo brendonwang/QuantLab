@@ -12,6 +12,14 @@ test("strategy list loading and empty states are announced to assistive technolo
   assert.match(list, /<div className="state empty" role="status" aria-live="polite">/);
 });
 
+test("strategy editor is a named region for landmark navigation", () => {
+  const page = readFileSync(new URL("./page.tsx", import.meta.url), "utf8");
+  const editor = page.match(/<section className="form-panel" aria-labelledby="strategy-form-heading">([\s\S]*?)<\/section>/)?.[1];
+
+  assert.ok(editor);
+  assert.match(editor, /<h2 id="strategy-form-heading">\{editingId === null \? "New strategy" : "Edit strategy"\}<\/h2>/);
+});
+
 test("successful strategy creation reports a failed refresh and keeps loaded rows", () => {
   const page = readFileSync(new URL("./page.tsx", import.meta.url), "utf8");
   const saveStrategy = page.match(/async function saveStrategy\(event: FormEvent<HTMLFormElement>\) \{([\s\S]*?)\n  \}/)?.[1];
