@@ -115,6 +115,14 @@ def make_plan(base_sha: str, source_sha: str, paths: list[str]) -> dict[str, Any
                 "Colab: focused backend pytest files or node IDs",
             ]
         )
+    if any(
+        path.startswith(("colab/", "scripts/colab_", "tests/test_colab_"))
+        and tier_for_path(path) != "docs"
+        for path in paths
+    ):
+        checks.append(
+            "Colab: focused workflow regressions, including tests/test_colab_notebook_setup.py for notebook changes and tests/test_colab_verification_plan.py for plan changes"
+        )
     if "quant-core" in tiers:
         checks.append("Colab: focused quantlab_core pytest files or node IDs")
     if tiers & {"backend", "quant-core"}:

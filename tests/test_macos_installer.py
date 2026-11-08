@@ -253,6 +253,58 @@ class MacOSInstallerTests(unittest.TestCase):
         self.assertIn('test -f "$QUANTLAB_DATA_DIR/quantlab.db"', source)
         self.assertIn('"SQLite data did not survive backup and restore"', source)
 
+    def test_release_cleanup_stops_both_isolated_roots_and_preserves_a_live_one(self):
+        source = RELEASE_SCRIPT.read_text(encoding="utf-8")
+        start = source.index("cleanup() {")
+        end = source.index("\n}", start) + 2
+        cleanup = source[start:end]
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            test_root = root / "release-test"
+            app = root / "app"
+            launcher = app / "scripts/quantlab"
+            launcher.parent.mkdir(parents=True)
+            stop_log = root / "stops.log"
+            launcher.write_text(
+                '#!/bin/sh\nprintf "%s\\n" "$QUANTLAB_DATA_DIR" >> "$STOP_LOG"\n',
+                encoding="utf-8",
+            )
+            launcher.chmod(0o755)
+            (test_root / "data").mkdir(parents=True)
+            (test_root / "restored-data/config").mkdir(parents=True)
+            script = root / "run-cleanup.sh"
+            script.write_text(
+                'TEST_ROOT="$RELEASE_TEST_ROOT"\n'
+                'RESTORED_DATA="$TEST_ROOT/restored-data"\n'
+                'APP="$RELEASE_APP"\n'
+                'KEEP_TEST_ROOT=0\n'
+                f'STOP_LOG="{stop_log}"\n'
+                'export STOP_LOG\n'
+                'printf "%s\\n" "$$" > "$RESTORED_DATA/config/service.pid"\n'
+                f"{cleanup}\n"
+                "false\ncleanup\n",
+                encoding="utf-8",
+            )
+            result = subprocess.run(
+                ["/bin/sh", script],
+                capture_output=True,
+                text=True,
+                env={
+                    **os.environ,
+                    "RELEASE_TEST_ROOT": str(test_root),
+                    "RELEASE_APP": str(app),
+                },
+            )
+
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(
+                stop_log.read_text(encoding="utf-8").splitlines(),
+                [str(test_root / "data"), str(test_root / "restored-data")],
+            )
+            self.assertTrue(test_root.is_dir())
+            self.assertIn("preserving isolated files", result.stderr)
+
     def test_release_model_acceptance_prepares_imports_and_rechecks_after_restart(self):
         source = RELEASE_SCRIPT.read_text(encoding="utf-8")
         prepare = source.index("--mode prepare-data --data-dir")

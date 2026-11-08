@@ -11,6 +11,15 @@ test("Market Data controls stack on narrow phone screens", () => {
   assert.match(styles, /@media\(max-width:400px\)\{\.market-controls\{grid-template-columns:minmax\(0,1fr\)\}\}/);
 });
 
+test("wide Market Data tables are named keyboard-scrollable regions", () => {
+  const wrappers = [...source.matchAll(/<div className="table-scroll"([^>]*)>/g)];
+  assert.equal(wrappers.length, 4);
+  assert.ok(wrappers.every(([, attributes]) =>
+    /\brole="region"/.test(attributes) && /\baria-label="[^"]+"/.test(attributes) && /\btabIndex=\{0\}/.test(attributes),
+  ));
+  assert.match(styles, /\.market-data-section \.table-scroll:focus-visible\{outline:2px solid var\(--green\);outline-offset:2px\}/);
+});
+
 test("Market Data help text wraps long tokens", () => {
   assert.match(styles, /\.market-data-section \.market-help\{overflow-wrap:anywhere\}/);
   assert.match(source, /<div className="market-help" role="status">Quality report unavailable:/);

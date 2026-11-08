@@ -2541,10 +2541,22 @@ def _bar_payload(bar):
     }
 
 
+def _unique_json_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate JSON object key")
+        result[key] = value
+    return result
+
+
 def _tiingo_rights_review() -> dict[str, Any] | None:
     try:
-        value = json.loads(os.environ.get("TIINGO_RIGHTS_REVIEW_JSON", ""))
-    except (json.JSONDecodeError, TypeError):
+        value = json.loads(
+            os.environ.get("TIINGO_RIGHTS_REVIEW_JSON", ""),
+            object_pairs_hook=_unique_json_object,
+        )
+    except (TypeError, ValueError):
         return None
     return value if isinstance(value, dict) else None
 
@@ -2598,8 +2610,11 @@ _ALPACA_MARKET_DATA_FEEDS = frozenset({"iex", "sip", "boats", "overnight"})
 
 def _alpaca_rights_review() -> dict[str, Any] | None:
     try:
-        value = json.loads(os.environ.get("ALPACA_MARKET_DATA_RIGHTS_REVIEW_JSON", ""))
-    except (json.JSONDecodeError, TypeError):
+        value = json.loads(
+            os.environ.get("ALPACA_MARKET_DATA_RIGHTS_REVIEW_JSON", ""),
+            object_pairs_hook=_unique_json_object,
+        )
+    except (TypeError, ValueError):
         return None
     return value if isinstance(value, dict) else None
 
@@ -5424,7 +5439,8 @@ async def import_training_result(
     if (
         result.job_id != job["job_id"]
         or result.model_type != job["model"]["type"]
-        or result.settings != job["model"]
+        or json.dumps(result.settings, sort_keys=True)
+        != json.dumps(job["model"], sort_keys=True)
         or result.validation_mse != bundle["validation_mse"]
         or result.dataset_manifest_sha256 != job["dataset"]["manifest_sha256"]
     ):

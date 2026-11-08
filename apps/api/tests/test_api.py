@@ -108,6 +108,7 @@ def _valid_model_bundle(
     source_revision: str | None = None,
     provider: str = "synthetic",
     model_type: str = "ridge",
+    ridge_alpha: float = 0.5,
 ) -> bytes:
     features = pl.DataFrame(
         [[float(row + column) for column in range(len(FEATURE_COLUMNS))] for row in range(12)],
@@ -115,7 +116,7 @@ def _valid_model_bundle(
         orient="row",
     )
     model_settings = (
-        {"type": "ridge", "alpha": 0.5}
+        {"type": "ridge", "alpha": ridge_alpha}
         if model_type == "ridge"
         else {
             "type": "lightgbm",
@@ -125,7 +126,7 @@ def _valid_model_bundle(
         }
     )
     if model_type == "ridge":
-        model = RidgeRegressor(alpha=0.5).fit(features, np.full(features.height, 0.05))
+        model = RidgeRegressor(alpha=ridge_alpha).fit(features, np.full(features.height, 0.05))
     elif model_type == "lightgbm":
         model = LightGBMRegressor(
             learning_rate=0.05, num_leaves=4, num_boost_round=2, seed=42
@@ -1610,6 +1611,7 @@ class ApiTest(unittest.TestCase):
         *,
         provider: str = "tiingo",
         model_type: str = "ridge",
+        ridge_alpha: float = 0.5,
     ):
         manifest = (
             self._alpaca_dataset_manifest()
@@ -1624,6 +1626,7 @@ class ApiTest(unittest.TestCase):
             source_revision=source_revision,
             provider=provider,
             model_type=model_type,
+            ridge_alpha=ridge_alpha,
         )
         _, metadata = load_model_bundle(bundle)
         job = metadata["training_job"]
@@ -1979,6 +1982,22 @@ class ApiTest(unittest.TestCase):
             with self.subTest(payload=payload):
                 response = self.client.post("/api/training-results/import", json=payload)
                 self.assertEqual(response.status_code, status)
+
+    def test_synthetic_training_result_settings_reject_boolean_numeric_alias(self):
+        _, bundle, result = self._training_result_fixture(
+            provider="synthetic", ridge_alpha=1.0
+        )
+        imported_bundle = self.client.post(
+            "/api/models/import",
+            content=bundle,
+            headers={"Content-Type": "application/octet-stream"},
+        )
+        self.assertEqual(imported_bundle.status_code, 201, imported_bundle.text)
+
+        malformed = dict(result, settings={"type": "ridge", "alpha": True})
+        imported_result = self.client.post("/api/training-results/import", json=malformed)
+        self.assertEqual(imported_result.status_code, 422, imported_result.text)
+        self.assertEqual(self.client.get("/api/training-results").json(), [])
 
     def test_model_comparison_import_is_content_addressed_and_listed(self):
         payload = _model_comparison_payload()
@@ -4512,6 +4531,19 @@ class ApiTest(unittest.TestCase):
         with patch.dict(os.environ, {}, clear=True):
             self.assertFalse(_tiingo_rights_review_is_current(review))
 
+    def test_tiingo_review_rejects_duplicate_json_keys(self):
+        review = json.loads(TIINGO_REVIEW)
+        duplicate_review = TIINGO_REVIEW.replace(
+            '"local_retention_allowed": true',
+            '"local_retention_allowed": false, "local_retention_allowed": true',
+        )
+        with patch.dict(
+            os.environ,
+            {"TIINGO_RIGHTS_REVIEW_JSON": duplicate_review},
+            clear=True,
+        ):
+            self.assertFalse(_tiingo_rights_review_is_current(review))
+
     def test_market_data_full_refresh_flag_is_persisted_and_passed_to_core(self):
         token = "private-test-token"
         bar = DailyOHLCV("SPY", date(2024, 1, 2), 10, 12, 9, 11, 100, "Mock", "local")
@@ -5074,6 +5106,17 @@ class ApiTest(unittest.TestCase):
             clear=True,
         ):
             self.assertTrue(_alpaca_rights_review_is_current(review))
+
+        duplicate_review = ALPACA_REVIEW.replace(
+            '"local_retention_allowed": true',
+            '"local_retention_allowed": false, "local_retention_allowed": true',
+        )
+        with patch.dict(
+            os.environ,
+            {"ALPACA_MARKET_DATA_RIGHTS_REVIEW_JSON": duplicate_review},
+            clear=True,
+        ):
+            self.assertFalse(_alpaca_rights_review_is_current(review))
 
         changed_review = json.loads(ALPACA_REVIEW)
         changed_review["feed"] = "sip"

@@ -586,6 +586,8 @@ class ColabNotebookSetupTests(unittest.TestCase):
         self.assertIn("Enter the full 40- or 64-character commit SHA to verify:", sync)
         self.assertIn("focused `.mjs` unit tests", change_tier_instructions)
         self.assertIn("--experimental-strip-types", change_tier_instructions)
+        self.assertIn("tests/test_colab_notebook_setup.py", change_tier_instructions)
+        self.assertIn("tests/test_colab_verification_plan.py", change_tier_instructions)
         self.assertIn("full 40- or 64-character Git commit SHA", sync)
         self.assertIn("for invalid_ref in (", sync)
         for invalid_ref in (

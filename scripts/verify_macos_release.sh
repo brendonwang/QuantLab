@@ -77,6 +77,7 @@ PACKAGE="$TEST_ROOT/QuantLab-macos-arm64.tar.gz"
 REPEAT_PACKAGE="$TEST_ROOT/QuantLab-macos-arm64-repeat.tar.gz"
 SOURCE="$TEST_ROOT/package/QuantLab"
 APP="$TEST_HOME/Library/Application Support/QuantLab/app"
+RESTORED_DATA="$TEST_ROOT/restored-data"
 APP_SOURCE_SHA=$(git -C "$ROOT" rev-parse HEAD)
 MODEL_VERIFIER="$APP/scripts/verify_macos_model_portability.py"
 MODEL_PYTHONPATH="$APP/apps/api:$APP/packages/quantlab_core/src"
@@ -88,22 +89,25 @@ run_packaged_model_check() {
 }
 cleanup() {
   exit_status=$?
-  if [ -x "$APP/scripts/quantlab" ]; then
-    "$APP/scripts/quantlab" stop >/dev/null 2>&1 || true
-  fi
-  pid_file="$TEST_ROOT/data/config/service.pid"
-  if [ -r "$pid_file" ]; then
-    IFS= read -r pid < "$pid_file" || true
-    case "${pid:-}" in
-      ''|*[!0-9]*) ;;
-      *)
-        if kill -0 "$pid" 2>/dev/null; then
-          echo "QuantLab PID $pid remains; preserving isolated files at $TEST_ROOT." >&2
-          return "$exit_status"
-        fi
-        ;;
-    esac
-  fi
+  for data_dir in "$TEST_ROOT/data" "$RESTORED_DATA"; do
+    if [ -d "$data_dir" ] && [ -x "$APP/scripts/quantlab" ]; then
+      QUANTLAB_DATA_DIR="$data_dir" "$APP/scripts/quantlab" stop >/dev/null 2>&1 || true
+    fi
+  done
+  for pid_file in "$TEST_ROOT/data/config/service.pid" "$RESTORED_DATA/config/service.pid"; do
+    if [ -r "$pid_file" ]; then
+      IFS= read -r pid < "$pid_file" || true
+      case "${pid:-}" in
+        ''|*[!0-9]*) ;;
+        *)
+          if kill -0 "$pid" 2>/dev/null; then
+            echo "QuantLab PID $pid remains; preserving isolated files at $TEST_ROOT." >&2
+            return "$exit_status"
+          fi
+          ;;
+      esac
+    fi
+  done
   if [ "$exit_status" -ne 0 ]; then
     echo "Acceptance failed; preserving isolated files at $TEST_ROOT." >&2
     return "$exit_status"
@@ -251,7 +255,6 @@ if [ "$REQUIRE_STATIC_EXPORT" = 1 ]; then
     --receipt-file "$TEST_ROOT/model-acceptance.json"
 fi
 BACKUP_ARCHIVE="$TEST_ROOT/QuantLab-backup.zip"
-RESTORED_DATA="$TEST_ROOT/restored-data"
 "$APP/scripts/quantlab" stop
 "$APP/scripts/quantlab" backup "$BACKUP_ARCHIVE"
 test -f "$BACKUP_ARCHIVE"

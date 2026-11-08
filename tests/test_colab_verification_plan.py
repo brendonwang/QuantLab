@@ -158,6 +158,20 @@ class VerificationPlanTests(unittest.TestCase):
     def test_notebook_workflow_defaults_to_backend_tier(self):
         self.assertEqual(tier_for_path("colab/00_setup.ipynb"), "backend")
         self.assertEqual(tier_for_path("scripts/colab_verification_plan.py"), "backend")
+        plan = make_plan("a" * 40, "b" * 40, ["colab/00_setup.ipynb"])
+
+        self.assertIn(
+            "Colab: focused workflow regressions, including tests/test_colab_notebook_setup.py for notebook changes and tests/test_colab_verification_plan.py for plan changes",
+            plan["checks"],
+        )
+        self.assertEqual(plan["skipped_checks_status"], "pending")
+
+    def test_colab_documentation_only_change_skips_workflow_regressions(self):
+        plan = make_plan("a" * 40, "b" * 40, ["colab/README.md"])
+
+        self.assertEqual(plan["tiers"], ["docs-only"])
+        self.assertEqual(len(plan["checks"]), 1)
+        self.assertTrue(plan["checks"][0].startswith("Local: git diff --check "))
 
     def test_shared_quantitative_package_has_its_own_tier(self):
         self.assertEqual(tier_for_path("packages/quantlab_core/model.py"), "quant-core")
