@@ -57,6 +57,14 @@ class SyntheticDailyBarsTests(unittest.TestCase):
         sessions = (date(2024, 1, 2), date(2024, 4, 1))
         bars = verifiable_synthetic_daily_bars(("SPY", "QQQ"), sessions, seed=12)
         self.assertTrue(all(is_verified_synthetic_bar(bar) for bar in bars))
+        self.assertTrue(
+            all(
+                (bar.adjusted_open, bar.adjusted_high, bar.adjusted_low, bar.adjusted_close)
+                == (bar.open, bar.high, bar.low, bar.close)
+                and bar.adjusted_volume == bar.volume
+                for bar in bars
+            )
+        )
         changed = replace(
             bars[-1],
             high=bars[-1].high + 1,

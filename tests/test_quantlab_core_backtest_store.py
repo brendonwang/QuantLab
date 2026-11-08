@@ -723,11 +723,7 @@ class BacktestArtifactStoreTests(unittest.TestCase):
                 separators=(",", ":"),
             ),
         )
-        missing_provenance = bar(
-            provider="synthetic",
-            data_origin="synthetic_generated",
-            rights_review_json=None,
-        )
+        missing_provenance = replace(generated, synthetic_provenance_json=None)
         invalid_bars = (missing_provenance, changed_raw_value, invalid_version)
         for input_bar in invalid_bars:
             with self.subTest(input_bar=input_bar), tempfile.TemporaryDirectory() as temporary:

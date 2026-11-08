@@ -9,7 +9,7 @@ from typing import Iterable
 from .market_data import DailyOHLCV, _symbol
 
 _SYNTHETIC_GENERATOR_ID = "quantlab_core.verifiable_synthetic_daily_bars"
-_SYNTHETIC_GENERATOR_VERSION = 3
+_SYNTHETIC_GENERATOR_VERSION = 4
 
 
 def _synthetic_provenance_json(seed: int) -> str:
@@ -143,6 +143,11 @@ def verifiable_synthetic_daily_bars(
                     volume,
                     "synthetic",
                     "generated",
+                    adjusted_open=opening / 100,
+                    adjusted_high=high / 100,
+                    adjusted_low=low / 100,
+                    adjusted_close=closing / 100,
+                    adjusted_volume=volume,
                     data_origin="synthetic_generated",
                     corporate_actions_status="verified",
                     synthetic_provenance_json=_synthetic_provenance_json(seed),

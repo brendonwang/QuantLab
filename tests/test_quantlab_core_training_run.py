@@ -1213,9 +1213,9 @@ class TrainingRunTests(unittest.TestCase):
             local_visualization_allowed=True,
             redistribution_allowed=True,
         )
-        with self.assertRaisesRegex(ValueError, "derived artifacts"):
+        with self.assertRaisesRegex(ValueError, "derived.artifact"):
             run_training_job(_job(denied), denied, self.directory)
-        with self.assertRaisesRegex(ValueError, "derived artifacts"):
+        with self.assertRaisesRegex(ValueError, "derived.artifact"):
             run_walk_forward_comparison(_job(denied), denied, self.directory)
 
         cloud_denied = make_training_dataset_manifest(
