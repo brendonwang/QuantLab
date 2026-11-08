@@ -785,6 +785,11 @@ class ColabNotebookSetupTests(unittest.TestCase):
             'test_backtest_api_rejects_incomplete_corporate_action_snapshot"',
             check,
         )
+        self.assertIn(
+            '"apps/api/tests/test_api.py::ApiTest::'
+            'test_alpaca_ingestion_requires_valid_review_and_credentials_before_queueing"',
+            check,
+        )
         self.assertIn('"t021-action-sensitive-consumer-tests"', check)
         self.assertIn('"pytest", "-q", *t021_consumer_test_nodes', check)
         runner = NOTEBOOK.parents[1] / "scripts" / "verify_alpaca_fixture_vertical.py"
@@ -917,8 +922,11 @@ class ColabNotebookSetupTests(unittest.TestCase):
             # Snapshot status, fingerprint, and target-write absence are explicit runner checks.
             'bar.corporate_actions_status != "snapshot"',
             '"snapshot": len(RETURNED_SESSIONS)',
-            'quality["corporate_actions_status_counts"]',
-            'quality["snapshot_sha256"] != input_bars_sha256(persisted)',
+            '"corporate_actions_status_counts": {',
+            '"snapshot_sha256": persisted_fingerprint',
+            'if quality.get(name) != value',
+            'observations["snapshot_sha256"] = assert_fixture_quality_report(',
+            'quality, input_bars_sha256(persisted)',
             'SHA-256 fingerprint of bars currently stored in the ',
             'if request.method in {"POST", "PUT", "PATCH", "DELETE"}:',
             'for part in ("order", "portfolio", "target")',
