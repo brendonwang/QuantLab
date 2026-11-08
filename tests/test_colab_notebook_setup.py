@@ -1553,8 +1553,15 @@ class ColabNotebookSetupTests(unittest.TestCase):
             if '"t061-lightgbm-training-export"' in source
         )
 
-        self.assertEqual(sources.index(instructions), 56)
-        self.assertEqual(sources.index(workflow), 57)
+        instructions_index = sources.index(instructions)
+        workflow_index = sources.index(workflow)
+        lifecycle_gate_index = next(
+            index
+            for index, source in enumerate(sources)
+            if "## T048 generated-only Backtesting job lifecycle" in source
+        )
+        self.assertEqual(workflow_index, instructions_index + 1)
+        self.assertLess(workflow_index, lifecycle_gate_index)
         self.assertIn("shared-core LightGBM defaults", instructions)
         self.assertIn("the report's best_settings are diagnostic only", instructions)
         self.assertIn(
