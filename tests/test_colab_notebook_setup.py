@@ -1717,23 +1717,35 @@ class ColabNotebookSetupTests(unittest.TestCase):
             cell for cell in cells if "scripts/verify_alpaca_fixture_vertical.py" in cell
         )
         self.assertIn("synthetic Alpaca response fixtures", instructions)
-        self.assertIn("seeds a stale three-session DuckDB/Parquet snapshot", instructions)
         self.assertIn(
-            "queued API, worker, status polling, and persisted API/UI path", instructions
-        )
-        self.assertIn(
-            "Host provider credentials and review environment values must be absent.",
+            "seeds a stale three-session DuckDB/Parquet snapshot in a temporary data root",
             instructions,
         )
         self.assertIn(
-            "no-review request returns HTTP 503 without creating a job or reaching the provider",
+            "every scope recorded by V1 is false; scopes absent from V1 remain unknown",
             instructions,
         )
+        self.assertIn("bar and quality API reads must return HTTP 403", instructions)
+        self.assertIn("search must omit the symbol", instructions)
         self.assertIn(
-            "fully mocks provider HTTP at `quantlab_core.market_data.urlopen`", instructions
+            "without provider rows, charts, or attestation details", instructions
         )
         self.assertIn(
-            "makes no provider-rights, action-completeness, or performance claim", instructions
+            "Separate absent/nonaffirmative API submissions must return HTTP 503",
+            instructions,
+        )
+        self.assertIn("verified synthetic-only demo path", instructions)
+        self.assertIn(
+            "Disable credential lookup before API settings load", instructions
+        )
+        self.assertIn(
+            "abort any browser order/portfolio/target write before it reaches the API",
+            instructions,
+        )
+        self.assertNotIn("queued API, worker, status polling", instructions)
+        self.assertIn(
+            "establishes no provider rights or action completeness and makes no performance claim",
+            instructions,
         )
         self.assertIn('"playwright==1.63.0"', check)
         self.assertIn('"focused-alpaca-fixture-vertical"', check)

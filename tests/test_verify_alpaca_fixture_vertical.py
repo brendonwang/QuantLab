@@ -83,8 +83,8 @@ class AlpacaFixtureVerticalTests(unittest.TestCase):
     def test_synthetic_quality_report_names_each_mismatched_field(self):
         quality = {
             "symbol": "QQQ",
-            "start": RUNNER.START.isoformat(),
-            "end": RUNNER.END.isoformat(),
+            "start": RUNNER.END.isoformat(),
+            "end": RUNNER.START.isoformat(),
             "valid": False,
             "expected_sessions": 3,
             "observed_sessions": 2,

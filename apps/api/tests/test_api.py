@@ -5225,7 +5225,9 @@ class ApiTest(unittest.TestCase):
             100,
             "Tiingo",
             "fixture",
-            rights_review_json=TIINGO_REVIEW,
+            rights_review_json=json.dumps(
+                json.loads(TIINGO_REVIEW), sort_keys=True, separators=(",", ":")
+            ),
             data_origin="provider_api",
         )
         unreviewed = DailyOHLCV(
