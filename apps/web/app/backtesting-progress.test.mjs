@@ -42,6 +42,12 @@ test("completed results expose persisted provenance and costs with a historical-
   assert.match(source, /aria-label="Backtest fill history"[\s\S]*?FEE \(USD\)/);
 });
 
+test("volume participation accepts decimal rates within the API range", () => {
+  const source = readFileSync(new URL("./backtesting-panel.tsx", import.meta.url), "utf8");
+
+  assert.match(source, /VOLUME PARTICIPATION<input type="number" min="0" max="1" step="any" value=\{participation\}/);
+});
+
 test("wide Backtesting tables are named keyboard-scrollable regions", () => {
   const source = readFileSync(new URL("./backtesting-panel.tsx", import.meta.url), "utf8");
   const styles = readFileSync(new URL("./globals.css", import.meta.url), "utf8");

@@ -98,6 +98,15 @@ test("Research / Models data tables expose explicit column headers", () => {
   assert.ok(headers.every(([, attributes]) => /\bscope="col"/.test(attributes)));
 });
 
+test("Research / Models scrollable tables are named and keyboard focusable", () => {
+  const panel = readFileSync(new URL("./research-models-panel.tsx", import.meta.url), "utf8");
+  const tables = [...panel.matchAll(/<div className="table-scroll"([^>]*)>/g)];
+
+  assert.equal(tables.length, 3);
+  assert.ok(tables.every(([, attributes]) => /\brole="region"/.test(attributes) && /\baria-label=/.test(attributes) && /\btabIndex=\{0\}/.test(attributes)));
+  assert.match(panel, /aria-label=\{`Feature importance for \$\{model\.model_type\} artifact \$\{model\.artifact_id\}`\}/);
+});
+
 test("expanded model and experiment JSON wraps on narrow screens", () => {
   const panel = readFileSync(new URL("./research-models-panel.tsx", import.meta.url), "utf8");
   const preElements = [...panel.matchAll(/<pre\b([^>]*)>/g)];

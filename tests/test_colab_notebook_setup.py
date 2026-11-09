@@ -1978,6 +1978,63 @@ class ColabNotebookSetupTests(unittest.TestCase):
         )
         compile(advance, str(NOTEBOOK), "exec")
 
+    def test_failed_active_checkout_advance_restores_previous_sha(self):
+        advance = notebook_cell_source("a1f58cdbff034a5f")
+        helpers = load_notebook_functions(
+            advance,
+            {"restore_previous_checkout"},
+            {"re": re, "sp": subprocess},
+        )
+        source_sha = "a" * 40
+        calls = []
+        revisions = iter(("b" * 40, source_sha))
+
+        def run(command, **kwargs):
+            calls.append(command)
+            if command == ["git", "rev-parse", "HEAD"]:
+                return SimpleNamespace(returncode=0, stdout=next(revisions))
+            if command == ["git", "checkout", "--detach", source_sha]:
+                return SimpleNamespace(returncode=0, stdout="")
+            self.fail(f"Unexpected recovery command: {command!r}")
+
+        with patch.object(subprocess, "run", side_effect=run):
+            helpers["restore_previous_checkout"](Path("/tmp/QuantLab"), source_sha)
+
+        self.assertEqual(
+            calls,
+            [
+                ["git", "rev-parse", "HEAD"],
+                ["git", "checkout", "--detach", source_sha],
+                ["git", "rev-parse", "HEAD"],
+            ],
+        )
+        self.assertIn("except BaseException:", advance)
+        self.assertIn("restore_previous_checkout(DEST, previous_sha)", advance)
+        self.assertLess(
+            advance.index("restore_previous_checkout(DEST, previous_sha)"),
+            advance.index("finally:\n    release_colab_verification_lock"),
+        )
+        self.assertIn("DEPENDENCY_RECONCILIATION_MARKER.touch(exist_ok=True)", advance)
+        self.assertIn("dependencies_need_sync = bool(manifest_changes)", advance)
+        self.assertIn("DEPENDENCY_RECONCILIATION_MARKER.unlink(missing_ok=True)", advance)
+
+    def test_pinned_checks_block_until_interrupted_dependency_sync_is_reconciled(self):
+        recorder = notebook_cell_source("0371f3240d314d0e")
+        helpers = load_notebook_functions(
+            recorder,
+            {"require_dependencies_reconciled"},
+            {"Path": Path},
+        )
+
+        with tempfile.TemporaryDirectory() as temporary:
+            marker = Path(temporary) / "dependency-reconciliation-required"
+            helpers["require_dependencies_reconciled"](marker)
+            marker.touch()
+            with self.assertRaisesRegex(RuntimeError, "locked dependencies are reconciled"):
+                helpers["require_dependencies_reconciled"](marker)
+
+        self.assertIn("require_dependencies_reconciled()", recorder)
+
     def test_source_sync_supports_safe_side_by_side_checkout(self):
         notebook = json.loads(NOTEBOOK.read_text(encoding="utf-8"))
         sync = "".join(notebook["cells"][1].get("source", []))
