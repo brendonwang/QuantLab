@@ -1856,7 +1856,7 @@ class ColabNotebookSetupTests(unittest.TestCase):
             'search_response.json() != []',
             'bar_rows(nonaffirmative_persisted) != expected_rows',
             'parquet_bar_rows(nonaffirmative_parquet) != expected_rows',
-            'event_rows(nonaffirmative_persisted) != expected_event_rows',
+            'persisted_event_rows != expected_event_rows',
             'parquet_event_rows(nonaffirmative_parquet)',
             'nonaffirmative_fingerprint = input_bars_sha256(',
             'nonaffirmative_parquet_fingerprint = input_bars_sha256(',
@@ -1892,7 +1892,7 @@ class ColabNotebookSetupTests(unittest.TestCase):
             'route.abort()',
             'route.continue_()',
             'if target_writes:',
-            '"ALPACA_FIXTURE_HTTP_CALLS="',
+            'ALPACA_FIXTURE_HTTP_CALLS=',
         )
         for expected in runner_contract:
             with self.subTest(runner_contract=expected):
