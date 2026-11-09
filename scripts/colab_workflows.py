@@ -408,7 +408,7 @@ def synthetic_model_comparison(args: argparse.Namespace) -> dict[str, Any]:
         dataset_manifest = make_synthetic_training_dataset_manifest(
             dataset_directory,
             symbols=("AAA", "BBB", "SPY"),
-            sessions=sessions[:337],
+            sessions=sessions[:338],
             seed=20261021,
         )
         job = {

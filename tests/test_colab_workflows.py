@@ -504,6 +504,54 @@ class ColabWorkflowValidationTests(unittest.TestCase):
                     )
                 )
 
+    def test_synthetic_model_comparison_manifest_covers_declared_development_end(self):
+        revision = "a" * 40
+        with tempfile.TemporaryDirectory() as temporary:
+            output = Path(temporary) / "synthetic-run"
+            args = WORKFLOWS.argparse.Namespace(
+                output_directory=output,
+                source_revision=revision,
+            )
+            with (
+                patch.object(
+                    WORKFLOWS, "_require_clean_source_revision", return_value=revision
+                ),
+                patch.object(
+                    WORKFLOWS, "run_training_job", return_value=(b"model", b"result")
+                ) as train,
+                patch.object(
+                    WORKFLOWS,
+                    "run_walk_forward_comparison",
+                    return_value=b"comparison",
+                ) as compare,
+                patch.object(
+                    WORKFLOWS,
+                    "_validate_training_outputs",
+                    return_value=({}, {}),
+                ),
+            ):
+                WORKFLOWS.synthetic_model_comparison(args)
+
+            manifest = WORKFLOWS._load_json((output / "dataset-manifest.json").read_bytes())
+            job = WORKFLOWS.load_training_job_bundle(
+                (output / "training-job.json").read_bytes()
+            )
+            self.assertEqual(
+                manifest["generator"]["sessions"][0],
+                job["dataset"]["development_start"],
+            )
+            self.assertEqual(
+                manifest["generator"]["sessions"][-1],
+                job["dataset"]["development_end"],
+            )
+            self.assertEqual(manifest["generator"]["seed"], job["seed"])
+            self.assertLess(
+                date.fromisoformat(manifest["generator"]["sessions"][-1]),
+                date.fromisoformat(job["dataset"]["holdout_start"]),
+            )
+            train.assert_called_once()
+            compare.assert_called_once()
+
     def test_training_output_checks_provenance_and_model_source_revision(self):
         manifest = {
             "files": {"bars.parquet": "b" * 64},
