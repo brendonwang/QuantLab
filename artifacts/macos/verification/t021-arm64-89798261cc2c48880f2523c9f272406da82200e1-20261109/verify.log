@@ -1,0 +1,8 @@
+source_sha=89798261cc2c48880f2523c9f272406da82200e1
+recorded_at_utc=2026-11-09T05:42:22Z
+platform=Darwin arm64 Python 3.12.10
+command=./.venv/bin/python scripts/verify_macos_arm64.py --source-sha 89798261cc2c48880f2523c9f272406da82200e1
+prior_attempts: supplied SHA 8979826d72cc0716675560c7e31ca437d9f849fc was rejected before checks; the correct SHA in the sandbox was blocked at the loopback bind before checks. The final command ran with approved loopback access.
+exit_code=0
+PASS: local paper lifecycle fixture=QLARM64 account=9d926cb3-0239-4657-a114-b0a9bbd363eb rejected=arm64-stop-before-restart,arm64-stop-after-restart accepted=arm64-accepted-next-session signal=2024-01-02 eligible=2024-01-03 data=2024-01-03 raw_open_fill=229.040000 position_mark=227.310000 cash=9770.960000 equity=9998.270000
+PASS: optimizer, model load/inference, shared core, SQLite, DuckDB/Parquet, stored-market search, API startup, persistence, and shutdown APP_SOURCE_SHA=89798261cc2c48880f2523c9f272406da82200e1 BUNDLE_SOURCE_SHA=89798261cc2c48880f2523c9f272406da82200e1

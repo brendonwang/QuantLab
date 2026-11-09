@@ -1,0 +1,110 @@
+{
+  "checks": [
+    {
+      "command": "./.venv/bin/pytest -q tests/test_quantlab_core_storage.py tests/test_quantlab_core_ingestion.py tests/test_quantlab_core_market_data.py tests/test_verify_alpaca_fixture_vertical.py tests/test_colab_notebook_setup.py tests/test_quantlab_core_ledger.py::PortfolioLedgerTests::test_unverified_corporate_action_status_is_rejected tests/test_quantlab_core_portfolio_inputs.py::test_average_daily_dollar_volume_requires_verified_actions_in_window apps/api/tests/test_api.py::ApiTest::test_market_data_get_withholds_v2_bars_when_local_visualization_is_denied apps/api/tests/test_api.py::ApiTest::test_market_data_get_withholds_legacy_alpaca_bars_without_visualization_scope apps/api/tests/test_api.py::ApiTest::test_market_data_get_withholds_legacy_unreviewed_and_misprovenanced_bars apps/api/tests/test_api.py::ApiTest::test_market_data_quality_withholds_unapproved_local_diagnostics apps/api/tests/test_api.py::ApiTest::test_alpaca_ingestion_requires_valid_review_and_credentials_before_queueing apps/api/tests/test_api.py::ApiTest::test_backtest_api_rejects_incomplete_corporate_action_snapshot",
+      "elapsed_seconds": 6.13,
+      "failed": 0,
+      "name": "focused-python-t021-fixture-and-consumer-selection",
+      "passed": 135,
+      "status": "passed",
+      "warnings": 59
+    },
+    {
+      "command": "node --test apps/web/app/market-data-accessibility.test.mjs apps/web/app/market-data-pending.test.mjs",
+      "elapsed_ms": 109.07,
+      "failed": 0,
+      "name": "targeted-market-data-node-tests",
+      "passed": 24,
+      "status": "passed"
+    },
+    {
+      "command": "pnpm web:typecheck",
+      "exit_code": 0,
+      "name": "web-typecheck",
+      "status": "passed"
+    },
+    {
+      "command": "./.venv/bin/ruff check packages/quantlab_core/src/quantlab_core/storage.py scripts/verify_alpaca_fixture_vertical.py tests/test_quantlab_core_storage.py tests/test_verify_alpaca_fixture_vertical.py tests/test_colab_notebook_setup.py apps/api/tests/test_api.py",
+      "exit_code": 0,
+      "name": "scoped-ruff",
+      "status": "passed"
+    },
+    {
+      "command": "./.venv/bin/python scripts/verify_macos_arm64.py --source-sha 89798261cc2c48880f2523c9f272406da82200e1",
+      "exit_code": 0,
+      "name": "macos-arm64-source-tree-acceptance",
+      "output_log": "verify.log",
+      "status": "passed"
+    },
+    {
+      "command": "git show --check --oneline HEAD",
+      "exit_code": 0,
+      "name": "commit-diff-check",
+      "status": "passed"
+    }
+  ],
+  "colab_note": "No current-SHA Colab run was performed. The uploaded archive is tied to SHA 893032c413ec691fa7b2f8c91974562d41006cea; its named focused results remain unconfirmed because manifest headings do not align with log command outputs.",
+  "macos_attempts": [
+    {
+      "message": "--source-sha does not match checked-out HEAD",
+      "source_sha": "89798261cc2c48880f2523c9f272406da82200e1",
+      "status": "rejected_before_checks",
+      "supplied_sha": "8979826d72cc0716675560c7e31ca437d9f849fc"
+    },
+    {
+      "message": "PermissionError at ephemeral 127.0.0.1 bind",
+      "source_sha": "89798261cc2c48880f2523c9f272406da82200e1",
+      "status": "sandbox_blocked_before_checks",
+      "supplied_sha": "89798261cc2c48880f2523c9f272406da82200e1"
+    },
+    {
+      "message": "Final run with approved loopback access; exit code 0",
+      "source_sha": "89798261cc2c48880f2523c9f272406da82200e1",
+      "status": "passed",
+      "supplied_sha": "89798261cc2c48880f2523c9f272406da82200e1"
+    }
+  ],
+  "platform": {
+    "machine": "arm64",
+    "python": "3.12.10",
+    "system": "Darwin"
+  },
+  "prior_focused_python_runs": [
+    {
+      "failed": 3,
+      "note": "Stale runner quality expectation, notebook contract wording, and noncanonical API fixture JSON.",
+      "passed": 132,
+      "source_sha": "03e277d3a946f16154fd269035bc2a2376cc1084",
+      "status": "failed"
+    },
+    {
+      "failed": 1,
+      "note": "Notebook contract still expected the previous fixture wording.",
+      "passed": 134,
+      "source_sha": "2aef2bd38741780739ab022a9ef8892eab148fe0",
+      "status": "failed"
+    },
+    {
+      "failed": 1,
+      "note": "Two stale runner source-string assertions remained in one notebook contract test.",
+      "passed": 134,
+      "source_sha": "2c4c5198240c6f2fbd3f4908f5f909921d376ed7",
+      "status": "failed"
+    }
+  ],
+  "recorded_at_utc": "2026-11-09T05:42:22Z",
+  "release_gates": {
+    "colab_linux_integration": "pending",
+    "full_browser_smoke": "pending",
+    "full_python_suite_pytest_durations_20": "pending",
+    "full_ruff": "pending",
+    "included_quota_arm64_ci": "pending",
+    "packaged_mac_browser_acceptance": "pending",
+    "positive_provider_queue_path_and_rights_review": "pending",
+    "separate_clean_runtime_setup": "pending",
+    "static_build_export": "pending",
+    "synthetic_historical_backtest": "pending",
+    "targeted_browser_check": "pending"
+  },
+  "source_sha": "89798261cc2c48880f2523c9f272406da82200e1"
+}
