@@ -38,10 +38,10 @@ test("historical models with incomplete rights stay out of new local-use actions
 
 test("Research / Models announces refresh outcomes and marks its region busy", () => {
   const panel = readFileSync(new URL("./research-models-panel.tsx", import.meta.url), "utf8");
-  const status = panel.indexOf('<p className="sr-only" role="status" aria-live="polite" aria-atomic="true">');
+  const status = panel.indexOf('<p style={{ position: "absolute", width: 1, height: 1, padding: 0, margin: -1, overflow: "hidden", clip: "rect(0, 0, 0, 0)", whiteSpace: "nowrap", border: 0 }} role="status" aria-live="polite" aria-atomic="true">');
   const region = panel.indexOf('<section id="research-models"');
 
-  assert.match(panel, /<p className="sr-only" role="status" aria-live="polite" aria-atomic="true">\{loading \? "Refreshing Research \/ Models data\." : loadError \? "Research \/ Models refresh failed\." : hasLoadedData \? "Research \/ Models data refreshed\." : ""\}<\/p>/);
+  assert.match(panel, /<p style=\{\{ position: "absolute", width: 1, height: 1, padding: 0, margin: -1, overflow: "hidden", clip: "rect\(0, 0, 0, 0\)", whiteSpace: "nowrap", border: 0 \}\} role="status" aria-live="polite" aria-atomic="true">\{loading \? "Refreshing Research \/ Models data\." : loadError \? "Research \/ Models refresh failed\." : hasLoadedData \? "Research \/ Models data refreshed\." : ""\}<\/p>/);
   assert.ok(status >= 0 && status < region);
   assert.match(panel, /aria-labelledby="research-models-title" aria-busy=\{loading\}/);
 });

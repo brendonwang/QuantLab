@@ -425,7 +425,7 @@ export default function MarketDataPanel({ onDemoCreated }: { onDemoCreated: (str
         </section>
       </div>
       {error && <div className="error-banner" role="alert">{error}</div>}
-      {(ingestionStatus || pendingIngestion) && <div className="market-help"><p role="status">{ingestionStatus || `Market data job #${pendingIngestion?.id} is waiting for a status check.`}{pendingIngestion ? " The persisted history and quality report will refresh when it finishes." : ""}</p>{pendingIngestion && <button className="market-button secondary" type="button" disabled={!!busy} onClick={() => void checkPendingIngestion()}>{busy === "ingest" ? "Checking…" : `Check status for job #${pendingIngestion.id}`}</button>}</div>}
+      {(ingestionStatus || pendingIngestion) && <div className="market-help"><p role="status">{ingestionStatus || `Market data job #${pendingIngestion?.id} is waiting for a status check.`}{pendingIngestion ? " Use Check status to follow this job. When a status check confirms completion, the persisted history and quality report refresh automatically if the selected symbol and date range match the job." : ""}</p>{pendingIngestion && <button className="market-button secondary" type="button" disabled={!!busy} onClick={() => void checkPendingIngestion()}>{busy === "ingest" ? "Checking…" : `Check status for job #${pendingIngestion.id}`}</button>}</div>}
       <section className={styles.results} aria-labelledby="market-results-title">
       <h3 id="market-results-title" className={styles.workflowTitle}>Selected history</h3>
       <div className="market-facts">

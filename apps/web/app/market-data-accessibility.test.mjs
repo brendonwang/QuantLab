@@ -48,6 +48,13 @@ test("ingestion warns when browser storage cannot preserve recovery state", () =
   assert.match(source, /pollIngestion\(pending, recoverySaved\)/);
 });
 
+test("pending-job notice only promises refresh when the selected history matches", () => {
+  assert.match(source, /if \(symbol\.trim\(\) === pending\.symbol && start === pending\.start && end === pending\.end\) \{\s*await loadStoredData\(pending\);/);
+  assert.match(source, /Use Check status to follow this job\. When a status check confirms completion, the persisted history and quality report refresh automatically if the selected symbol and date range match the job\./);
+  assert.doesNotMatch(source, /Its results will be reported when it finishes\./);
+  assert.doesNotMatch(source, /The persisted history and quality report will refresh when it finishes\./);
+});
+
 test("Market Data table headers declare their column scope", () => {
   const headers = [...source.matchAll(/<th\b([^>]*)>/g)];
   assert.ok(headers.length > 0);

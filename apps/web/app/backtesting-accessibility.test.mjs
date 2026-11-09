@@ -31,7 +31,7 @@ test("equity and drawdown charts support keyboard session navigation", () => {
   const equity = source.slice(source.indexOf("export function EquityChart"), source.indexOf("const metricNames"));
 
   assert.equal((source.match(/tabIndex=\{0\} aria-keyshortcuts="ArrowLeft ArrowRight Home End"/g) ?? []).length, 2);
-  assert.equal((source.match(/onKeyDown=\{event => \{ const next = nextChartSessionIndex\(event\.key, hoverIndex, (?:samples|sessions)\.length/g) ?? []).length, 2);
+  assert.equal((source.match(/onKeyDown=\{event => \{ const next = nextChartSessionIndex\(event\.key, keyboardIndex \?\? hoverIndex, (?:samples|sessions)\.length/g) ?? []).length, 2);
   assert.match(source, /function nextChartSessionIndex[\s\S]*?key === "Home"\) return 0[\s\S]*?key === "End"\) return count - 1[\s\S]*?key !== "ArrowLeft" && key !== "ArrowRight"/);
   assert.equal((source.match(/onBlur=\{\(\) => \{ setHoverIndex\(null\); setKeyboardIndex\(null\); \}\}/g) ?? []).length, 2);
   assert.match(styles, /\.backtesting-section \.backtest-chart:focus-visible\{outline:2px solid var\(--green\);outline-offset:2px\}/);
