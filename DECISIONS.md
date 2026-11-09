@@ -561,6 +561,8 @@ Strategy backtests may pin a registered bundle by its exact SHA. Validate the re
 
 **Artifact continuity for D-073:** Use the T061 bundle `41a1321b961eaf0134b9d0f56ca79949a7f0f656c067c4ce035e49c23a8df43f` trained from source SHA `1e355441ee2f9c2c32a79dcd1dc3709234bcccbf`; its synthetic final holdout runs `2023-05-09`–`2023-06-26`. T049's pre-existing fixed smoke bundle is a different artifact and does not satisfy this handoff. Validate the expected bundle hash and training provenance, and require the backtest to start strictly after the declared holdout ends.
 
+**Current-source handoff follow-up (2026-11-08):** The T049 notebook cell and local archive parser now target that exact T061 native export, whose ZIP contains no `smoke-result.json`; the parser verifies the pinned outer archive bytes, member digests, synthetic dataset manifest, training job/result, and shared-core model bundle. At app SHA `8f9244debc780a0b51598ef8fcdd5f7554cf0da1`, the parser/browser-contract suite, focused API persistence/out-of-sample checks, scoped lint, frontend typecheck/contracts, and macOS ARM64 source-tree verifier passed; exact counts and platform boundaries are recorded under T010, T047, T049, T060, and T090 in `TASKS.md`. The current-source Colab/Linux T061 browser/worker rerun and packaged Mac browser acceptance remain pending. This follow-up does not change the historical T049 acceptance or make a performance claim.
+
 ## D-074 — Gate the next training-result vertical on provider rights
 
 **Status:** Accepted

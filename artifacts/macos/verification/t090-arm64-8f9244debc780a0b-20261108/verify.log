@@ -1,0 +1,5 @@
+source_sha=8f9244debc780a0b51598ef8fcdd5f7554cf0da1
+command=env -u TIINGO_API_TOKEN -u ALPACA_PAPER_API_KEY -u ALPACA_PAPER_SECRET_KEY -u TIINGO_RIGHTS_REVIEW_JSON -u ALPACA_MARKET_DATA_RIGHTS_REVIEW_JSON ./.venv/bin/python scripts/verify_macos_arm64.py --source-sha 8f9244debc780a0b51598ef8fcdd5f7554cf0da1
+exit_code=0
+PASS: local paper lifecycle fixture=QLARM64 account=64ab434b-6dbe-405c-b0a1-fdb35d71663a rejected=arm64-stop-before-restart,arm64-stop-after-restart accepted=arm64-accepted-next-session signal=2024-01-02 eligible=2024-01-03 data=2024-01-03 raw_open_fill=229.040000 position_mark=227.310000 cash=9770.960000 equity=9998.270000
+PASS: optimizer, model load/inference, shared core, SQLite, DuckDB/Parquet, stored-market search, API startup, persistence, and shutdown APP_SOURCE_SHA=8f9244debc780a0b51598ef8fcdd5f7554cf0da1 BUNDLE_SOURCE_SHA=8f9244debc780a0b51598ef8fcdd5f7554cf0da1
