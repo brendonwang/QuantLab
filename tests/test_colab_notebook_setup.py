@@ -1716,7 +1716,7 @@ class ColabNotebookSetupTests(unittest.TestCase):
         check = next(
             cell for cell in cells if "scripts/verify_alpaca_fixture_vertical.py" in cell
         )
-        self.assertIn("synthetic Alpaca response fixtures", instructions)
+        self.assertIn("deterministic mocked Alpaca response fixtures", instructions)
         self.assertIn(
             "seeds a stale three-session DuckDB/Parquet snapshot in a temporary data root",
             instructions,
