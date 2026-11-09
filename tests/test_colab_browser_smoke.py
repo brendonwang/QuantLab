@@ -881,6 +881,39 @@ class ColabBrowserSmokeTests(unittest.TestCase):
             "cc382d01ffd6015ff10f3f0d481f1da230de691ca0b5fb6f2efb0152155c97de",
         )
 
+    def test_native_t061_archive_is_parsed_from_the_hashed_bytes(self):
+        source_archive = (
+            SCRIPT.parents[1]
+            / "artifacts/colab/verification"
+            / "t061-1e355441ee2f9c2c32a79dcd1dc3709234bcccbf-20261027T010712Z-2f5b7276"
+            / "quantlab-t061-1e355441ee2f9c2c32a79dcd1dc3709234bcccbf.zip"
+        )
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            archive_path = Path(temporary_directory) / "native.zip"
+            archive_path.write_bytes(source_archive.read_bytes())
+            original_zipfile = SMOKE.zipfile.ZipFile
+            replaced = False
+
+            def replace_archive_after_parsing(file, *args, **kwargs):
+                nonlocal replaced
+                evidence = original_zipfile(file, *args, **kwargs)
+                if not replaced:
+                    archive_path.write_bytes(b"replacement archive")
+                    replaced = True
+                return evidence
+
+            with patch.object(SMOKE.zipfile, "ZipFile", side_effect=replace_archive_after_parsing):
+                bundle, *_ = SMOKE.source_bound_model_evidence_from_archive(
+                    str(archive_path),
+                    SMOKE.VERTICAL_MODEL_SOURCE_SHA,
+                    SMOKE.VERTICAL_MODEL_BUNDLE_SHA256,
+                )
+            self.assertTrue(replaced)
+            self.assertEqual(archive_path.read_bytes(), b"replacement archive")
+            self.assertEqual(
+                hashlib.sha256(bundle).hexdigest(), SMOKE.VERTICAL_MODEL_BUNDLE_SHA256
+            )
+
     def test_registered_ridge_mode_routes_separately_from_legacy_full_smoke(self):
         model_source_sha = "a" * 40
         model_bundle_sha256 = "b" * 64

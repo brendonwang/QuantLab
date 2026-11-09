@@ -9,6 +9,7 @@ import platform
 import re
 import shlex
 import socket
+import stat
 import subprocess
 import sys
 import tempfile
@@ -32,6 +33,7 @@ SMOKE_BACKTEST_END = date(2024, 2, 2)
 VERTICAL_MODEL_SOURCE_SHA = "1e355441ee2f9c2c32a79dcd1dc3709234bcccbf"
 VERTICAL_MODEL_BUNDLE_SHA256 = "41a1321b961eaf0134b9d0f56ca79949a7f0f656c067c4ce035e49c23a8df43f"
 T061_NATIVE_EXPORT_SHA256 = "cb55c4b19eae00a31ec1078ca54dcee476e661e3ad0770983d5d9d272fb684fd"
+SOURCE_BOUND_ARCHIVE_MAX_BYTES = 128 * 1024 * 1024
 VERTICAL_MODEL_HOLDOUT_START = date(2023, 5, 9)
 VERTICAL_MODEL_HOLDOUT_END = date(2023, 6, 26)
 T048_BACKTEST_START = date(2020, 1, 2)
@@ -664,8 +666,31 @@ def _canonical_dataset_manifest_bytes(manifest: object) -> bytes:
     ).encode("utf-8")
 
 
+def _read_source_bound_archive_bytes(archive: Path) -> bytes:
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    try:
+        descriptor = os.open(archive, flags)
+    except OSError as error:
+        raise ValueError("model evidence archive must be a regular non-symlink file") from error
+    try:
+        metadata = os.fstat(descriptor)
+        if not stat.S_ISREG(metadata.st_mode):
+            raise ValueError("model evidence archive must be a regular non-symlink file")
+        if metadata.st_size > SOURCE_BOUND_ARCHIVE_MAX_BYTES:
+            raise ValueError("model evidence archive exceeds the compressed archive size limit")
+        with os.fdopen(descriptor, "rb") as source:
+            descriptor = -1
+            archive_bytes = source.read(SOURCE_BOUND_ARCHIVE_MAX_BYTES + 1)
+    finally:
+        if descriptor >= 0:
+            os.close(descriptor)
+    if len(archive_bytes) > SOURCE_BOUND_ARCHIVE_MAX_BYTES:
+        raise ValueError("model evidence archive exceeds the compressed archive size limit")
+    return archive_bytes
+
+
 def _native_t061_model_evidence_from_archive(
-    archive: Path,
+    archive_bytes: bytes,
     expected_model_source_sha: str,
     expected_model_bundle_sha256: str,
 ) -> tuple[bytes, str, date, date, dict[str, object], str]:
@@ -680,11 +705,12 @@ def _native_t061_model_evidence_from_archive(
         "training-job.json",
         "training-result.json",
     }
-    if archive.stat().st_size > 128 * 1024 * 1024 or hashlib.sha256(
-        archive.read_bytes()
-    ).hexdigest() != T061_NATIVE_EXPORT_SHA256:
+    if (
+        len(archive_bytes) > SOURCE_BOUND_ARCHIVE_MAX_BYTES
+        or hashlib.sha256(archive_bytes).hexdigest() != T061_NATIVE_EXPORT_SHA256
+    ):
         raise ValueError("native T061 training export SHA-256 does not match the pinned archive")
-    with zipfile.ZipFile(archive) as evidence:
+    with zipfile.ZipFile(io.BytesIO(archive_bytes)) as evidence:
         infos = evidence.infolist()
         names = [info.filename for info in infos]
         if len(names) != len(set(names)) or set(names) != expected_members:
@@ -828,12 +854,13 @@ def source_bound_model_evidence_from_archive(
     archive = Path(path)
     if archive.is_symlink() or not archive.is_file():
         raise ValueError("model evidence archive must be a regular non-symlink file")
-    with zipfile.ZipFile(archive) as evidence:
+    archive_bytes = _read_source_bound_archive_bytes(archive)
+    with zipfile.ZipFile(io.BytesIO(archive_bytes)) as evidence:
         if "SHA256SUMS.json" in {info.filename for info in evidence.infolist()}:
             return _native_t061_model_evidence_from_archive(
-                archive, expected_model_source_sha, expected_model_bundle_sha256
+                archive_bytes, expected_model_source_sha, expected_model_bundle_sha256
             )
-    with zipfile.ZipFile(archive) as evidence:
+    with zipfile.ZipFile(io.BytesIO(archive_bytes)) as evidence:
         infos = evidence.infolist()
         names = [info.filename for info in infos]
         if len(names) != len(set(names)) or not {
