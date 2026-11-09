@@ -685,6 +685,13 @@ class TrainingRunTests(unittest.TestCase):
                 result["dataset_manifest_sha256"], hashlib.sha256(manifest).hexdigest()
             )
             self.assertEqual(
+                result_bytes,
+                (
+                    json.dumps(result, sort_keys=True, separators=(",", ":"), allow_nan=False)
+                    + "\n"
+                ).encode("utf-8"),
+            )
+            self.assertEqual(
                 result["input_files_sha256"],
                 {
                     name: hashlib.sha256((first_dir / name).read_bytes()).hexdigest()
@@ -694,11 +701,31 @@ class TrainingRunTests(unittest.TestCase):
             again_bundle, again_result = run_training_job(
                 job_bundle, manifest, first_dir, source_revision=source_revision
             )
-            self.assertEqual(json.loads(again_result)["validation_mse"], result["validation_mse"])
+            again_result_data = json.loads(again_result)
+            again_model, _ = load_model_bundle(again_bundle)
+            self.assertEqual(bundle, again_bundle)
+            self.assertEqual(result_bytes, again_result)
             self.assertEqual(
-                load_model_bundle(again_bundle)[0]._coefficients.tolist(),
-                model._coefficients.tolist(),
+                result["model_bundle_sha256"], hashlib.sha256(bundle).hexdigest()
             )
+            self.assertEqual(
+                again_result_data["model_bundle_sha256"],
+                hashlib.sha256(again_bundle).hexdigest(),
+            )
+            self.assertEqual(again_result_data["validation_mse"], result["validation_mse"])
+
+            training_job, _, bars, eligible_by_session = _load_training_inputs(
+                job_bundle, manifest, first_dir
+            )
+            _, validation = _training_validation_partitions(
+                training_job, bars, eligible_by_session
+            )
+            validation_features = validation.select(FEATURE_COLUMNS)
+            predictions = model.predict(validation_features)
+            repeated_predictions = again_model.predict(validation_features)
+            self.assertTrue(np.isfinite(predictions).all())
+            self.assertTrue(np.isfinite(repeated_predictions).all())
+            np.testing.assert_array_equal(predictions, repeated_predictions)
             comparison = json.loads(
                 run_walk_forward_comparison(job_bundle, manifest, first_dir)
             )
@@ -769,6 +796,8 @@ class TrainingRunTests(unittest.TestCase):
             self.assertEqual(
                 second_result["model_bundle_sha256"], hashlib.sha256(second_bundle).hexdigest()
             )
+            self.assertEqual(first_bundle, second_bundle)
+            self.assertEqual(first_result_bytes, second_result_bytes)
             self.assertEqual(first_result["validation_mse"], first_metadata["validation_mse"])
             self.assertEqual(second_result["validation_mse"], second_metadata["validation_mse"])
             self.assertEqual(first_result["validation_mse"], second_result["validation_mse"])
@@ -781,12 +810,11 @@ class TrainingRunTests(unittest.TestCase):
                 training_job, bars, eligible_by_session
             )
             validation_features = validation.select(FEATURE_COLUMNS)
-            np.testing.assert_allclose(
-                first_model.predict(validation_features),
-                second_model.predict(validation_features),
-                rtol=0,
-                atol=1e-12,
-            )
+            first_predictions = first_model.predict(validation_features)
+            second_predictions = second_model.predict(validation_features)
+            self.assertTrue(np.isfinite(first_predictions).all())
+            self.assertTrue(np.isfinite(second_predictions).all())
+            np.testing.assert_array_equal(first_predictions, second_predictions)
 
     def test_synthetic_training_rejects_provider_bars_and_fake_generator_metadata(self):
         sessions = xnys_sessions(date(2022, 1, 3), date(2024, 12, 31))[:337]

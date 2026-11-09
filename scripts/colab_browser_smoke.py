@@ -34,6 +34,7 @@ VERTICAL_MODEL_SOURCE_SHA = "1e355441ee2f9c2c32a79dcd1dc3709234bcccbf"
 VERTICAL_MODEL_BUNDLE_SHA256 = "41a1321b961eaf0134b9d0f56ca79949a7f0f656c067c4ce035e49c23a8df43f"
 T061_NATIVE_EXPORT_SHA256 = "cb55c4b19eae00a31ec1078ca54dcee476e661e3ad0770983d5d9d272fb684fd"
 SOURCE_BOUND_ARCHIVE_MAX_BYTES = 128 * 1024 * 1024
+_MODEL_BUNDLE_FORMATS = ("quantlab-model-bundle-v1", "quantlab-model-bundle-v2")
 VERTICAL_MODEL_HOLDOUT_START = date(2023, 5, 9)
 VERTICAL_MODEL_HOLDOUT_END = date(2023, 6, 26)
 T048_BACKTEST_START = date(2020, 1, 2)
@@ -823,7 +824,7 @@ def _native_t061_model_evidence_from_archive(
     except (TypeError, ValueError) as error:
         raise ValueError("native T061 model bundle contents are invalid") from error
     if (
-        model_metadata.get("format") != "quantlab-model-bundle-v1"
+        model_metadata.get("format") not in _MODEL_BUNDLE_FORMATS
         or model_metadata.get("model_type") != "ridge"
         or model_metadata.get("target") != target["name"]
         or model_metadata.get("source_revision") != expected_source_sha
@@ -955,12 +956,45 @@ def source_bound_model_evidence_from_archive(
             training.get("training_job"), dict
         ):
             raise ValueError("source-bound model training metadata is invalid")
+        manifest_format = manifest.get("format")
+        has_training_job_digest = "training_job_sha256" in manifest
+        training_job_digest = manifest.get("training_job_sha256")
+        if (
+            manifest_format == "quantlab-model-bundle-v2"
+            and not has_training_job_digest
+        ) or (
+            has_training_job_digest
+            and (
+                not isinstance(training_job_digest, str)
+                or not re.fullmatch(r"[0-9a-f]{64}", training_job_digest)
+            )
+        ):
+            raise ValueError("source-bound model training job digest is invalid")
+        if has_training_job_digest:
+            try:
+                canonical_training_job = (
+                    json.dumps(
+                        training["training_job"],
+                        sort_keys=True,
+                        separators=(",", ":"),
+                        allow_nan=False,
+                    )
+                    + "\n"
+                ).encode("utf-8")
+            except (RecursionError, TypeError, ValueError) as error:
+                raise ValueError(
+                    "source-bound model training job digest is invalid"
+                ) from error
+            if hashlib.sha256(canonical_training_job).hexdigest() != training_job_digest:
+                raise ValueError(
+                    "source-bound model training job digest does not match its metadata"
+                )
         dataset = training["training_job"].get("dataset")
         if not isinstance(dataset, dict):
             raise ValueError("source-bound model dataset metadata is invalid")
 
     if (
-        manifest.get("format") != "quantlab-model-bundle-v1"
+        manifest.get("format") not in _MODEL_BUNDLE_FORMATS
         or manifest.get("model_type") != "ridge"
         or manifest.get("target") != "absolute_five_session_open_to_open_return"
         or manifest.get("source_revision") != source_sha

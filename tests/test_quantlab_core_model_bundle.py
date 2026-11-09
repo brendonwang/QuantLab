@@ -327,10 +327,60 @@ class ModelBundleTests(unittest.TestCase):
         )
         self.assertEqual(manifest["feature_columns"], list(FEATURE_COLUMNS))
         self.assertEqual(manifest["target"], "absolute_five_session_open_to_open_return")
+        self.assertEqual(manifest["format"], "quantlab-model-bundle-v2")
+        self.assertNotIn("created_at", manifest)
         self.assertEqual(manifest["model_type"], "ridge")
         self.assertEqual(manifest["validation_mse"], 0.0025)
         self.assertEqual(manifest["training_job"]["job_id"], "bundle-test")
         np.testing.assert_array_equal(restored._standardizer._mean, model._standardizer._mean)
+
+    def test_export_is_deterministic_and_binds_job_and_source_revision(self) -> None:
+        x = features()
+        model = RidgeRegressor(alpha=0.5).fit(x, np.linspace(-0.02, 0.03, x.height))
+        job = training_job({"type": "ridge", "alpha": 0.5})
+        source_revision = "a" * 40
+        options = {
+            "training_job": job,
+            "validation_mse": 0.0025,
+            "source_revision": source_revision,
+        }
+
+        first = export_model_bundle(model, x.tail(3), **options)
+        second = export_model_bundle(model, x.tail(3), **options)
+        restored, metadata = load_model_bundle(first)
+
+        self.assertEqual(first, second)
+        self.assertEqual(hashlib.sha256(first).hexdigest(), hashlib.sha256(second).hexdigest())
+        np.testing.assert_array_equal(restored.predict(x.tail(3)), model.predict(x.tail(3)))
+        self.assertEqual(metadata["source_revision"], source_revision)
+        self.assertNotIn("created_at", metadata)
+        with zipfile.ZipFile(io.BytesIO(first)) as archive:
+            self.assertEqual(
+                archive.namelist(),
+                ["references.json", "training.json", "ridge.json", "manifest.json"],
+            )
+            self.assertTrue(
+                all(info.compress_type == zipfile.ZIP_STORED for info in archive.infolist())
+            )
+            self.assertTrue(
+                all(info.date_time == (1980, 1, 1, 0, 0, 0) for info in archive.infolist())
+            )
+            self.assertTrue(all(info.create_system == 3 for info in archive.infolist()))
+            self.assertTrue(
+                all(info.external_attr == 0o100644 << 16 for info in archive.infolist())
+            )
+
+        changed_revision = export_model_bundle(
+            model, x.tail(3), **{**options, "source_revision": "b" * 40}
+        )
+        changed_job_payload = json.loads(job)
+        changed_job_payload["job_id"] = "changed-bundle-test"
+        changed_job = make_training_job_bundle(changed_job_payload)
+        changed_job_bundle = export_model_bundle(
+            model, x.tail(3), **{**options, "training_job": changed_job}
+        )
+        self.assertNotEqual(first, changed_revision)
+        self.assertNotEqual(first, changed_job_bundle)
 
     def test_source_revision_is_validated_and_embedded_in_bundle(self) -> None:
         x = features()
@@ -391,14 +441,44 @@ class ModelBundleTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "training job digest does not match"):
             load_model_bundle(rewrite(bundle, change_job_hash))
 
-        def remove_job_hash(members):
+        def remove_v2_job_hash(members):
             manifest = json.loads(members["manifest.json"])
             manifest.pop("training_job_sha256")
             members["manifest.json"] = json.dumps(manifest).encode()
 
-        _, legacy_metadata = load_model_bundle(rewrite(bundle, remove_job_hash))
+        with self.assertRaisesRegex(ValueError, "bundle metadata fields are invalid"):
+            load_model_bundle(rewrite(bundle, remove_v2_job_hash))
+
+        def remove_job_hash(members):
+            manifest = json.loads(members["manifest.json"])
+            manifest["format"] = "quantlab-model-bundle-v1"
+            manifest["created_at"] = "2024-01-02T00:00:00+00:00"
+            manifest.pop("training_job_sha256")
+            members["manifest.json"] = json.dumps(manifest).encode()
+
+        legacy_bundle = rewrite(bundle, remove_job_hash)
+        _, legacy_metadata = load_model_bundle(legacy_bundle)
+        self.assertEqual(legacy_metadata["format"], "quantlab-model-bundle-v1")
+        self.assertEqual(legacy_metadata["created_at"], "2024-01-02T00:00:00+00:00")
         self.assertNotIn("training_job_sha256", legacy_metadata)
         self.assertEqual(legacy_metadata["training_job"]["job_id"], "bundle-test")
+
+        def remove_legacy_created_at(members):
+            manifest = json.loads(members["manifest.json"])
+            manifest["format"] = "quantlab-model-bundle-v1"
+            manifest.pop("created_at", None)
+            members["manifest.json"] = json.dumps(manifest).encode()
+
+        with self.assertRaisesRegex(ValueError, "bundle metadata fields are invalid"):
+            load_model_bundle(rewrite(bundle, remove_legacy_created_at))
+
+        def add_created_at_to_v2(members):
+            manifest = json.loads(members["manifest.json"])
+            manifest["created_at"] = "2024-01-02T00:00:00+00:00"
+            members["manifest.json"] = json.dumps(manifest).encode()
+
+        with self.assertRaisesRegex(ValueError, "bundle metadata fields are invalid"):
+            load_model_bundle(rewrite(bundle, add_created_at_to_v2))
 
     def test_model_store_imports_atomically_and_revalidates_content_address(self) -> None:
         x = features()

@@ -17,6 +17,8 @@
 **Status:** Accepted
 **Decision:** Put reusable feature, label, risk, portfolio, training, and inference logic in `packages/quantlab_core`. Both the local application and Colab workflows install and use that same package. Training artifacts must be portable, versioned, schema-checked, and accompanied by reference predictions; do not assume Linux-trained pickles or binaries load safely on macOS ARM64.
 
+**Implementation clarification (2026-11-08; working tree):** New `.qmodel` exports use manifest v2, omit export-time timestamps, bind the canonical training-job digest, and write members in a fixed order with stable ZIP metadata. With identical model, reference, training, and manifest inputs in the same software-version environment, exports produce byte-identical bundle bytes. The loader continues to accept v1 bundles with their required timestamp. Regression coverage has been added for deterministic bytes, metadata binding, and v1 compatibility, but has not yet been run at a committed source SHA; Colab/Linux, packaged Mac, and release verification remain pending.
+
 ## D-004 — Trading clock and portfolio constraints
 
 **Status:** Accepted

@@ -690,30 +690,33 @@ class ColabBrowserSmokeTests(unittest.TestCase):
                 archived_dataset_manifest=None,
                 omit_dataset_manifest=False,
                 training_manifest_sha=None,
+                omit_training_job_digest=False,
+                training_job_digest=None,
+                model_bundle_format="quantlab-model-bundle-v2",
+                created_at=None,
             ):
                 archived_dataset_manifest = (
                     dataset_manifest_bytes
                     if archived_dataset_manifest is None
                     else archived_dataset_manifest
                 )
+                training_job = {
+                    "dataset": {
+                        "provider": "synthetic",
+                        "manifest_sha256": training_manifest_sha or fixture_sha,
+                        "holdout_start": "2023-05-09",
+                        "holdout_end": "2023-06-26",
+                    }
+                }
                 model_files = {
                     "training.json": json.dumps(
-                        {
-                            "training_job": {
-                                "dataset": {
-                                    "provider": "synthetic",
-                                    "manifest_sha256": training_manifest_sha or fixture_sha,
-                                    "holdout_start": "2023-05-09",
-                                    "holdout_end": "2023-06-26",
-                                }
-                            }
-                        }
+                        {"training_job": training_job}
                     ).encode(),
                     "ridge.json": b'{"alpha":1.0}',
                     "references.json": b'{"rows":[],"predictions":[]}',
                 }
                 manifest = {
-                    "format": "quantlab-model-bundle-v1",
+                    "format": model_bundle_format,
                     "model_type": "ridge",
                     "target": "absolute_five_session_open_to_open_return",
                     "source_revision": source_sha,
@@ -722,6 +725,23 @@ class ColabBrowserSmokeTests(unittest.TestCase):
                         for name, content in model_files.items()
                     },
                 }
+                if created_at is not None:
+                    manifest["created_at"] = created_at
+                if not omit_training_job_digest:
+                    canonical_training_job = (
+                        json.dumps(
+                            training_job,
+                            sort_keys=True,
+                            separators=(",", ":"),
+                            allow_nan=False,
+                        )
+                        + "\n"
+                    ).encode("utf-8")
+                    manifest["training_job_sha256"] = (
+                        hashlib.sha256(canonical_training_job).hexdigest()
+                        if training_job_digest is None
+                        else training_job_digest
+                    )
                 model_bytes = io.BytesIO()
                 with SMOKE.zipfile.ZipFile(model_bytes, "w") as model_zip:
                     model_zip.writestr("manifest.json", json.dumps(manifest))
@@ -771,6 +791,31 @@ class ColabBrowserSmokeTests(unittest.TestCase):
             self.assertEqual((holdout_start, holdout_end), (date(2023, 5, 9), date(2023, 6, 26)))
             self.assertEqual(actual_dataset_manifest, dataset_manifest)
             self.assertEqual(actual_fixture_sha, fixture_sha)
+            legacy_bundle_sha256 = write_archive(
+                omit_training_job_digest=True,
+                model_bundle_format="quantlab-model-bundle-v1",
+                created_at="2024-01-02T00:00:00+00:00",
+            )
+            (
+                legacy_bundle,
+                legacy_source,
+                legacy_holdout_start,
+                legacy_holdout_end,
+                legacy_dataset_manifest,
+                legacy_fixture_sha,
+            ) = SMOKE.source_bound_model_evidence_from_archive(
+                str(archive_path), source_sha, legacy_bundle_sha256
+            )
+            self.assertEqual(
+                hashlib.sha256(legacy_bundle).hexdigest(), legacy_bundle_sha256
+            )
+            self.assertEqual(legacy_source, source_sha)
+            self.assertEqual(
+                (legacy_holdout_start, legacy_holdout_end),
+                (date(2023, 5, 9), date(2023, 6, 26)),
+            )
+            self.assertEqual(legacy_dataset_manifest, dataset_manifest)
+            self.assertEqual(legacy_fixture_sha, fixture_sha)
             receipt = SMOKE.model_backtest_receipt(
                 "c" * 40,
                 expected_bundle_sha256,
@@ -783,6 +828,24 @@ class ColabBrowserSmokeTests(unittest.TestCase):
             self.assertEqual(receipt["source_sha"], "c" * 40)
             self.assertEqual(receipt["bundle_source_sha"], source_sha)
             self.assertEqual(receipt["dataset_manifest_sha256"], fixture_sha)
+
+            for digest_options, expected_error in (
+                ({"omit_training_job_digest": True}, "training job digest is invalid"),
+                (
+                    {"training_job_digest": "0" * 64},
+                    "training job digest does not match",
+                ),
+                (
+                    {"training_job_digest": "A" * 64},
+                    "training job digest is invalid",
+                ),
+            ):
+                with self.subTest(digest_options=digest_options):
+                    actual_bundle_sha256 = write_archive(**digest_options)
+                    with self.assertRaisesRegex(ValueError, expected_error):
+                        SMOKE.source_bound_model_evidence_from_archive(
+                            str(archive_path), source_sha, actual_bundle_sha256
+                        )
 
             for changes, corrupt, expected_error in (
                 ({"source_sha": "c" * 40}, False, "provenance or bundle hash"),

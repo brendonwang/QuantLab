@@ -11,7 +11,7 @@ import math
 import re
 import zipfile
 import zlib
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Any
 
 import lightgbm as lgb
@@ -31,6 +31,8 @@ _TARGET = "absolute_five_session_open_to_open_return"
 _MANIFEST = "manifest.json"
 _REFERENCES = "references.json"
 _TRAINING = "training.json"
+_MANIFEST_V1 = "quantlab-model-bundle-v1"
+_MANIFEST_V2 = "quantlab-model-bundle-v2"
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
 _SOURCE_REVISION = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
 
@@ -142,10 +144,9 @@ def export_model_bundle(
         members["model.txt"] = model._model.model_to_string().encode("utf-8")
         model_type = "lightgbm"
     manifest = {
-        "format": "quantlab-model-bundle-v1",
+        "format": _MANIFEST_V2,
         "model_type": model_type,
         "model_version": model_version,
-        "created_at": datetime.now(UTC).isoformat(),
         "training_job_sha256": hashlib.sha256(make_training_job_bundle(job)).hexdigest(),
         "feature_columns": list(FEATURE_COLUMNS),
         "target": _TARGET,
@@ -159,9 +160,13 @@ def export_model_bundle(
         manifest["source_revision"] = source_revision
     members[_MANIFEST] = _json_bytes(manifest)
     output = io.BytesIO()
-    with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+    with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_STORED) as archive:
         for name, data in members.items():
-            archive.writestr(name, data)
+            info = zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
+            info.compress_type = zipfile.ZIP_STORED
+            info.create_system = 3
+            info.external_attr = 0o100644 << 16
+            archive.writestr(info, data, compress_type=zipfile.ZIP_STORED)
     result = output.getvalue()
     if len(result) > MAX_MODEL_BUNDLE_BYTES:
         raise ValueError("model bundle exceeds size limit")
@@ -192,19 +197,23 @@ def load_model_bundle(bundle: bytes) -> tuple[RidgeRegressor | LightGBMRegressor
             manifest = _decode_json(archive.read(_MANIFEST))
             if (
                 not isinstance(manifest, dict)
-                or manifest.get("format") != "quantlab-model-bundle-v1"
+                or manifest.get("format") not in (_MANIFEST_V1, _MANIFEST_V2)
             ):
                 raise ValueError("unsupported model bundle format")
+            manifest_format = manifest["format"]
             required_manifest_fields = {
                 "format",
                 "model_type",
                 "model_version",
-                "created_at",
                 "feature_columns",
                 "target",
                 "software",
                 "checksums",
             }
+            if manifest_format == _MANIFEST_V1:
+                required_manifest_fields.add("created_at")
+            else:
+                required_manifest_fields.add("training_job_sha256")
             optional_manifest_fields = set(manifest) - required_manifest_fields
             if not required_manifest_fields <= set(manifest) or optional_manifest_fields - {
                 "source_revision",
@@ -225,15 +234,17 @@ def load_model_bundle(bundle: bytes) -> tuple[RidgeRegressor | LightGBMRegressor
                 not isinstance(manifest["model_version"], str)
                 or not manifest["model_version"].strip()
                 or len(manifest["model_version"]) > 128
-                or not isinstance(manifest["created_at"], str)
             ):
                 raise ValueError("bundle model metadata is invalid")
-            try:
-                created_at = datetime.fromisoformat(manifest["created_at"])
-            except ValueError as exc:
-                raise ValueError("bundle model metadata is invalid") from exc
-            if created_at.utcoffset() is None:
-                raise ValueError("bundle model metadata is invalid")
+            if manifest_format == _MANIFEST_V1:
+                if not isinstance(manifest["created_at"], str):
+                    raise ValueError("bundle model metadata is invalid")
+                try:
+                    created_at = datetime.fromisoformat(manifest["created_at"])
+                except ValueError as exc:
+                    raise ValueError("bundle model metadata is invalid") from exc
+                if created_at.utcoffset() is None:
+                    raise ValueError("bundle model metadata is invalid")
             software = manifest["software"]
             if (
                 not isinstance(software, dict)

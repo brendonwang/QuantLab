@@ -1775,6 +1775,21 @@ class ColabNotebookSetupTests(unittest.TestCase):
             'test_alpaca_ingestion_requires_valid_review_and_credentials_before_queueing"',
             check,
         )
+        for node_id in (
+            "tests/test_quantlab_core_features.py::PointInTimeFeaturesTests::"
+            "test_raw_features_reject_unverified_action_snapshot",
+            "tests/test_quantlab_core_covariance.py::"
+            "test_unverified_snapshot_blocks_raw_covariance_but_not_fully_adjusted_prices",
+            "tests/test_quantlab_core_ingestion.py::"
+            "test_alpaca_action_without_matching_bar_preserves_existing_snapshot",
+            "tests/test_quantlab_core_ingestion.py::"
+            "test_invalid_alpaca_actions_preserve_existing_snapshot",
+            "tests/test_quantlab_core_market_data.py::MarketDataTests::"
+            "test_alpaca_uses_new_york_midnight_for_standard_and_daylight_sessions",
+            "tests/test_quantlab_core_market_data.py::MarketDataTests::"
+            "test_alpaca_rejects_non_midnight_bar_that_crosses_new_york_date",
+        ):
+            self.assertIn(f'"{node_id}"', check)
         self.assertIn('"t021-action-sensitive-consumer-tests"', check)
         self.assertIn('"pytest", "-q", *t021_consumer_test_nodes', check)
         runner = NOTEBOOK.parents[1] / "scripts" / "verify_alpaca_fixture_vertical.py"
