@@ -1,0 +1,2 @@
+PASS: local paper lifecycle fixture=QLARM64 account=85765d6a-1478-4b54-ac73-8380c3521d5c rejected=arm64-stop-before-restart,arm64-stop-after-restart accepted=arm64-accepted-next-session signal=2024-01-02 eligible=2024-01-03 data=2024-01-03 raw_open_fill=229.040000 position_mark=227.310000 cash=9770.960000 equity=9998.270000
+PASS: optimizer, model load/inference, shared core, SQLite, DuckDB/Parquet, stored-market search, API startup, persistence, and shutdown APP_SOURCE_SHA=b8131a79067e0d90e643751e18c86d497bc39798 BUNDLE_SOURCE_SHA=b8131a79067e0d90e643751e18c86d497bc39798
