@@ -1343,7 +1343,7 @@ class ColabNotebookSetupTests(unittest.TestCase):
         sync = next(
             cell
             for cell in cells
-            if '"Dependency manifests changed; synchronized locked dependencies."' in cell
+            if '"Locked dependencies synchronized; runtime is ready for pinned checks."' in cell
         )
         clean_runtime = notebook_cell_source("0371f3240d314d0e")
         clean_setup = notebook_cell_source("clean-runtime-setup-check-code")
