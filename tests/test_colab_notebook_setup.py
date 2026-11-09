@@ -496,11 +496,13 @@ class ColabNotebookSetupTests(unittest.TestCase):
         source = cells[focused]
         compile(source, "colab/00_setup.ipynb#t049-ridge-backtest", "exec")
         for expected in (
-            't049_model_source_sha = "88f4ab40ec9db695decddba078e445b6270d23d4"',
+            't049_model_source_sha = "1e355441ee2f9c2c32a79dcd1dc3709234bcccbf"',
             't049_model_bundle_sha256 = "'
-            '7c56ff81efce59213ec87c44e71a3ecd5bc633bc777c111d58ba571f8d2d4053"',
+            '41a1321b961eaf0134b9d0f56ca79949a7f0f656c067c4ce035e49c23a8df43f"',
             't049_model_archive_sha256 = "'
-            '003c448b6abcd6931bef822f261ce9fcb48e46eff7190f1e1e8d7e822089da70"',
+            'cb55c4b19eae00a31ec1078ca54dcee476e661e3ad0770983d5d9d272fb684fd"',
+            '"t061-1e355441ee2f9c2c32a79dcd1dc3709234bcccbf-20261027T010712Z-2f5b7276"',
+            '"quantlab-t061-1e355441ee2f9c2c32a79dcd1dc3709234bcccbf.zip"',
             '"--registered-ridge-backtest-only"',
             '"--model-source-sha", t049_model_source_sha',
             '"--model-bundle-sha256", t049_model_bundle_sha256',
@@ -508,6 +510,7 @@ class ColabNotebookSetupTests(unittest.TestCase):
         ):
             self.assertIn(expected, source)
         self.assertIn("SOURCE_REVISION == t049_model_source_sha", source)
+        self.assertIn("exact accepted T061 synthetic Ridge archive", cells[guidance])
 
     def test_locked_workspace_runs_core_workflows_outside_notebook_kernel(self):
         notebook = json.loads(NOTEBOOK.read_text(encoding="utf-8"))

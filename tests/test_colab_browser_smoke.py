@@ -847,6 +847,40 @@ class ColabBrowserSmokeTests(unittest.TestCase):
                     str(archive_path), "not-a-full-sha", expected_bundle_sha256
                 )
 
+    def test_pinned_native_t061_training_export_parses_without_smoke_receipt(self):
+        archive_path = (
+            SCRIPT.parents[1]
+            / "artifacts/colab/verification"
+            / "t061-1e355441ee2f9c2c32a79dcd1dc3709234bcccbf-20261027T010712Z-2f5b7276"
+            / "quantlab-t061-1e355441ee2f9c2c32a79dcd1dc3709234bcccbf.zip"
+        )
+        with SMOKE.zipfile.ZipFile(archive_path) as evidence:
+            self.assertNotIn("smoke-result.json", evidence.namelist())
+        (
+            bundle,
+            source_sha,
+            holdout_start,
+            holdout_end,
+            dataset_manifest,
+            dataset_manifest_sha256,
+        ) = SMOKE.source_bound_model_evidence_from_archive(
+            str(archive_path),
+            SMOKE.VERTICAL_MODEL_SOURCE_SHA,
+            SMOKE.VERTICAL_MODEL_BUNDLE_SHA256,
+        )
+
+        self.assertEqual(hashlib.sha256(bundle).hexdigest(), SMOKE.VERTICAL_MODEL_BUNDLE_SHA256)
+        self.assertEqual(source_sha, SMOKE.VERTICAL_MODEL_SOURCE_SHA)
+        self.assertEqual(
+            (holdout_start, holdout_end),
+            (SMOKE.VERTICAL_MODEL_HOLDOUT_START, SMOKE.VERTICAL_MODEL_HOLDOUT_END),
+        )
+        self.assertEqual(dataset_manifest["provider"], "synthetic")
+        self.assertEqual(
+            dataset_manifest_sha256,
+            "cc382d01ffd6015ff10f3f0d481f1da230de691ca0b5fb6f2efb0152155c97de",
+        )
+
     def test_registered_ridge_mode_routes_separately_from_legacy_full_smoke(self):
         model_source_sha = "a" * 40
         model_bundle_sha256 = "b" * 64

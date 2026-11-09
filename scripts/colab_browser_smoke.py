@@ -31,6 +31,7 @@ SMOKE_BACKTEST_START = date(2024, 1, 2)
 SMOKE_BACKTEST_END = date(2024, 2, 2)
 VERTICAL_MODEL_SOURCE_SHA = "1e355441ee2f9c2c32a79dcd1dc3709234bcccbf"
 VERTICAL_MODEL_BUNDLE_SHA256 = "41a1321b961eaf0134b9d0f56ca79949a7f0f656c067c4ce035e49c23a8df43f"
+T061_NATIVE_EXPORT_SHA256 = "cb55c4b19eae00a31ec1078ca54dcee476e661e3ad0770983d5d9d272fb684fd"
 VERTICAL_MODEL_HOLDOUT_START = date(2023, 5, 9)
 VERTICAL_MODEL_HOLDOUT_END = date(2023, 6, 26)
 T048_BACKTEST_START = date(2020, 1, 2)
@@ -663,6 +664,160 @@ def _canonical_dataset_manifest_bytes(manifest: object) -> bytes:
     ).encode("utf-8")
 
 
+def _native_t061_model_evidence_from_archive(
+    archive: Path,
+    expected_model_source_sha: str,
+    expected_model_bundle_sha256: str,
+) -> tuple[bytes, str, date, date, dict[str, object], str]:
+    expected_members = {
+        "SHA256SUMS.json",
+        "dataset-manifest.json",
+        "dataset/bars.parquet",
+        "dataset/eligibility.parquet",
+        "model-comparison.json",
+        "model.qmodel",
+        "source-revision.txt",
+        "training-job.json",
+        "training-result.json",
+    }
+    if archive.stat().st_size > 128 * 1024 * 1024 or hashlib.sha256(
+        archive.read_bytes()
+    ).hexdigest() != T061_NATIVE_EXPORT_SHA256:
+        raise ValueError("native T061 training export SHA-256 does not match the pinned archive")
+    with zipfile.ZipFile(archive) as evidence:
+        infos = evidence.infolist()
+        names = [info.filename for info in infos]
+        if len(names) != len(set(names)) or set(names) != expected_members:
+            raise ValueError(
+                "native T061 training export members are missing, duplicated, or unexpected"
+            )
+        members = {info.filename: info for info in infos}
+        if (
+            members["model.qmodel"].file_size > 64 * 1024 * 1024
+            or members["dataset-manifest.json"].file_size > 64 * 1024
+            or members["training-job.json"].file_size > 1024 * 1024
+            or members["training-result.json"].file_size > 1024 * 1024
+            or members["SHA256SUMS.json"].file_size > 64 * 1024
+            or sum(info.file_size for info in infos) > 128 * 1024 * 1024
+        ):
+            raise ValueError("native T061 training export exceeds the archive size limit")
+        archive_files = {name: evidence.read(info) for name, info in members.items()}
+
+    def parse_object(name: str) -> dict[str, object]:
+        try:
+            value = json.loads(
+                archive_files[name], object_pairs_hook=_unique_dataset_manifest_object
+            )
+        except (RecursionError, TypeError, ValueError) as error:
+            raise ValueError(f"native T061 {name} is invalid JSON") from error
+        if not isinstance(value, dict):
+            raise ValueError(f"native T061 {name} must be an object")
+        return value
+
+    checksums = parse_object("SHA256SUMS.json")
+    expected_source_sha = VERTICAL_MODEL_SOURCE_SHA
+    expected_bundle_sha = VERTICAL_MODEL_BUNDLE_SHA256
+    checksum_files = checksums.get("files")
+    if (
+        set(checksums) != {"files", "source_sha"}
+        or checksums.get("source_sha") != expected_source_sha
+        or expected_model_source_sha != expected_source_sha
+        or expected_model_bundle_sha256 != expected_bundle_sha
+        or not isinstance(checksum_files, dict)
+        or set(checksum_files) != expected_members - {"SHA256SUMS.json"}
+    ):
+        raise ValueError("native T061 checksum index or pinned source identity is invalid")
+    for name, expected_sha in checksum_files.items():
+        if (
+            not isinstance(expected_sha, str)
+            or not re.fullmatch(r"[0-9a-f]{64}", expected_sha)
+            or hashlib.sha256(archive_files[name]).hexdigest() != expected_sha
+        ):
+            raise ValueError("native T061 training export checksum validation failed")
+    if archive_files["source-revision.txt"] != f"{expected_source_sha}\n".encode("ascii"):
+        raise ValueError("native T061 source revision does not match the pinned source SHA")
+
+    dataset_manifest = parse_object("dataset-manifest.json")
+    try:
+        canonical_manifest = _canonical_dataset_manifest_bytes(dataset_manifest)
+    except (RecursionError, TypeError, ValueError) as error:
+        raise ValueError("native T061 dataset manifest is invalid") from error
+    dataset_manifest_sha256 = hashlib.sha256(canonical_manifest).hexdigest()
+    dataset_files = {
+        "bars.parquet": checksum_files["dataset/bars.parquet"],
+        "eligibility.parquet": checksum_files["dataset/eligibility.parquet"],
+    }
+    if (
+        archive_files["dataset-manifest.json"] != canonical_manifest
+        or dataset_manifest.get("format") != "quantlab-synthetic-training-dataset-v1"
+        or dataset_manifest.get("provider") != "synthetic"
+        or dataset_manifest.get("files") != dataset_files
+    ):
+        raise ValueError("native T061 dataset manifest or dataset file hashes are invalid")
+
+    training_job = parse_object("training-job.json")
+    training_result = parse_object("training-result.json")
+    target = {
+        "entry": "next_open",
+        "exit": "open_after_five_sessions",
+        "horizon_sessions": 5,
+        "name": "absolute_five_session_open_to_open_return",
+    }
+    job_dataset = training_job.get("dataset")
+    job_model = training_job.get("model")
+    if (
+        training_job.get("format") != "quantlab-training-job-v1"
+        or not isinstance(job_dataset, dict)
+        or job_dataset.get("provider") != "synthetic"
+        or job_dataset.get("manifest_sha256") != dataset_manifest_sha256
+        or job_dataset.get("holdout_start") != VERTICAL_MODEL_HOLDOUT_START.isoformat()
+        or job_dataset.get("holdout_end") != VERTICAL_MODEL_HOLDOUT_END.isoformat()
+        or training_job.get("target") != target
+        or not isinstance(job_model, dict)
+        or job_model.get("type") != "ridge"
+    ):
+        raise ValueError("native T061 training job model, target, provider, or holdout is invalid")
+    if (
+        training_result.get("job_id") != training_job.get("job_id")
+        or training_result.get("model_type") != "ridge"
+        or training_result.get("settings") != job_model
+        or training_result.get("model_bundle_sha256") != expected_bundle_sha
+        or training_result.get("dataset_manifest_sha256") != dataset_manifest_sha256
+        or training_result.get("input_files_sha256") != dataset_files
+    ):
+        raise ValueError("native T061 training result linkage is invalid")
+
+    bundle = archive_files["model.qmodel"]
+    if hashlib.sha256(bundle).hexdigest() != expected_model_bundle_sha256:
+        raise ValueError("native T061 model bundle SHA-256 does not match the pinned model")
+    try:
+        from quantlab_core import load_model_bundle
+
+        _, model_metadata = load_model_bundle(bundle)
+    except (TypeError, ValueError) as error:
+        raise ValueError("native T061 model bundle contents are invalid") from error
+    if (
+        model_metadata.get("format") != "quantlab-model-bundle-v1"
+        or model_metadata.get("model_type") != "ridge"
+        or model_metadata.get("target") != target["name"]
+        or model_metadata.get("source_revision") != expected_source_sha
+        or model_metadata.get("model_version") != training_job.get("job_id")
+        or model_metadata.get("training_job") != training_job
+        or model_metadata.get("validation_mse")
+        != training_result.get("validation_mse")
+    ):
+        raise ValueError("native T061 model bundle provenance or training linkage is invalid")
+
+    return (
+        bundle,
+        expected_source_sha,
+        VERTICAL_MODEL_HOLDOUT_START,
+        VERTICAL_MODEL_HOLDOUT_END,
+        dataset_manifest,
+        dataset_manifest_sha256,
+    )
+
+
 def source_bound_model_evidence_from_archive(
     path: str, expected_model_source_sha: str, expected_model_bundle_sha256: str
 ) -> tuple[bytes, str, date, date, dict[str, object], str]:
@@ -673,6 +828,11 @@ def source_bound_model_evidence_from_archive(
     archive = Path(path)
     if archive.is_symlink() or not archive.is_file():
         raise ValueError("model evidence archive must be a regular non-symlink file")
+    with zipfile.ZipFile(archive) as evidence:
+        if "SHA256SUMS.json" in {info.filename for info in evidence.infolist()}:
+            return _native_t061_model_evidence_from_archive(
+                archive, expected_model_source_sha, expected_model_bundle_sha256
+            )
     with zipfile.ZipFile(archive) as evidence:
         infos = evidence.infolist()
         names = [info.filename for info in infos]
