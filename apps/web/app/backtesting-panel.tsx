@@ -88,6 +88,14 @@ function MetricGrid({ values }: { values: Record<string, number | null> }) {
   return <dl className="bt-metrics">{Object.entries(values).map(([key,value]) => typeof value === "number" && Number.isFinite(value) ? <div key={key}><dt>{metricNames[key] ?? key.replaceAll("_", " ")}</dt><dd>{key === "benchmark_relative_return" ? `${(value * 100).toFixed(2)} pp` : percentMetrics.has(key) ? `${(value * 100).toFixed(2)}%` : key === "turnover" ? `${value.toFixed(3)}× mean NAV` : key === "profit_loss" ? `$${value.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : value.toFixed(3)}</dd></div> : null)}</dl>;
 }
 
+function recordedNumber(value: unknown, format: (number: number) => string) {
+  return typeof value === "number" && Number.isFinite(value) ? format(value) : "Unavailable";
+}
+
+function recordedLabels(value: string[] | undefined) {
+  return value?.length ? value.join(", ") : "Unavailable";
+}
+
 export default function BacktestingPanel({ strategies, strategiesLoaded, demoBacktest, onCompleted }: { strategies: Strategy[]; strategiesLoaded: boolean; demoBacktest?: { strategyId: number; start: string; end: string } | null; onCompleted: () => void }) {
   const [jobs, setJobs] = useState<BacktestJob[]>([]), [selected, setSelected] = useState<number | null>(null), [artifact, setArtifact] = useState<{ jobId: number; value: BacktestArtifact } | null>(null);
   const [artifactError, setArtifactError] = useState<{ jobId: number; message: string; historyRetryUsed: boolean } | null>(null), [artifactRetry, setArtifactRetry] = useState(0);
@@ -228,6 +236,22 @@ export default function BacktestingPanel({ strategies, strategiesLoaded, demoBac
           {job.status === "completed" && !currentArtifact && artifactError?.jobId !== job.id && <p className="state" role="status" aria-live="polite">Loading saved backtest results…</p>}
           {job.status === "completed" && artifactError?.jobId === job.id && <p className="bt-error" role="alert">{artifactError.message} <button type="button" className="bt-refresh" onClick={() => { updateArtifactError(null); setArtifactRetry(current => current + 1); }}>Retry result</button></p>}
           {currentArtifact && <><div className="bt-job-head"><h3>Performance · {daily[0]?.session ?? "—"} to {daily[daily.length - 1]?.session ?? "—"} ({daily.length} XNYS sessions)</h3><a className="bt-export" href={`${(process.env.NEXT_PUBLIC_API_URL ?? "").replace(/\/$/, "")}/api/backtests/${job.id}/export`}>Download JSON</a></div><div className="bt-metric-groups"><div><h4>Strategy</h4><MetricGrid values={currentArtifact.performance.strategy} /></div><div><h4>SPY benchmark (adjusted-close buy-and-hold)</h4><MetricGrid values={currentArtifact.performance.benchmark} /></div><div><h4>Relative to SPY</h4><MetricGrid values={{ benchmark_relative_return: currentArtifact.performance.benchmark_relative_return, tracking_error: currentArtifact.performance.tracking_error, information_ratio: currentArtifact.performance.information_ratio }} /></div></div>
+            <p className="bt-note">Historical simulation using the recorded inputs below; these results are not forecasts or evidence of future performance. Opening-price fills are simulated approximations.</p>
+            <details className="bt-chart"><summary>Run provenance and execution assumptions</summary><div className="table-scroll" role="region" aria-label="Backtest provenance and execution assumptions" tabIndex={0}><table><caption>Persisted provenance and execution assumptions for run #{job.id}</caption><thead><tr><th scope="col">FIELD</th><th scope="col">RECORDED VALUE</th></tr></thead><tbody>
+              <tr><th scope="row">Strategy snapshot</th><td>Strategy {job.strategy_id ?? "unavailable"} · version {job.strategy_version ?? "unavailable"}</td></tr>
+              <tr><th scope="row">Code revision</th><td>{currentArtifact.manifest.code_revision || "Unavailable"}</td></tr>
+              <tr><th scope="row">Shared core version</th><td>{currentArtifact.manifest.shared_core_version || "Unavailable"}</td></tr>
+              <tr><th scope="row">Input bars SHA-256</th><td>{currentArtifact.manifest.input_bars_sha256 || "Unavailable"}</td></tr>
+              <tr><th scope="row">Provider labels</th><td>{recordedLabels(currentArtifact.manifest.provider_labels)}</td></tr>
+              <tr><th scope="row">License labels</th><td>{recordedLabels(currentArtifact.manifest.license_labels)}</td></tr>
+              <tr><th scope="row">Data origins</th><td>{recordedLabels(currentArtifact.manifest.data_origins)}</td></tr>
+              <tr><th scope="row">Corporate-action status</th><td>{recordedLabels(currentArtifact.manifest.corporate_actions_statuses)}</td></tr>
+              <tr><th scope="row">Initial cash</th><td>{recordedNumber(currentArtifact.manifest.parameters.initial_cash, value => `$${value.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`)}</td></tr>
+              <tr><th scope="row">Volume participation</th><td>{recordedNumber(currentArtifact.manifest.parameters.participation_rate, value => `${(value * 100).toFixed(2)}%`)}</td></tr>
+              <tr><th scope="row">Commission</th><td>{recordedNumber(currentArtifact.manifest.parameters.commission_bps, value => `${value.toLocaleString()} bps`)}</td></tr>
+              <tr><th scope="row">Slippage</th><td>{recordedNumber(currentArtifact.manifest.parameters.slippage_bps, value => `${value.toLocaleString()} bps`)}</td></tr>
+              <tr><th scope="row">Model and strategy parameters</th><td><details><summary>View recorded settings</summary><code>{JSON.stringify(currentArtifact.manifest.parameters, null, 2)}</code></details></td></tr>
+            </tbody></table></div></details>
             <div className="bt-chart"><h4>Equity and SPY benchmark</h4><div className="bt-legend"><span><i/>Portfolio</span><span><i className="benchmark-line"/>SPY benchmark</span></div><EquityChart portfolio={daily.map(({session,equity}) => ({session,equity}))} benchmark={currentArtifact.performance.benchmark_equity} /></div>
             <div className="bt-chart"><h4>Drawdown</h4><LineChart values={daily.map((point,index) => ({session:point.session,value:drawdown[index]}))} label="Portfolio drawdown from previous peak" color="#e58c83"/></div>
             <div className="bt-chart"><h4>Fill history <span>{fills.length} fills</span></h4>{fills.length ? <div className="table-scroll" role="region" aria-label="Backtest fill history" tabIndex={0}><table><caption>Executed and partially executed orders recorded for this backtest</caption><thead><tr><th scope="col">SESSION</th><th scope="col">SYMBOL</th><th scope="col">SIDE</th><th scope="col">REQUESTED SHARES</th><th scope="col">FILLED SHARES</th><th scope="col">PRICE (USD/SHARE)</th><th scope="col">FEE (USD)</th></tr></thead><tbody>{fills.map((row, i) => <tr key={`${row.fill.session}-${row.fill.symbol}-${i}`}><td>{row.fill.session}</td><td>{row.fill.symbol}</td><td>{row.fill.side}</td><td>{row.fill.requested_quantity.toFixed(4)}</td><td>{row.fill.filled_quantity.toFixed(4)}</td><td>{row.fill.fill_price?.toFixed(2) ?? "—"}</td><td>{row.fee.toFixed(2)}</td></tr>)}</tbody></table></div> : <div className="chart-empty">No fills in this run.</div>}</div>

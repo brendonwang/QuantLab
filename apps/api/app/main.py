@@ -2685,7 +2685,7 @@ def _backtest_worker(stop: Event) -> None:
 
 
 def _bar_payload(bar):
-    return {
+    payload = {
         "symbol": bar.symbol,
         "session": bar.session,
         "open": bar.open,
@@ -2718,6 +2718,9 @@ def _bar_payload(bar):
             json.loads(bar.rights_review_json) if bar.rights_review_json is not None else None
         ),
     }
+    if bar.synthetic_provenance_json is not None:
+        payload["synthetic_provenance_json"] = bar.synthetic_provenance_json
+    return payload
 
 
 _RIGHTS_REVIEW_V2_FIELDS = {

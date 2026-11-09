@@ -7,7 +7,9 @@ import socket
 import subprocess
 import tempfile
 import unittest
-from datetime import date
+from dataclasses import asdict, replace
+from datetime import date, timedelta
+from math import sqrt
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
 from unittest.mock import patch
@@ -16,11 +18,25 @@ from quantlab_core import (
     FEATURE_COLUMNS,
     DailyOHLCV,
     ExpectedReturns,
+    HistoricalBacktestResult,
+    OptimizerDiagnostics,
+    PortfolioConstraints,
+    RebalanceEvent,
+    SymbolSignal,
+    TransactionCostModel,
+    analyze_backtest,
+    average_daily_dollar_volume,
+    build_point_in_time_features,
     estimate_5d_covariance_with_inputs,
     input_bars_sha256,
     make_training_job_bundle,
+    momentum_baseline_predictions,
     next_xnys_session,
+    optimize_portfolio,
+    previous_xnys_session,
+    run_historical_backtest,
     synthetic_daily_bars,
+    verifiable_synthetic_daily_bars,
     weekly_rebalance_sessions,
     xnys_sessions,
 )
@@ -1030,7 +1046,7 @@ class ColabBrowserSmokeTests(unittest.TestCase):
             "def run_t048_backtest_job_lifecycle(", 1
         )[0]
         self.assertIn(
-            "from quantlab_core import next_xnys_session, weekly_rebalance_sessions",
+            "from quantlab_core import weekly_rebalance_sessions",
             focused_flow,
         )
         manifest_registration = focused_flow.index(
@@ -1201,129 +1217,444 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         )
         first_signal = rebalance_sessions[0]
         first_execution = next_xnys_session(first_signal)
-        bars = [
-            {
-                "symbol": "QLSMOKE",
-                "session": first_execution.isoformat(),
-                "open": 9.0,
-                "close": 9.0,
-                "volume": 1000,
-            },
-            {
-                "symbol": "SPY",
-                "session": first_signal.isoformat(),
-                "open": 99.0,
-                "close": 99.0,
-                "adjusted_close": 100.0,
-                "volume": 1000,
-            },
-            {
-                "symbol": "SPY",
-                "session": first_execution.isoformat(),
-                "open": 100.0,
-                "close": 101.0,
-                "adjusted_close": 101.0,
-                "volume": 1000,
-            },
-            {
-                "symbol": "QLSMOKE",
-                "session": first_execution.isoformat(),
-                "open": 10.0,
-                "close": 11.0,
-                "volume": 1000,
-            },
-        ]
-        artifact = {
-            "run_id": "c" * 64,
-            "manifest": {
-                "code_revision": source_revision,
-                "parameters": {
-                    "initial_cash": 100.0,
-                    "prediction_model": "registered",
-                    "model_artifact_id": model_id,
-                    "model_type": "ridge",
-                    "model_target": "absolute_five_session_open_to_open_return",
-                    "model_registry_version": 1,
-                    "model_bundle_version": "synthetic-ridge-comparison-20261021",
-                    "benchmark_forecast_model": "momentum_baseline",
-                    "model_dataset_provider": "synthetic",
-                    "model_dataset_manifest_sha256": dataset_manifest_sha256,
-                    "model_dataset_manifest": dataset_manifest,
-                    "model_dataset_license_review": None,
-                    "model_provenance_verified": False,
-                    "commission_bps": 1.0,
-                    "slippage_bps": 5.0,
-                    "participation_rate": 0.01,
-                },
-                "provider_labels": ["synthetic"],
-                "license_labels": ["generated"],
-                "data_origins": ["synthetic_generated"],
-                "operator_rights_attestations": [],
-                "input_bars_sha256": "d" * 64,
-                "events": [
-                    {
-                        "signal_session": session.isoformat(),
-                        "execution_session": next_xnys_session(session).isoformat(),
-                        "signals": [{
-                            "symbol": "QLSMOKE",
-                            "expected_absolute_return_5d": 0.01,
-                            "expected_benchmark_return_5d": 0.002,
-                            "expected_excess_return_5d": 0.008,
-                        }],
-                    }
-                    for session in rebalance_sessions
-                ],
-            },
-            "result": {
-                "daily": [
-                    {
-                        "session": first_signal.isoformat(),
-                        "cash": 100.0,
-                        "positions": {},
-                        "equity": 100.0,
-                    },
-                    {
-                        "session": first_execution.isoformat(),
-                        "cash": 89.994,
-                        "positions": {"QLSMOKE": 1.0},
-                        "equity": 100.994,
-                    },
-                ],
-                "final_ledger": {
-                    "fills": [
-                        {
-                            "fill": {
-                                "symbol": "QLSMOKE",
-                            "session": first_execution.isoformat(),
-                                "side": "buy",
-                                "requested_quantity": 1.0,
-                                "filled_quantity": 1.0,
-                                "unfilled_quantity": 0.0,
-                                "fill_price": 10.0,
-                            },
-                            "fee": 0.006,
-                            "cash_change": -10.006,
-                        }
-                    ]
-                },
-            },
-            "performance": {
-                "benchmark": {"total_return": 0.01},
-                "benchmark_equity": [
-                    {"session": first_signal.isoformat(), "equity": 100.0},
-                    {"session": first_execution.isoformat(), "equity": 101.0},
-                ],
-            },
+        final_execution = next_xnys_session(rebalance_sessions[-1])
+        feature_warmup = xnys_sessions(
+            previous_xnys_session(SMOKE.SMOKE_BACKTEST_START) - timedelta(days=365),
+            SMOKE.SMOKE_BACKTEST_START - timedelta(days=1),
+        )[-200:]
+        feature_start = feature_warmup[0]
+        full_history_sessions = xnys_sessions(
+            date(SMOKE.SMOKE_BACKTEST_START.year - 7, 1, 1), final_execution
+        )
+        demo_start = date(2019, 10, 1)
+        demo_warmup = xnys_sessions(
+            previous_xnys_session(demo_start) - timedelta(days=365),
+            demo_start - timedelta(days=1),
+        )[-200:]
+        demo_generated_sessions = xnys_sessions(demo_warmup[0], final_execution)
+        demo_eligible_symbols_by_session = {
+            session.isoformat(): ["QLSMOKE"] for session in demo_generated_sessions
         }
+        strategy_config = {
+            "eligibility_source": "synthetic demo universe",
+            "eligible_symbols_by_session": demo_eligible_symbols_by_session,
+            "threshold": -1.0,
+            "max_weight": 0.2,
+            "allocation_method": "mean_variance",
+            "risk_aversion": 1.0,
+            "turnover_penalty": 0.0,
+            "min_cash_weight": 0.25,
+            "symbol_max_weights": {"QLSMOKE": 0.1},
+        }
+        strategy_config_sha256 = hashlib.sha256(
+            json.dumps(
+                strategy_config,
+                sort_keys=True,
+                separators=(",", ":"),
+                allow_nan=False,
+            ).encode("utf-8")
+        ).hexdigest()
+        full_history_bars = tuple(
+            replace(
+                bar,
+                adjusted_open=bar.open,
+                adjusted_high=bar.high,
+                adjusted_low=bar.low,
+                adjusted_close=bar.close,
+                adjusted_volume=bar.volume,
+            )
+            for bar in verifiable_synthetic_daily_bars(
+                ("QLSMOKE", "SPY"), full_history_sessions, seed=2026
+            )
+        )
+        expected_provenance_json = json.dumps(
+            {
+                "generator_id": "quantlab_core.verifiable_synthetic_daily_bars",
+                "generator_version": 4,
+                "seed": 2026,
+            },
+            sort_keys=True,
+            separators=(",", ":"),
+            ensure_ascii=True,
+            allow_nan=False,
+        )
+        self.assertLess(full_history_bars[0].session, feature_start)
+        self.assertEqual(
+            {bar.synthetic_provenance_json for bar in full_history_bars},
+            {expected_provenance_json},
+        )
+        def serialize_bars(source_bars):
+            return [
+                {
+                    "symbol": bar.symbol,
+                    "session": bar.session.isoformat(),
+                    "open": bar.open,
+                    "high": bar.high,
+                    "low": bar.low,
+                    "close": bar.close,
+                    "adjusted_open": bar.adjusted_open,
+                    "adjusted_high": bar.adjusted_high,
+                    "adjusted_low": bar.adjusted_low,
+                    "adjusted_close": bar.adjusted_close,
+                    "volume": bar.volume,
+                    "adjusted_volume": bar.adjusted_volume,
+                    "provider": bar.provider,
+                    "license": bar.license,
+                    "dividend_cash": bar.dividend_cash,
+                    "split_factor": bar.split_factor,
+                    "data_origin": bar.data_origin,
+                    "corporate_actions_status": bar.corporate_actions_status,
+                    "synthetic_provenance_json": bar.synthetic_provenance_json,
+                }
+                for bar in source_bars
+            ]
+        initial_cash = 100.0
+        commission_bps, slippage_bps, participation_rate = 1.0, 5.0, 0.01
+
+        def refresh_artifact_hashes(candidate):
+            result_payload = json.dumps(
+                {"result": candidate["result"], "performance": candidate["performance"]},
+                sort_keys=True,
+                separators=(",", ":"),
+                ensure_ascii=True,
+                allow_nan=False,
+            ).encode("utf-8")
+            candidate["manifest"]["result_payload_sha256"] = hashlib.sha256(
+                result_payload
+            ).hexdigest()
+            manifest_bytes = json.dumps(
+                candidate["manifest"],
+                sort_keys=True,
+                separators=(",", ":"),
+                ensure_ascii=True,
+                allow_nan=False,
+            ).encode("utf-8")
+            candidate["run_id"] = hashlib.sha256(manifest_bytes).hexdigest()
+
+        def make_artifact(
+            fill_participation_rate=participation_rate, *, zero_volume_execution=False
+        ):
+            zero_volume_sessions = (
+                {next_xnys_session(session) for session in rebalance_sessions}
+                if zero_volume_execution
+                else set()
+            )
+            source_history_bars = tuple(
+                replace(bar, volume=0.0, adjusted_volume=0.0)
+                if bar.symbol == "QLSMOKE" and bar.session in zero_volume_sessions
+                else bar
+                for bar in full_history_bars
+            )
+            feature_bars = tuple(
+                bar
+                for bar in source_history_bars
+                if feature_start <= bar.session <= SMOKE.SMOKE_BACKTEST_END
+            )
+            simulation_bars = tuple(
+                bar
+                for bar in source_history_bars
+                if feature_start <= bar.session <= final_execution
+            )
+            covariance_input_bars = {}
+            optimizer_bars = tuple(
+                bar
+                for bar in source_history_bars
+                if bar.symbol == "QLSMOKE" and bar.session <= SMOKE.SMOKE_BACKTEST_END
+            )
+            for session in rebalance_sessions:
+                _, used_bars = estimate_5d_covariance_with_inputs(
+                    optimizer_bars, ExpectedReturns(session, {"QLSMOKE": 0.01})
+                )
+                covariance_input_bars.update(
+                    {(bar.symbol, bar.session): bar for bar in used_bars}
+                )
+            writer_input_bars = tuple(
+                {
+                    (bar.symbol, bar.session): bar
+                    for bar in (*feature_bars, *simulation_bars, *covariance_input_bars.values())
+                }.values()
+            )
+            benchmark_bars = tuple(bar for bar in simulation_bars if bar.symbol == "SPY")
+            membership = {
+                session: tuple(demo_eligible_symbols_by_session[session.isoformat()])
+                for session in (
+                    *feature_warmup,
+                    *xnys_sessions(SMOKE.SMOKE_BACKTEST_START, SMOKE.SMOKE_BACKTEST_END),
+                )
+            }
+            benchmark_forecasts = {
+                (row["session"], row["symbol"]): row["expected_benchmark_return_5d"]
+                for row in momentum_baseline_predictions(
+                    build_point_in_time_features(feature_bars, membership)
+                ).iter_rows(named=True)
+            }
+            cost_model = TransactionCostModel(commission_bps, slippage_bps)
+
+            events = tuple(
+                RebalanceEvent(
+                    signal_session=session,
+                    execution_session=next_xnys_session(session),
+                    signals=(
+                        SymbolSignal(
+                            "QLSMOKE",
+                            0.01,
+                            benchmark_forecasts[(session, "QLSMOKE")],
+                            0.01 - benchmark_forecasts[(session, "QLSMOKE")],
+                        ),
+                    ),
+                    weights={"QLSMOKE": 0.1},
+                    cash_weight=0.9,
+                )
+                for session in rebalance_sessions
+            )
+
+            def allocate_targets(event, current_weights, signal_bars, equity):
+                del signal_bars
+                expected = ExpectedReturns(
+                    event.signal_session,
+                    {
+                        signal.symbol: signal.expected_absolute_return_5d
+                        for signal in event.signals
+                    },
+                )
+                covariance, _ = estimate_5d_covariance_with_inputs(
+                    optimizer_bars, expected
+                )
+                symbol_max_weights = {
+                    symbol: strategy_config["symbol_max_weights"][symbol]
+                    for symbol in expected.values
+                    if symbol in strategy_config["symbol_max_weights"]
+                }
+                constraints = PortfolioConstraints(
+                    signal_session=event.signal_session,
+                    current_weights={
+                        symbol: current_weights.get(symbol, 0.0)
+                        for symbol in expected.values
+                    },
+                    turnover_penalty=strategy_config["turnover_penalty"],
+                    transaction_cost_model=cost_model,
+                    min_cash_weight=strategy_config["min_cash_weight"],
+                    symbol_max_weights=symbol_max_weights,
+                    average_daily_dollar_volume=average_daily_dollar_volume(
+                        feature_bars, tuple(expected.values), event.signal_session
+                    ),
+                    portfolio_equity=equity,
+                    participation_rate=fill_participation_rate,
+                )
+                targets = optimize_portfolio(
+                    expected,
+                    covariance,
+                    risk_aversion=strategy_config["risk_aversion"],
+                    max_weight=strategy_config["max_weight"],
+                    constraints=constraints,
+                )
+                diagnostics = OptimizerDiagnostics(
+                    expected_return_5d=targets.expected_return,
+                    expected_risk_5d=sqrt(max(0.0, targets.variance)),
+                    turnover_fraction=targets.turnover_fraction,
+                    estimated_cost_fraction=targets.estimated_cost_fraction,
+                    actual_sector_exposure=targets.actual_sector_exposure,
+                    target_sector_exposure=targets.target_sector_exposure,
+                    sector_classifications=None,
+                )
+                return RebalanceEvent(
+                    event.signal_session,
+                    event.execution_session,
+                    event.signals,
+                    dict(targets.weights),
+                    targets.cash_weight,
+                    optimizer_diagnostics=diagnostics,
+                )
+
+            backtest = run_historical_backtest(
+                simulation_bars,
+                events,
+                initial_cash,
+                cost_model,
+                fill_participation_rate,
+                allocate_targets,
+            )
+            backtest = HistoricalBacktestResult(
+                tuple(
+                    snapshot
+                    for snapshot in backtest.daily
+                    if SMOKE.SMOKE_BACKTEST_START <= snapshot.session <= final_execution
+                ),
+                backtest.final_ledger,
+                backtest.events,
+            )
+            analysis = analyze_backtest(backtest, benchmark_bars)
+            serialized_events = [
+                {
+                    "signal_session": event.signal_session.isoformat(),
+                    "execution_session": event.execution_session.isoformat(),
+                    "signals": [asdict(signal) for signal in event.signals],
+                    "weights": dict(event.weights),
+                    "cash_weight": event.cash_weight,
+                    "actual_weights": dict(event.actual_weights or {}),
+                    "actual_cash_weight": event.actual_cash_weight,
+                    "optimizer_diagnostics": {
+                        "expected_return_5d": event.optimizer_diagnostics.expected_return_5d,
+                        "expected_risk_5d": event.optimizer_diagnostics.expected_risk_5d,
+                        "turnover_fraction": event.optimizer_diagnostics.turnover_fraction,
+                        "estimated_cost_fraction": (
+                            event.optimizer_diagnostics.estimated_cost_fraction
+                        ),
+                        "actual_sector_exposure": (
+                            None
+                            if event.optimizer_diagnostics.actual_sector_exposure is None
+                            else dict(event.optimizer_diagnostics.actual_sector_exposure)
+                        ),
+                        "target_sector_exposure": (
+                            None
+                            if event.optimizer_diagnostics.target_sector_exposure is None
+                            else dict(event.optimizer_diagnostics.target_sector_exposure)
+                        ),
+                        "sector_classifications": (
+                            None
+                            if event.optimizer_diagnostics.sector_classifications is None
+                            else {
+                                symbol: dict(sectors)
+                                for symbol, sectors in (
+                                    event.optimizer_diagnostics.sector_classifications.items()
+                                )
+                            }
+                        ),
+                    },
+                }
+                for event in backtest.events
+            ]
+            serialized_entries = []
+            for entry in backtest.final_ledger.entries:
+                serialized_fill = asdict(entry.fill)
+                serialized_fill["session"] = entry.fill.session.isoformat()
+                serialized_entries.append(
+                    {
+                        "fill": serialized_fill,
+                        "fee": entry.fee,
+                        "cash_change": entry.cash_change,
+                    }
+                )
+            artifact = {
+                "run_id": "",
+                "manifest": {
+                    "code_revision": source_revision,
+                    "parameters": {
+                        "initial_cash": initial_cash,
+                        "prediction_model": "registered",
+                        "model_artifact_id": model_id,
+                        "model_type": "ridge",
+                        "model_target": "absolute_five_session_open_to_open_return",
+                        "model_registry_version": 1,
+                        "model_bundle_version": "synthetic-ridge-comparison-20261021",
+                        "benchmark_forecast_model": "momentum_baseline",
+                        "model_dataset_provider": "synthetic",
+                        "model_dataset_manifest_sha256": dataset_manifest_sha256,
+                        "model_dataset_manifest": dataset_manifest,
+                        "model_dataset_license_review": None,
+                        "model_provenance_verified": False,
+                        "allocation_method": "mean_variance",
+                        "threshold": -1.0,
+                        "max_weight": 0.2,
+                        "strategy_config_sha256": strategy_config_sha256,
+                        "risk_aversion": 1.0,
+                        "turnover_penalty": 0.0,
+                        "min_cash_weight": 0.25,
+                        "symbol_max_weights": {"QLSMOKE": 0.1},
+                        "commission_bps": commission_bps,
+                        "slippage_bps": slippage_bps,
+                        "participation_rate": fill_participation_rate,
+                    },
+                    "provider_labels": ["synthetic"],
+                    "license_labels": ["generated"],
+                    "data_origins": ["synthetic_generated"],
+                    "operator_rights_attestations": [],
+                    "input_bars_sha256": input_bars_sha256(writer_input_bars),
+                    "events": serialized_events,
+                },
+                "result": {
+                    "daily": [
+                        {
+                            "session": snapshot.session.isoformat(),
+                            "cash": snapshot.cash,
+                            "positions": dict(snapshot.positions),
+                            "equity": snapshot.equity,
+                        }
+                        for snapshot in backtest.daily
+                    ],
+                    "final_ledger": {
+                        "fills": serialized_entries,
+                        "cash": backtest.final_ledger.cash,
+                        "positions": dict(backtest.final_ledger.positions),
+                        "corporate_actions": [],
+                    },
+                },
+                "performance": {
+                    "strategy": asdict(analysis.strategy),
+                    "benchmark": asdict(analysis.benchmark),
+                    "benchmark_equity": [
+                        {"session": point.session.isoformat(), "equity": point.equity}
+                        for point in analysis.benchmark_equity
+                    ],
+                    "benchmark_relative_return": analysis.benchmark_relative_return,
+                    "tracking_error": analysis.tracking_error,
+                    "information_ratio": analysis.information_ratio,
+                },
+            }
+            refresh_artifact_hashes(artifact)
+            return artifact, serialize_bars(source_history_bars)
+
+        artifact, bars = make_artifact()
         source = SCRIPT.read_text(encoding="utf-8")
         t049_flow = source.split("def run_registered_ridge_backtest(", 1)[1].split(
             "def run_t048_backtest_job_lifecycle(", 1
         )[0]
+        event_forecast_validator = source.split(
+            "def _validate_registered_model_event_forecasts(", 1
+        )[1].split("\ndef ", 1)[0]
         self.assertIn(
             'page.get_by_role("navigation", name="Main navigation").get_by_role(\n'
             '        "link", name="Strategies"\n'
             "    ).click()",
             t049_flow,
+        )
+        for response_metadata_guard in (
+            'inference.get("artifact_id") != model_id',
+            'inference.get("model_type") != "ridge"',
+            'inference.get("model_version") != expected_bundle_version',
+            'inference.get("target") != "absolute_five_session_open_to_open_return"',
+            'inference.get("signal_session") != signal_session',
+            'inference.get("forecast_only") is not True',
+            'inference.get("orders_created") is not False',
+            "set(api_forecasts) != set(eligible_symbols)",
+            "_validate_event_signal_selection(api_forecasts, event, threshold)",
+        ):
+            with self.subTest(response_metadata_guard=response_metadata_guard):
+                self.assertIn(response_metadata_guard, event_forecast_validator)
+        self.assertIn("_validate_registered_model_event_forecasts(", t049_flow)
+        self.assertIn("_backtest_source_history_request(", t049_flow)
+        source_history_helper = source.split(
+            "def _backtest_source_history_request(", 1
+        )[1].split("\ndef ", 1)[0]
+        self.assertIn("date(start.year - 7, 1, 1)", source_history_helper)
+        self.assertIn(
+            "return tuple(sorted(source_symbols)), history_start, next_xnys_session(end)",
+            source_history_helper,
+        )
+        self.assertIn(
+            'params={"start": history_start.isoformat(), "end": data_end.isoformat()}',
+            t049_flow,
+        )
+        restarted_provenance_check = t049_flow.split(
+            "restarted_provenance_table =", 1
+        )[1].split('page.get_by_role("link", name="Research / Models")', 1)[0]
+        self.assertIn(
+            'for synthetic_label in ("synthetic", "generated", "synthetic_generated")',
+            restarted_provenance_check,
+        )
+        self.assertIn(
+            "restarted_provenance_table.get_by_text(synthetic_label, exact=True)",
+            restarted_provenance_check,
         )
         kwargs = {
             "source_revision": source_revision,
@@ -1333,12 +1664,101 @@ class ColabBrowserSmokeTests(unittest.TestCase):
             "end": SMOKE.SMOKE_BACKTEST_END,
             "expected_dataset_manifest": dataset_manifest,
             "expected_dataset_manifest_sha256": dataset_manifest_sha256,
-            "eligible_symbols_by_session": {
-                session.isoformat(): ["QLSMOKE"] for session in rebalance_sessions
-            },
+            "strategy_config": strategy_config,
+            "eligible_symbols_by_session": demo_eligible_symbols_by_session,
             "bars": bars,
         }
         SMOKE.validate_model_backtest_artifact(artifact, **kwargs)
+
+        false_input_digest = json.loads(json.dumps(artifact))
+        false_input_digest["manifest"]["input_bars_sha256"] = "0" * 64
+        refresh_artifact_hashes(false_input_digest)
+        with self.assertRaisesRegex(RuntimeError, "input-bar fingerprint does not match"):
+            SMOKE.validate_model_backtest_artifact(false_input_digest, **kwargs)
+
+        tampered_weights = json.loads(json.dumps(artifact))
+        tampered_weights["manifest"]["events"][0]["weights"]["QLSMOKE"] = 0.2
+        tampered_weights["manifest"]["events"][0]["cash_weight"] = 0.8
+        refresh_artifact_hashes(tampered_weights)
+        with self.assertRaisesRegex(RuntimeError, "Saved target weights do not reproduce"):
+            SMOKE.validate_model_backtest_artifact(tampered_weights, **kwargs)
+
+        tampered_diagnostics = json.loads(json.dumps(artifact))
+        tampered_diagnostics["manifest"]["events"][0]["optimizer_diagnostics"][
+            "expected_risk_5d"
+        ] += 0.01
+        refresh_artifact_hashes(tampered_diagnostics)
+        with self.assertRaisesRegex(
+            RuntimeError, "optimizer diagnostics do not match the saved strategy"
+        ):
+            SMOKE.validate_model_backtest_artifact(tampered_diagnostics, **kwargs)
+
+        zero_fill_artifact, zero_fill_bars = make_artifact(zero_volume_execution=True)
+        SMOKE.validate_model_backtest_artifact(
+            zero_fill_artifact, **{**kwargs, "bars": zero_fill_bars}
+        )
+        zero_fills = zero_fill_artifact["result"]["final_ledger"]["fills"]
+        self.assertTrue(zero_fills)
+        self.assertTrue(
+            all(entry["fill"]["filled_quantity"] == 0 for entry in zero_fills)
+        )
+
+        missing_daily_session = json.loads(json.dumps(artifact))
+        missing_daily_session["result"]["daily"].pop(2)
+        missing_daily_session["performance"]["benchmark_equity"].pop(2)
+        refresh_artifact_hashes(missing_daily_session)
+        with self.assertRaises(RuntimeError):
+            SMOKE.validate_model_backtest_artifact(missing_daily_session, **kwargs)
+
+        for field, bad_value in (("cash", 90.0), ("positions", {"QLSMOKE": 2.0})):
+            inconsistent_ledger = json.loads(json.dumps(artifact))
+            inconsistent_ledger["result"]["final_ledger"][field] = bad_value
+            refresh_artifact_hashes(inconsistent_ledger)
+            with self.subTest(final_ledger_field=field), self.assertRaises(RuntimeError):
+                SMOKE.validate_model_backtest_artifact(inconsistent_ledger, **kwargs)
+        corporate_action_ledger = json.loads(json.dumps(artifact))
+        corporate_action_ledger["result"]["final_ledger"]["corporate_actions"] = [
+            {"symbol": "QLSMOKE", "split_factor": 2.0}
+        ]
+        refresh_artifact_hashes(corporate_action_ledger)
+        with self.assertRaises(RuntimeError):
+            SMOKE.validate_model_backtest_artifact(corporate_action_ledger, **kwargs)
+
+        ineligible_fill = json.loads(json.dumps(artifact))
+        ineligible_fill_record = ineligible_fill["result"]["final_ledger"]["fills"][0][
+            "fill"
+        ]
+        ineligible_fill_record["symbol"] = "SPY"
+        ineligible_fill_record["order_id"] = f"backtest:{first_signal.isoformat()}:SPY"
+        refresh_artifact_hashes(ineligible_fill)
+        with self.assertRaises(RuntimeError):
+            SMOKE.validate_model_backtest_artifact(ineligible_fill, **kwargs)
+
+        for parameter, bad_value in (
+            ("commission_bps", -1.0),
+            ("slippage_bps", -1.0),
+            ("participation_rate", -0.1),
+            ("participation_rate", 1.1),
+        ):
+            invalid_costs = json.loads(json.dumps(artifact))
+            invalid_costs["manifest"]["parameters"][parameter] = bad_value
+            if parameter in {"commission_bps", "slippage_bps"}:
+                invalid_costs["manifest"]["parameters"][
+                    "commission_bps" if parameter == "slippage_bps" else "slippage_bps"
+                ] = 7.0
+            refresh_artifact_hashes(invalid_costs)
+            with self.subTest(parameter=parameter, bad_value=bad_value), self.assertRaises(
+                RuntimeError
+            ):
+                SMOKE.validate_model_backtest_artifact(invalid_costs, **kwargs)
+
+        for section in ("strategy", "benchmark"):
+            invalid_metrics = json.loads(json.dumps(artifact))
+            invalid_metrics["performance"][section]["total_return"] += 0.25
+            refresh_artifact_hashes(invalid_metrics)
+            with self.subTest(metrics_section=section), self.assertRaises(RuntimeError):
+                SMOKE.validate_model_backtest_artifact(invalid_metrics, **kwargs)
+
         for lineage_field in (
             "model_dataset_manifest_sha256",
             "model_dataset_manifest",
@@ -1346,11 +1766,15 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         ):
             corrupted = json.loads(json.dumps(artifact))
             corrupted["manifest"]["parameters"].pop(lineage_field)
+            refresh_artifact_hashes(corrupted)
             with self.subTest(missing_lineage_field=lineage_field):
                 with self.assertRaisesRegex(RuntimeError, "Registered model dataset lineage"):
                     SMOKE.validate_model_backtest_artifact(corrupted, **kwargs)
         corrupted_lineage = json.loads(json.dumps(artifact))
-        corrupted_lineage["manifest"]["parameters"]["model_dataset_manifest_sha256"] = "0" * 64
+        corrupted_lineage["manifest"]["parameters"][
+            "model_dataset_manifest_sha256"
+        ] = "0" * 64
+        refresh_artifact_hashes(corrupted_lineage)
         with self.assertRaisesRegex(RuntimeError, "Registered model dataset lineage"):
             SMOKE.validate_model_backtest_artifact(corrupted_lineage, **kwargs)
         forecast_fields = (
@@ -1360,12 +1784,7 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         )
         valid_signal = artifact["manifest"]["events"][0]["signals"][0]
         for field in forecast_fields:
-            for invalid_kind, invalid_value in (
-                ("missing", None),
-                ("nan", float("nan")),
-                ("infinity", float("inf")),
-                ("boolean", True),
-            ):
+            for invalid_kind, invalid_value in (("missing", None), ("boolean", True)):
                 corrupted = json.loads(json.dumps(artifact))
                 signal = dict(valid_signal)
                 if invalid_kind == "missing":
@@ -1373,16 +1792,41 @@ class ColabBrowserSmokeTests(unittest.TestCase):
                 else:
                     signal[field] = invalid_value
                 corrupted["manifest"]["events"][0]["signals"][0] = signal
+                refresh_artifact_hashes(corrupted)
                 with self.subTest(field=field, invalid_kind=invalid_kind):
                     with self.assertRaisesRegex(
                         RuntimeError, "forecast is missing or non-finite"
                     ):
                         SMOKE.validate_model_backtest_artifact(corrupted, **kwargs)
+            for invalid_kind, invalid_value in (
+                ("nan", float("nan")),
+                ("infinity", float("inf")),
+            ):
+                corrupted = json.loads(json.dumps(artifact))
+                corrupted["manifest"]["events"][0]["signals"][0][field] = invalid_value
+                with self.subTest(field=field, invalid_kind=invalid_kind):
+                    with self.assertRaisesRegex(RuntimeError, "not canonical JSON"):
+                        SMOKE.validate_model_backtest_artifact(corrupted, **kwargs)
 
         mismatched_benchmark = json.loads(json.dumps(artifact))
         mismatched_benchmark["performance"]["benchmark_equity"][1]["equity"] = 102.0
+        refresh_artifact_hashes(mismatched_benchmark)
         with self.assertRaisesRegex(RuntimeError, "SPY adjusted-close bars"):
             SMOKE.validate_model_backtest_artifact(mismatched_benchmark, **kwargs)
+
+        wrong_benchmark_forecast = json.loads(json.dumps(artifact))
+        wrong_signal = wrong_benchmark_forecast["manifest"]["events"][0]["signals"][0]
+        wrong_signal["expected_benchmark_return_5d"] += 0.01
+        wrong_signal["expected_excess_return_5d"] = (
+            wrong_signal["expected_absolute_return_5d"]
+            - wrong_signal["expected_benchmark_return_5d"]
+        )
+        refresh_artifact_hashes(wrong_benchmark_forecast)
+        with self.assertRaisesRegex(
+            RuntimeError, "event benchmark forecast does not match the momentum baseline"
+        ):
+            SMOKE.validate_model_backtest_artifact(wrong_benchmark_forecast, **kwargs)
+
         missing_spy_bar = [
             row
             for row in bars
@@ -1391,7 +1835,7 @@ class ColabBrowserSmokeTests(unittest.TestCase):
                 and row["session"] == first_execution.isoformat()
             )
         ]
-        with self.assertRaisesRegex(RuntimeError, "SPY adjusted-close bars"):
+        with self.assertRaisesRegex(RuntimeError, "input-bar fingerprint"):
             SMOKE.validate_model_backtest_artifact(
                 artifact, **{**kwargs, "bars": missing_spy_bar}
             )
@@ -1422,25 +1866,133 @@ class ColabBrowserSmokeTests(unittest.TestCase):
             for part in path[:-1]:
                 target = target[part]
             target[path[-1]] = bad_value
+            refresh_artifact_hashes(corrupted)
             with self.subTest(path=path), self.assertRaises(RuntimeError):
                 SMOKE.validate_model_backtest_artifact(corrupted, **kwargs)
         missing_forecast = json.loads(json.dumps(artifact))
         missing_forecast["manifest"]["events"][0]["signals"] = []
-        with self.assertRaisesRegex(RuntimeError, "eligible universe"):
+        refresh_artifact_hashes(missing_forecast)
+        with self.assertRaisesRegex(RuntimeError, "target weights do not match saved forecasts"):
             SMOKE.validate_model_backtest_artifact(missing_forecast, **kwargs)
         missing_rebalance = json.loads(json.dumps(artifact))
         missing_rebalance["manifest"]["events"].pop()
+        refresh_artifact_hashes(missing_rebalance)
         with self.assertRaisesRegex(RuntimeError, "every scheduled weekly rebalance"):
             SMOKE.validate_model_backtest_artifact(missing_rebalance, **kwargs)
         over_limit = json.loads(json.dumps(artifact))
         over_limit_fill = over_limit["result"]["final_ledger"]["fills"][0]["fill"]
-        over_limit_fill.update(requested_quantity=11.0, filled_quantity=11.0)
+        over_limit_bar = next(
+            row
+            for row in bars
+            if row["symbol"] == over_limit_fill["symbol"]
+            and row["session"] == over_limit_fill["session"]
+        )
+        quantity_above_participation = (
+            over_limit_bar["volume"]
+            * over_limit["manifest"]["parameters"]["participation_rate"]
+            + 1.0
+        )
+        over_limit_fill.update(
+            requested_quantity=quantity_above_participation,
+            filled_quantity=quantity_above_participation,
+            unfilled_quantity=0.0,
+        )
+        refresh_artifact_hashes(over_limit)
         with self.assertRaisesRegex(RuntimeError, "participation limits"):
             SMOKE.validate_model_backtest_artifact(over_limit, **kwargs)
         with self.assertRaisesRegex(RuntimeError, "outside its declared holdout"):
             SMOKE.validate_model_backtest_artifact(
                 artifact, **{**kwargs, "end": SMOKE.SMOKE_HOLDOUT_END.replace(year=2025)}
             )
+
+    def test_registered_model_event_allows_partial_signals_for_threshold_and_held_symbols(self):
+        api_forecasts = {"QLSMOKE": -0.02, "QLOMIT": -0.04, "QLHIGH": 0.03}
+        event = {
+            "actual_weights": {"QLSMOKE": 0.1},
+            "signals": [
+                {
+                    "symbol": "QLSMOKE",
+                    "expected_absolute_return_5d": -0.02,
+                    "expected_benchmark_return_5d": 0.01,
+                    "expected_excess_return_5d": -0.03,
+                },
+                {
+                    "symbol": "QLHIGH",
+                    "expected_absolute_return_5d": 0.03,
+                    "expected_benchmark_return_5d": 0.01,
+                    "expected_excess_return_5d": 0.02,
+                },
+            ],
+        }
+
+        SMOKE._validate_event_signal_selection(api_forecasts, event, threshold=-0.01)
+        missing_above_threshold = {
+            **event,
+            "signals": [event["signals"][0]],
+        }
+        with self.assertRaisesRegex(RuntimeError, "threshold and held-position selection"):
+            SMOKE._validate_event_signal_selection(
+                api_forecasts, missing_above_threshold, threshold=-0.01
+            )
+        included_below_threshold = {
+            **event,
+            "signals": [
+                *event["signals"],
+                {
+                    "symbol": "QLOMIT",
+                    "expected_absolute_return_5d": -0.04,
+                    "expected_benchmark_return_5d": 0.01,
+                    "expected_excess_return_5d": -0.05,
+                },
+            ],
+        }
+        with self.assertRaisesRegex(RuntimeError, "threshold and held-position selection"):
+            SMOKE._validate_event_signal_selection(
+                api_forecasts, included_below_threshold, threshold=-0.01
+            )
+
+    def test_general_registered_model_backtest_binds_forecasts_and_strategy_identity(self):
+        source = SCRIPT.read_text(encoding="utf-8")
+        main_flow = source.split("def main()", 1)[1]
+        forecast_validator = source.split(
+            "def _validate_registered_model_event_forecasts(", 1
+        )[1].split("\ndef ", 1)[0]
+
+        for contract in (
+            'page.request.post(\n            f"{BASE_URL}/api/models/{model_id}/predict"',
+            '"as_of": signal_session',
+            '"eligible_symbols": eligible_symbols',
+            'inference.get("artifact_id") != model_id',
+            'inference.get("model_type") != "ridge"',
+            'inference.get("model_version") != expected_bundle_version',
+            'inference.get("target") != "absolute_five_session_open_to_open_return"',
+            'inference.get("signal_session") != signal_session',
+            'inference.get("forecast_only") is not True',
+            'inference.get("orders_created") is not False',
+            "set(api_forecasts) != set(eligible_symbols)",
+            "_validate_event_signal_selection(api_forecasts, event, threshold)",
+        ):
+            with self.subTest(forecast_contract=contract):
+                self.assertIn(contract, forecast_validator)
+
+        self.assertEqual(
+            main_flow.count("_validate_registered_model_event_forecasts("), 1
+        )
+        self.assertIn('"threshold": -1.0', main_flow)
+        self.assertIn('"max_weight": 0.20', main_flow)
+        self.assertIn('saved_config.get("threshold") != -1.0', main_flow)
+        self.assertIn('saved_config.get("max_weight") != 0.20', main_flow)
+        self.assertIn(
+            'f"{BASE_URL}/api/backtests?limit=100&status=completed"', main_flow
+        )
+        for completed_job_identity_guard in (
+            r'completed_job_response\.get\("strategy_id"\)\s*!=\s*strategy\["id"\]',
+            r'completed_job_response\.get\("strategy_version"\)\s*!=\s*strategy\["version"\]',
+            r'restarted_completed_job_response\.get\("strategy_id"\)\s*!=\s*strategy\["id"\]',
+            r'restarted_completed_job_response\.get\("strategy_version"\)\s*!=\s*strategy\["version"\]',
+        ):
+            with self.subTest(completed_job_identity_guard=completed_job_identity_guard):
+                self.assertRegex(main_flow, completed_job_identity_guard)
 
     def test_synthetic_model_bundle_is_pinned_to_the_checked_out_sha(self):
         source = SCRIPT.read_text(encoding="utf-8")
@@ -2288,6 +2840,11 @@ class ColabBrowserSmokeTests(unittest.TestCase):
             'check_hover_samples(',
             'name="Fill history"',
             '"No fills in this run."',
+            '"Run provenance and execution assumptions", exact=True',
+            '"Persisted provenance and execution assumptions for run #{job_id}"',
+            'get_by_role("rowheader", name=field, exact=True)',
+            '"Corporate-action status"',
+            '"approximations."',
             'f"/api/backtests/{job_id}/export"',
         ):
             with self.subTest(required=required):
@@ -3138,12 +3695,12 @@ class ColabBrowserSmokeTests(unittest.TestCase):
             '\n                            ["Not loaded"] * 3, timeout=10000',
             source,
         )
-        self.assertIn(
-            'expect(market_panel.locator(".market-reports strong")).to_have_text('
-            '\n                            ["Not loaded"] * 4\n'
-            '                            + ["Unavailable — the API exposes a content fingerprint, not a dataset-version identifier."],\n'
-            '                            timeout=10000,\n',
+        self.assertRegex(
             source,
+            r'expect\(market_panel\.locator\("\.market-reports strong"\)\)'
+            r'\.to_have_text\(\s*\["Not loaded"\]\s*\*\s*4\s*\+\s*\[\s*'
+            r'"Unavailable — the API exposes a content fingerprint, "\s*'
+            r'"not a dataset-version identifier\."\s*\]\s*,\s*timeout=10000,\s*\)',
         )
         self.assertIn('Selecting QLSMOKE displayed data before history was retrieved.', source)
 
@@ -3181,7 +3738,8 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         self.assertIn(
             'section.locator(".market-reports strong").all_text_contents()\n'
             '        != ["Not loaded"] * 4\n'
-            '        + ["Unavailable — the API exposes a content fingerprint, not a dataset-version identifier."]',
+            '        + ["Unavailable — the API exposes a content fingerprint, '
+            'not a dataset-version identifier."]',
             source,
         )
         self.assertIn('"snapshot": 1', source)

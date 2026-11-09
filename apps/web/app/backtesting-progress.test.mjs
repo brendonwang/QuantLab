@@ -23,17 +23,37 @@ test("completed backtests explain while persisted results are loading", () => {
   assert.match(source, /job\.status === "completed" && !currentArtifact && artifactError\?\.jobId !== job\.id[\s\S]*?role="status" aria-live="polite">Loading saved backtest results/);
 });
 
+test("completed results expose persisted provenance and costs with a historical-simulation caveat", () => {
+  const source = readFileSync(new URL("./backtesting-panel.tsx", import.meta.url), "utf8");
+
+  assert.match(source, /Historical simulation using the recorded inputs below; these results are not forecasts or evidence of future performance/);
+  assert.match(source, /aria-label="Backtest provenance and execution assumptions"/);
+  assert.match(source, /currentArtifact\.manifest\.code_revision/);
+  assert.match(source, /currentArtifact\.manifest\.shared_core_version/);
+  assert.match(source, /currentArtifact\.manifest\.input_bars_sha256/);
+  assert.match(source, /currentArtifact\.manifest\.provider_labels/);
+  assert.match(source, /currentArtifact\.manifest\.license_labels/);
+  assert.match(source, /currentArtifact\.manifest\.data_origins/);
+  assert.match(source, /currentArtifact\.manifest\.corporate_actions_statuses/);
+  assert.match(source, /currentArtifact\.manifest\.parameters\.participation_rate/);
+  assert.match(source, /currentArtifact\.manifest\.parameters\.commission_bps/);
+  assert.match(source, /currentArtifact\.manifest\.parameters\.slippage_bps/);
+  assert.match(source, /JSON\.stringify\(currentArtifact\.manifest\.parameters, null, 2\)/);
+  assert.match(source, /aria-label="Backtest fill history"[\s\S]*?FEE \(USD\)/);
+});
+
 test("wide Backtesting tables are named keyboard-scrollable regions", () => {
   const source = readFileSync(new URL("./backtesting-panel.tsx", import.meta.url), "utf8");
   const styles = readFileSync(new URL("./globals.css", import.meta.url), "utf8");
   const wrappers = [...source.matchAll(/<div className="table-scroll"([^>]*)>/g)];
 
-  assert.equal(wrappers.length, 3);
+  assert.equal(wrappers.length, 4);
   assert.ok(wrappers.every(([, attributes]) =>
     /\brole="region"/.test(attributes) && /\baria-label=(?:"[^"]+"|\{`[^`]+`\})/.test(attributes) && /\btabIndex=\{0\}/.test(attributes),
   ));
   assert.match(source, /aria-label=\{`\$\{label\} plotted values table`\}/);
   assert.match(source, /aria-label="Completed backtest comparison results"/);
+  assert.match(source, /aria-label="Backtest provenance and execution assumptions"/);
   assert.match(source, /aria-label="Backtest fill history"/);
   assert.match(styles, /\.backtesting-section \.table-scroll:focus-visible\{outline:2px solid var\(--green\);outline-offset:2px\}/);
 });

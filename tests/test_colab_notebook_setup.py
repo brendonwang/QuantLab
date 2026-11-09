@@ -3,16 +3,70 @@ import hashlib
 import importlib.util
 import io
 import json
+import os
+import re
 import stat
+import subprocess
 import sys
 import tempfile
 import unittest
+import uuid
 import zipfile
+from datetime import datetime, timezone
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
 from unittest.mock import patch
 
 NOTEBOOK = Path(__file__).resolve().parents[1] / "colab" / "00_setup.ipynb"
+
+
+def notebook_cell_source(cell_id):
+    notebook = json.loads(NOTEBOOK.read_text(encoding="utf-8"))
+    return "".join(
+        "".join(cell.get("source", []))
+        for cell in notebook["cells"]
+        if cell.get("id") == cell_id
+    )
+
+
+def load_notebook_functions(source, names, namespace):
+    tree = ast.parse(source)
+    functions = [
+        node
+        for node in tree.body
+        if isinstance(node, ast.FunctionDef) and node.name in names
+    ]
+    missing = set(names) - {function.name for function in functions}
+    if missing:
+        raise AssertionError(f"Notebook functions not found: {sorted(missing)}")
+    module = ast.Module(body=functions, type_ignores=[])
+    exec(compile(module, "<notebook helper harness>", "exec"), namespace)
+    return namespace
+
+
+def load_colab_stage_helpers(root):
+    namespace = {
+        "Path": Path,
+        "datetime": datetime,
+        "json": json,
+        "os": os,
+        "re": re,
+        "timezone": timezone,
+        "uuid": uuid,
+    }
+    return load_notebook_functions(
+        notebook_cell_source("0371f3240d314d0e"),
+        {
+            "_atomic_colab_json",
+            "begin_colab_stage",
+            "write_colab_stage_manifest",
+            "complete_colab_stage",
+            "acquire_colab_verification_lock",
+            "release_colab_verification_lock",
+            "validate_clean_runtime_stage_evidence",
+        },
+        namespace,
+    )
 
 
 class ColabNotebookSetupTests(unittest.TestCase):
@@ -581,8 +635,8 @@ class ColabNotebookSetupTests(unittest.TestCase):
         )
 
         for requirement in (
-            "%pip -q install --no-deps --force-reinstall --prefix "
-            "/content/quantlab-tools/uv-0.11.14 uv==0.11.14",
+            'get_ipython().run_line_magic("pip", "-q install --no-deps '
+            '--force-reinstall --prefix /content/quantlab-tools/uv-0.11.14 uv==0.11.14")',
             '"python", "install", "3.12.10"',
             '"--python", "3.12.10"',
             '"--with", "nodeenv==1.9.1"',
@@ -612,6 +666,672 @@ class ColabNotebookSetupTests(unittest.TestCase):
         self.assertIn("COLAB_SETUP_SOURCE_SHA=", setup)
         self.assertLess(cells.index(setup), cells.index(browser))
 
+    def test_setup_stage_manifests_stay_pending_until_atomic_completion(self):
+        source = notebook_cell_source("acae54e37e7d407bbb7b55eff062a284")
+        namespace = {
+            "Path": Path,
+            "datetime": datetime,
+            "json": json,
+            "os": os,
+            "re": re,
+            "timezone": timezone,
+            "uuid": uuid,
+        }
+        helpers = load_notebook_functions(
+            source,
+            {
+                "_atomic_colab_json",
+                "begin_colab_stage",
+                "write_colab_stage_manifest",
+                "complete_colab_stage",
+            },
+            namespace,
+        )
+        source_sha = "a" * 40
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            with patch("os.replace", wraps=os.replace) as atomic_replace:
+                passed_path, passed_record = helpers["begin_colab_stage"](
+                    "dependency-test", source_sha, root=root
+                )
+                self.assertEqual(passed_record["status"], "pending")
+                self.assertEqual(
+                    json.loads(passed_path.read_text(encoding="utf-8"))["source_sha"],
+                    source_sha,
+                )
+                helpers["complete_colab_stage"](
+                    passed_path, passed_record, evidence={"local_harness": "passed"}
+                )
+                passed_manifest = json.loads(passed_path.read_text(encoding="utf-8"))
+                self.assertEqual(passed_manifest["status"], "passed")
+                self.assertEqual(
+                    passed_manifest["evidence"]["local_harness"], "passed"
+                )
+                self.assertGreaterEqual(atomic_replace.call_count, 2)
+
+            failed_path, _ = helpers["begin_colab_stage"](
+                "preflight-test", source_sha, root=root
+            )
+            with self.assertRaisesRegex(RuntimeError, "simulated failure"):
+                raise RuntimeError("simulated failure")
+            self.assertEqual(
+                json.loads(failed_path.read_text(encoding="utf-8"))["status"],
+                "pending",
+            )
+
+            interrupted_path, _ = helpers["begin_colab_stage"](
+                "chromium-test", source_sha, root=root
+            )
+            with self.assertRaises(KeyboardInterrupt):
+                raise KeyboardInterrupt
+            self.assertEqual(
+                json.loads(interrupted_path.read_text(encoding="utf-8"))["status"],
+                "pending",
+            )
+            self.assertEqual(list(root.glob("*.tmp")), [])
+            self.assertEqual(list(root.glob(".*.tmp")), [])
+
+        notebook = json.loads(NOTEBOOK.read_text(encoding="utf-8"))
+        cells = {
+            cell.get("id"): "".join(cell.get("source", []))
+            for cell in notebook["cells"]
+        }
+        for cell_id, stage_name in (
+            ("acae54e37e7d407bbb7b55eff062a284", '"source-sync"'),
+            ("clean-runtime-preflight", '"clean-runtime-preflight"'),
+            ("8dd0d8092fe74a7c96281538738b07e2", '"locked-environment"'),
+            ("d2d63d9e26d14d938bf74d785b9c3410", '"chromium-install"'),
+            ("a1f58cdbff034a5f", '"active-checkout-advance"'),
+            ("clean-runtime-setup-check-code", '"clean-runtime-release-setup"'),
+        ):
+            self.assertIn(stage_name, cells[cell_id])
+            self.assertIn("begin_colab_stage(", cells[cell_id])
+
+    def test_clean_preflight_classifies_only_paths_and_requires_operator_attestation(self):
+        source = notebook_cell_source("clean-runtime-preflight")
+        namespace = {"Path": Path}
+        helpers = load_notebook_functions(
+            source,
+            {"classify_clean_runtime_state", "clean_runtime_attestation"},
+            namespace,
+        )
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            content_root = root / "content"
+            home = root / "home"
+            checkout = content_root / "QuantLab"
+            checkout.mkdir(parents=True)
+            home.mkdir()
+
+            clean = helpers["classify_clean_runtime_state"](
+                checkout, content_root, home
+            )
+            self.assertEqual(clean["classification"], "setup-state-clean")
+            (checkout / ".venv").mkdir()
+            dirty = helpers["classify_clean_runtime_state"](
+                checkout, content_root, home
+            )
+            self.assertEqual(dirty["classification"], "existing-setup-state")
+            self.assertIn("project virtual environment", dirty["existing_setup"])
+
+        unknown = helpers["clean_runtime_attestation"]("", "", "local-session")
+        self.assertEqual(unknown["runtime_tier"]["status"], "unverified")
+        self.assertEqual(unknown["runtime_tier"]["value"], None)
+        self.assertEqual(unknown["separate_runtime"]["status"], "unverified")
+        self.assertIn("not a Colab runtime ID", unknown["runtime_session_id_source"])
+
+        attested = helpers["clean_runtime_attestation"](
+            "FREE", "SEPARATE", "local-session"
+        )
+        self.assertEqual(attested["runtime_tier"]["value"], "free")
+        self.assertEqual(attested["runtime_tier"]["status"], "operator_attested")
+        self.assertEqual(attested["separate_runtime"]["status"], "operator_attested")
+        self.assertIn('type FREE', source)
+        self.assertIn('type SEPARATE', source)
+        self.assertNotIn(
+            'runtime_kind = (\n        "clean-runtime-release"', source
+        )
+
+        runtime_tier = load_notebook_functions(
+            notebook_cell_source("0371f3240d314d0e"),
+            {"runtime_tier_attestation"},
+            {},
+        )["runtime_tier_attestation"]
+        self.assertEqual(runtime_tier("FREE")["status"], "operator_attested")
+        self.assertEqual(runtime_tier("")["status"], "unverified")
+
+    def test_verification_holds_the_shared_nonblocking_lock_through_subprocess(self):
+        helpers = load_notebook_functions(
+            notebook_cell_source("acae54e37e7d407bbb7b55eff062a284"),
+            {"acquire_colab_verification_lock", "release_colab_verification_lock"},
+            {
+                "Path": Path,
+                "datetime": datetime,
+                "json": json,
+                "os": os,
+                "re": re,
+                "timezone": timezone,
+                "uuid": uuid,
+            },
+        )
+        recorder_source = notebook_cell_source("0371f3240d314d0e")
+        source_sha = "b" * 40
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            namespace = {
+                "DEST": root,
+                "SOURCE_REVISION": source_sha,
+                "_COLAB_LOCK_ROOT": root,
+                "_COLAB_VERIFICATION_ROOT": root,
+                "_COLAB_RUNTIME_SESSION_ID": "local-session",
+                "_COLAB_RUNTIME_EVIDENCE": {
+                    "runtime_session_id": "local-session",
+                    "runtime_tier": {
+                        "value": "free",
+                        "status": "unverified",
+                        "evidence": None,
+                    },
+                    "separate_runtime": {"status": "unverified", "evidence": None},
+                    "setup_state_classification": {"classification": "unverified"},
+                },
+                "input": lambda prompt: "",
+            }
+            exec(
+                compile(recorder_source, "<verification recorder harness>", "exec"),
+                namespace,
+            )
+            namespace["record_verification_check"] = (
+                lambda check_name, **kwargs: source_sha
+            )
+            lock_conflicts = []
+
+            def mocked_run(command, **kwargs):
+                if command == ["local-check"]:
+                    try:
+                        helpers["acquire_colab_verification_lock"](
+                            "checkout-advance-contender", source_sha, root=root
+                        )
+                    except RuntimeError as error:
+                        lock_conflicts.append(str(error))
+                    else:
+                        self.fail(
+                            "Checkout advance acquired the lock during verification."
+                        )
+                    return SimpleNamespace(returncode=0)
+                if command == ["git", "rev-parse", "HEAD"]:
+                    return SimpleNamespace(returncode=0, stdout=source_sha)
+                if command == ["git", "status", "--porcelain"]:
+                    return SimpleNamespace(returncode=0, stdout="")
+                self.fail(f"Unexpected recorder subprocess command: {command!r}")
+
+            with patch.object(subprocess, "run", side_effect=mocked_run):
+                with self.assertRaisesRegex(RuntimeError, "remains pending"):
+                    namespace["run_verification_check"](
+                        "unattested-tier-harness", ["local-check"]
+                    )
+                pending_manifest_path = namespace["_VERIFICATION_PATHS"][source_sha][1]
+                pending_manifest = json.loads(
+                    pending_manifest_path.read_text(encoding="utf-8")
+                )
+                self.assertEqual(pending_manifest["results"][0]["status"], "pending")
+                self.assertEqual(pending_manifest["runtime_policy"]["status"], "pending")
+
+                namespace["_COLAB_RUNTIME_EVIDENCE"]["runtime_tier"] = {
+                    "value": "free",
+                    "status": "operator_attested",
+                    "evidence": "operator_attestation",
+                }
+                namespace["run_verification_check"](
+                    "local-lock-harness", ["local-check"]
+                )
+
+            self.assertEqual(len(lock_conflicts), 1)
+            manifest_path = namespace["_VERIFICATION_PATHS"][source_sha][1]
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            self.assertEqual(manifest["results"][0]["status"], "pending")
+            self.assertEqual(manifest["results"][1]["status"], "passed")
+            self.assertEqual(manifest["runtime_evidence"]["runtime_kind"], "unverified")
+            self.assertEqual(
+                manifest["runtime_policy"]["status"], "operator_attested"
+            )
+            self.assertEqual(
+                manifest["runtime_evidence"]["runtime_tier"]["status"],
+                "operator_attested",
+            )
+            released = namespace["acquire_colab_verification_lock"](
+                "post-check", source_sha, root=root
+            )
+            namespace["release_colab_verification_lock"](released)
+
+        advance = notebook_cell_source("a1f58cdbff034a5f")
+        self.assertIn('"active-checkout-advance", previous_sha', advance)
+        self.assertIn("acquire_colab_verification_lock(", advance)
+        self.assertIn('"quantlab-verification.lock"', recorder_source)
+        self.assertIn("release_colab_verification_lock(checkout_lock)", advance)
+
+    def test_clean_runtime_stage_validator_requires_same_sha_session_and_attestations(self):
+        source_sha = "c" * 40
+        runtime_session_id = "runtime-session"
+        stages = (
+            "source-sync",
+            "clean-runtime-preflight",
+            "locked-environment",
+            "chromium-install",
+        )
+
+        def populate(
+            root,
+            *,
+            bad_sha=None,
+            bad_session=None,
+            separate_status="operator_attested",
+            release_gate_ready=True,
+            pending_stage=None,
+        ):
+            helpers = load_colab_stage_helpers(root)
+            for stage in stages:
+                evidence = {"runtime_session_id": runtime_session_id}
+                if stage == "source-sync":
+                    evidence["resolved_source_sha"] = source_sha
+                if stage == "clean-runtime-preflight":
+                    evidence.update(
+                        {
+                            "release_gate_ready": release_gate_ready,
+                            "setup_state_classification": {
+                                "classification": "setup-state-clean"
+                            },
+                            "runtime_tier": {
+                                "value": "free",
+                                "status": "operator_attested",
+                                "evidence": "operator_attestation",
+                            },
+                            "separate_runtime": {
+                                "status": separate_status,
+                                "evidence": "operator_attestation"
+                                if separate_status == "operator_attested"
+                                else None,
+                            },
+                        }
+                    )
+                if stage == bad_session:
+                    evidence["runtime_session_id"] = "different-runtime"
+                path, record = helpers["begin_colab_stage"](
+                    stage, source_sha, evidence=evidence, root=root
+                )
+                if stage == bad_sha:
+                    record["source_sha"] = "d" * 40
+                if stage != pending_stage:
+                    helpers["complete_colab_stage"](path, record)
+            return helpers
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            helpers = populate(root)
+            validated = helpers["validate_clean_runtime_stage_evidence"](
+                source_sha, runtime_session_id, root=root
+            )
+            self.assertEqual(set(validated), set(stages))
+
+        for bad_sha, bad_session, separate_status, release_gate_ready, pending_stage, error in (
+            ("chromium-install", None, "operator_attested", True, None, "SHA mismatch"),
+            (None, "locked-environment", "operator_attested", True, None, "another runtime"),
+            (None, None, "unverified", True, None, "separate clean runtime"),
+            (None, None, "operator_attested", False, None, "not release-gate ready"),
+            (None, None, "operator_attested", True, "locked-environment", "not passed"),
+        ):
+            with self.subTest(error=error), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                helpers = populate(
+                    root,
+                    bad_sha=bad_sha,
+                    bad_session=bad_session,
+                    separate_status=separate_status,
+                    release_gate_ready=release_gate_ready,
+                    pending_stage=pending_stage,
+                )
+                with self.assertRaisesRegex(RuntimeError, error):
+                    helpers["validate_clean_runtime_stage_evidence"](
+                        source_sha, runtime_session_id, root=root
+                    )
+
+        clean_wrapper = notebook_cell_source("clean-runtime-setup-check-code")
+        self.assertIn("validate_clean_runtime_stage_evidence(", clean_wrapper)
+        self.assertIn('"verified_setup_stages"', clean_wrapper)
+
+    def test_clean_runtime_verification_api_rechecks_stage_evidence_and_separation(self):
+        source_sha = "e" * 40
+        session_id = "runtime-session"
+        recorder_source = notebook_cell_source("0371f3240d314d0e")
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            namespace = {
+                "DEST": root,
+                "SOURCE_REVISION": source_sha,
+                "CLEAN_RUNTIME_PREFLIGHT_SHA": source_sha,
+                "_COLAB_LOCK_ROOT": root,
+                "_COLAB_STAGE_ROOT": root,
+                "_COLAB_VERIFICATION_ROOT": root,
+                "_COLAB_RUNTIME_SESSION_ID": session_id,
+                "_COLAB_RUNTIME_EVIDENCE": {
+                    "runtime_session_id": session_id,
+                    "runtime_tier": {
+                        "value": "free",
+                        "status": "operator_attested",
+                        "evidence": "operator_attestation",
+                    },
+                    "separate_runtime": {"status": "unverified", "evidence": None},
+                    "setup_state_classification": {
+                        "classification": "setup-state-clean"
+                    },
+                },
+            }
+            exec(compile(recorder_source, "<clean-runtime recorder harness>", "exec"), namespace)
+            namespace["record_verification_check"] = (
+                lambda check_name, **kwargs: source_sha
+            )
+            clean_command = namespace["build_clean_runtime_setup_command"](
+                source_sha, project_path=root
+            )
+            with patch.object(subprocess, "run", side_effect=AssertionError("must stay pending")):
+                with self.assertRaisesRegex(RuntimeError, "separate runtime"):
+                    namespace["run_verification_check"](
+                        "release-clean-runtime-setup", clean_command, cwd=root
+                    )
+
+                namespace["_COLAB_RUNTIME_EVIDENCE"]["separate_runtime"] = {
+                    "status": "operator_attested",
+                    "evidence": "operator_attestation",
+                }
+                with self.assertRaisesRegex(RuntimeError, "Missing source-sync"):
+                    namespace["run_verification_check"](
+                        "release-clean-runtime-setup", clean_command, cwd=root
+                    )
+
+            manifest_path = namespace["_VERIFICATION_PATHS"][source_sha][1]
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            self.assertEqual(
+                [result["status"] for result in manifest["results"]],
+                ["pending", "pending"],
+            )
+
+    def test_clean_runtime_api_rejects_arbitrary_success_command_and_stays_pending(self):
+        source_sha = "9" * 40
+        session_id = "runtime-session"
+        recorder_source = notebook_cell_source("0371f3240d314d0e")
+        stages = (
+            "source-sync",
+            "clean-runtime-preflight",
+            "locked-environment",
+            "chromium-install",
+        )
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            namespace = {
+                "DEST": root,
+                "SOURCE_REVISION": source_sha,
+                "CLEAN_RUNTIME_PREFLIGHT_SHA": source_sha,
+                "_COLAB_LOCK_ROOT": root,
+                "_COLAB_STAGE_ROOT": root,
+                "_COLAB_VERIFICATION_ROOT": root,
+                "_COLAB_RUNTIME_SESSION_ID": session_id,
+                "_COLAB_RUNTIME_EVIDENCE": {
+                    "runtime_session_id": session_id,
+                    "runtime_tier": {
+                        "value": "free",
+                        "status": "operator_attested",
+                        "evidence": "operator_attestation",
+                    },
+                    "separate_runtime": {
+                        "status": "operator_attested",
+                        "evidence": "operator_attestation",
+                    },
+                    "setup_state_classification": {
+                        "classification": "setup-state-clean"
+                    },
+                },
+            }
+            exec(compile(recorder_source, "<clean-runtime command harness>", "exec"), namespace)
+            namespace["record_verification_check"] = (
+                lambda check_name, **kwargs: source_sha
+            )
+            for stage in stages:
+                evidence = {"runtime_session_id": session_id}
+                if stage == "source-sync":
+                    evidence["resolved_source_sha"] = source_sha
+                if stage == "clean-runtime-preflight":
+                    evidence.update(
+                        {
+                            "release_gate_ready": True,
+                            "setup_state_classification": {
+                                "classification": "setup-state-clean"
+                            },
+                            "runtime_tier": {
+                                "value": "free",
+                                "status": "operator_attested",
+                            },
+                            "separate_runtime": {"status": "operator_attested"},
+                        }
+                    )
+                stage_path, stage_record = namespace["begin_colab_stage"](
+                    stage, source_sha, evidence=evidence, root=root
+                )
+                namespace["complete_colab_stage"](stage_path, stage_record)
+
+            with patch.object(subprocess, "run", side_effect=AssertionError("must stay pending")):
+                with self.assertRaisesRegex(RuntimeError, "exact pinned setup command"):
+                    namespace["run_verification_check"](
+                        "release-clean-runtime-setup",
+                        ["python", "-c", "pass"],
+                        cwd=root,
+                    )
+
+            manifest_path = namespace["_VERIFICATION_PATHS"][source_sha][1]
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            self.assertEqual(len(manifest["results"]), 1)
+            self.assertEqual(manifest["results"][0]["status"], "pending")
+            clean_gate = next(
+                gate
+                for gate in manifest["release_gates"]
+                if gate["gate"] == "setup in a separate clean Colab runtime"
+            )
+            self.assertEqual(
+                clean_gate["status"], "pending"
+            )
+
+    def test_verification_lock_conflict_does_not_mutate_existing_run_manifest(self):
+        source_sha = "8" * 40
+        recorder_source = notebook_cell_source("0371f3240d314d0e")
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            namespace = {
+                "DEST": root,
+                "SOURCE_REVISION": source_sha,
+                "_COLAB_LOCK_ROOT": root,
+                "_COLAB_STAGE_ROOT": root,
+                "_COLAB_VERIFICATION_ROOT": root,
+                "_COLAB_RUNTIME_SESSION_ID": "local-session",
+            }
+            exec(
+                compile(
+                    recorder_source,
+                    "<verification lock conflict harness>",
+                    "exec",
+                ),
+                namespace,
+            )
+            namespace["record_verification_check"] = (
+                lambda check_name, **kwargs: source_sha
+            )
+            log_path = root / "existing-run.log"
+            manifest_path = root / "existing-run.json"
+            manifest_path.write_text('{"sentinel":"preserve"}\n', encoding="utf-8")
+            namespace["_VERIFICATION_PATHS"][source_sha] = (log_path, manifest_path)
+            namespace["_VERIFICATION_RESULTS"][source_sha] = []
+            namespace["_VERIFICATION_RELEASE_GATES"][source_sha] = [
+                {
+                    "gate": "serial full Python suite with pytest --durations=20",
+                    "status": "pending",
+                    "source_sha": source_sha,
+                }
+            ]
+            before = manifest_path.read_bytes()
+            active_lock = namespace["acquire_colab_verification_lock"](
+                "active-verification", source_sha, root=root
+            )
+            try:
+                with self.assertRaisesRegex(RuntimeError, "already running"):
+                    namespace["run_verification_check"](
+                        "local-lock-conflict", ["local-check"]
+                    )
+            finally:
+                namespace["release_colab_verification_lock"](active_lock)
+
+            self.assertEqual(manifest_path.read_bytes(), before)
+            self.assertEqual(namespace["_VERIFICATION_RESULTS"][source_sha], [])
+            self.assertFalse(log_path.exists())
+
+    def test_locked_environment_and_browser_failures_leave_pending_stage_manifests(self):
+        source_sha = "f" * 40
+        setup_source = notebook_cell_source("8dd0d8092fe74a7c96281538738b07e2")
+        magic = (
+            'get_ipython().run_line_magic("pip", '
+            '"-q install --no-deps --force-reinstall --prefix '
+            '/content/quantlab-tools/uv-0.11.14 uv==0.11.14")'
+        )
+        self.assertIn(magic, setup_source)
+        setup_source = setup_source.replace(
+            magic, 'subprocess.run(["simulated-partial-install"], check=True)', 1
+        )
+        browser_source = notebook_cell_source("d2d63d9e26d14d938bf74d785b9c3410")
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            namespace = load_colab_stage_helpers(root)
+            namespace.update(
+                {
+                    "SOURCE_REVISION": source_sha,
+                    "_COLAB_STAGE_ROOT": root,
+                    "_COLAB_LOCK_ROOT": root,
+                    "uv": root / "uv",
+                }
+            )
+            with patch.object(
+                subprocess,
+                "run",
+                side_effect=subprocess.CalledProcessError(1, "simulated-partial-install"),
+            ):
+                with self.assertRaises(subprocess.CalledProcessError):
+                    exec(compile(setup_source, "<locked environment harness>", "exec"), namespace)
+            setup_manifest = json.loads(
+                namespace["setup_stage_path"].read_text(encoding="utf-8")
+            )
+            self.assertEqual(setup_manifest["status"], "pending")
+            setup_lock = namespace["acquire_colab_verification_lock"](
+                "after-partial-install", source_sha, root=root
+            )
+            namespace["release_colab_verification_lock"](setup_lock)
+
+            calls = 0
+
+            def fail_chromium_launch(command, **kwargs):
+                nonlocal calls
+                calls += 1
+                if calls == 1:
+                    return SimpleNamespace(returncode=0)
+                raise subprocess.CalledProcessError(1, command)
+
+            with patch.object(subprocess, "run", side_effect=fail_chromium_launch):
+                with self.assertRaises(subprocess.CalledProcessError):
+                    exec(compile(browser_source, "<chromium setup harness>", "exec"), namespace)
+            browser_manifest = json.loads(
+                namespace["browser_stage_path"].read_text(encoding="utf-8")
+            )
+            self.assertEqual(calls, 2)
+            self.assertEqual(browser_manifest["status"], "pending")
+            browser_lock = namespace["acquire_colab_verification_lock"](
+                "after-browser-failure", source_sha, root=root
+            )
+            namespace["release_colab_verification_lock"](browser_lock)
+
+    def test_setup_mutation_is_blocked_by_the_verification_lock(self):
+        source_sha = "1" * 40
+        setup_source = notebook_cell_source("8dd0d8092fe74a7c96281538738b07e2")
+        magic = (
+            'get_ipython().run_line_magic("pip", '
+            '"-q install --no-deps --force-reinstall --prefix '
+            '/content/quantlab-tools/uv-0.11.14 uv==0.11.14")'
+        )
+        setup_source = setup_source.replace(magic, 'raise AssertionError("mutation started")', 1)
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            namespace = load_colab_stage_helpers(root)
+            namespace.update(
+                {
+                    "SOURCE_REVISION": source_sha,
+                    "_COLAB_STAGE_ROOT": root,
+                    "_COLAB_LOCK_ROOT": root,
+                }
+            )
+            active_lock = namespace["acquire_colab_verification_lock"](
+                "active-verification", source_sha, root=root
+            )
+            try:
+                with patch.object(
+                    subprocess,
+                    "run",
+                    side_effect=AssertionError("mutation started"),
+                ):
+                    with self.assertRaisesRegex(RuntimeError, "already running"):
+                        exec(
+                            compile(setup_source, "<locked setup conflict harness>", "exec"),
+                            namespace,
+                        )
+            finally:
+                namespace["release_colab_verification_lock"](active_lock)
+
+            manifest = json.loads(
+                namespace["setup_stage_path"].read_text(encoding="utf-8")
+            )
+            self.assertEqual(manifest["status"], "pending")
+            retry_lock = namespace["acquire_colab_verification_lock"](
+                "retry-after-conflict", source_sha, root=root
+            )
+            namespace["release_colab_verification_lock"](retry_lock)
+
+            browser_source = notebook_cell_source("d2d63d9e26d14d938bf74d785b9c3410")
+            browser_lock = namespace["acquire_colab_verification_lock"](
+                "active-verification", source_sha, root=root
+            )
+            try:
+                with patch.object(
+                    subprocess,
+                    "run",
+                    side_effect=AssertionError("mutation started"),
+                ):
+                    with self.assertRaisesRegex(RuntimeError, "already running"):
+                        exec(
+                            compile(browser_source, "<chromium lock conflict harness>", "exec"),
+                            namespace,
+                        )
+            finally:
+                namespace["release_colab_verification_lock"](browser_lock)
+
+            browser_manifest = json.loads(
+                namespace["browser_stage_path"].read_text(encoding="utf-8")
+            )
+            self.assertEqual(browser_manifest["status"], "pending")
+            browser_retry_lock = namespace["acquire_colab_verification_lock"](
+                "retry-after-browser-conflict", source_sha, root=root
+            )
+            namespace["release_colab_verification_lock"](browser_retry_lock)
+
     def test_notebook_commands_use_the_pinned_uv_executable(self):
         notebook = json.loads(NOTEBOOK.read_text(encoding="utf-8"))
         cells = ["".join(cell.get("source", [])) for cell in notebook["cells"]]
@@ -625,19 +1345,18 @@ class ColabNotebookSetupTests(unittest.TestCase):
             for cell in cells
             if '"Dependency manifests changed; synchronized locked dependencies."' in cell
         )
-        clean_runtime = next(
-            cell
-            for cell in cells
-            if '"release-clean-runtime-setup"' in cell and "check_script = " in cell
-        )
+        clean_runtime = notebook_cell_source("0371f3240d314d0e")
+        clean_setup = notebook_cell_source("clean-runtime-setup-check-code")
 
         self.assertIn('[uv, "python", "install", "3.12.10"]', setup)
         self.assertIn('uv = UV_PREFIX / "local" / "bin" / "uv"', setup)
         self.assertIn("--force-reinstall --prefix /content/quantlab-tools/uv-0.11.14", setup)
         self.assertIn('[uv, "sync", "--locked"', sync)
-        self.assertIn("subprocess.check_output([{str(uv)!r}, '--version']", clean_runtime)
+        self.assertIn("def build_clean_runtime_setup_command(", clean_runtime)
+        self.assertIn("subprocess.check_output([{str(uv_path)!r}, '--version']", clean_runtime)
         self.assertIn('uv_version.split()[:2] != ["uv", "0.11.14"]', setup)
         self.assertIn(".strip().split()[:2] == ['uv', '0.11.14']", clean_runtime)
+        self.assertIn("build_clean_runtime_setup_command(", clean_setup)
         for output, expected in (
             ("uv 0.11.14 (x86_64-unknown-linux-gnu)", True),
             ("uv 0.11.14", True),
@@ -782,10 +1501,7 @@ class ColabNotebookSetupTests(unittest.TestCase):
         self.assertIn(
             'section_manifest.get("source_sha") != source_sha', verification_export
         )
-        self.assertIn(
-            "for path in (manifest_path, log_path, *section_manifest_paths):",
-            verification_export,
-        )
+        self.assertIn("*section_manifest_paths, *stage_manifest_paths", verification_export)
         self.assertIn(
             'records.append({"source_sha": source_sha, "file": path.name, "sha256": digest})',
             verification_export,
@@ -845,7 +1561,7 @@ class ColabNotebookSetupTests(unittest.TestCase):
             and "COLAB_CLEAN_RUNTIME_SETUP=PASS" in cell
         )
         self.assertIn(
-            '"locked uv toolchain": Path("/content/quantlab-tools/uv-0.11.14")',
+            '"locked uv toolchain": content_root / "quantlab-tools" / "uv-0.11.14"',
             preflight,
         )
         self.assertIn("Playwright browser cache", preflight)
@@ -1255,10 +1971,10 @@ class ColabNotebookSetupTests(unittest.TestCase):
 
         self.assertIn('frontend_env = os.environ.copy()', advance)
         self.assertIn('frontend_env["CI"] = "true"', advance)
-        self.assertIn(
-            '["pnpm", "install", "--frozen-lockfile"],\n'
-            '        cwd=DEST, check=True, env=frontend_env,',
+        self.assertRegex(
             advance,
+            r'\["pnpm", "install", "--frozen-lockfile"\],\n\s+'
+            r'cwd=DEST, check=True, env=frontend_env,',
         )
         compile(advance, str(NOTEBOOK), "exec")
 

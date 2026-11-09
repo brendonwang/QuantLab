@@ -6401,6 +6401,15 @@ class ApiTest(unittest.TestCase):
             "/api/market-data/SPY?start=2024-01-08&end=2024-01-12"
         ).json()
         self.assertTrue(all(bar["adjusted_close"] == bar["close"] for bar in benchmark_bars))
+        expected_provenance_json = verifiable_synthetic_daily_bars(
+            ("QQQ", "SPY"), expected, seed=2026
+        )[0].synthetic_provenance_json
+        self.assertTrue(
+            all(
+                bar["synthetic_provenance_json"] == expected_provenance_json
+                for bar in (*bars, *benchmark_bars)
+            )
+        )
 
     def test_synthetic_demo_fails_closed_before_writing_on_market_data_collision(self):
         start, end = date(2024, 1, 8), date(2024, 1, 12)

@@ -14,8 +14,8 @@ import sys
 import tempfile
 import time
 import zipfile
-from datetime import date
-from math import isclose, isfinite
+from datetime import date, timedelta
+from math import isclose, isfinite, sqrt
 from pathlib import Path
 from urllib.error import URLError
 from urllib.parse import urlsplit
@@ -45,6 +45,52 @@ T048_SAFE_FAILURE = (
 
 def response_matches(response, path: str, method: str) -> bool:
     return urlsplit(response.url).path == path and response.request.method == method
+
+
+def _backtest_source_history_request(
+    start: date, end: date, strategy_config: object
+) -> tuple[tuple[str, ...], date, date]:
+    from quantlab_core import (
+        next_xnys_session,
+        previous_xnys_session,
+        weekly_rebalance_sessions,
+        xnys_sessions,
+    )
+
+    raw_membership = (
+        strategy_config.get("eligible_symbols_by_session")
+        if isinstance(strategy_config, dict)
+        else None
+    )
+    if not isinstance(raw_membership, dict):
+        raise RuntimeError("Persisted model strategy eligibility map is invalid.")
+    sessions = xnys_sessions(start, end)
+    if not sessions:
+        raise RuntimeError("Synthetic model backtest range has no XNYS sessions.")
+    previous_session = previous_xnys_session(start)
+    warmup_sessions = xnys_sessions(
+        previous_session - timedelta(days=365), start - timedelta(days=1)
+    )[-200:]
+    if not warmup_sessions:
+        raise RuntimeError("Synthetic model feature warmup sessions are unavailable.")
+    feature_sessions = (*warmup_sessions, *sessions)
+    source_symbols = {"SPY"}
+    for session in feature_sessions:
+        symbols = raw_membership.get(session.isoformat())
+        if (
+            not isinstance(symbols, list)
+            or not symbols
+            or any(not isinstance(symbol, str) for symbol in symbols)
+            or len(symbols) != len(set(symbols))
+        ):
+            raise RuntimeError("Persisted model strategy eligibility is incomplete.")
+        source_symbols.update(symbols)
+    needs_optimizer_history = (
+        strategy_config.get("allocation_method") == "mean_variance"
+        and bool(weekly_rebalance_sessions(start, end))
+    )
+    history_start = date(start.year - 7, 1, 1) if needs_optimizer_history else min(feature_sessions)
+    return tuple(sorted(source_symbols)), history_start, next_xnys_session(end)
 
 
 def fail_first_backtest_result_read(route, result_reads: dict[str, int]) -> None:
@@ -762,7 +808,7 @@ def run_registered_ridge_backtest(
     log_path: Path,
     service_cli: str | None = None,
 ):
-    from quantlab_core import next_xnys_session, weekly_rebalance_sessions
+    from quantlab_core import weekly_rebalance_sessions
 
     (
         model_bundle,
@@ -894,6 +940,7 @@ def run_registered_ridge_backtest(
         {
             "threshold": -1.0,
             "allocation_method": "mean_variance",
+            "max_weight": 0.20,
             "risk_aversion": 1.0,
             "turnover_penalty": 0.0,
             "min_cash_weight": 0.25,
@@ -926,12 +973,26 @@ def run_registered_ridge_backtest(
     if (
         strategy.get("name") != "Synthetic model optimized smoke"
         or saved_config.get("model_artifact_id") != model_id
+        or saved_config.get("threshold") != -1.0
         or saved_config.get("allocation_method") != "mean_variance"
+        or saved_config.get("max_weight") != 0.20
+        or saved_config.get("risk_aversion") != 1.0
+        or saved_config.get("turnover_penalty") != 0.0
         or saved_config.get("symbol_max_weights") != {"QLSMOKE": 0.1}
         or saved_config.get("min_cash_weight") != 0.25
     ):
         raise RuntimeError("UI model strategy selection did not persist the registered model.")
     strategy = exercise_strategy_ui_lifecycle(page, strategy)
+    saved_config = strategy.get("config")
+    if not isinstance(saved_config, dict):
+        raise RuntimeError("Persisted model strategy configuration is invalid.")
+    if saved_config.get("threshold") != -1.0 or saved_config.get("max_weight") != 0.20:
+        raise RuntimeError("Persisted model strategy lost its submitted threshold or max weight.")
+    strategy_config_sha256 = hashlib.sha256(
+        json.dumps(
+            strategy["config"], sort_keys=True, separators=(",", ":"), allow_nan=False
+        ).encode()
+    ).hexdigest()
 
     page.get_by_role("link", name="Backtesting").click()
     wait_for_main_heading(page, "Backtesting")
@@ -968,6 +1029,7 @@ def run_registered_ridge_backtest(
     payload = backtest_response.value.request.post_data_json
     if (
         not isinstance(payload, dict)
+        or payload.get("strategy_id") != strategy["id"]
         or payload.get("start") != SMOKE_BACKTEST_START.isoformat()
         or payload.get("end") != SMOKE_BACKTEST_END.isoformat()
         or date.fromisoformat(payload["start"]) <= holdout_end
@@ -992,17 +1054,24 @@ def run_registered_ridge_backtest(
     export_sha256 = hashlib.sha256(export.body()).hexdigest()
     artifact = export.json()
     manifest = artifact.get("manifest", {})
-    data_end = next_xnys_session(SMOKE_BACKTEST_END).isoformat()
+    source_symbols, history_start, data_end = _backtest_source_history_request(
+        SMOKE_BACKTEST_START, SMOKE_BACKTEST_END, saved_config
+    )
     bars = []
-    for symbol in ("QLSMOKE", "SPY"):
+    for symbol in source_symbols:
         response = page.request.get(
             f"{BASE_URL}/api/market-data/{symbol}",
-            params={"start": SMOKE_BACKTEST_START.isoformat(), "end": data_end},
+            params={"start": history_start.isoformat(), "end": data_end.isoformat()},
             timeout=30000,
         )
         if response.status != 200:
-            raise RuntimeError(f"Could not verify {symbol} backtest bars: HTTP {response.status}.")
-        bars.extend(response.json())
+            raise RuntimeError(f"Could not fetch {symbol} source history: HTTP {response.status}.")
+        symbol_bars = response.json()
+        if not isinstance(symbol_bars, list) or any(
+            not isinstance(row, dict) or row.get("symbol") != symbol for row in symbol_bars
+        ):
+            raise RuntimeError(f"API returned invalid {symbol} source history.")
+        bars.extend(symbol_bars)
     validate_model_backtest_artifact(
         artifact,
         source_revision=source_revision,
@@ -1015,8 +1084,35 @@ def run_registered_ridge_backtest(
         require_post_holdout=True,
         expected_dataset_manifest=expected_dataset_manifest,
         expected_dataset_manifest_sha256=expected_dataset_manifest_sha256,
+        strategy_config=saved_config,
         eligible_symbols_by_session=saved_config.get("eligible_symbols_by_session", {}),
         bars=bars,
+    )
+    if manifest.get("parameters", {}).get("strategy_config_sha256") != strategy_config_sha256:
+        raise RuntimeError("Model backtest is not bound to the persisted strategy snapshot.")
+    provenance_table = page.get_by_role(
+        "table", name=f"Persisted provenance and execution assumptions for run #{job_id}"
+    )
+    for synthetic_label in ("synthetic", "generated", "synthetic_generated"):
+        provenance_table.get_by_text(synthetic_label, exact=True).wait_for(
+            state="visible", timeout=30000
+        )
+    threshold = saved_config.get("threshold")
+    parameters = manifest.get("parameters", {})
+    if (
+        not isinstance(threshold, (int, float))
+        or isinstance(threshold, bool)
+        or not isfinite(threshold)
+        or not isinstance(parameters, dict)
+        or parameters.get("threshold") != threshold
+    ):
+        raise RuntimeError("Persisted strategy and backtest thresholds do not match.")
+    _validate_registered_model_event_forecasts(
+        page,
+        manifest.get("events", []),
+        model_id=model_id,
+        expected_bundle_version=expected_bundle_version,
+        strategy_config=saved_config,
     )
     backtest_event = next(
         (
@@ -1055,6 +1151,18 @@ def run_registered_ridge_backtest(
     job_response = page.request.get(f"{BASE_URL}/api/backtests/{job_id}", timeout=30000)
     result_sha256 = hashlib.sha256(result_response.body()).hexdigest()
     persisted_job = job_response.json()
+    jobs_response = page.request.get(
+        f"{BASE_URL}/api/backtests?limit=100&status=completed", timeout=30000
+    )
+    persisted_jobs = jobs_response.json() if jobs_response.status == 200 else []
+    persisted_strategy_job = next(
+        (
+            row
+            for row in persisted_jobs
+            if isinstance(row, dict) and row.get("id") == job_id
+        ),
+        None,
+    )
     if (
         result_response.status != 200
         or result_response.json() != artifact
@@ -1067,6 +1175,10 @@ def run_registered_ridge_backtest(
         or persisted_job["total_sessions"] < 1
         or persisted_job.get("completed_sessions") != persisted_job.get("total_sessions")
         or persisted_job.get("artifact_id") != artifact.get("run_id")
+        or jobs_response.status != 200
+        or persisted_strategy_job is None
+        or persisted_strategy_job.get("strategy_id") != strategy["id"]
+        or persisted_strategy_job.get("strategy_version") != strategy["version"]
     ):
         raise RuntimeError("Persisted result, export, and completed job are not tied together.")
 
@@ -1084,6 +1196,18 @@ def run_registered_ridge_backtest(
     )
     restarted_job = page.request.get(f"{BASE_URL}/api/backtests/{job_id}", timeout=30000)
     restarted_job_data = restarted_job.json()
+    restarted_jobs = page.request.get(
+        f"{BASE_URL}/api/backtests?limit=100&status=completed", timeout=30000
+    )
+    restarted_job_list = restarted_jobs.json() if restarted_jobs.status == 200 else []
+    restarted_strategy_job = next(
+        (
+            row
+            for row in restarted_job_list
+            if isinstance(row, dict) and row.get("id") == job_id
+        ),
+        None,
+    )
     if (
         restarted_result.status != 200
         or restarted_result.json() != artifact
@@ -1095,6 +1219,10 @@ def run_registered_ridge_backtest(
         or restarted_job_data.get("id") != job_id
         or restarted_job_data.get("status") != "completed"
         or restarted_job_data.get("artifact_id") != artifact.get("run_id")
+        or restarted_jobs.status != 200
+        or restarted_strategy_job is None
+        or restarted_strategy_job.get("strategy_id") != strategy["id"]
+        or restarted_strategy_job.get("strategy_version") != strategy["version"]
         or len(backtest_submissions) != 1
     ):
         raise RuntimeError(
@@ -1109,6 +1237,13 @@ def run_registered_ridge_backtest(
     run_select.select_option(str(job_id))
     backtest_section.get_by_role("heading", name="Performance").wait_for(timeout=30000)
     assert_completed_backtest_ui(page, job_id)
+    restarted_provenance_table = backtest_section.get_by_role(
+        "table", name=f"Persisted provenance and execution assumptions for run #{job_id}"
+    )
+    for synthetic_label in ("synthetic", "generated", "synthetic_generated"):
+        restarted_provenance_table.get_by_text(synthetic_label, exact=True).wait_for(
+            state="visible", timeout=30000
+        )
     page.get_by_role("link", name="Research / Models").click()
     wait_for_main_heading(page, "Research / Models")
     page.locator('[aria-label="Active models"]').filter(has_text=model_id).wait_for(
@@ -1214,6 +1349,39 @@ def assert_completed_backtest_ui(page, job_id: int) -> str:
         drawdown_data.locator("tbody tr"),
         lambda row: "Drawdown: " + row.locator("td").nth(0).inner_text().strip(),
     )
+    backtest_section = page.get_by_role("region", name="Backtest jobs and results")
+    page.get_by_text(
+        "Historical simulation using the recorded inputs below; these results are not "
+        "forecasts or evidence of future performance. Opening-price fills are simulated "
+        "approximations.",
+        exact=True,
+    ).wait_for(state="visible", timeout=30000)
+    provenance_summary = backtest_section.get_by_text(
+        "Run provenance and execution assumptions", exact=True
+    )
+    provenance_summary.wait_for(state="visible", timeout=30000)
+    provenance_summary.click()
+    provenance_table = backtest_section.get_by_role(
+        "table", name=f"Persisted provenance and execution assumptions for run #{job_id}"
+    )
+    for field in (
+        "Strategy snapshot",
+        "Code revision",
+        "Shared core version",
+        "Input bars SHA-256",
+        "Provider labels",
+        "License labels",
+        "Data origins",
+        "Corporate-action status",
+        "Initial cash",
+        "Volume participation",
+        "Commission",
+        "Slippage",
+        "Model and strategy parameters",
+    ):
+        provenance_table.get_by_role("rowheader", name=field, exact=True).wait_for(
+            state="visible", timeout=30000
+        )
     fill_history = page.locator(".bt-chart").filter(
         has=page.get_by_role("heading", name="Fill history")
     )
@@ -1472,6 +1640,262 @@ def model_backtest_receipt(
     return receipt
 
 
+def _selected_signal_symbols(
+    api_forecasts: dict[str, float], threshold: float, actual_weights: dict[str, float]
+) -> set[str]:
+    if (
+        not isinstance(api_forecasts, dict)
+        or not isinstance(threshold, (int, float))
+        or isinstance(threshold, bool)
+        or not isfinite(threshold)
+        or not isinstance(actual_weights, dict)
+    ):
+        raise RuntimeError("Persisted signal-selection inputs are invalid.")
+    for symbol, forecast in api_forecasts.items():
+        if (
+            not isinstance(symbol, str)
+            or not symbol
+            or not isinstance(forecast, (int, float))
+            or isinstance(forecast, bool)
+            or not isfinite(forecast)
+        ):
+            raise RuntimeError("API forecasts must have unique symbols and finite values.")
+    for symbol, weight in actual_weights.items():
+        if (
+            not isinstance(symbol, str)
+            or not symbol
+            or not isinstance(weight, (int, float))
+            or isinstance(weight, bool)
+            or not isfinite(weight)
+            or not 0 <= weight <= 1
+        ):
+            raise RuntimeError("Persisted pre-event actual weights are invalid.")
+    if set(actual_weights) - set(api_forecasts):
+        raise RuntimeError("Held positions lack API forecasts for the event session.")
+    return {
+        symbol
+        for symbol, forecast in api_forecasts.items()
+        if forecast > threshold or symbol in actual_weights
+    }
+
+
+def _validate_event_signal_selection(
+    api_forecasts: dict[str, float], event: dict, threshold: float
+) -> None:
+    if not isinstance(event, dict):
+        raise RuntimeError("Persisted model event is invalid.")
+    actual_weights = event.get("actual_weights")
+    selected_symbols = _selected_signal_symbols(api_forecasts, threshold, actual_weights)
+    signals = event.get("signals")
+    if not isinstance(signals, list) or any(not isinstance(row, dict) for row in signals):
+        raise RuntimeError("Persisted model event signal rows are invalid.")
+    if any(not isinstance(row.get("symbol"), str) for row in signals):
+        raise RuntimeError("Persisted model event signal symbols are invalid.")
+    signal_by_symbol = {row.get("symbol"): row for row in signals}
+    if (
+        len(signal_by_symbol) != len(signals)
+        or set(signal_by_symbol) != selected_symbols
+        or any(
+            not isinstance(row.get("expected_absolute_return_5d"), (int, float))
+            or isinstance(row.get("expected_absolute_return_5d"), bool)
+            or not isfinite(row["expected_absolute_return_5d"])
+            or not isclose(
+                api_forecasts[symbol],
+                row["expected_absolute_return_5d"],
+                rel_tol=1e-12,
+                abs_tol=1e-12,
+            )
+            for symbol, row in signal_by_symbol.items()
+        )
+    ):
+        raise RuntimeError(
+            "Persisted event signals do not match threshold and held-position selection."
+        )
+
+
+def _validate_registered_model_event_forecasts(
+    page,
+    events: object,
+    *,
+    model_id: str,
+    expected_bundle_version: str,
+    strategy_config: dict,
+) -> None:
+    eligible_by_session = strategy_config.get("eligible_symbols_by_session")
+    threshold = strategy_config.get("threshold")
+    if (
+        not isinstance(events, list)
+        or not isinstance(eligible_by_session, dict)
+        or not isinstance(threshold, (int, float))
+        or isinstance(threshold, bool)
+        or not isfinite(threshold)
+    ):
+        raise RuntimeError("Persisted model event inference inputs are invalid.")
+    for event in events:
+        if not isinstance(event, dict):
+            raise RuntimeError("Persisted model event eligibility is invalid.")
+        signal_session = event.get("signal_session")
+        if not isinstance(signal_session, str):
+            raise RuntimeError("Persisted model event eligibility is invalid.")
+        eligible_symbols = eligible_by_session.get(signal_session)
+        if (
+            not isinstance(eligible_symbols, list)
+            or not eligible_symbols
+            or any(not isinstance(symbol, str) for symbol in eligible_symbols)
+            or len(eligible_symbols) != len(set(eligible_symbols))
+        ):
+            raise RuntimeError("Persisted model event eligibility is invalid.")
+        prediction_response = page.request.post(
+            f"{BASE_URL}/api/models/{model_id}/predict",
+            data={
+                "as_of": signal_session,
+                "eligible_symbols": eligible_symbols,
+                "eligibility_source": "synthetic browser smoke",
+            },
+            timeout=30000,
+        )
+        if prediction_response.status != 200:
+            raise RuntimeError(
+                "Registered Ridge event inference failed: "
+                f"HTTP {prediction_response.status}."
+            )
+        inference = prediction_response.json()
+        if (
+            not isinstance(inference, dict)
+            or inference.get("artifact_id") != model_id
+            or inference.get("model_type") != "ridge"
+            or inference.get("model_version") != expected_bundle_version
+            or inference.get("target") != "absolute_five_session_open_to_open_return"
+            or inference.get("signal_session") != signal_session
+            or inference.get("forecast_only") is not True
+            or inference.get("orders_created") is not False
+        ):
+            raise RuntimeError("Registered Ridge inference response metadata is invalid.")
+        prediction_rows = inference.get("predictions")
+        if not isinstance(prediction_rows, list) or any(
+            not isinstance(row, dict) for row in prediction_rows
+        ):
+            raise RuntimeError("Registered Ridge inference forecast rows are invalid.")
+        api_forecasts = {}
+        for row in prediction_rows:
+            symbol = row.get("symbol")
+            forecast = row.get("expected_absolute_return_5d")
+            if (
+                not isinstance(symbol, str)
+                or not symbol
+                or symbol in api_forecasts
+                or not isinstance(forecast, (int, float))
+                or isinstance(forecast, bool)
+                or not isfinite(forecast)
+            ):
+                raise RuntimeError(
+                    "Registered Ridge inference forecasts are duplicated or non-finite."
+                )
+            api_forecasts[symbol] = forecast
+        if set(api_forecasts) != set(eligible_symbols):
+            raise RuntimeError(
+                "Registered Ridge inference does not cover the full eligible universe."
+            )
+        _validate_event_signal_selection(api_forecasts, event, threshold)
+
+
+def _daily_ohlcv_from_payload(row: dict):
+    from quantlab_core import CorporateActionEvent, DailyOHLCV
+
+    if not isinstance(row, dict) or not isinstance(row.get("symbol"), str):
+        raise ValueError("market-data payload must contain a symbol")
+    session_text = row.get("session")
+    if not isinstance(session_text, str):
+        raise ValueError("market-data payload must contain an ISO session")
+    session = date.fromisoformat(session_text)
+    if session.isoformat() != session_text:
+        raise ValueError("market-data payload session is not canonical")
+    numeric_fields = (
+        "open",
+        "high",
+        "low",
+        "close",
+        "volume",
+        "adjusted_open",
+        "adjusted_high",
+        "adjusted_low",
+        "adjusted_close",
+        "adjusted_volume",
+        "dividend_cash",
+        "split_factor",
+    )
+    required_numeric_fields = {
+        "open",
+        "high",
+        "low",
+        "close",
+        "volume",
+        "dividend_cash",
+        "split_factor",
+    }
+    values = {}
+    for field in numeric_fields:
+        value = row.get(field)
+        if value is None and field not in required_numeric_fields:
+            values[field] = None
+            continue
+        if (
+            not isinstance(value, (int, float))
+            or isinstance(value, bool)
+            or not isfinite(value)
+        ):
+            raise ValueError(f"market-data payload field {field} is not finite numeric data")
+        values[field] = float(value)
+    provenance_fields = ("provider", "license", "data_origin", "corporate_actions_status")
+    if any(field not in row for field in provenance_fields):
+        raise ValueError("market-data payload is missing bar provenance labels")
+    for field in provenance_fields:
+        if not isinstance(row[field], str):
+            raise ValueError(f"market-data payload field {field} must be text")
+    raw_events = row.get("corporate_action_events", [])
+    if not isinstance(raw_events, list) or any(not isinstance(event, dict) for event in raw_events):
+        raise ValueError("market-data payload corporate-action events are invalid")
+    events = tuple(
+        CorporateActionEvent(
+            event["event_id"],
+            event["action_type"],
+            date.fromisoformat(event["process_date"]),
+            date.fromisoformat(event["effective_date"]),
+            event["record_sha256"],
+        )
+        for event in raw_events
+    )
+    attestation = row.get("operator_rights_attestation")
+    if attestation is not None and not isinstance(attestation, dict):
+        raise ValueError("market-data payload rights attestation is invalid")
+    rights_review_json = (
+        json.dumps(
+            attestation,
+            sort_keys=True,
+            separators=(",", ":"),
+            ensure_ascii=True,
+            allow_nan=False,
+        )
+        if attestation is not None
+        else None
+    )
+    synthetic_provenance_json = row.get("synthetic_provenance_json")
+    if synthetic_provenance_json is not None and not isinstance(synthetic_provenance_json, str):
+        raise ValueError("market-data payload synthetic provenance is invalid")
+    return DailyOHLCV(
+        symbol=row["symbol"],
+        session=session,
+        **values,
+        provider=row["provider"],
+        license=row["license"],
+        rights_review_json=rights_review_json,
+        data_origin=row["data_origin"],
+        corporate_actions_status=row["corporate_actions_status"],
+        corporate_action_events=events,
+        synthetic_provenance_json=synthetic_provenance_json,
+    )
+
+
 def validate_model_dataset_lineage(
     parameters: dict,
     *,
@@ -1524,16 +1948,70 @@ def validate_model_backtest_artifact(
     require_post_holdout: bool = False,
     expected_dataset_manifest: dict[str, object] | None = None,
     expected_dataset_manifest_sha256: str | None = None,
+    strategy_config: dict,
     eligible_symbols_by_session: dict[str, list[str]],
     bars: list[dict],
 ) -> None:
     """Check the registered-model synthetic vertical against its persisted inputs."""
-    from quantlab_core import next_xnys_session, weekly_rebalance_sessions
+    from dataclasses import asdict
+
+    from quantlab_core import (
+        DailyBacktestSnapshot,
+        DailyOHLCV,
+        ExpectedReturns,
+        HistoricalBacktestResult,
+        PortfolioConstraints,
+        PortfolioLedger,
+        RebalanceEvent,
+        SimulatedOrderFill,
+        SymbolSignal,
+        TransactionCostModel,
+        analyze_backtest,
+        average_daily_dollar_volume,
+        build_point_in_time_features,
+        estimate_5d_covariance_with_inputs,
+        input_bars_sha256,
+        momentum_baseline_predictions,
+        next_xnys_session,
+        optimize_portfolio,
+        previous_xnys_session,
+        run_historical_backtest,
+        weekly_rebalance_sessions,
+        xnys_sessions,
+    )
 
     manifest = artifact.get("manifest", {})
     parameters = manifest.get("parameters", {})
     result = artifact.get("result", {})
     performance = artifact.get("performance", {})
+    try:
+        result_payload_sha256 = hashlib.sha256(
+            json.dumps(
+                {"result": result, "performance": performance},
+                sort_keys=True,
+                separators=(",", ":"),
+                ensure_ascii=True,
+                allow_nan=False,
+            ).encode("utf-8")
+        ).hexdigest()
+        manifest_sha256 = hashlib.sha256(
+            json.dumps(
+                manifest,
+                sort_keys=True,
+                separators=(",", ":"),
+                ensure_ascii=True,
+                allow_nan=False,
+            ).encode("utf-8")
+        ).hexdigest()
+    except (TypeError, ValueError) as error:
+        raise RuntimeError(
+            "Model backtest manifest or result payload is not canonical JSON."
+        ) from error
+    if (
+        manifest.get("result_payload_sha256") != result_payload_sha256
+        or artifact.get("run_id") != manifest_sha256
+    ):
+        raise RuntimeError("Model backtest manifest or result payload hash is invalid.")
     valid_window = (
         holdout_end < start <= end <= SMOKE_HOLDOUT_END
         if require_post_holdout
@@ -1573,6 +2051,51 @@ def validate_model_backtest_artifact(
             "Model backtest source or registered-model metadata is invalid: "
             f"{json.dumps(metadata_mismatches, sort_keys=True)}"
         )
+    if not isinstance(strategy_config, dict):
+        raise RuntimeError("Persisted model strategy configuration is invalid.")
+    try:
+        strategy_config_sha256 = hashlib.sha256(
+            json.dumps(
+                strategy_config,
+                sort_keys=True,
+                separators=(",", ":"),
+                allow_nan=False,
+            ).encode()
+        ).hexdigest()
+    except (TypeError, ValueError) as error:
+        raise RuntimeError(
+            "Persisted model strategy configuration is not canonical JSON."
+        ) from error
+    expected_config_parameters = {
+        "allocation_method": strategy_config.get("allocation_method"),
+        "threshold": strategy_config.get("threshold"),
+        "max_weight": strategy_config.get("max_weight"),
+        "risk_aversion": strategy_config.get("risk_aversion"),
+        "turnover_penalty": strategy_config.get("turnover_penalty"),
+        "min_cash_weight": strategy_config.get("min_cash_weight"),
+    }
+    if "symbol_max_weights" in strategy_config:
+        expected_config_parameters["symbol_max_weights"] = strategy_config["symbol_max_weights"]
+    if "max_sector_exposure" in strategy_config:
+        expected_config_parameters["max_sector_exposure"] = strategy_config[
+            "max_sector_exposure"
+        ]
+    if (
+        strategy_config_sha256 != parameters.get("strategy_config_sha256")
+        or strategy_config.get("allocation_method") != "mean_variance"
+        or any(parameters.get(key) != value for key, value in expected_config_parameters.items())
+    ):
+        raise RuntimeError(
+            "Model backtest strategy snapshot does not match the persisted strategy."
+        )
+    configured_eligibility = strategy_config.get("eligible_symbols_by_session")
+    if (
+        not isinstance(configured_eligibility, dict)
+        or eligible_symbols_by_session != configured_eligibility
+    ):
+        raise RuntimeError(
+            "Model backtest eligibility does not match the persisted strategy snapshot."
+        )
     if (expected_dataset_manifest is None) != (
         expected_dataset_manifest_sha256 is None
     ):
@@ -1594,10 +2117,24 @@ def validate_model_backtest_artifact(
         raise RuntimeError("Model backtest input provenance or fingerprint is invalid.")
     daily = result.get("daily", [])
     ledger = result.get("final_ledger", {})
-    fills = ledger.get("fills", [])
+    fills = ledger.get("fills", []) if isinstance(ledger, dict) else None
     events = manifest.get("events", [])
+    if (
+        not isinstance(daily, list)
+        or not daily
+        or any(not isinstance(row, dict) for row in daily)
+        or not isinstance(ledger, dict)
+        or not isinstance(fills, list)
+        or not isinstance(events, list)
+        or not events
+    ):
+        raise RuntimeError("Model backtest lacks valid daily results, events, or ledger.")
     sessions = [row.get("session") for row in daily]
-    if not daily or len(sessions) != len(set(sessions)) or not events or not fills:
+    if (
+        not all(isinstance(session, str) for session in sessions)
+        or len(sessions) != len(set(sessions))
+        or not fills
+    ):
         raise RuntimeError("Model backtest lacks daily results, target forecasts, or fills.")
     if not isinstance(eligible_symbols_by_session, dict):
         raise RuntimeError("Model backtest eligibility map is invalid.")
@@ -1612,6 +2149,8 @@ def validate_model_backtest_artifact(
             "Model backtest does not include exactly one event for "
             "every scheduled weekly rebalance."
         )
+    eligible_symbols_by_execution_session: dict[str, set[str]] = {}
+    rebalance_events: list[RebalanceEvent] = []
     for event in events:
         if not isinstance(event, dict):
             raise RuntimeError("Model backtest event record is invalid.")
@@ -1621,6 +2160,7 @@ def validate_model_backtest_artifact(
             if isinstance(signal_session, str)
             else None
         )
+        execution_session = event.get("execution_session")
         signals = event.get("signals")
         if not isinstance(signals, list) or any(
             not isinstance(signal, dict) for signal in signals
@@ -1636,12 +2176,20 @@ def validate_model_backtest_artifact(
             or not isinstance(signals, list)
             or any(not isinstance(symbol, str) for symbol in signal_symbols)
             or len(signal_symbols) != len(set(signal_symbols))
-            or set(signal_symbols) != set(eligible_symbols)
+            or not set(signal_symbols) <= set(eligible_symbols)
+            or not isinstance(execution_session, str)
         ):
             raise RuntimeError(
-                "Model backtest forecast rows do not cover the saved eligible universe "
-                "at every scheduled rebalance."
+                "Model backtest selected signal rows are invalid for the saved eligible universe."
             )
+        try:
+            if date.fromisoformat(execution_session).isoformat() != execution_session:
+                raise ValueError
+        except ValueError as error:
+            raise RuntimeError(
+                "Model backtest execution session is not a canonical date."
+            ) from error
+        eligible_symbols_by_execution_session[execution_session] = set(eligible_symbols)
         forecast_fields = (
             "expected_absolute_return_5d",
             "expected_benchmark_return_5d",
@@ -1655,6 +2203,47 @@ def validate_model_backtest_artifact(
             for field in forecast_fields
         ):
             raise RuntimeError("Model backtest forecast is missing or non-finite.")
+        if any(
+            not isclose(
+                signal["expected_excess_return_5d"],
+                signal["expected_absolute_return_5d"]
+                - signal["expected_benchmark_return_5d"],
+                rel_tol=1e-9,
+                abs_tol=1e-12,
+            )
+            for signal in signals
+        ):
+            raise RuntimeError("Model backtest excess forecasts do not reconcile to components.")
+        raw_weights = event.get("weights")
+        cash_weight = event.get("cash_weight")
+        if (
+            not isinstance(raw_weights, dict)
+            or not isinstance(cash_weight, (int, float))
+            or isinstance(cash_weight, bool)
+            or not isfinite(cash_weight)
+            or set(raw_weights) - set(signal_symbols)
+        ):
+            raise RuntimeError("Model backtest target weights do not match saved forecasts.")
+        try:
+            rebalance_events.append(
+                RebalanceEvent(
+                    date.fromisoformat(signal_session),
+                    date.fromisoformat(execution_session),
+                    tuple(
+                        SymbolSignal(
+                            signal["symbol"],
+                            signal["expected_absolute_return_5d"],
+                            signal["expected_benchmark_return_5d"],
+                            signal["expected_excess_return_5d"],
+                        )
+                        for signal in signals
+                    ),
+                    raw_weights,
+                    cash_weight,
+                )
+            )
+        except (KeyError, TypeError, ValueError) as error:
+            raise RuntimeError("Model backtest target event is invalid.") from error
     if any(
         event.get("execution_session")
         != next_xnys_session(date.fromisoformat(event["signal_session"])).isoformat()
@@ -1662,9 +2251,138 @@ def validate_model_backtest_artifact(
     ):
         raise RuntimeError("Model backtest does not execute on the next XNYS session.")
     execution_sessions = {event["execution_session"] for event in events}
-    bars_by_key = {(row["symbol"], row["session"]): row for row in bars}
+    last_execution_session = max(date.fromisoformat(session) for session in execution_sessions)
+    expected_daily_sessions = [
+        session.isoformat() for session in xnys_sessions(start, last_execution_session)
+    ]
+    if sessions != expected_daily_sessions:
+        raise RuntimeError(
+            "Model backtest daily snapshots do not cover every consecutive XNYS session."
+        )
+    if not isinstance(bars, list) or any(not isinstance(row, dict) for row in bars):
+        raise RuntimeError("Model backtest verification bars are invalid.")
+    try:
+        source_bars = tuple(_daily_ohlcv_from_payload(row) for row in bars)
+    except (KeyError, TypeError, ValueError, OverflowError) as error:
+        raise RuntimeError(
+            "Model backtest source history cannot be reconstructed exactly."
+        ) from error
+    if any(
+        bar.provider != "synthetic"
+        or bar.license != "generated"
+        or bar.data_origin != "synthetic_generated"
+        or bar.synthetic_provenance_json is None
+        for bar in source_bars
+    ):
+        raise RuntimeError("Model backtest source history lacks synthetic provenance.")
+    bars_by_key = {(row.get("symbol"), row.get("session")): row for row in bars}
+    if len(bars_by_key) != len(bars):
+        raise RuntimeError("Model backtest verification bars contain duplicate symbol sessions.")
     if not bars_by_key or not any(symbol == "SPY" for symbol, _ in bars_by_key):
         raise RuntimeError("Model backtest verification bars lack the SPY benchmark.")
+    try:
+        backtest_sessions = xnys_sessions(start, end)
+        previous_session = previous_xnys_session(start)
+        warmup_sessions = xnys_sessions(
+            previous_session - timedelta(days=365), start - timedelta(days=1)
+        )[-200:]
+        feature_sessions = (*warmup_sessions, *backtest_sessions)
+        if not backtest_sessions or not warmup_sessions:
+            raise ValueError("feature sessions are incomplete")
+        membership = {}
+        for session in feature_sessions:
+            values = eligible_symbols_by_session.get(session.isoformat())
+            if (
+                not isinstance(values, list)
+                or not values
+                or any(not isinstance(symbol, str) for symbol in values)
+                or len(values) != len(set(values))
+            ):
+                raise ValueError("eligible symbols are incomplete")
+            membership[session] = tuple(values)
+        source_symbols = {symbol for values in membership.values() for symbol in values} | {"SPY"}
+        needs_optimizer_history = parameters.get("allocation_method") == "mean_variance" and bool(
+            weekly_rebalance_sessions(start, end)
+        )
+        history_start = (
+            date(start.year - 7, 1, 1) if needs_optimizer_history else min(feature_sessions)
+        )
+        data_end = next_xnys_session(end)
+        if any(
+            bar.symbol not in source_symbols or not history_start <= bar.session <= data_end
+            for bar in source_bars
+        ):
+            raise ValueError("source bars fall outside the API writer request")
+        feature_start = min(feature_sessions)
+        feature_bars = tuple(
+            bar for bar in source_bars if feature_start <= bar.session <= end
+        )
+        selected_bars = tuple(
+            bar for bar in source_bars if feature_start <= bar.session <= last_execution_session
+        )
+        optimizer_symbols = {
+            symbol
+            for event in events
+            for symbol in membership[date.fromisoformat(event["signal_session"])]
+        }
+        optimizer_bars = tuple(
+            bar for bar in source_bars if bar.symbol in optimizer_symbols and bar.session <= end
+        )
+        covariance_input_bars = {}
+        covariance_estimates = {}
+        for event in events:
+            if not event["signals"]:
+                continue
+            expected = ExpectedReturns(
+                date.fromisoformat(event["signal_session"]),
+                {
+                    signal["symbol"]: signal["expected_absolute_return_5d"]
+                    for signal in event["signals"]
+                },
+            )
+            covariance, used_bars = estimate_5d_covariance_with_inputs(optimizer_bars, expected)
+            covariance_estimates[expected.signal_session] = covariance
+            covariance_input_bars.update(
+                {(bar.symbol, bar.session): bar for bar in used_bars}
+            )
+        writer_bars = {
+            (bar.symbol, bar.session): bar
+            for bar in (*feature_bars, *selected_bars, *covariance_input_bars.values())
+        }
+        actual_input_digest = input_bars_sha256(writer_bars.values())
+    except (KeyError, TypeError, ValueError, OverflowError) as error:
+        raise RuntimeError(
+            "Model backtest writer input bars cannot be reconstructed from source history."
+        ) from error
+    if actual_input_digest != manifest.get("input_bars_sha256"):
+        raise RuntimeError(
+            "Model backtest input-bar fingerprint does not match the writer's exact source set."
+        )
+    try:
+        features = build_point_in_time_features(feature_bars, membership)
+        benchmark_forecasts = {
+            (row["session"].isoformat(), row["symbol"]): row["expected_benchmark_return_5d"]
+            for row in momentum_baseline_predictions(features).iter_rows(named=True)
+        }
+    except (TypeError, ValueError, OverflowError) as error:
+        raise RuntimeError(
+            "Model backtest momentum benchmark forecasts cannot be recomputed from source history."
+        ) from error
+    for event in events:
+        for signal in event["signals"]:
+            benchmark = benchmark_forecasts.get(
+                (event["signal_session"], signal["symbol"])
+            )
+            saved_benchmark = signal["expected_benchmark_return_5d"]
+            if (
+                not isinstance(benchmark, (int, float))
+                or isinstance(benchmark, bool)
+                or not isfinite(benchmark)
+                or not isclose(benchmark, saved_benchmark, rel_tol=1e-12, abs_tol=1e-12)
+            ):
+                raise RuntimeError(
+                    "Model backtest event benchmark forecast does not match the momentum baseline."
+                )
     for snapshot in daily:
         values = [snapshot.get("cash"), snapshot.get("equity")]
         positions = snapshot.get("positions", {})
@@ -1691,9 +2409,14 @@ def validate_model_backtest_artifact(
             raise RuntimeError(
                 "Model backtest cash and positions do not reconcile to close equity."
             )
+    if not isinstance(performance, dict):
+        raise RuntimeError("Model backtest performance report is invalid.")
     benchmark_equity = performance.get("benchmark_equity", [])
     if (
-        not performance.get("benchmark")
+        not isinstance(benchmark_equity, list)
+        or not benchmark_equity
+        or not performance.get("benchmark")
+        or any(not isinstance(row, dict) for row in benchmark_equity)
         or [row.get("session") for row in benchmark_equity] != sessions
         or any(
             not isinstance(row.get("equity"), (int, float))
@@ -1747,38 +2470,103 @@ def validate_model_backtest_artifact(
         for value in (commission_bps, slippage_bps, participation)
     ):
         raise RuntimeError("Model backtest cost or participation parameters are invalid.")
+    if not 0 <= participation <= 1:
+        raise RuntimeError("Model backtest participation must be between zero and one.")
+    try:
+        cost_model = TransactionCostModel(commission_bps, slippage_bps)
+    except (TypeError, ValueError) as error:
+        raise RuntimeError(
+            "Model backtest cost or participation parameters are invalid."
+        ) from error
+
+    corporate_actions = ledger.get("corporate_actions")
+    if not isinstance(corporate_actions, list) or corporate_actions:
+        raise RuntimeError("Synthetic model backtest unexpectedly contains corporate actions.")
+    parsed_fills: list[tuple[SimulatedOrderFill, float, float]] = []
+    order_ids: set[str] = set()
+    previous_fill_session: date | None = None
     for entry in fills:
-        fill = entry.get("fill", {})
-        bar = bars_by_key.get((fill.get("symbol"), fill.get("session")))
+        if not isinstance(entry, dict) or not isinstance(entry.get("fill"), dict):
+            raise RuntimeError("Model backtest fill record is invalid.")
+        fill = entry["fill"]
+        fill_session_text = fill.get("session")
+        fill_symbol = fill.get("symbol")
+        fill_order_id = fill.get("order_id")
+        if (
+            not isinstance(fill_session_text, str)
+            or not isinstance(fill_symbol, str)
+            or not isinstance(fill_order_id, str)
+            or fill_order_id in order_ids
+        ):
+            raise RuntimeError("Model backtest fill record has invalid identity fields.")
+        try:
+            fill_session = date.fromisoformat(fill_session_text)
+        except ValueError as error:
+            raise RuntimeError("Model backtest fill session is invalid.") from error
+        if (
+            fill_session.isoformat() != fill_session_text
+            or (previous_fill_session is not None and fill_session < previous_fill_session)
+        ):
+            raise RuntimeError("Model backtest fills are not in chronological session order.")
+        order_ids.add(fill_order_id)
+        previous_fill_session = fill_session
+        bar = bars_by_key.get((fill_symbol, fill_session_text))
         quantity = fill.get("filled_quantity")
         requested = fill.get("requested_quantity")
         unfilled = fill.get("unfilled_quantity")
         price = fill.get("fill_price")
         if (
             bar is None
+            or fill_session_text not in execution_sessions
+            or fill_symbol
+            not in eligible_symbols_by_execution_session.get(fill_session_text, set())
             or not isinstance(quantity, (int, float))
             or not isinstance(requested, (int, float))
-            or not isinstance(price, (int, float))
             or not isinstance(unfilled, (int, float))
-            or any(isinstance(value, bool) for value in (quantity, requested, unfilled, price))
-            or not all(isfinite(value) for value in (quantity, requested, unfilled, price))
+            or any(isinstance(value, bool) for value in (quantity, requested, unfilled))
+            or not all(isfinite(value) for value in (quantity, requested, unfilled))
+            or (quantity == 0 and price is not None)
+            or (
+                quantity > 0
+                and (
+                    not isinstance(price, (int, float))
+                    or isinstance(price, bool)
+                    or not isfinite(price)
+                    or price <= 0
+                )
+            )
             or fill.get("session") not in execution_sessions
             or not isinstance(bar.get("volume"), (int, float))
             or isinstance(bar.get("volume"), bool)
             or not isfinite(bar["volume"])
+            or bar["volume"] < 0
             or not isinstance(bar.get("open"), (int, float))
             or isinstance(bar.get("open"), bool)
             or not isfinite(bar["open"])
-            or quantity <= 0
+            or requested <= 0
+            or quantity < 0
             or quantity > requested + 1e-9
             or not isclose(unfilled, requested - quantity, rel_tol=1e-9, abs_tol=1e-8)
             or quantity > bar["volume"] * participation + 1e-8
-            or not isclose(price, bar["open"], rel_tol=1e-9, abs_tol=1e-8)
+            or (
+                quantity > 0
+                and not isclose(price, bar["open"], rel_tol=1e-9, abs_tol=1e-8)
+            )
             or fill.get("side") not in {"buy", "sell"}
         ):
             raise RuntimeError("Model backtest fill violates next-open or participation limits.")
-        notional = quantity * price
-        expected_fee = notional * (commission_bps + slippage_bps) / 10_000
+        notional = quantity * price if quantity else 0.0
+        typed_fill = SimulatedOrderFill(
+            fill_order_id,
+            fill_symbol,
+            fill_session,
+            fill["side"],
+            requested,
+            quantity,
+            unfilled,
+            price,
+        )
+        expected_fee = cost_model.estimate(typed_fill).total
         fee = entry.get("fee")
         cash_change = entry.get("cash_change")
         if (
@@ -1798,6 +2586,344 @@ def validate_model_backtest_artifact(
             or not isclose(cash_change, expected_cash_change, rel_tol=1e-9, abs_tol=1e-8)
         ):
             raise RuntimeError("Model backtest fill cash change does not reconcile.")
+        parsed_fills.append((typed_fill, fee, cash_change))
+
+    def positions_match(serialized: object, expected: dict[str, float]) -> bool:
+        if not isinstance(serialized, dict) or set(serialized) != set(expected):
+            return False
+        return all(
+            isinstance(serialized[symbol], (int, float))
+            and not isinstance(serialized[symbol], bool)
+            and isfinite(serialized[symbol])
+            and isclose(serialized[symbol], quantity, rel_tol=1e-9, abs_tol=1e-8)
+            for symbol, quantity in expected.items()
+        )
+
+    def serialized_value_matches(actual: object, expected: float | None) -> bool:
+        if expected is None:
+            return actual is None
+        return (
+            isinstance(actual, (int, float))
+            and not isinstance(actual, bool)
+            and isfinite(actual)
+            and isclose(actual, expected, rel_tol=1e-9, abs_tol=1e-8)
+        )
+
+    reconstructed_ledger = PortfolioLedger(initial_cash)
+    reconstructed_daily = []
+    fill_index = 0
+    for snapshot in daily:
+        snapshot_session = date.fromisoformat(snapshot["session"])
+        while (
+            fill_index < len(parsed_fills)
+            and parsed_fills[fill_index][0].session <= snapshot_session
+        ):
+            fill, fee, _ = parsed_fills[fill_index]
+            try:
+                reconstructed_ledger = reconstructed_ledger.apply_fill(fill, fee)
+            except (TypeError, ValueError) as error:
+                raise RuntimeError(
+                    "Model backtest fills do not form a valid long-only ledger."
+                ) from error
+            fill_index += 1
+        if (
+            not isclose(
+                snapshot["cash"], reconstructed_ledger.cash, rel_tol=1e-9, abs_tol=1e-8
+            )
+            or not positions_match(snapshot.get("positions"), dict(reconstructed_ledger.positions))
+        ):
+            raise RuntimeError("Model backtest daily cash and positions do not reconcile to fills.")
+        reconstructed_daily.append(
+            DailyBacktestSnapshot(
+                snapshot_session,
+                snapshot["equity"],
+                snapshot["cash"],
+                snapshot["positions"],
+            )
+        )
+    if fill_index != len(parsed_fills):
+        raise RuntimeError("Model backtest contains fills outside the daily result window.")
+    final_cash = ledger.get("cash")
+    if (
+        not isinstance(final_cash, (int, float))
+        or isinstance(final_cash, bool)
+        or not isfinite(final_cash)
+        or not isclose(final_cash, reconstructed_ledger.cash, rel_tol=1e-9, abs_tol=1e-8)
+        or not positions_match(ledger.get("positions"), dict(reconstructed_ledger.positions))
+    ):
+        raise RuntimeError("Model backtest final ledger does not reconcile to its ordered fills.")
+
+    try:
+        replay_result = run_historical_backtest(
+            selected_bars,
+            rebalance_events,
+            initial_cash,
+            cost_model,
+            participation,
+        )
+    except (KeyError, TypeError, ValueError) as error:
+        raise RuntimeError("Saved target weights cannot reproduce the backtest.") from error
+    replayed_daily = tuple(
+        snapshot
+        for snapshot in replay_result.daily
+        if start <= snapshot.session <= last_execution_session
+    )
+    if len(replayed_daily) != len(daily):
+        raise RuntimeError("Saved target weights do not reproduce daily backtest coverage.")
+    for saved, replayed in zip(daily, replayed_daily, strict=True):
+        if (
+            saved["session"] != replayed.session.isoformat()
+            or not isclose(saved["cash"], replayed.cash, rel_tol=1e-9, abs_tol=1e-8)
+            or not isclose(saved["equity"], replayed.equity, rel_tol=1e-9, abs_tol=1e-6)
+            or not positions_match(saved.get("positions"), dict(replayed.positions))
+        ):
+            raise RuntimeError("Saved target weights do not reproduce daily backtest results.")
+    replayed_fills = replay_result.final_ledger.entries
+    if len(replayed_fills) != len(parsed_fills) or any(
+        replayed.fill != stored_fill
+        or not isclose(replayed.fee, stored_fee, rel_tol=1e-9, abs_tol=1e-8)
+        or not isclose(replayed.cash_change, stored_cash_change, rel_tol=1e-9, abs_tol=1e-8)
+        for replayed, (stored_fill, stored_fee, stored_cash_change) in zip(
+            replayed_fills, parsed_fills, strict=True
+        )
+    ):
+        raise RuntimeError("Saved target weights do not reproduce the persisted fills.")
+    if len(replay_result.events) != len(events):
+        raise RuntimeError("Saved target weights do not reproduce rebalance coverage.")
+    for saved_event, replayed_event in zip(events, replay_result.events, strict=True):
+        if (
+            not positions_match(saved_event.get("weights"), replayed_event.weights)
+            or not serialized_value_matches(
+                saved_event.get("cash_weight"), replayed_event.cash_weight
+            )
+            or not positions_match(
+                saved_event.get("actual_weights"), dict(replayed_event.actual_weights or {})
+            )
+            or not serialized_value_matches(
+                saved_event.get("actual_cash_weight"), replayed_event.actual_cash_weight
+            )
+        ):
+            raise RuntimeError("Saved target weights do not reproduce rebalance state.")
+
+    def optimizer_value_matches(actual: object, expected: object) -> bool:
+        if expected is None:
+            return actual is None
+        if isinstance(expected, dict):
+            return isinstance(actual, dict) and set(actual) == set(expected) and all(
+                optimizer_value_matches(actual[key], value) for key, value in expected.items()
+            )
+        if isinstance(expected, (int, float)) and not isinstance(expected, bool):
+            return (
+                isinstance(actual, (int, float))
+                and not isinstance(actual, bool)
+                and isfinite(actual)
+                and isclose(actual, expected, rel_tol=1e-6, abs_tol=1e-8)
+            )
+        return actual == expected
+
+    replayed_equity_by_session = {
+        snapshot.session: snapshot.equity for snapshot in replay_result.daily
+    }
+    for event, replayed_event in zip(events, replay_result.events, strict=True):
+        signals = event["signals"]
+        target_weights = event["weights"]
+        cash_weight = event["cash_weight"]
+        diagnostics = event.get("optimizer_diagnostics")
+        if not signals:
+            if (
+                target_weights
+                or not isclose(cash_weight, 1.0, rel_tol=0.0, abs_tol=1e-12)
+                or diagnostics is not None
+            ):
+                raise RuntimeError(
+                    "Model backtest optimizer weights do not match the saved strategy."
+                )
+            continue
+        signal_session_text = event["signal_session"]
+        signal_session = date.fromisoformat(signal_session_text)
+        expected = ExpectedReturns(
+            signal_session,
+            {signal["symbol"]: signal["expected_absolute_return_5d"] for signal in signals},
+        )
+        actual_weights = (
+            None
+            if replayed_event.actual_weights is None
+            else dict(replayed_event.actual_weights)
+        )
+        actual_cash_weight = replayed_event.actual_cash_weight
+        signal_equity = replayed_equity_by_session.get(signal_session)
+        if (
+            not isinstance(actual_weights, dict)
+            or not isinstance(actual_cash_weight, (int, float))
+            or isinstance(actual_cash_weight, bool)
+            or not isfinite(actual_cash_weight)
+            or set(actual_weights) - set(expected.values)
+            or any(
+                not isinstance(weight, (int, float))
+                or isinstance(weight, bool)
+                or not isfinite(weight)
+                or not 0 <= weight <= 1
+                for weight in actual_weights.values()
+            )
+            or not isclose(
+                sum(actual_weights.values()) + actual_cash_weight,
+                1.0,
+                rel_tol=1e-9,
+                abs_tol=1e-8,
+            )
+            or not isinstance(signal_equity, (int, float))
+            or isinstance(signal_equity, bool)
+            or not isfinite(signal_equity)
+            or signal_equity <= 0
+        ):
+            raise RuntimeError("Model backtest pre-event optimizer inputs are invalid.")
+        sector_exposures_by_session = strategy_config.get("sector_exposures_by_session", {})
+        if not isinstance(sector_exposures_by_session, dict):
+            raise RuntimeError("Model backtest point-in-time sector exposures are invalid.")
+        sector_exposures = sector_exposures_by_session.get(signal_session_text)
+        if strategy_config.get("max_sector_exposure") is not None:
+            if not isinstance(sector_exposures, dict) or not set(expected.values) <= set(
+                sector_exposures
+            ):
+                raise RuntimeError("Model backtest point-in-time sector exposures are incomplete.")
+            sector_exposures = {
+                symbol: sector_exposures[symbol] for symbol in expected.values
+            }
+        raw_caps = strategy_config.get("symbol_max_weights")
+        symbol_max_weights = (
+            None
+            if raw_caps is None
+            else {symbol: raw_caps[symbol] for symbol in expected.values if symbol in raw_caps}
+        )
+        if strategy_config["max_weight"] > 0.20 and set(symbol_max_weights or {}) != set(
+            expected.values
+        ):
+            raise RuntimeError(
+                "Model backtest per-symbol caps do not cover the optimizer universe."
+            )
+        try:
+            constraints = PortfolioConstraints(
+                signal_session=signal_session,
+                current_weights={
+                    symbol: actual_weights.get(symbol, 0.0) for symbol in expected.values
+                },
+                turnover_penalty=strategy_config["turnover_penalty"],
+                transaction_cost_model=cost_model,
+                min_cash_weight=strategy_config["min_cash_weight"],
+                symbol_max_weights=symbol_max_weights,
+                average_daily_dollar_volume=average_daily_dollar_volume(
+                    feature_bars, tuple(expected.values), signal_session
+                ),
+                portfolio_equity=signal_equity,
+                participation_rate=participation,
+                sector_exposures=sector_exposures,
+                max_sector_exposure=strategy_config.get("max_sector_exposure"),
+            )
+            targets = optimize_portfolio(
+                expected,
+                covariance_estimates[signal_session],
+                risk_aversion=strategy_config["risk_aversion"],
+                max_weight=strategy_config["max_weight"],
+                constraints=constraints,
+            )
+        except (KeyError, TypeError, ValueError) as error:
+            raise RuntimeError(
+                "Model backtest optimizer outputs cannot be recomputed from saved inputs."
+            ) from error
+        if (
+            not optimizer_value_matches(target_weights, dict(targets.weights))
+            or not optimizer_value_matches(cash_weight, targets.cash_weight)
+        ):
+            raise RuntimeError(
+                "Model backtest optimizer weights do not match the saved strategy."
+            )
+        expected_diagnostics = {
+            "expected_return_5d": targets.expected_return,
+            "expected_risk_5d": sqrt(max(0.0, targets.variance)),
+            "turnover_fraction": targets.turnover_fraction,
+            "estimated_cost_fraction": targets.estimated_cost_fraction,
+            "actual_sector_exposure": (
+                None
+                if targets.actual_sector_exposure is None
+                else dict(targets.actual_sector_exposure)
+            ),
+            "target_sector_exposure": (
+                None
+                if targets.target_sector_exposure is None
+                else dict(targets.target_sector_exposure)
+            ),
+            "sector_classifications": (
+                None
+                if sector_exposures is None
+                else {symbol: dict(sectors) for symbol, sectors in sector_exposures.items()}
+            ),
+        }
+        if not optimizer_value_matches(diagnostics, expected_diagnostics):
+            raise RuntimeError(
+                "Model backtest optimizer diagnostics do not match the saved strategy."
+            )
+
+    def metrics_match(actual: object, expected: object) -> bool:
+        if not isinstance(actual, dict):
+            return False
+        expected_values = asdict(expected)
+        if set(actual) != set(expected_values):
+            return False
+        return all(
+            serialized_value_matches(actual[field], value)
+            for field, value in expected_values.items()
+        )
+
+    try:
+        spy_bars = [
+            DailyOHLCV(
+                symbol="SPY",
+                session=date.fromisoformat(session),
+                open=bars_by_key[("SPY", session)]["open"],
+                high=bars_by_key[("SPY", session)]["high"],
+                low=bars_by_key[("SPY", session)]["low"],
+                close=bars_by_key[("SPY", session)]["close"],
+                volume=bars_by_key[("SPY", session)]["volume"],
+                adjusted_open=bars_by_key[("SPY", session)]["adjusted_open"],
+                adjusted_high=bars_by_key[("SPY", session)]["adjusted_high"],
+                adjusted_low=bars_by_key[("SPY", session)]["adjusted_low"],
+                adjusted_close=bars_by_key[("SPY", session)]["adjusted_close"],
+                adjusted_volume=bars_by_key[("SPY", session)].get("adjusted_volume"),
+            )
+            for session in sessions
+        ]
+        recomputed = analyze_backtest(
+            HistoricalBacktestResult(tuple(reconstructed_daily), reconstructed_ledger), spy_bars
+        )
+    except (KeyError, TypeError, ValueError) as error:
+        raise RuntimeError(
+            "Model backtest performance cannot be recomputed from saved inputs."
+        ) from error
+    expected_benchmark_curve = [
+        (point.session.isoformat(), point.equity) for point in recomputed.benchmark_equity
+    ]
+    if (
+        not metrics_match(performance.get("strategy"), recomputed.strategy)
+        or not metrics_match(performance.get("benchmark"), recomputed.benchmark)
+        or not serialized_value_matches(
+            performance.get("benchmark_relative_return"), recomputed.benchmark_relative_return
+        )
+        or not serialized_value_matches(
+            performance.get("tracking_error"), recomputed.tracking_error
+        )
+        or not serialized_value_matches(
+            performance.get("information_ratio"), recomputed.information_ratio
+        )
+        or len(benchmark_equity) != len(expected_benchmark_curve)
+        or any(
+            row.get("session") != expected_session
+            or not serialized_value_matches(row.get("equity"), expected_equity)
+            for row, (expected_session, expected_equity) in zip(
+                benchmark_equity, expected_benchmark_curve
+            )
+        )
+    ):
+        raise RuntimeError("Model backtest performance metrics do not match recomputed results.")
 
 
 def parse_args(
@@ -2392,7 +3518,10 @@ def main() -> None:
                         )
                         expect(market_panel.locator(".market-reports strong")).to_have_text(
                             ["Not loaded"] * 4
-                            + ["Unavailable — the API exposes a content fingerprint, not a dataset-version identifier."],
+                            + [
+                                "Unavailable — the API exposes a content fingerprint, "
+                                "not a dataset-version identifier."
+                            ],
                             timeout=10000,
                         )
 
@@ -2758,6 +3887,7 @@ def main() -> None:
                                 {
                                     "threshold": -1.0,
                                     "allocation_method": "mean_variance",
+                                    "max_weight": 0.20,
                                     "risk_aversion": 1.0,
                                     "turnover_penalty": 0.0,
                                     "min_cash_weight": 0.25,
@@ -2799,7 +3929,9 @@ def main() -> None:
                                 strategy_response.status != 201
                                 or strategy.get("name") != "Synthetic model optimized smoke"
                                 or saved_config.get("model_artifact_id") != model_id_text
+                                or saved_config.get("threshold") != -1.0
                                 or saved_config.get("allocation_method") != "mean_variance"
+                                or saved_config.get("max_weight") != 0.20
                                 or saved_config.get("risk_aversion") != 1.0
                                 or saved_config.get("turnover_penalty") != 0.0
                                 or saved_config.get("min_cash_weight") != 0.25
@@ -2810,6 +3942,19 @@ def main() -> None:
                                     f"HTTP {strategy_update_response.value.status}."
                                 )
                             strategy = exercise_strategy_ui_lifecycle(page, strategy)
+                            saved_config = strategy.get("config")
+                            if not isinstance(saved_config, dict):
+                                raise RuntimeError(
+                                    "Persisted model strategy configuration is invalid."
+                                )
+                            if (
+                                saved_config.get("threshold") != -1.0
+                                or saved_config.get("max_weight") != 0.20
+                            ):
+                                raise RuntimeError(
+                                    "Persisted model strategy lost its submitted threshold or "
+                                    "max weight."
+                                )
                             page.get_by_role("link", name="Backtesting").click()
                             wait_for_main_heading(page, "Backtesting")
                             page.locator("#backtesting").get_by_role(
@@ -2879,23 +4024,35 @@ def main() -> None:
                             optimized_artifact = optimized_export.json()
                             optimized_manifest = optimized_artifact.get("manifest", {})
                             target_rows = optimized_manifest.get("events", [])
-                            data_end = next_xnys_session(SMOKE_BACKTEST_END).isoformat()
+                            source_symbols, history_start, data_end = (
+                                _backtest_source_history_request(
+                                    SMOKE_BACKTEST_START, SMOKE_BACKTEST_END, saved_config
+                                )
+                            )
                             verification_bars = []
-                            for symbol in ("QLSMOKE", "SPY"):
+                            for symbol in source_symbols:
                                 bars_response = page.request.get(
                                     f"{BASE_URL}/api/market-data/{symbol}",
                                     params={
-                                        "start": SMOKE_BACKTEST_START.isoformat(),
-                                        "end": data_end,
+                                        "start": history_start.isoformat(),
+                                        "end": data_end.isoformat(),
                                     },
                                     timeout=30000,
                                 )
                                 if bars_response.status != 200:
                                     raise RuntimeError(
-                                        f"Could not verify {symbol} backtest bars: "
+                                        f"Could not fetch {symbol} source history: "
                                         f"HTTP {bars_response.status}."
                                     )
-                                verification_bars.extend(bars_response.json())
+                                symbol_bars = bars_response.json()
+                                if not isinstance(symbol_bars, list) or any(
+                                    not isinstance(row, dict) or row.get("symbol") != symbol
+                                    for row in symbol_bars
+                                ):
+                                    raise RuntimeError(
+                                        f"API returned invalid {symbol} source history."
+                                    )
+                                verification_bars.extend(symbol_bars)
                             validate_model_backtest_artifact(
                                 optimized_artifact,
                                 source_revision=source_revision,
@@ -2906,10 +4063,18 @@ def main() -> None:
                                 holdout_start=model_holdout_start,
                                 holdout_end=model_holdout_end,
                                 require_post_holdout=uses_t061_model,
+                                strategy_config=saved_config,
                                 eligible_symbols_by_session=saved_config.get(
                                     "eligible_symbols_by_session", {}
                                 ),
                                 bars=verification_bars,
+                            )
+                            _validate_registered_model_event_forecasts(
+                                page,
+                                target_rows,
+                                model_id=model_id_text,
+                                expected_bundle_version=expected_bundle_version,
+                                strategy_config=saved_config,
                             )
                             optimized_result_response = page.request.get(
                                 f"{BASE_URL}/api/backtests/{optimized_job_id}/result",
@@ -2918,12 +4083,35 @@ def main() -> None:
                             job_response = page.request.get(
                                 f"{BASE_URL}/api/backtests/{optimized_job_id}", timeout=30000
                             )
+                            completed_jobs_response = page.request.get(
+                                f"{BASE_URL}/api/backtests?limit=100&status=completed",
+                                timeout=30000,
+                            )
+                            completed_jobs = (
+                                completed_jobs_response.json()
+                                if completed_jobs_response.status == 200
+                                else []
+                            )
+                            completed_job_response = next(
+                                (
+                                    row
+                                    for row in completed_jobs
+                                    if isinstance(row, dict)
+                                    and row.get("id") == optimized_job_id
+                                ),
+                                None,
+                            )
                             if (
                                 optimized_result_response.status != 200
                                 or optimized_result_response.json() != optimized_artifact
                                 or job_response.status != 200
                                 or job_response.json().get("artifact_id")
                                 != optimized_artifact.get("run_id")
+                                or completed_jobs_response.status != 200
+                                or completed_job_response is None
+                                or completed_job_response.get("strategy_id") != strategy["id"]
+                                or completed_job_response.get("strategy_version")
+                                != strategy["version"]
                             ):
                                 raise RuntimeError(
                                     "Persisted result, export, and completed job are not "
@@ -3010,6 +4198,24 @@ def main() -> None:
                                 f"{BASE_URL}/api/backtests/{optimized_job_id}",
                                 timeout=30000,
                             )
+                            restarted_completed_jobs_response = page.request.get(
+                                f"{BASE_URL}/api/backtests?limit=100&status=completed",
+                                timeout=30000,
+                            )
+                            restarted_completed_jobs = (
+                                restarted_completed_jobs_response.json()
+                                if restarted_completed_jobs_response.status == 200
+                                else []
+                            )
+                            restarted_completed_job_response = next(
+                                (
+                                    row
+                                    for row in restarted_completed_jobs
+                                    if isinstance(row, dict)
+                                    and row.get("id") == optimized_job_id
+                                ),
+                                None,
+                            )
                             if (
                                 restarted_result.status != 200
                                 or restarted_result.json() != optimized_artifact
@@ -3017,6 +4223,12 @@ def main() -> None:
                                 or restarted_export.json() != optimized_artifact
                                 or restarted_job.status != 200
                                 or restarted_job.json().get("status") != "completed"
+                                or restarted_completed_jobs_response.status != 200
+                                or restarted_completed_job_response is None
+                                or restarted_completed_job_response.get("strategy_id")
+                                != strategy["id"]
+                                or restarted_completed_job_response.get("strategy_version")
+                                != strategy["version"]
                                 or restarted_job.json().get("artifact_id")
                                 != optimized_artifact.get("run_id")
                             ):
