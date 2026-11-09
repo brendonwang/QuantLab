@@ -1,5 +1,6 @@
 import importlib.util
 import unittest
+from datetime import date
 from pathlib import Path
 
 RUNNER_PATH = Path(__file__).resolve().parents[1] / "scripts" / "verify_alpaca_fixture_vertical.py"
@@ -10,6 +11,41 @@ SPEC.loader.exec_module(RUNNER)
 
 
 class AlpacaFixtureVerticalTests(unittest.TestCase):
+    def test_daily_table_expectations_cover_raw_and_adjusted_ohlcv(self):
+        row = (
+            date(2024, 1, 3),
+            99.0,
+            101.0,
+            98.0,
+            100.0,
+            10.0,
+            89.0,
+            91.0,
+            88.0,
+            90.0,
+            20.0,
+        )
+
+        rendered = RUNNER.expected_ui_daily_rows([row])
+
+        self.assertEqual(
+            RUNNER.DAILY_BAR_TABLE_CAPTION,
+            "Persisted daily bars · raw and adjusted OHLCV · price currency unspecified · "
+            "volume in shares",
+        )
+        self.assertEqual(
+            rendered,
+            [["2024-01-03", "99", "101", "98", "100", "10", "89", "91", "88", "90", "20"]],
+        )
+        self.assertEqual(len(rendered[0]), 11)
+
+    def test_daily_table_expectations_show_missing_adjusted_ohlcv(self):
+        rendered = RUNNER.expected_ui_daily_rows(
+            [(date(2024, 1, 3), 99, 101, 98, 100, 10, None, None, None, None, None)]
+        )
+
+        self.assertEqual(rendered[0][6:], ["—"] * 5)
+
     def test_browser_runner_supports_colab_linux_and_macos_arm64(self):
         RUNNER.require_supported_browser_platform("Linux", "x86_64")
         RUNNER.require_supported_browser_platform("Darwin", "arm64")
@@ -20,51 +56,51 @@ class AlpacaFixtureVerticalTests(unittest.TestCase):
                 with self.assertRaisesRegex(SystemExit, "Colab/Linux or macOS ARM64"):
                     RUNNER.require_supported_browser_platform(system, machine)
 
-    def test_quality_report_expects_the_deliberately_omitted_start_session(self):
+    def test_quality_report_expects_a_complete_verified_synthetic_interval(self):
         fingerprint = "a" * 64
         quality = {
             "symbol": "SPY",
             "start": RUNNER.START.isoformat(),
             "end": RUNNER.END.isoformat(),
-            "valid": False,
+            "valid": True,
             "expected_sessions": 3,
-            "observed_sessions": 2,
-            "missing_sessions": ["2024-01-02"],
+            "observed_sessions": 3,
+            "missing_sessions": [],
             "duplicate_sessions": [],
             "unexpected_sessions": [],
             "corporate_actions_status_counts": {
                 "unknown": 0,
-                "snapshot": 2,
-                "verified": 0,
+                "snapshot": 0,
+                "verified": 3,
             },
             "snapshot_sha256": fingerprint,
         }
 
         self.assertEqual(
-            RUNNER.assert_fixture_quality_report(quality, fingerprint), fingerprint
+            RUNNER.assert_synthetic_quality_report(quality, fingerprint), fingerprint
         )
 
-    def test_quality_report_diagnostics_name_each_mismatched_field(self):
+    def test_synthetic_quality_report_names_each_mismatched_field(self):
         quality = {
             "symbol": "QQQ",
-            "start": RUNNER.SESSION.isoformat(),
-            "end": RUNNER.SESSION.isoformat(),
-            "valid": True,
+            "start": RUNNER.START.isoformat(),
+            "end": RUNNER.END.isoformat(),
+            "valid": False,
             "expected_sessions": 3,
             "observed_sessions": 2,
-            "missing_sessions": ["2024-01-02"],
+            "missing_sessions": [RUNNER.START.isoformat()],
             "duplicate_sessions": [],
             "unexpected_sessions": [],
             "corporate_actions_status_counts": {
-                "unknown": 0,
-                "snapshot": 1,
+                "unknown": 1,
+                "snapshot": 0,
                 "verified": 1,
             },
             "snapshot_sha256": "b" * 64,
         }
 
         with self.assertRaises(AssertionError) as raised:
-            RUNNER.assert_fixture_quality_report(quality, "a" * 64)
+            RUNNER.assert_synthetic_quality_report(quality, "a" * 64)
 
         message = str(raised.exception)
         self.assertIn("'valid'", message)

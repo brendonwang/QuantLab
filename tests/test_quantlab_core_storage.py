@@ -1,9 +1,11 @@
 from dataclasses import replace
 from datetime import date
+from threading import Event, Thread, current_thread
 from unittest.mock import patch
 
 import duckdb
 import pytest
+import quantlab_core.storage as storage
 from quantlab_core import (
     CorporateActionEvent,
     DailyOHLCV,
@@ -374,3 +376,70 @@ def test_failed_parquet_recovery_preserves_snapshot_for_retry(tmp_path):
         with pytest.raises(duckdb.Error):
             ParquetMarketDataStore(database)
         assert parquet.read_bytes() == invalid_snapshot
+
+
+def test_nested_store_open_fails_fast_without_poisoning_the_outer_store(tmp_path):
+    database = tmp_path / "market.duckdb"
+    bar = DailyOHLCV("SPY", date(2024, 1, 2), 100, 102, 99, 101, 50, "p", "l")
+
+    with ParquetMarketDataStore(database) as store:
+        store.put([bar])
+        with pytest.raises(RuntimeError, match="nested market-data store opens"):
+            ParquetMarketDataStore(database)
+        assert store.get_daily("SPY", bar.session, bar.session) == (bar,)
+
+    with ParquetMarketDataStore(database) as store:
+        assert store.get_daily("SPY", bar.session, bar.session) == (bar,)
+
+
+def test_store_instances_serialize_database_and_snapshot_access(tmp_path):
+    database = tmp_path / "market.duckdb"
+    first_opened = Event()
+    release_first = Event()
+    second_waiting_for_lock = Event()
+    second_opened = Event()
+    errors = []
+
+    real_flock = storage.fcntl.flock
+
+    def track_second_lock_attempt(descriptor, operation):
+        if current_thread().name == "second-market-store":
+            second_waiting_for_lock.set()
+        return real_flock(descriptor, operation)
+
+    def hold_first_store():
+        try:
+            with ParquetMarketDataStore(database):
+                first_opened.set()
+                if not release_first.wait(5):
+                    errors.append(TimeoutError("first store was not released"))
+        except Exception as error:
+            errors.append(error)
+
+    def open_second_store():
+        try:
+            with ParquetMarketDataStore(database):
+                second_opened.set()
+        except Exception as error:
+            errors.append(error)
+
+    with patch("quantlab_core.storage.fcntl.flock", side_effect=track_second_lock_attempt):
+        first = Thread(target=hold_first_store, name="first-market-store")
+        first.start()
+        assert first_opened.wait(5)
+
+        second = Thread(target=open_second_store, name="second-market-store")
+        second.start()
+        try:
+            assert second_waiting_for_lock.wait(5)
+            assert not second_opened.wait(0.1)
+        finally:
+            release_first.set()
+
+        assert second_opened.wait(5)
+        first.join(5)
+        second.join(5)
+
+    assert not first.is_alive()
+    assert not second.is_alive()
+    assert errors == []

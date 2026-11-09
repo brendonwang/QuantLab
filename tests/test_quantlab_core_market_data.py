@@ -635,6 +635,60 @@ class MarketDataTests(unittest.TestCase):
         self.assertEqual(second_query["page_token"], ["actions-page-2"])
         self.assertNotIn("secret", action_requests[0].full_url)
 
+    def test_alpaca_filters_supported_actions_by_effective_date(self):
+        class Response:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                pass
+
+            def read(self):
+                return json.dumps(
+                    {
+                        "corporate_actions": {
+                            "cash_dividends": [
+                                {
+                                    "id": "00000000-0000-0000-0000-000000000021",
+                                    "symbol": "SPY",
+                                    "cusip": "123456789",
+                                    "rate": 0.1,
+                                    "special": False,
+                                    "foreign": False,
+                                    "process_date": "2024-01-03",
+                                    "ex_date": "2024-01-02",
+                                    "currency": "USD",
+                                },
+                                {
+                                    "id": "00000000-0000-0000-0000-000000000022",
+                                    "symbol": "SPY",
+                                    "cusip": "123456789",
+                                    "rate": 0.25,
+                                    "special": False,
+                                    "foreign": False,
+                                    "process_date": "2024-01-03",
+                                    "ex_date": "2024-01-03",
+                                    "currency": "USD",
+                                },
+                            ]
+                        },
+                        "next_page_token": None,
+                    }
+                ).encode()
+
+        session = date(2024, 1, 3)
+        with patch("quantlab_core.market_data.urlopen", return_value=Response()):
+            actions = AlpacaMarketDataProvider("key", "secret")._get_corporate_actions(
+                "SPY", session, session
+            )
+
+        self.assertEqual(set(actions), {session})
+        self.assertEqual(actions[session][0], 0.25)
+        self.assertEqual(
+            [event.event_id for event in actions[session][2]],
+            ["00000000-0000-0000-0000-000000000022"],
+        )
+
     def test_alpaca_incomplete_action_snapshot_is_blocked_from_backtest(self):
         class Response:
             def __init__(self, payload):

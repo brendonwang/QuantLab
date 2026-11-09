@@ -1,28 +1,68 @@
 """Local Parquet persistence and DuckDB queries for daily bars."""
 
+import fcntl
 import json
 import os
 import shutil
+import stat
 import tempfile
 from datetime import date, datetime
 from pathlib import Path
+from threading import Lock, get_ident
 from typing import Iterable
 
 import duckdb
 
 from .market_data import CorporateActionEvent, DailyOHLCV, _symbol
 
+_active_market_data_stores: set[tuple[int, Path]] = set()
+_active_market_data_stores_lock = Lock()
+
 
 class ParquetMarketDataStore:
     """Store daily bars in a local DuckDB catalog backed by Parquet."""
 
     def __init__(self, database: str | Path) -> None:
-        path = Path(database)
+        path = Path(database).resolve()
         path.parent.mkdir(parents=True, exist_ok=True)
         self._parquet_path = path.with_suffix(".parquet")
-        self._connection = duckdb.connect(str(path))
-        self._connection.execute("BEGIN TRANSACTION")
+        self._lock_key = (get_ident(), path)
+        with _active_market_data_stores_lock:
+            if self._lock_key in _active_market_data_stores:
+                raise RuntimeError(
+                    "nested market-data store opens for the same database are not supported"
+                )
+        self._lock_file = None
+        self._lock_key_registered = False
+        lock_path = path.with_name(f"{path.name}.lock")
+        # Opening reconciles DuckDB with Parquet, so serialize the full store lifetime.
+        descriptor = os.open(
+            lock_path,
+            os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0),
+            0o600,
+        )
         try:
+            lock_stat = os.fstat(descriptor)
+            if not stat.S_ISREG(lock_stat.st_mode) or lock_stat.st_nlink != 1:
+                raise RuntimeError(f"refusing unsafe market-data lock file: {lock_path}")
+            self._lock_file = os.fdopen(descriptor, "a+b")
+            descriptor = -1
+            fcntl.flock(self._lock_file.fileno(), fcntl.LOCK_EX)
+            with _active_market_data_stores_lock:
+                _active_market_data_stores.add(self._lock_key)
+            self._lock_key_registered = True
+        except Exception:
+            if descriptor >= 0:
+                os.close(descriptor)
+            self._release_lock()
+            raise
+        try:
+            self._connection = duckdb.connect(str(path))
+        except Exception:
+            self._release_lock()
+            raise
+        try:
+            self._connection.execute("BEGIN TRANSACTION")
             had_table = self._connection.execute(
                 "SELECT count(*) FROM information_schema.tables WHERE table_name = 'daily_bars'"
             ).fetchone()[0]
@@ -123,17 +163,39 @@ class ParquetMarketDataStore:
                 )
             self._connection.execute("COMMIT")
         except Exception:
-            self._connection.execute("ROLLBACK")
-            self._connection.close()
+            try:
+                self._connection.execute("ROLLBACK")
+            except Exception:
+                pass
+            try:
+                self._connection.close()
+            finally:
+                self._release_lock()
             raise
         try:
             self._write_snapshot()
         except Exception:
-            self._connection.close()
+            try:
+                self._connection.close()
+            finally:
+                self._release_lock()
             raise
 
     def close(self) -> None:
-        self._connection.close()
+        try:
+            self._connection.close()
+        finally:
+            self._release_lock()
+
+    def _release_lock(self) -> None:
+        lock_file = self._lock_file
+        self._lock_file = None
+        if self._lock_key_registered:
+            with _active_market_data_stores_lock:
+                _active_market_data_stores.discard(self._lock_key)
+            self._lock_key_registered = False
+        if lock_file is not None:
+            lock_file.close()
 
     def __enter__(self) -> "ParquetMarketDataStore":
         return self

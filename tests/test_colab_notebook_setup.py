@@ -83,6 +83,127 @@ class ColabNotebookSetupTests(unittest.TestCase):
         self.assertIn('with zipfile.ZipFile(archive_path, "x"', export)
         self.assertIn("if archive_path.exists() or archive_path.is_symlink():", export)
 
+    def test_verification_checks_write_isolated_logs_recorded_in_manifest(self):
+        source_sha = "d" * 40
+        recorder = notebook_cell_source("0371f3240d314d0e")
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            namespace = {
+                "DEST": root,
+                "SOURCE_REVISION": source_sha,
+                "_COLAB_LOCK_ROOT": root,
+                "_COLAB_VERIFICATION_ROOT": root,
+                "_COLAB_RUNTIME_SESSION_ID": "local-session",
+                "_COLAB_RUNTIME_EVIDENCE": {
+                    "runtime_session_id": "local-session",
+                    "runtime_tier": {
+                        "value": "free",
+                        "status": "operator_attested",
+                        "evidence": "operator_attestation",
+                    },
+                    "separate_runtime": {"status": "unverified", "evidence": None},
+                    "setup_state_classification": {"classification": "unverified"},
+                },
+            }
+            exec(compile(recorder, "<verification recorder harness>", "exec"), namespace)
+            namespace["record_verification_check"] = (
+                lambda check_name, **kwargs: source_sha
+            )
+
+            def mocked_run(command, **kwargs):
+                if command == ["git", "rev-parse", "HEAD"]:
+                    return SimpleNamespace(returncode=0, stdout=source_sha)
+                if command == ["git", "status", "--porcelain"]:
+                    return SimpleNamespace(returncode=0, stdout="")
+                self.assertEqual(command[0], "local-check")
+                kwargs["stdout"].write(f"ONLY_{command[1]}\n")
+                return SimpleNamespace(returncode=0)
+
+            with patch.object(subprocess, "run", side_effect=mocked_run):
+                namespace["run_verification_check"](
+                    "first-check", ["local-check", "FIRST"]
+                )
+                namespace["run_verification_check"](
+                    "second-check", ["local-check", "SECOND"]
+                )
+
+            manifest_path = namespace["_VERIFICATION_PATHS"][source_sha]
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            results = manifest["results"]
+            self.assertEqual(
+                [result["check"] for result in results],
+                ["first-check", "second-check"],
+            )
+            log_paths = [Path(result["log_path"]) for result in results]
+            self.assertEqual(len(set(log_paths)), 2)
+            self.assertTrue(all(path.is_file() for path in log_paths))
+            first_log, second_log = (
+                path.read_text(encoding="utf-8") for path in log_paths
+            )
+            self.assertIn("ONLY_FIRST", first_log)
+            self.assertNotIn("ONLY_SECOND", first_log)
+            self.assertIn("ONLY_SECOND", second_log)
+            self.assertNotIn("ONLY_FIRST", second_log)
+
+    def test_verification_evidence_export_includes_each_check_log(self):
+        notebook = json.loads(NOTEBOOK.read_text(encoding="utf-8"))
+        export = next(
+            "".join(cell.get("source", []))
+            for cell in notebook["cells"]
+            if 'archive.writestr("index.json", index)'
+            in "".join(cell.get("source", []))
+        )
+        source_sha = "e" * 40
+        run_id = "20261108T000000Z-test"
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            log_paths = [
+                root / f"quantlab-verification-{source_sha}-{run_id}-first.log",
+                root / f"quantlab-verification-{source_sha}-{run_id}-second.log",
+            ]
+            for index, path in enumerate(log_paths):
+                path.write_text(f"check {index}\n", encoding="utf-8")
+            manifest_path = root / (
+                f"quantlab-verification-{source_sha}-{run_id}.json"
+            )
+            manifest_path.write_text(
+                json.dumps(
+                    {
+                        "source_sha": source_sha,
+                        "results": [
+                            {
+                                "source_sha": source_sha,
+                                "check": f"check-{index}",
+                                "log_path": str(path),
+                            }
+                            for index, path in enumerate(log_paths)
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            namespace = {
+                "verification_root": root,
+                "_COLAB_VERIFICATION_ROOT": root,
+                "_VERIFICATION_PATHS": {source_sha: manifest_path},
+                "_VERIFICATION_RUN_ID": run_id,
+            }
+            source = export.replace('Path("/content")', "verification_root")
+            exec(compile(source, "<verification evidence export>", "exec"), namespace)
+
+            archives = list(root.glob("quantlab-verification-evidence-*.zip"))
+            self.assertEqual(len(archives), 1)
+            with zipfile.ZipFile(archives[0], "r") as archive:
+                members = set(archive.namelist())
+                self.assertIn(f"{source_sha}/{manifest_path.name}", members)
+                for path in log_paths:
+                    self.assertIn(f"{source_sha}/{path.name}", members)
+                index = json.loads(archive.read("index.json"))
+                archived_files = {record["file"] for record in index["records"]}
+                self.assertTrue({path.name for path in log_paths} <= archived_files)
+
     def test_t061_synthetic_hpo_browser_gate_reuses_pinned_generated_outputs(self):
         notebook = json.loads(NOTEBOOK.read_text(encoding="utf-8"))
         cells = ["".join(cell.get("source", [])) for cell in notebook["cells"]]
@@ -875,7 +996,7 @@ class ColabNotebookSetupTests(unittest.TestCase):
                     namespace["run_verification_check"](
                         "unattested-tier-harness", ["local-check"]
                     )
-                pending_manifest_path = namespace["_VERIFICATION_PATHS"][source_sha][1]
+                pending_manifest_path = namespace["_VERIFICATION_PATHS"][source_sha]
                 pending_manifest = json.loads(
                     pending_manifest_path.read_text(encoding="utf-8")
                 )
@@ -892,7 +1013,7 @@ class ColabNotebookSetupTests(unittest.TestCase):
                 )
 
             self.assertEqual(len(lock_conflicts), 1)
-            manifest_path = namespace["_VERIFICATION_PATHS"][source_sha][1]
+            manifest_path = namespace["_VERIFICATION_PATHS"][source_sha]
             manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
             self.assertEqual(manifest["results"][0]["status"], "pending")
             self.assertEqual(manifest["results"][1]["status"], "passed")
@@ -1054,7 +1175,7 @@ class ColabNotebookSetupTests(unittest.TestCase):
                         "release-clean-runtime-setup", clean_command, cwd=root
                     )
 
-            manifest_path = namespace["_VERIFICATION_PATHS"][source_sha][1]
+            manifest_path = namespace["_VERIFICATION_PATHS"][source_sha]
             manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
             self.assertEqual(
                 [result["status"] for result in manifest["results"]],
@@ -1133,7 +1254,7 @@ class ColabNotebookSetupTests(unittest.TestCase):
                         cwd=root,
                     )
 
-            manifest_path = namespace["_VERIFICATION_PATHS"][source_sha][1]
+            manifest_path = namespace["_VERIFICATION_PATHS"][source_sha]
             manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
             self.assertEqual(len(manifest["results"]), 1)
             self.assertEqual(manifest["results"][0]["status"], "pending")
@@ -1174,7 +1295,7 @@ class ColabNotebookSetupTests(unittest.TestCase):
             log_path = root / "existing-run.log"
             manifest_path = root / "existing-run.json"
             manifest_path.write_text('{"sentinel":"preserve"}\n', encoding="utf-8")
-            namespace["_VERIFICATION_PATHS"][source_sha] = (log_path, manifest_path)
+            namespace["_VERIFICATION_PATHS"][source_sha] = manifest_path
             namespace["_VERIFICATION_RESULTS"][source_sha] = []
             namespace["_VERIFICATION_RELEASE_GATES"][source_sha] = [
                 {
@@ -1665,28 +1786,6 @@ class ColabNotebookSetupTests(unittest.TestCase):
                 "ALPACA_MARKET_DATA_RIGHTS_REVIEW_JSON",
             ),
         )
-        test_only_review = next(
-            ast.literal_eval(node.value)
-            for node in tree.body
-            if isinstance(node, ast.Assign)
-            and any(
-                isinstance(target, ast.Name)
-                and target.id == "TEST_ONLY_RIGHTS_REVIEW"
-                for target in node.targets
-            )
-        )
-        self.assertEqual(test_only_review["provider"], "Alpaca")
-        self.assertIn("fixture-only", test_only_review["plan_tier"])
-        self.assertIn("no rights claim", test_only_review["plan_tier"])
-        self.assertIn("fixture.alpaca.markets", test_only_review["terms_url"])
-        self.assertEqual(
-            (
-                test_only_review["local_retention_allowed"],
-                test_only_review["derived_artifacts_allowed"],
-                test_only_review["cloud_processing_allowed"],
-            ),
-            (True, False, False),
-        )
         nonaffirmative_review = next(
             ast.literal_eval(node.value)
             for node in tree.body
@@ -1714,7 +1813,7 @@ class ColabNotebookSetupTests(unittest.TestCase):
             if isinstance(node, ast.Constant) and isinstance(node.value, str)
         }
         self.assertIn(
-            "Unverified operator attestation. This does not establish legal clearance.",
+            "provider review must permit persistent market-data retention",
             runner_strings,
         )
         source = runner.read_text(encoding="utf-8")
@@ -1728,75 +1827,69 @@ class ColabNotebookSetupTests(unittest.TestCase):
             'query.get("end") != [f"{END.isoformat()}T23:59:59Z"]',
             'query.get("adjustment") != [expected_adjustment]',
             'query.get("data_quality") != ["complete"]',
+            '"QUANTLAB_DISABLE_CREDENTIAL_LOOKUPS": "1"',
             'len(fixture_calls) != len(expected_requests)',
-            # Both fail-closed paths use one assertion for HTTP 503, no job, and no provider call.
+            # Rejected requests cover absent and explicitly nonaffirmative reviews.
             'assert_no_job_and_provider_call("no_review")',
+            '"nonaffirmative_review"',
             'if response.status != 503:',
             'if job_response.status != 404:',
             'if fixture_calls:',
-            'no_credentials_response.json().get("detail") != (',
-            '"market-data provider is not configured"',
-            # Direct, nonaffirmative ingestion is compared across UI, API, DuckDB, and Parquet.
+            # Low-level all-false fixture values remain local to storage and are hidden by APIs/UI.
             'rights_review_json=NONAFFIRMATIVE_TEST_REVIEW_JSON',
             'bar.rights_review_json != NONAFFIRMATIVE_TEST_REVIEW_JSON',
             '!= [NONAFFIRMATIVE_TEST_REVIEW_JSON]',
-            'bar["operator_rights_attestation"]',
-            '!= NONAFFIRMATIVE_TEST_REVIEW',
-            'bar.get("operator_rights_attestation")',
-            'nonaffirmative_ui_rows != expected_daily_rows',
-            'nonaffirmative_ui_events != expected_event_rows',
-            'local retention not permitted by operator review',
-            'derived artifacts not permitted by operator review',
-            'cloud processing not permitted by operator review',
+            'nonaffirmative_response.status != 403',
+            'nonaffirmative_quality_response.status != 403',
+            'search_response.json() != []',
             'bar_rows(nonaffirmative_persisted) != expected_rows',
             'parquet_bar_rows(nonaffirmative_parquet) != expected_rows',
-            'bar_rows(nonaffirmative_api_bars) != expected_rows',
             'event_rows(nonaffirmative_persisted) != expected_event_rows',
             'parquet_event_rows(nonaffirmative_parquet)',
-            'event_rows(nonaffirmative_api_bars) != expected_event_rows',
+            'nonaffirmative_fingerprint = input_bars_sha256(',
+            'nonaffirmative_parquet_fingerprint = input_bars_sha256(',
+            'nonaffirmative_parquet_fingerprint',
+            '"nonaffirmative_fixture_snapshot_sha256"',
+            'rights_alert.inner_text() != (',
+            'section.locator(".chart-wrap").count()',
+            'table", name=DAILY_BAR_TABLE_CAPTION',
             # Full-range replacement removes the omitted Jan 2 bar and its stale action.
-            'bar.session == START',
             'event.event_id == STALE_ACTION_ID',
-            'START in nonaffirmative_sessions',
-            'STALE_ACTION_ID in nonaffirmative_event_ids',
-            'START in sessions for sessions in (',
-            'persisted_sessions, api_sessions, parquet_sessions',
-            'STALE_ACTION_ID in event_ids',
-            'persisted_event_ids, api_event_ids, parquet_event_ids',
-            # Legacy QQQ remains unknown in API and storage; the browser renders its unknown count.
-            'legacy_api_bars[0]["corporate_actions_status"] != "unknown"',
+            'cleared_fixture = store.get_daily("SPY", START, END)',
+            'is_verified_synthetic_bar(bar)',
+            'input_bars_sha256(parquet_bars)',
+            'assert_synthetic_quality_report(',
+            'bar.get("synthetic_provenance_json")',
+            'synthetic_ui_rows != expected_ui_daily_rows(bar_rows(persisted))',
+            # Unattested legacy QQQ remains unknown in storage and blocked at read APIs.
             'legacy_persisted[0].corporate_actions_status != "unknown"',
             'legacy_parquet.get_column(',
-            'queued_legacy_bars[0]["corporate_actions_status"]',
-            'queued_legacy_persisted[0].corporate_actions_status',
-            '0 verified · 0 snapshot · 1 unknown rows',
-            'section.get_by_label("Instrument symbol").fill("QQQ")',
+            'legacy_api_response.status != 403',
+            'legacy_quality_response.status != 403',
             # Snapshot status, fingerprint, and target-write absence are explicit runner checks.
             'bar.corporate_actions_status != "snapshot"',
-            '"snapshot": len(RETURNED_SESSIONS)',
-            '"corporate_actions_status_counts": {',
+            '"verified": len(SESSIONS)',
             '"snapshot_sha256": persisted_fingerprint',
             'if quality.get(name) != value',
-            'observations["snapshot_sha256"] = assert_fixture_quality_report(',
-            'quality, input_bars_sha256(persisted)',
+            'observations["snapshot_sha256"] = assert_synthetic_quality_report(',
+            'quality, fingerprint',
             'SHA-256 fingerprint of bars currently stored in the ',
             'if request.method in {"POST", "PUT", "PATCH", "DELETE"}:',
             'for part in ("order", "portfolio", "target")',
-            'page.on("request", record_target_write)',
+            'page.route("**/api/**", guard_target_write)',
+            'route.abort()',
+            'route.continue_()',
             'if target_writes:',
+            '"ALPACA_FIXTURE_HTTP_CALLS="',
         )
         for expected in runner_contract:
             with self.subTest(runner_contract=expected):
                 self.assertIn(expected, source)
-        self.assertRegex(
-            source,
-            r'assert_no_job_and_provider_call\(\s*"no_credentials"\s*\)',
-        )
         self.assertIn('"next_page_token": "bars-page-2"', source)
         self.assertIn('"forward_splits": [forward_split]', source)
         self.assertIn('"quantlab_core.market_data.urlopen"', source)
         self.assertIn(
-            'with patch("app.main.get_credential", side_effect=fixture_credential)',
+            'with patch("app.main.get_credential", return_value=None)',
             source,
         )
 

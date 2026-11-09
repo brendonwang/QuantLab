@@ -5184,6 +5184,36 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(response.status_code, 403)
         self.assertNotIn("close", response.text)
 
+    def test_market_data_get_withholds_legacy_alpaca_bars_without_visualization_scope(self):
+        bar = DailyOHLCV(
+            "SPY",
+            date(2024, 1, 2),
+            10,
+            12,
+            9,
+            11,
+            100,
+            "Alpaca",
+            "Alpaca historical bars feed=iex; adjustment=all; rights unverified",
+            rights_review_json=json.dumps(
+                json.loads(ALPACA_REVIEW), sort_keys=True, separators=(",", ":")
+            ),
+            data_origin="provider_api",
+        )
+        with ParquetMarketDataStore(
+            Path(self.temp_dir.name) / "market-data" / "market.duckdb"
+        ) as store:
+            store.put((bar,))
+
+        response = self.client.get(
+            "/api/market-data/SPY?start=2024-01-02&end=2024-01-02"
+        )
+        self.assertEqual(response.status_code, 403, response.text)
+        self.assertEqual(
+            response.json(),
+            {"detail": "market-data review does not affirm local visualization"},
+        )
+
     def test_market_data_get_withholds_legacy_unreviewed_and_misprovenanced_bars(self):
         legacy = DailyOHLCV(
             "AAA",

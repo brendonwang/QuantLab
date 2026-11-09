@@ -62,6 +62,34 @@ test("Market Data table headers declare their column scope", () => {
   assert.match(source, /<th scope="col" aria-label="ACTIONS"><\/th>/);
 });
 
+test("stored daily bars render raw and adjusted OHLCV with scoped headers", () => {
+  const tableStart = source.indexOf("<caption>Persisted daily bars");
+  const tableEnd = source.indexOf("</table>", tableStart);
+  assert.ok(tableStart >= 0 && tableEnd > tableStart);
+  const table = source.slice(tableStart, tableEnd);
+  for (const header of [
+    "Session",
+    "Raw open",
+    "Raw high",
+    "Raw low",
+    "Raw close",
+    "Raw volume (shares)",
+    "Adjusted open",
+    "Adjusted high",
+    "Adjusted low",
+    "Adjusted close",
+    "Adjusted volume (shares)",
+  ]) {
+    assert.ok(table.includes(`<th scope="col">${header}</th>`), `missing column header: ${header}`);
+  }
+  for (const field of ["session", "open", "high", "low", "close", "volume"]) {
+    assert.ok(table.includes(`<td>{bar.${field}}</td>`), `raw ${field} is not rendered`);
+  }
+  for (const field of ["adjusted_open", "adjusted_high", "adjusted_low", "adjusted_close", "adjusted_volume"]) {
+    assert.ok(table.includes(`<td>{bar.${field} ?? "—"}</td>`), `adjusted ${field} is not rendered`);
+  }
+});
+
 test("stored-symbol and corporate-action tables have identifying captions", () => {
   assert.match(source, /<caption>Locally stored symbols matching the search<\/caption>/);
   assert.match(source, /<caption>Corporate actions reported in persisted daily bars<\/caption>/);
