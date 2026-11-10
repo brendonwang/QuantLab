@@ -1,0 +1,8 @@
+HEAD=cbd40818befd7130a0faf7531ae38df1d400cfb3
+PLATFORM=Darwin 25.5.0 arm64
+uv 0.11.14 (3fdfdc7d4 2026-05-12 aarch64-apple-darwin)
+COMMAND=uv run --no-sync --locked --offline --package quantlab-api python scripts/verify_macos_arm64.py --source-sha cbd40818befd7130a0faf7531ae38df1d400cfb3
+TMPDIR=/private/tmp/quantlab-arm64-cbd40818-retry.pAc0wC
+UV_CACHE_DIR=/private/tmp/quantlab-arm64-cbd40818-retry.pAc0wC/uv-cache
+PROVIDER_BROKER_CREDENTIALS=unset (clean environment)
+EXIT_CODE=0

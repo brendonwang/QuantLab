@@ -1670,6 +1670,18 @@ class ColabNotebookSetupTests(unittest.TestCase):
             "Set `QUANTLAB_BROWSER_SECTIONS` to a comma-separated list of changed sections",
             targeted_browser_instructions,
         )
+        self.assertIn(
+            "Reuse an existing static export only when compatibility with the pinned full source SHA is already established",
+            targeted_browser_instructions,
+        )
+        self.assertIn(
+            "If no compatible export is established or the export is missing, run the static build/export-validation cell in Colab at the pinned source SHA.",
+            targeted_browser_instructions,
+        )
+        self.assertIn(
+            "Do not count an incompatibility failure as a passed browser check.",
+            targeted_browser_instructions,
+        )
         self.assertIn("uploads two synthetic bars through the UI", targeted_browser_instructions)
         self.assertIn("provider/license labels remain unverified", targeted_browser_instructions)
         self.assertIn("does not contact an external data provider", targeted_browser_instructions)
