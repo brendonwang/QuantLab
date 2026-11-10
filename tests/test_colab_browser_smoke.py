@@ -3969,27 +3969,36 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         with self.assertRaisesRegex(AssertionError, "single column at 320px"):
             TARGETED.check_market_controls_single_column(page, 320)
 
-    def test_market_data_targeted_browser_checks_csv_import_persistence_and_unverified_labels(self):
+    def test_market_data_targeted_browser_csv_import_fails_closed_without_rights_review(self):
         source = TARGETED_SCRIPT.read_text(encoding="utf-8")
         panel = SCRIPT.parents[1] / "apps" / "web" / "app" / "market-data-panel.tsx"
         panel_source = panel.read_text(encoding="utf-8")
+        isolated_environment = source.split("def isolated_server_environment(", 1)[1].split(
+            "\ndef ", 1
+        )[0]
 
         self.assertIn("def check_market_data_csv_import(page, base_url:", source)
         self.assertIn('aria-label="CSV provider"', panel_source)
-        self.assertIn('section.get_by_label("CSV provider").select_option("tiingo")', source)
+        self.assertIn('aria-label="Alpaca CSV feed"', panel_source)
+        self.assertIn('section.get_by_label("CSV provider").select_option("alpaca")', source)
+        self.assertIn('section.get_by_label("Alpaca CSV feed").select_option("iex")', source)
         self.assertNotIn('get_by_label("CSV provider label")', source)
-        self.assertIn('/api/market-data/{symbol}/quality?start={start}&end={end}', source)
-        self.assertIn('"operator_rights_attestation"] is not None', source)
-        self.assertIn('"data_origin"] != "operator_csv"', source)
-        self.assertIn('bar["corporate_actions_status"] != "unknown"', source)
-        self.assertIn("Corporate-action status is unverified for some or all rows.", source)
-        self.assertIn("Mark a row verified only as an operator attestation", source)
-        self.assertIn('Operator-supplied CSV (unverified)', source)
-        self.assertIn('"These labels do not establish legal clearance."', source)
-        self.assertIn("0 of 2 returned bars have an attestation; 2 have none", source)
+        self.assertIn('"TIINGO_RIGHTS_REVIEW_JSON"', isolated_environment)
+        self.assertIn('"ALPACA_MARKET_DATA_RIGHTS_REVIEW_JSON"', isolated_environment)
+        self.assertIn("env.pop(name, None)", isolated_environment)
+        self.assertIn("if response.status != 503:", source)
+        self.assertIn('response.request.headers.get("content-type") != "text/csv"', source)
+        self.assertIn("response.request.post_data != csv_text", source)
+        self.assertIn('"start": [start]', source)
+        self.assertIn('"end": [end]', source)
+        self.assertIn('"provider": [provider]', source)
+        self.assertIn('"license": [license_label]', source)
+        self.assertIn('"feed": ["iex"]', source)
+        self.assertIn("response.json().get(\"detail\")", source)
+        self.assertIn("configured provider review must permit persistent market-data retention", source)
+        self.assertIn('section.get_by_role("alert").filter(', source)
+        self.assertIn("if bars_response.json() != []:", source)
         self.assertIn("check_market_data_csv_import(page, base_url)", source)
-        self.assertIn('"Synthetic browser fixture"', source)
-        self.assertIn('"Generated synthetic data; test only"', source)
 
     def test_synthetic_market_data_smoke_checks_quality_and_fingerprint_in_ui(self):
         source = SCRIPT.read_text(encoding="utf-8")
