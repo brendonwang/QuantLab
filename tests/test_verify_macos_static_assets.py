@@ -13,6 +13,18 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from scripts import verify_macos_static_assets
 
 
+def test_static_asset_verifier_rejects_homepage_without_local_assets(tmp_path: Path) -> None:
+    static_export = tmp_path / "export"
+    static_export.mkdir()
+    homepage = tmp_path / "index.html"
+    homepage.write_text('<script src="https://cdn.example/app.js"></script>', encoding="utf-8")
+
+    with pytest.raises(ValueError, match="homepage references no local static assets"):
+        verify_macos_static_assets.verify_static_assets(
+            static_export, homepage, "http://127.0.0.1:8765"
+        )
+
+
 def test_static_asset_verifier_catches_broken_packaged_asset_response(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -40,6 +40,8 @@ def verify_static_assets(static_export: Path, homepage: Path, base_url: str) -> 
             raise ValueError(f"Installed app served different bytes for static asset {url!r}")
         count += 1
 
+    if not count:
+        raise ValueError("homepage references no local static assets")
     return count
 
 

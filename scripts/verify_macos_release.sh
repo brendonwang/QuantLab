@@ -129,8 +129,9 @@ STATIC_EXPORT=${QUANTLAB_STATIC_EXPORT:-"$TEST_ROOT/static-export"}
 if [ -z "${QUANTLAB_STATIC_EXPORT:-}" ]; then
   mkdir -p "$STATIC_EXPORT"
   cat > "$STATIC_EXPORT/index.html" <<'HTML'
-<!doctype html><html><title>QuantLab release acceptance</title></html>
+<!doctype html><html><title>QuantLab release acceptance</title><script src="/release-smoke.js"></script></html>
 HTML
+  printf 'void 0;\n' > "$STATIC_EXPORT/release-smoke.js"
   git -C "$ROOT" rev-parse HEAD > "$STATIC_EXPORT/quantlab-source-revision.txt"
 fi
 python3 "$ROOT/scripts/package_macos.py" "$STATIC_EXPORT" "$PACKAGE"
