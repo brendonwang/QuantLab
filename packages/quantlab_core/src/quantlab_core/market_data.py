@@ -246,6 +246,10 @@ class FixtureMarketDataProvider:
         )
 
 
+class _CsvDailyMarketDataError(ValueError):
+    """Safe CSV validation detail; never includes file paths or cell contents."""
+
+
 class CsvDailyMarketDataProvider:
     """Reads validated daily bars from a caller-supplied local CSV file."""
 
@@ -267,6 +271,16 @@ class CsvDailyMarketDataProvider:
         self.provider = provider.strip()
         self.license = license.strip()
 
+    @staticmethod
+    def _invalid_csv(
+        line_number: int | None, reason: str, location: str = "record ending at"
+    ) -> _CsvDailyMarketDataError:
+        if line_number is None:
+            return _CsvDailyMarketDataError(f"invalid daily-bars CSV: {reason}")
+        return _CsvDailyMarketDataError(
+            f"invalid daily-bars CSV {location} line {line_number}: {reason}"
+        )
+
     def get_daily(self, symbol: str, start: date, end: date) -> tuple[DailyOHLCV, ...]:
         ticker = _symbol(symbol)
         if (
@@ -280,60 +294,82 @@ class CsvDailyMarketDataProvider:
 
         bars = []
         seen = set()
+        reader = None
         try:
             with self.path.open(newline="", encoding="utf-8-sig") as source:
-                rows = csv.DictReader(source)
-                columns = rows.fieldnames or []
+                reader = csv.DictReader(source)
+                columns = reader.fieldnames or []
                 if (
                     len(columns) != len(set(columns))
                     or not self._REQUIRED_COLUMNS.issubset(columns)
                     or set(columns) - self._REQUIRED_COLUMNS - self._OPTIONAL_COLUMNS
                 ):
-                    raise ValueError("invalid daily-bars CSV headers")
-                for row in rows:
+                    raise self._invalid_csv(
+                        reader.line_num or None, "invalid headers", "header ending at"
+                    )
+                for row in reader:
+                    line_number = reader.line_num
                     if None in row or any(row.get(name) is None for name in self._REQUIRED_COLUMNS):
-                        raise ValueError("invalid daily-bars CSV row")
+                        raise self._invalid_csv(line_number, "invalid row shape")
                     session_text = row["session"]
-                    session = date.fromisoformat(session_text)
-                    if session.isoformat() != session_text:
-                        raise ValueError("invalid daily-bars CSV session")
-                    row_symbol = _symbol(row["symbol"])
+                    try:
+                        session = date.fromisoformat(session_text)
+                        if session.isoformat() != session_text:
+                            raise ValueError
+                    except (TypeError, ValueError):
+                        raise self._invalid_csv(line_number, "invalid session") from None
+                    try:
+                        row_symbol = _symbol(row["symbol"])
+                    except ValueError:
+                        raise self._invalid_csv(line_number, "invalid symbol") from None
                     key = (row_symbol, session)
                     if key in seen:
-                        raise ValueError("duplicate daily-bars CSV row")
+                        raise self._invalid_csv(line_number, "duplicate symbol/session")
                     seen.add(key)
 
                     def number(name: str, default: float | None = None) -> float | None:
                         value = row.get(name) or ""
-                        return default if value == "" else float(value)
+                        if value == "":
+                            return default
+                        try:
+                            return float(value)
+                        except (TypeError, ValueError, OverflowError):
+                            raise self._invalid_csv(line_number, "invalid numeric value") from None
 
-                    bar = DailyOHLCV(
-                        symbol=row_symbol,
-                        session=session,
-                        open=number("open"),
-                        high=number("high"),
-                        low=number("low"),
-                        close=number("close"),
-                        volume=number("volume"),
-                        provider=self.provider,
-                        license=self.license,
-                        adjusted_open=number("adjusted_open"),
-                        adjusted_high=number("adjusted_high"),
-                        adjusted_low=number("adjusted_low"),
-                        adjusted_close=number("adjusted_close"),
-                        adjusted_volume=number("adjusted_volume"),
-                        dividend_cash=number("dividend_cash", 0),
-                        split_factor=number("split_factor", 1),
-                        data_origin="operator_csv",
-                        corporate_actions_status=row.get("corporate_actions_status") or "unknown",
-                    )
+                    try:
+                        bar = DailyOHLCV(
+                            symbol=row_symbol,
+                            session=session,
+                            open=number("open"),
+                            high=number("high"),
+                            low=number("low"),
+                            close=number("close"),
+                            volume=number("volume"),
+                            provider=self.provider,
+                            license=self.license,
+                            adjusted_open=number("adjusted_open"),
+                            adjusted_high=number("adjusted_high"),
+                            adjusted_low=number("adjusted_low"),
+                            adjusted_close=number("adjusted_close"),
+                            adjusted_volume=number("adjusted_volume"),
+                            dividend_cash=number("dividend_cash", 0),
+                            split_factor=number("split_factor", 1),
+                            data_origin="operator_csv",
+                            corporate_actions_status=(
+                                row.get("corporate_actions_status") or "unknown"
+                            ),
+                        )
+                    except _CsvDailyMarketDataError:
+                        raise
+                    except (TypeError, ValueError, OverflowError):
+                        raise self._invalid_csv(line_number, "invalid bar values") from None
                     if row_symbol == ticker and start <= session <= end:
                         bars.append(bar)
-        except (OSError, csv.Error, KeyError, TypeError, ValueError, OverflowError) as error:
-            if isinstance(error, ValueError) and str(error).startswith(
-                ("invalid daily-bars", "duplicate daily-bars")
-            ):
-                raise
+        except _CsvDailyMarketDataError:
+            raise
+        except csv.Error:
+            raise self._invalid_csv(None, "malformed CSV") from None
+        except (OSError, KeyError, TypeError, ValueError, OverflowError):
             raise ValueError("invalid daily-bars CSV") from None
         return tuple(sorted(bars, key=lambda bar: bar.session))
 

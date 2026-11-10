@@ -78,7 +78,11 @@ from quantlab_core import (
     weekly_rebalance_sessions,
     xnys_sessions,
 )
-from quantlab_core.market_data import _alpaca_provenance_label, _symbol
+from quantlab_core.market_data import (
+    _alpaca_provenance_label,
+    _CsvDailyMarketDataError,
+    _symbol,
+)
 from quantlab_core.risk import MAX_SYMBOL_WEIGHT
 from quantlab_core.synthetic import is_verified_synthetic_bar
 from quantlab_core.training_run import _load_dataset_manifest
@@ -3278,6 +3282,8 @@ async def import_market_data_csv(
             parsed_bars = CsvDailyMarketDataProvider(
                 upload_path, provider=provider, license=stored_license
             ).get_daily(ticker, start, end)
+        except _CsvDailyMarketDataError as error:
+            raise HTTPException(status_code=422, detail=str(error)) from None
         except ValueError:
             raise HTTPException(status_code=422, detail="invalid daily-bars CSV") from None
         if not parsed_bars:

@@ -1,4 +1,6 @@
+import csv
 from datetime import date
+from unittest.mock import patch
 
 import pytest
 from quantlab_core import CsvDailyMarketDataProvider, ParquetMarketDataStore, ingest_daily
@@ -46,6 +48,47 @@ def test_csv_provider_rejects_missing_headers_duplicate_and_invalid_rows(tmp_pat
     provider = CsvDailyMarketDataProvider(source, provider="source", license="label")
     with pytest.raises(ValueError):
         provider.get_daily("SPY", date(2024, 1, 1), date(2024, 1, 3))
+
+
+def test_csv_provider_reports_safe_line_and_reason_without_path_or_cell_contents(tmp_path):
+    source = tmp_path / "private-path.csv"
+    private_value = "private-cell-value\ncontinued"
+    source.write_text(
+        HEADER + f'\n2024-01-02,SPY,10,"{private_value}",9,11,100\n',
+        encoding="utf-8",
+    )
+    provider = CsvDailyMarketDataProvider(source, provider="source", license="label")
+
+    with pytest.raises(ValueError) as error:
+        provider.get_daily("SPY", date(2024, 1, 1), date(2024, 1, 3))
+
+    assert str(error.value) == (
+        "invalid daily-bars CSV record ending at line 3: invalid numeric value"
+    )
+    assert private_value not in str(error.value)
+    assert str(source) not in str(error.value)
+
+
+def test_csv_provider_does_not_report_stale_line_for_parser_errors(tmp_path):
+    source = tmp_path / "malformed.csv"
+    source.write_text(HEADER + "\n", encoding="utf-8")
+
+    class BrokenCsvReader:
+        fieldnames = HEADER.split(",")
+        line_num = 1
+
+        def __iter__(self):
+            raise csv.Error("malformed")
+
+    reader = BrokenCsvReader()
+    provider = CsvDailyMarketDataProvider(source, provider="source", license="label")
+
+    with patch("quantlab_core.market_data.csv.DictReader", return_value=reader):
+        with pytest.raises(ValueError) as error:
+            provider.get_daily("SPY", date(2024, 1, 1), date(2024, 1, 3))
+
+    assert str(error.value) == "invalid daily-bars CSV: malformed CSV"
+    assert "line" not in str(error.value)
 
 
 @pytest.mark.parametrize("provider,license", [("", "label"), ("source", " ")])

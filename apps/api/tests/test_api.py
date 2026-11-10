@@ -5017,6 +5017,37 @@ class ApiTest(unittest.TestCase):
         ) as store:
             self.assertEqual(store.get_daily("SPY", date(2024, 1, 2), date(2024, 1, 3)), ())
 
+    def test_market_data_csv_import_reports_safe_line_and_reason(self):
+        review = _versioned_rights_review(json.loads(TIINGO_REVIEW))
+        private_value = "private-cell-value"
+        csv_body = (
+            "session,symbol,open,high,low,close,volume\n"
+            f"2024-01-02,SPY,10,{private_value},9,11,100\n"
+        )
+        with patch.dict(
+            os.environ,
+            {"TIINGO_RIGHTS_REVIEW_JSON": json.dumps(review)},
+        ):
+            response = self.client.post(
+                "/api/market-data/SPY/import-csv",
+                params={
+                    "start": "2024-01-02",
+                    "end": "2024-01-02",
+                    "provider": "Tiingo",
+                    "license": "Professional",
+                },
+                content=csv_body.encode(),
+                headers={"content-type": "text/csv"},
+            )
+
+        self.assertEqual(response.status_code, 422)
+        self.assertEqual(
+            response.json()["detail"],
+            "invalid daily-bars CSV record ending at line 2: invalid numeric value",
+        )
+        self.assertNotIn(private_value, response.text)
+        self.assertNotIn(self.temp_dir.name, response.text)
+
     def test_market_data_csv_import_requires_configured_v2_review_and_alpaca_feed(self):
         csv_body = b"session,symbol,open,high,low,close,volume\n2024-01-02,SPY,10,12,9,11,100\n"
         tiingo_params = {
