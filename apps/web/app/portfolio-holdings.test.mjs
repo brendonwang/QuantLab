@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { api } from "./api-client.ts";
-import { endingShareState, equityWeight, fetchPaperAccountDetail, preferredPaperAccountId } from "./portfolio-holdings.ts";
+import { endingShareState, equityWeight, fetchPaperAccountDetail, fetchPaperAccountTarget, paperAllocationRows, preferredPaperAccountId } from "./portfolio-holdings.ts";
 
 test("distinguishes an all-cash result from unavailable ending positions", () => {
   assert.equal(endingShareState({}), "all-cash");
@@ -49,6 +49,88 @@ test("a broken detail snapshot does not block selecting another local account", 
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
+
+test("actual and target allocation rows union symbols and keep cash separate", () => {
+  const rows = paperAllocationRows(
+    [{ symbol: "AAA", quantity: 2, market_value_usd: 40 }],
+    60,
+    100,
+    { weights: { BBB: 0.25 }, cash_weight: 0.75 },
+  );
+
+  assert.deepEqual(rows, [
+    { symbol: "AAA", shares: 2, actualValueUsd: 40, actualWeight: 0.4, targetWeight: 0 },
+    { symbol: "BBB", shares: 0, actualValueUsd: 0, actualWeight: 0, targetWeight: 0.25 },
+    { symbol: "Cash", shares: null, actualValueUsd: 60, actualWeight: 0.6, targetWeight: 0.75 },
+  ]);
+  assert.equal(paperAllocationRows([], 100, 100, { weights: {}, cash_weight: 1 })[0].targetWeight, 1);
+  assert.equal(paperAllocationRows([], 100, 100, { weights: null, cash_weight: null })[0].targetWeight, null);
+  assert.equal(paperAllocationRows([], 100, 100, null)[0].targetWeight, null);
+});
+
+test("target lookup stays account-scoped and accepts the endpoint's empty snapshot", async () => {
+  let path = "";
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async input => {
+    path = String(input);
+    return new Response("null", { status: 200 });
+  };
+  try {
+    assert.equal(await fetchPaperAccountTarget("paper-account", api.getPaperAccountTarget), null);
+    assert.equal(path, "/api/paper-trading/accounts/paper-account/target");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+
+  await assert.rejects(
+    fetchPaperAccountTarget("paper-account", async () => ({ account_id: "another-account" })),
+    /Account mismatch/,
+  );
+  const synthetic = await fetchPaperAccountTarget("paper-account", async () => ({
+    account_id: "paper-account",
+    weights: { AAA: 0.25 },
+    cash_weight: 0.75,
+    rights_status: "synthetic_only_not_market_evidence",
+  }));
+  assert.equal(synthetic.rights_status, "synthetic_only_not_market_evidence");
+  await assert.rejects(
+    fetchPaperAccountTarget("paper-account", async () => ({
+      account_id: "paper-account",
+      weights: { AAA: 0.25 },
+      cash_weight: 0.75,
+      rights_status: "nonaffirmative",
+    })),
+    /Target rights unavailable/,
+  );
+  await assert.rejects(
+    fetchPaperAccountTarget("paper-account", async () => ({
+      account_id: "paper-account",
+      weights: null,
+      cash_weight: null,
+      rights_status: "affirmative",
+    })),
+    /Target rights unavailable/,
+  );
+});
+
+test("a forbidden target snapshot leaves the account's actual allocation available", async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response("target unavailable", { status: 403 });
+  try {
+    await assert.rejects(fetchPaperAccountTarget("paper-account", api.getPaperAccountTarget));
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+
+  const [actual] = paperAllocationRows(
+    [{ symbol: "AAA", quantity: 1, market_value_usd: 40 }],
+    60,
+    100,
+    null,
+  );
+  assert.equal(actual.actualWeight, 0.4);
+  assert.equal(actual.targetWeight, null);
 });
 
 test("leaves allocation unavailable when values are invalid or equity is nonpositive", () => {

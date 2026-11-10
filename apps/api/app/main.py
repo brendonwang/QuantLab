@@ -454,6 +454,44 @@ class SupervisedPaperSession(Base):
     stopped_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
+class SupervisedPaperTargetSnapshot(Base):
+    __tablename__ = "supervised_paper_target_snapshots"
+    __table_args__ = (
+        Index(
+            "ix_paper_target_session_signal_created",
+            "session_id",
+            "signal_session",
+            "created_at",
+        ),
+        CheckConstraint(
+            "status IN ('queued', 'calculated', 'blocked', 'generated', 'failed')",
+            name="ck_paper_target_snapshot_status",
+        ),
+        CheckConstraint(
+            "cash_weight IS NULL OR (cash_weight >= 0 AND cash_weight <= 1)",
+            name="ck_paper_target_snapshot_cash_weight",
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    session_id: Mapped[str] = mapped_column(
+        ForeignKey("supervised_paper_sessions.id"), nullable=False
+    )
+    signal_session: Mapped[date] = mapped_column(Date, nullable=False)
+    strategy_id: Mapped[int] = mapped_column(ForeignKey("strategies.id"), nullable=False)
+    strategy_version: Mapped[int] = mapped_column(Integer, nullable=False)
+    strategy_name: Mapped[str] = mapped_column(String(200), nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False)
+    weights: Mapped[dict[str, float] | None] = mapped_column(JSON)
+    cash_weight: Mapped[float | None] = mapped_column(Float)
+    rights_lineage: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+    planned_order_ids: Mapped[list[str]] = mapped_column(JSON, nullable=False)
+    durable_order_intent_ids: Mapped[list[str]] = mapped_column(JSON, nullable=False)
+    error: Mapped[str | None] = mapped_column(String(500))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
 class ImportedTrainingResult(Base):
     __tablename__ = "imported_training_results"
 
@@ -569,6 +607,37 @@ class SupervisedPaperSessionOut(BaseModel):
     last_error: str | None
     started_at: datetime
     stopped_at: datetime | None
+
+
+class SupervisedPaperTargetSnapshotOut(BaseModel):
+    account_id: str
+    session_id: str
+    signal_session: date
+    strategy_id: int
+    strategy_version: int
+    strategy_name: str
+    status: Literal["queued", "calculated", "blocked", "generated", "failed"]
+    weights: dict[str, float] | None
+    cash_weight: float | None
+    rights_status: str = Field(
+        description=(
+            "Revalidated rights for target-weight and account-equity inputs only; risk-context "
+            "market reads are checked separately."
+        )
+    )
+    planned_order_ids: list[str] = Field(
+        description="Stable order IDs planned before risk evaluation and submission."
+    )
+    durable_order_intent_ids: list[str] = Field(
+        description=(
+            "IDs with durable account-scoped order-intent records; may be unresolved or rejected "
+            "and do not imply acceptance or fills."
+        )
+    )
+    error: str | None
+    is_stale: bool
+    created_at: datetime
+    updated_at: datetime
 
 
 class ProviderCredentialUpdate(BaseModel):
@@ -1736,6 +1805,13 @@ def _interrupt_supervised_sessions(
         row.heartbeat_at = now
         row.stopped_at = now
         if row.pending_signal_session is not None:
+            _finish_pending_target_snapshot(
+                session,
+                row.id,
+                row.pending_signal_session,
+                status="failed",
+                error=pending_error,
+            )
             row.pending_signal_session = None
             row.last_signal_status = "failed"
             row.last_risk_outcome = "passed" if row.last_signal_order_ids else "not_applicable"
@@ -3672,6 +3748,101 @@ def _paper_market_bars(symbol: str, start: date, end: date):
     return bars
 
 
+def _record_paper_ledger_bar(
+    used_bars: dict[tuple[str, date], Any] | None, bar: Any
+) -> None:
+    """Collect each exact market-data row that affects a paper ledger calculation."""
+    if used_bars is None:
+        return
+    key = (bar.symbol, bar.session)
+    existing = used_bars.get(key)
+    if existing is not None and existing != bar:
+        raise ValueError("conflicting_paper_ledger_bar")
+    used_bars[key] = bar
+
+
+def _paper_target_bar_lineage_entry(bar: Any) -> dict[str, Any]:
+    review = json.loads(bar.rights_review_json) if bar.rights_review_json is not None else None
+    return {
+        "symbol": bar.symbol,
+        "session": bar.session.isoformat(),
+        "provider": bar.provider,
+        "license": bar.license,
+        "data_origin": bar.data_origin,
+        "corporate_actions_status": bar.corporate_actions_status,
+        "bar_sha256": input_bars_sha256([bar]),
+        "rights_review": review,
+    }
+
+
+def _paper_target_ledger_lineage_digest(entries: list[dict[str, Any]]) -> str:
+    canonical = json.dumps(entries, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def _paper_target_rights_status(lineage: Any) -> str:
+    """Revalidate the read gate and the persisted account-ledger input manifest."""
+    if not isinstance(lineage, dict):
+        return "incomplete"
+    entries = lineage.get("account_ledger_bar_inputs")
+    count = lineage.get("account_ledger_bar_count")
+    digest = lineage.get("account_ledger_bar_inputs_sha256")
+    if (
+        not isinstance(entries, list)
+        or isinstance(count, bool)
+        or not isinstance(count, int)
+        or count != len(entries)
+        or not isinstance(digest, str)
+        or not re.fullmatch(r"[0-9a-f]{64}", digest)
+        or digest != _paper_target_ledger_lineage_digest(entries)
+    ):
+        return "incomplete"
+    attestations = lineage.get("operator_rights_attestations")
+    reviews = {
+        json.dumps(attestation.get("review"), sort_keys=True, separators=(",", ":"))
+        for attestation in attestations
+        if isinstance(attestation, dict) and isinstance(attestation.get("review"), dict)
+    } if isinstance(attestations, list) else set()
+    seen = set()
+    for entry in entries:
+        if not isinstance(entry, dict):
+            return "incomplete"
+        symbol, session = entry.get("symbol"), entry.get("session")
+        provider, origin = entry.get("provider"), entry.get("data_origin")
+        bar_hash = entry.get("bar_sha256")
+        key = (symbol, session)
+        if (
+            not isinstance(symbol, str)
+            or not symbol
+            or not isinstance(session, str)
+            or not isinstance(provider, str)
+            or not provider
+            or not isinstance(origin, str)
+            or not origin
+            or not isinstance(entry.get("license"), str)
+            or entry.get("corporate_actions_status") not in {"unknown", "snapshot", "verified"}
+            or not isinstance(bar_hash, str)
+            or not re.fullmatch(r"[0-9a-f]{64}", bar_hash)
+            or key in seen
+        ):
+            return "incomplete"
+        try:
+            if date.fromisoformat(session).isoformat() != session:
+                return "incomplete"
+        except ValueError:
+            return "incomplete"
+        seen.add(key)
+        review = entry.get("rights_review")
+        if provider == "synthetic" and origin == "synthetic_generated":
+            if review is not None:
+                return "incomplete"
+        elif not isinstance(review, dict) or json.dumps(
+            review, sort_keys=True, separators=(",", ":")
+        ) not in reviews:
+            return "incomplete"
+    return _backtest_artifact_rights_status({"manifest": lineage})
+
+
 def _paper_session_cutoff(now: datetime | None = None) -> date:
     """Use the exchange-local date when selecting the prior completed session."""
     current = now or datetime.now(timezone.utc)
@@ -3783,7 +3954,10 @@ def _paper_snapshot(row: BrokerOrderIntent) -> OrderSnapshot:
 
 
 def _paper_ledger(
-    account: SimulatedAccount, orders: list[BrokerOrderIntent], through: date | None = None
+    account: SimulatedAccount,
+    orders: list[BrokerOrderIntent],
+    through: date | None = None,
+    used_bars: dict[tuple[str, date], Any] | None = None,
 ):
     cost_model = TransactionCostModel(0, 0)
     filled = sorted(
@@ -3801,6 +3975,11 @@ def _paper_ledger(
     histories = {symbol: _paper_market_bars(symbol, start, requested_end) for symbol in symbols}
     if any(not history for history in histories.values()):
         raise ValueError("missing_ledger_history")
+    # These complete histories determine coherent sessions as well as the ledger's
+    # fill/action/mark rows, so preserve their provenance with any account target.
+    for history in histories.values():
+        for bar in history:
+            _record_paper_ledger_bar(used_bars, bar)
     common_sessions = set.intersection(
         *(set(bar.session for bar in history) for history in histories.values())
     )
@@ -3822,6 +4001,7 @@ def _paper_ledger(
                 raise ValueError("missing_held_symbol_session")
             if bar.corporate_actions_status != "verified":
                 raise ValueError("unverified_corporate_actions")
+            _record_paper_ledger_bar(used_bars, bar)
             ledger = ledger.apply_corporate_action(bar)
         for order in (order for order in filled if order.eligible_session == day):
             bar = bars[order.symbol].get(day)
@@ -3829,6 +4009,7 @@ def _paper_ledger(
                 raise ValueError("missing_fill_session")
             if bar.corporate_actions_status != "verified":
                 raise ValueError("unverified_corporate_actions")
+            _record_paper_ledger_bar(used_bars, bar)
             fill = SimulatedOrderFill(
                 order.client_order_id,
                 order.symbol,
@@ -3841,7 +4022,10 @@ def _paper_ledger(
             )
             ledger = ledger.apply_fill(fill, fee=cost_model.estimate(fill).total)
         if ledger.positions:
-            marks = {symbol: bars[symbol][day].close for symbol in ledger.positions}
+            mark_bars = {symbol: bars[symbol][day] for symbol in ledger.positions}
+            for bar in mark_bars.values():
+                _record_paper_ledger_bar(used_bars, bar)
+            marks = {symbol: bar.close for symbol, bar in mark_bars.items()}
             equity = ledger.equity(marks)
         else:
             equity = ledger.cash
@@ -3850,9 +4034,12 @@ def _paper_ledger(
 
 
 def _paper_account_view(
-    account: SimulatedAccount, orders: list[BrokerOrderIntent], through: date | None = None
+    account: SimulatedAccount,
+    orders: list[BrokerOrderIntent],
+    through: date | None = None,
+    used_bars: dict[tuple[str, date], Any] | None = None,
 ):
-    ledger, curve, data_session = _paper_ledger(account, orders, through)
+    ledger, curve, data_session = _paper_ledger(account, orders, through, used_bars)
     marks = {}
     if ledger.positions:
         if through is not None and data_session != through:
@@ -3868,6 +4055,7 @@ def _paper_account_view(
             )
             if bar is None:
                 raise ValueError("missing_position_mark")
+            _record_paper_ledger_bar(used_bars, bar)
             marks[held_symbol] = bar.close
     view = {
         "id": account.id,
@@ -4271,6 +4459,74 @@ def paper_create_account(payload: SimulatedAccountCreate, session: Session = Dep
 @app.get("/api/paper-trading/accounts/{account_id}")
 def paper_get_account(account_id: str, session: Session = Depends(get_session)):
     return _paper_detail(account_id, session)
+
+
+@app.get(
+    "/api/paper-trading/accounts/{account_id}/target",
+    response_model=SupervisedPaperTargetSnapshotOut | None,
+)
+def paper_get_account_target(account_id: str, session: Session = Depends(get_session)):
+    """Return the latest account-scoped target.
+
+    Intent IDs do not imply acceptance or fills; lineage covers target inputs only.
+    """
+    if session.get(SimulatedAccount, account_id) is None:
+        raise HTTPException(404, "account not found")
+    latest_session_id = session.scalar(
+        select(SupervisedPaperSession.id)
+        .where(SupervisedPaperSession.account_id == account_id)
+        .order_by(SupervisedPaperSession.started_at.desc(), SupervisedPaperSession.id.desc())
+        .limit(1)
+    )
+    latest = session.execute(
+        select(SupervisedPaperTargetSnapshot, SupervisedPaperSession)
+        .join(
+            SupervisedPaperSession,
+            SupervisedPaperSession.id == SupervisedPaperTargetSnapshot.session_id,
+        )
+        .where(SupervisedPaperSession.account_id == account_id)
+        .order_by(
+            SupervisedPaperTargetSnapshot.created_at.desc(),
+            SupervisedPaperTargetSnapshot.id.desc(),
+        )
+        .limit(1)
+    ).first()
+    if latest is None:
+        return None
+    snapshot, _ = latest
+    rights_status = "not_applicable"
+    if (snapshot.weights is None) != (snapshot.cash_weight is None):
+        raise HTTPException(403, "paper target rights are not affirmative")
+    if snapshot.weights is not None:
+        try:
+            validated_weights, validated_cash = _validated_paper_target(
+                snapshot.weights, snapshot.cash_weight
+            )
+        except ValueError:
+            raise HTTPException(403, "paper target snapshot is unavailable") from None
+        if validated_weights != snapshot.weights or validated_cash != snapshot.cash_weight:
+            raise HTTPException(403, "paper target snapshot is unavailable")
+        rights_status = _paper_target_rights_status(snapshot.rights_lineage)
+        if rights_status not in {"affirmative", "synthetic_only_not_market_evidence"}:
+            raise HTTPException(403, "paper target rights are not affirmative")
+    return SupervisedPaperTargetSnapshotOut(
+        account_id=account_id,
+        session_id=snapshot.session_id,
+        signal_session=snapshot.signal_session,
+        strategy_id=snapshot.strategy_id,
+        strategy_version=snapshot.strategy_version,
+        strategy_name=snapshot.strategy_name,
+        status=snapshot.status,
+        weights=snapshot.weights,
+        cash_weight=snapshot.cash_weight,
+        rights_status=rights_status,
+        planned_order_ids=snapshot.planned_order_ids,
+        durable_order_intent_ids=snapshot.durable_order_intent_ids,
+        error=snapshot.error,
+        is_stale=snapshot.session_id != latest_session_id,
+        created_at=snapshot.created_at,
+        updated_at=snapshot.updated_at,
+    )
 
 
 @app.post("/api/paper-trading/accounts/{account_id}/orders")
@@ -4722,12 +4978,126 @@ def _supervised_model_snapshot(
     }
 
 
+def _validated_paper_target(weights: dict[str, float], cash_weight: float):
+    rounding_tolerance = 1e-12
+    if not isinstance(weights, dict):
+        raise ValueError("invalid_paper_target_weights")
+    normalized = {}
+    for raw_symbol, weight in weights.items():
+        symbol = _symbol(raw_symbol)
+        if symbol in normalized or isinstance(weight, bool) or not isinstance(weight, (int, float)):
+            raise ValueError("invalid_paper_target_weights")
+        value = float(weight)
+        if not isfinite(value) or value < 0:
+            raise ValueError("invalid_paper_target_weights")
+        normalized[symbol] = value
+    if isinstance(cash_weight, bool) or not isinstance(cash_weight, (int, float)):
+        raise ValueError("invalid_paper_target_cash_weight")
+    cash = float(cash_weight)
+    total = fsum(normalized.values())
+    if (
+        not isfinite(cash)
+        or cash < -rounding_tolerance
+        or cash > 1 + rounding_tolerance
+        or total > 1 + rounding_tolerance
+        or not isclose(total + cash, 1.0, rel_tol=0, abs_tol=rounding_tolerance)
+    ):
+        raise ValueError("invalid_paper_target_cash_weight")
+    # Correct only solver roundoff in the saved snapshot; order sizing keeps the raw target.
+    if total > 1:
+        largest_symbol = max(normalized, key=normalized.__getitem__)
+        normalized[largest_symbol] -= total - 1
+        if fsum(normalized.values()) > 1:
+            normalized[largest_symbol] = nextafter(normalized[largest_symbol], -float("inf"))
+    total = fsum(normalized.values())
+    return dict(sorted(normalized.items())), 1 - total
+
+
+def _new_supervised_target_snapshot(
+    row: SupervisedPaperSession, signal_session: date
+) -> SupervisedPaperTargetSnapshot:
+    now = datetime.now(timezone.utc)
+    return SupervisedPaperTargetSnapshot(
+        id=str(uuid4()),
+        session_id=row.id,
+        signal_session=signal_session,
+        strategy_id=row.strategy_id,
+        strategy_version=row.strategy_version,
+        strategy_name=row.strategy_name,
+        status="queued",
+        weights=None,
+        cash_weight=None,
+        rights_lineage=None,
+        planned_order_ids=[],
+        durable_order_intent_ids=[],
+        error=None,
+        created_at=now,
+        updated_at=now,
+    )
+
+
+def _latest_supervised_target_snapshot(
+    session: Session, session_id: str, signal_session: date
+) -> SupervisedPaperTargetSnapshot | None:
+    return session.scalar(
+        select(SupervisedPaperTargetSnapshot)
+        .where(
+            SupervisedPaperTargetSnapshot.session_id == session_id,
+            SupervisedPaperTargetSnapshot.signal_session == signal_session,
+        )
+        .order_by(
+            SupervisedPaperTargetSnapshot.created_at.desc(),
+            SupervisedPaperTargetSnapshot.id.desc(),
+        )
+        .limit(1)
+    )
+
+
+def _persisted_supervised_intent_ids(
+    session: Session, account_id: str, planned_order_ids: list[str]
+) -> list[str]:
+    if not planned_order_ids:
+        return []
+    persisted = set(
+        session.scalars(
+            select(BrokerOrderIntent.client_order_id).where(
+                BrokerOrderIntent.broker_mode == ExecutionMode.LOCAL_SIMULATED.value,
+                BrokerOrderIntent.broker_account_id == account_id,
+                BrokerOrderIntent.client_order_id.in_(planned_order_ids),
+            )
+        )
+    )
+    return [
+        client_order_id for client_order_id in planned_order_ids if client_order_id in persisted
+    ]
+
+
+def _finish_pending_target_snapshot(
+    session: Session,
+    session_id: str,
+    signal_session: date,
+    *,
+    status: Literal["blocked", "failed"],
+    error: str,
+):
+    snapshot = _latest_supervised_target_snapshot(session, session_id, signal_session)
+    if snapshot is not None and snapshot.status in ("queued", "calculated"):
+        supervised = session.get(SupervisedPaperSession, session_id)
+        if supervised is not None:
+            snapshot.durable_order_intent_ids = _persisted_supervised_intent_ids(
+                session, supervised.account_id, snapshot.planned_order_ids
+            )
+        snapshot.status = status
+        snapshot.error = error[:500]
+        snapshot.updated_at = datetime.now(timezone.utc)
+
+
 def _build_supervised_session_orders(
     session: Session,
     supervised: SupervisedPaperSession,
     signal_session: date,
     settings: Settings,
-) -> list[MarketOrderRequest]:
+) -> tuple[list[MarketOrderRequest], RebalanceEvent, dict[str, Any]]:
     if not is_xnys_session(signal_session):
         raise ValueError("signal_session_not_xnys")
     if signal_session > _paper_session_cutoff():
@@ -4784,6 +5154,7 @@ def _build_supervised_session_orders(
         for bar in bars
     ):
         raise ValueError("paper input market data rights are not affirmative")
+    model_parameters = {}
     if supervised.model_registration is not None:
         _, model_manifest = ModelBundleStore(settings.models_dir).load(
             supervised.model_registration["artifact_id"]
@@ -4797,6 +5168,27 @@ def _build_supervised_session_orders(
             "derived_artifacts_allowed",
             "local_visualization_allowed",
         )
+        training_job = model_manifest["training_job"]
+        dataset = training_job["dataset"]
+        model_parameters = {
+            "prediction_model": "registered",
+            "model_artifact_id": supervised.model_registration["artifact_id"],
+            "model_target": supervised.model_registration["target"],
+            "model_type": supervised.model_registration["model_type"],
+            "model_bundle_version": supervised.model_registration["bundle_version"],
+            "model_feature_columns": supervised.model_registration["feature_columns"],
+            "model_registry_version": supervised.model_registration["registry_version"],
+            "model_provenance_verified": False,
+            "benchmark_forecast_model": "momentum_baseline",
+            "model_dataset_provider": dataset["provider"],
+            "model_dataset_manifest_sha256": dataset["manifest_sha256"],
+            "model_dataset_manifest": model_dataset_manifest,
+            "model_dataset_license_review": (
+                model_dataset_manifest.get("license_review")
+                if model_dataset_manifest is not None
+                else None
+            ),
+        }
     feature_start = min(feature_sessions)
     feature_bars = tuple(
         bar for bar in bars if feature_start <= bar.session <= signal_session
@@ -4852,8 +5244,9 @@ def _build_supervised_session_orders(
     if len(events) != 1:
         raise ValueError("signal_session_not_weekly_rebalance")
     event = events[0]
+    ledger_bars: dict[tuple[str, date], Any] = {}
     view, _, _ = _paper_account_view(
-        account, existing_orders, through=signal_session
+        account, existing_orders, through=signal_session, used_bars=ledger_bars
     )
     equity = view["equity_usd"]
     if not isfinite(equity) or equity <= 0:
@@ -4948,6 +5341,7 @@ def _build_supervised_session_orders(
                 targets.cash_weight,
             )
 
+    _validated_paper_target(event.weights, event.cash_weight)
     target_weights = event.weights
     target_symbols = set(current_positions) | set(target_weights)
     signal_bars = {
@@ -4994,10 +5388,63 @@ def _build_supervised_session_orders(
                 signal_session=signal_session,
             )
         )
-    return sorted(request_rows, key=lambda request: (request.side != "sell", request.symbol))
+    lineage_bars: dict[tuple[str, date], Any] = {}
+    for bar in (*bars, *signal_bars.values(), *ledger_bars.values()):
+        key = (bar.symbol, bar.session)
+        existing = lineage_bars.get(key)
+        if existing is not None and existing != bar:
+            raise ValueError("conflicting_paper_target_input_bar")
+        lineage_bars[key] = bar
+    all_bars = [lineage_bars[key] for key in sorted(lineage_bars)]
+    if any(
+        not _stored_bar_allows_v2_scopes(
+            bar,
+            "personal_research_allowed",
+            "source_retention_allowed",
+            "derived_artifacts_allowed",
+            "local_visualization_allowed",
+        )
+        for bar in all_bars
+    ):
+        raise ValueError("paper input market data rights are not affirmative")
+    ledger_bar_inputs = [
+        _paper_target_bar_lineage_entry(bar)
+        for bar in sorted(ledger_bars.values(), key=lambda item: (item.symbol, item.session))
+    ]
+    reviews = sorted(
+        {
+            bar.rights_review_json
+            for bar in all_bars
+            if bar.rights_review_json is not None
+        }
+    )
+    rights_lineage = {
+        "provider_labels": sorted({bar.provider for bar in all_bars}),
+        "data_origins": sorted({bar.data_origin for bar in all_bars}),
+        "operator_rights_attestations": [
+            {"status": "unverified", "review": json.loads(review)} for review in reviews
+        ],
+        "parameters": model_parameters,
+        "account_ledger_bar_inputs": ledger_bar_inputs,
+        "account_ledger_bar_count": len(ledger_bar_inputs),
+        "account_ledger_bar_inputs_sha256": _paper_target_ledger_lineage_digest(
+            ledger_bar_inputs
+        ),
+    }
+    if _paper_target_rights_status(rights_lineage) not in {
+        "affirmative",
+        "synthetic_only_not_market_evidence",
+    }:
+        raise ValueError("paper target rights lineage is incomplete")
+    return (
+        sorted(request_rows, key=lambda request: (request.side != "sell", request.symbol)),
+        event,
+        rights_lineage,
+    )
 
 
 def _finish_supervised_signal(
+    session: Session,
     row: SupervisedPaperSession,
     *,
     status: Literal["generated", "blocked", "failed"],
@@ -5005,6 +5452,7 @@ def _finish_supervised_signal(
     signal_session: date,
     order_ids: list[str],
     error: str | None,
+    target_snapshot_id: str,
 ) -> None:
     now = datetime.now(timezone.utc)
     row.pending_signal_session = None
@@ -5015,24 +5463,51 @@ def _finish_supervised_signal(
     row.last_signal_at = now
     row.last_error = error
     row.heartbeat_at = now
+    target_snapshot = session.get(SupervisedPaperTargetSnapshot, target_snapshot_id)
+    if target_snapshot is not None:
+        target_snapshot.status = status
+        target_snapshot.durable_order_intent_ids = _persisted_supervised_intent_ids(
+            session, row.account_id, target_snapshot.planned_order_ids
+        )
+        target_snapshot.error = error
+        target_snapshot.updated_at = now
 
 
 def _process_supervised_signal(
     session: Session, row: SupervisedPaperSession, signal_session: date, settings: Settings
 ) -> None:
     order_ids: list[str] = []
+    target_snapshot = _latest_supervised_target_snapshot(session, row.id, signal_session)
+    if target_snapshot is None or target_snapshot.status not in ("queued", "calculated"):
+        target_snapshot = _new_supervised_target_snapshot(row, signal_session)
+        session.add(target_snapshot)
+        session.commit()
+    target_snapshot_id = target_snapshot.id
     try:
         if session.get(BrokerEmergencyStop, (ExecutionMode.LOCAL_SIMULATED.value, row.account_id)):
             raise _SupervisedSignalBlocked("emergency_stop_active")
-        requests = _build_supervised_session_orders(session, row, signal_session, settings)
+        requests, event, rights_lineage = _build_supervised_session_orders(
+            session, row, signal_session, settings
+        )
+        weights, cash_weight = _validated_paper_target(event.weights, event.cash_weight)
+        target_snapshot = session.get(SupervisedPaperTargetSnapshot, target_snapshot_id)
+        target_snapshot.weights = weights
+        target_snapshot.cash_weight = cash_weight
+        target_snapshot.rights_lineage = rights_lineage
+        target_snapshot.planned_order_ids = [request.client_order_id for request in requests]
+        target_snapshot.status = "calculated"
+        target_snapshot.updated_at = datetime.now(timezone.utc)
+        session.commit()
         if not requests:
             _finish_supervised_signal(
+                session,
                 row,
                 status="generated",
                 risk_outcome="not_applicable",
                 signal_session=signal_session,
                 order_ids=[],
                 error=None,
+                target_snapshot_id=target_snapshot_id,
             )
             session.commit()
             return
@@ -5080,7 +5555,13 @@ def _process_supervised_signal(
             snapshot = submit_idempotent_order(
                 session, broker, row.account_id, request, risk_context=context
             )
+            target_snapshot = session.get(SupervisedPaperTargetSnapshot, target_snapshot_id)
+            target_snapshot.durable_order_intent_ids = _persisted_supervised_intent_ids(
+                session, row.account_id, target_snapshot.planned_order_ids
+            )
+            target_snapshot.updated_at = datetime.now(timezone.utc)
             if snapshot.status == "rejected":
+                session.commit()
                 raise _SupervisedSignalBlocked(snapshot.rejection_reason or "order_rejected")
             order_ids.append(snapshot.client_order_id)
             row.last_signal_order_ids = list(order_ids)
@@ -5088,32 +5569,38 @@ def _process_supervised_signal(
         _process_local_paper_orders(row.account_id, session, set(order_ids))
         _paper_detail(row.account_id, session)
         _finish_supervised_signal(
+            session,
             row,
             status="generated",
             risk_outcome="passed",
             signal_session=signal_session,
             order_ids=order_ids,
             error=None,
+            target_snapshot_id=target_snapshot_id,
         )
         session.commit()
     except _SupervisedSignalBlocked as error:
         _finish_supervised_signal(
+            session,
             row,
             status="blocked",
             risk_outcome="blocked",
             signal_session=signal_session,
             order_ids=order_ids,
             error=str(error)[:500],
+            target_snapshot_id=target_snapshot_id,
         )
         session.commit()
     except (OSError, ValueError, TypeError, KeyError, HTTPException):
         _finish_supervised_signal(
+            session,
             row,
             status="blocked",
             risk_outcome=("passed" if order_ids else "not_applicable"),
             signal_session=signal_session,
             order_ids=order_ids,
             error="signal_data_unavailable" if not order_ids else "paper_order_processing_failed",
+            target_snapshot_id=target_snapshot_id,
         )
         session.commit()
     except Exception:
@@ -5122,12 +5609,14 @@ def _process_supervised_signal(
         if row is None:
             return
         _finish_supervised_signal(
+            session,
             row,
             status="failed",
             risk_outcome=("passed" if order_ids else "not_applicable"),
             signal_session=signal_session,
             order_ids=order_ids,
             error="signal_generation_failed",
+            target_snapshot_id=target_snapshot_id,
         )
         session.commit()
 
@@ -5307,7 +5796,9 @@ def queue_supervised_paper_signal(
     row.last_signal_order_ids = []
     row.last_risk_outcome = "not_run"
     row.last_error = None
-    row.heartbeat_at = datetime.now(timezone.utc)
+    now = datetime.now(timezone.utc)
+    row.heartbeat_at = now
+    session.add(_new_supervised_target_snapshot(row, signal_session))
     session.commit()
     session.refresh(row)
     return _supervised_session_payload(row)
@@ -5327,6 +5818,13 @@ def stop_supervised_paper_session(
     if row.status == "active":
         now = datetime.now(timezone.utc)
         if row.pending_signal_session is not None:
+            _finish_pending_target_snapshot(
+                session,
+                row.id,
+                row.pending_signal_session,
+                status="blocked",
+                error="signal canceled because session stopped",
+            )
             row.pending_signal_session = None
             row.last_signal_status = "blocked"
             row.last_risk_outcome = "not_applicable"

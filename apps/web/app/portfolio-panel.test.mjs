@@ -39,11 +39,20 @@ test("portfolio table scroll regions have a visible keyboard focus style", () =>
 test("portfolio separates a stale-aware local simulated account from backtest history", () => {
   const source = readFileSync(new URL("./portfolio-panel.tsx", import.meta.url), "utf8");
 
-  for (const label of ["Local paper account", "LOCAL SIMULATED", "Selected account", "MARKED EQUITY", "CASH ALLOCATION", "Market value (USD)", "Weight of equity", "Data status", "As of data session", "Historical backtest portfolio"]) {
+  for (const label of ["Local paper account", "LOCAL SIMULATED", "Selected account", "MARKED EQUITY", "CASH ALLOCATION", "Actual value (USD)", "Actual weight", "Target weight", "Actual data status", "Actual data session", "Supervised target allocation", "Target signal session", "Historical backtest portfolio"]) {
     assert.ok(source.includes(label), `missing ${label}`);
   }
   assert.match(source, /api\.listPaperAccountReferences\(\)/);
   assert.match(source, /fetchPaperAccountDetail\(accountId, api\.getPaperTradingAccount\)/);
+  assert.match(source, /fetchPaperAccountTarget\(accountId, api\.getPaperAccountTarget\)/);
+  assert.match(source, /setPaperTarget\(null\)/);
+  assert.match(source, /requestId !== paperTargetRequestId\.current/);
+  assert.match(source, /Previous supervised session snapshot/);
+  assert.match(source, /No supervised target snapshot for this account yet/);
+  assert.match(source, /Target snapshot is unavailable/);
+  assert.match(source, /do not confirm that orders were accepted or filled/);
+  assert.match(source, /Synthetic-only target · not market evidence/);
+  assert.doesNotMatch(source, /paperTarget\.(?:planned_order_ids|durable_order_intent_ids)/);
   assert.match(source, /latest common stored close and may be stale/);
   assert.match(source, /not broker or live account data/);
   assert.match(source, /detailRequestId !== paperDetailRequestId\.current/);
@@ -51,8 +60,9 @@ test("portfolio separates a stale-aware local simulated account from backtest hi
   assert.match(source, /No local simulated accounts yet/);
   assert.match(source, /Local simulated account data is unavailable/);
   assert.match(source, /Loading local simulated account/);
-  assert.match(source, /equityWeight\(position\.market_value_usd, paperDetail\.account\.equity_usd\)/);
+  assert.match(source, /paperAllocationRows\(paperDetail\.account\.positions, paperDetail\.account\.cash_usd, paperDetail\.account\.equity_usd, paperTarget\)/);
   assert.match(source, /Use Refresh account after changes in Paper Trading to fetch a new snapshot/);
+  assert.ok(source.indexOf("Target signal session ·") < source.indexOf('aria-label="Actual and target allocation table"'));
 });
 
 test("local account identifiers wrap inside the mobile metrics grid", () => {

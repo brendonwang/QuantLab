@@ -1,9 +1,9 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
-import { api, BacktestArtifact, BacktestJob, PaperAccountReference, PaperTradingAccountDetail } from "./api-client";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { api, BacktestArtifact, BacktestJob, PaperAccountReference, PaperTradingAccountDetail, SupervisedPaperTargetSnapshot } from "./api-client";
 import SectionHeading from "./section-heading";
-import { endingShareState, equityWeight, fetchPaperAccountDetail, preferredPaperAccountId } from "./portfolio-holdings";
+import { endingShareState, equityWeight, fetchPaperAccountDetail, fetchPaperAccountTarget, paperAllocationRows, preferredPaperAccountId } from "./portfolio-holdings";
 import { loadLatestPortfolioResult } from "./portfolio-result.mjs";
 
 function money(value: number | undefined) {
@@ -53,17 +53,42 @@ export default function PortfolioPanel({ refreshKey }: { refreshKey: number }) {
   const [paperLoading, setPaperLoading] = useState(true);
   const [paperError, setPaperError] = useState(false);
   const [paperRetryKey, setPaperRetryKey] = useState(0);
+  const [paperTarget, setPaperTarget] = useState<SupervisedPaperTargetSnapshot | null>(null);
+  const [paperTargetLoading, setPaperTargetLoading] = useState(true);
+  const [paperTargetError, setPaperTargetError] = useState(false);
   const paperAccountIdRef = useRef("");
   const paperListRequestId = useRef(0);
   const paperDetailRequestId = useRef(0);
+  const paperTargetRequestId = useRef(0);
+
+  const loadPaperTarget = useCallback(async (accountId: string) => {
+    const requestId = ++paperTargetRequestId.current;
+    setPaperTarget(null);
+    setPaperTargetError(false);
+    setPaperTargetLoading(Boolean(accountId));
+    if (!accountId) return;
+    try {
+      const target = await fetchPaperAccountTarget(accountId, api.getPaperAccountTarget);
+      if (requestId !== paperTargetRequestId.current) return;
+      setPaperTarget(target);
+    } catch {
+      if (requestId === paperTargetRequestId.current) setPaperTargetError(true);
+    } finally {
+      if (requestId === paperTargetRequestId.current) setPaperTargetLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
     const requestId = ++paperListRequestId.current;
     ++paperDetailRequestId.current;
+    ++paperTargetRequestId.current;
     setPaperLoading(true);
     setPaperError(false);
     setPaperDetail(null);
+    setPaperTarget(null);
+    setPaperTargetError(false);
+    setPaperTargetLoading(true);
 
     void (async () => {
       let accounts: PaperAccountReference[];
@@ -76,6 +101,7 @@ export default function PortfolioPanel({ refreshKey }: { refreshKey: number }) {
           setPaperAccountId("");
           setPaperError(true);
           setPaperLoading(false);
+          setPaperTargetLoading(false);
         }
         return;
       }
@@ -86,9 +112,11 @@ export default function PortfolioPanel({ refreshKey }: { refreshKey: number }) {
       setPaperAccountId(accountId);
       if (!accountId) {
         setPaperLoading(false);
+        setPaperTargetLoading(false);
         return;
       }
 
+      void loadPaperTarget(accountId);
       const detailRequestId = ++paperDetailRequestId.current;
       try {
         const detail = await fetchPaperAccountDetail(accountId, api.getPaperTradingAccount);
@@ -105,14 +133,16 @@ export default function PortfolioPanel({ refreshKey }: { refreshKey: number }) {
       cancelled = true;
       if (requestId === paperListRequestId.current) ++paperListRequestId.current;
       ++paperDetailRequestId.current;
+      ++paperTargetRequestId.current;
     };
-  }, [refreshKey, paperRetryKey]);
+  }, [loadPaperTarget, refreshKey, paperRetryKey]);
 
   function selectPaperAccount(accountId: string) {
     paperAccountIdRef.current = accountId;
     setPaperAccountId(accountId);
     setPaperDetail(null);
     setPaperError(false);
+    void loadPaperTarget(accountId);
     const requestId = ++paperDetailRequestId.current;
     if (!accountId) {
       setPaperLoading(false);
@@ -159,6 +189,9 @@ export default function PortfolioPanel({ refreshKey }: { refreshKey: number }) {
   const final = artifact?.result.daily.at(-1);
   const endingState = endingShareState(final?.positions);
   const cashPercent = final && Number.isFinite(final.cash) && Number.isFinite(final.equity) && final.equity !== 0 ? final.cash / final.equity * 100 : undefined;
+  const paperRows = paperDetail
+    ? paperAllocationRows(paperDetail.account.positions, paperDetail.account.cash_usd, paperDetail.account.equity_usd, paperTarget)
+    : [];
 
   return <section className="portfolio-section" id="portfolio" aria-labelledby="portfolio-title">
     <SectionHeading index="06" title="Portfolio" titleId="portfolio-title" aside={<span className="count">LOCAL PAPER + HISTORY</span>} />
@@ -174,8 +207,8 @@ export default function PortfolioPanel({ refreshKey }: { refreshKey: number }) {
       </div>
       {paperLoading ? <div className="state" role="status" aria-live="polite">Loading local simulated account…</div> : paperError ? <div className="state empty" role="alert">Local simulated account data is unavailable. <button type="button" className="market-button secondary" onClick={() => setPaperRetryKey(value => value + 1)}>Retry</button></div> : !paperAccounts.length ? <div className="state empty" role="status" aria-live="polite">No local simulated accounts yet. Create one in Paper Trading.</div> : paperDetail ? <>
         <div className="paper-state portfolio-mark-state" role="status">
-          <span>Data status · {paperDetail.data_status === "available" ? "Available" : "Missing"}</span>
-          <span>As of data session · {paperDetail.data_session ?? (paperDetail.account.positions.length ? "Unavailable" : "Not applicable · cash-only account")}</span>
+          <span>Actual data status · {paperDetail.data_status === "available" ? "Available" : "Missing"}</span>
+          <span>Actual data session · {paperDetail.data_session ?? (paperDetail.account.positions.length ? "Unavailable" : "Not applicable · cash-only account")}</span>
         </div>
         <div className="paper-metrics portfolio-current-metrics">
           <div><span>SELECTED ACCOUNT</span><strong>{paperDetail.account.id}</strong></div>
@@ -183,10 +216,24 @@ export default function PortfolioPanel({ refreshKey }: { refreshKey: number }) {
           <div><span>CASH</span><strong>{money(paperDetail.account.cash_usd)}</strong></div>
           <div><span>CASH ALLOCATION</span><strong>{percent(equityWeight(paperDetail.account.cash_usd, paperDetail.account.equity_usd))}</strong></div>
         </div>
-        <div className="table-scroll" role="region" aria-label="Local simulated positions table" tabIndex={0}>
-          {paperDetail.account.positions.length ? <table><caption>Local simulated positions · values use stored close prices; weights are shares of marked equity.</caption><thead><tr><th scope="col">Ticker</th><th scope="col">Shares</th><th scope="col">Market value (USD)</th><th scope="col">Weight of equity</th></tr></thead><tbody>{[...paperDetail.account.positions].sort((a, b) => a.symbol.localeCompare(b.symbol)).map(position => <tr key={position.symbol}><td>{position.symbol}</td><td>{quantity(position.quantity)}</td><td>{money(position.market_value_usd)}</td><td>{percent(equityWeight(position.market_value_usd, paperDetail.account.equity_usd))}</td></tr>)}</tbody></table> : <p className="portfolio-muted">No open positions; this account is cash-only.</p>}
+        {paperAccounts.length > 0 && paperAccountId && <section className="portfolio-target" aria-labelledby="portfolio-target-title">
+          <h4 id="portfolio-target-title">Supervised target allocation</h4>
+          <p className="portfolio-muted">Target weights are from a local simulated signal. They do not confirm that orders were accepted or filled.</p>
+          {paperTargetLoading ? <p className="portfolio-muted" role="status" aria-live="polite">Loading target snapshot…</p> : paperTargetError ? <p className="portfolio-muted" role="alert">Target snapshot is unavailable. Refresh account to try again.</p> : !paperTarget ? <p className="portfolio-muted" role="status">No supervised target snapshot for this account yet.</p> : <>
+            <div className="paper-state portfolio-mark-state" role="status">
+              <span>Signal status · {paperTarget.status.toUpperCase()}</span>
+              <span>Strategy · {paperTarget.strategy_name} · version {paperTarget.strategy_version}</span>
+              <span>Target signal session · {paperTarget.signal_session}</span>
+              <span>{paperTarget.is_stale ? "Previous supervised session snapshot · may not match the latest session." : "Snapshot belongs to the latest supervised session."}</span>
+            </div>
+            {paperTarget.rights_status === "synthetic_only_not_market_evidence" && <p className="portfolio-muted" role="status">Synthetic-only target · not market evidence.</p>}
+            {(paperTarget.weights == null || paperTarget.cash_weight == null) && <p className="portfolio-muted">{paperTarget.status === "queued" ? "Target weights have not been calculated yet." : "Target weights are unavailable for this signal."}</p>}
+          </>}
+        </section>}
+        <div className="table-scroll" role="region" aria-label="Actual and target allocation table" tabIndex={0}>
+          <table><caption>Actual marks use the account data session; target weights use the separate signal session and do not show execution outcomes.</caption><thead><tr><th scope="col">Ticker</th><th scope="col">Actual shares</th><th scope="col">Actual value (USD)</th><th scope="col">Actual weight</th><th scope="col">Target weight</th></tr></thead><tbody>{paperRows.map(row => <tr key={row.symbol}><td>{row.symbol}</td><td>{row.shares == null ? "—" : quantity(row.shares)}</td><td>{money(row.actualValueUsd)}</td><td>{percent(row.actualWeight)}</td><td>{percent(row.targetWeight)}</td></tr>)}</tbody></table>
         </div>
-      </> : <div className="state empty" role="alert">Selected local simulated account is unavailable. Refresh to try again.</div>}
+      </> : <div className="state empty" role="alert">Selected local simulated account data is unavailable.</div>}
     </section>
     <h3 className="portfolio-history-title">Historical backtest portfolio <span>HISTORICAL SIMULATION</span></h3>
     <p className="portfolio-disclaimer">Historical simulation data from the latest completed backtest. These are not live holdings or current portfolio weights.</p>

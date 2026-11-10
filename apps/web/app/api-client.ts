@@ -29,6 +29,7 @@ export type PaperTradingAccount = { id: string; mode: "local_simulated"; currenc
 export type PaperAccountReference = Pick<PaperTradingAccount, "id">;
 export type PaperTradingOrder = { mode: "local_simulated"; client_order_id: string; broker_order_id: string | null; symbol: string; side: "buy" | "sell"; quantity: number; signal_session: string; eligible_session: string; status: "accepted" | "partially_filled" | "filled" | "canceled" | "rejected"; rejection_reason: string | null; filled_quantity: number; average_fill_price_usd: number | null };
 export type PaperTradingAccountDetail = { account: PaperTradingAccount; orders: PaperTradingOrder[]; emergency_stop: boolean; data_session: string | null; data_status: "available" | "missing"; equity_curve: { session: string; equity_usd: number; cash_usd: number }[]; execution_assumptions: { commission_bps: 0; slippage_bps: 0; participation_rate: number } };
+export type SupervisedPaperTargetSnapshot = { account_id: string; session_id: string; signal_session: string; strategy_id: number; strategy_version: number; strategy_name: string; status: "queued" | "calculated" | "blocked" | "generated" | "failed"; weights: Record<string, number> | null; cash_weight: number | null; rights_status: RightsDisplayStatus | "not_applicable"; is_stale: boolean };
 export type SupervisedPaperSession = {
   id: string; account_id: string; strategy_id: number; strategy_version: number; strategy_name: string;
   mode: "local_simulated"; data_source: "replayed_bars"; status: "active" | "stopped" | "interrupted" | "failed";
@@ -221,6 +222,7 @@ export const api = {
   listPaperTradingAccounts: () => request<PaperTradingAccount[]>("/api/paper-trading/accounts"),
   createPaperTradingAccount: (initial_cash_usd: number) => request<PaperTradingAccount>("/api/paper-trading/accounts", { method: "POST", body: JSON.stringify({ initial_cash_usd }) }),
   getPaperTradingAccount: (id: string) => request<PaperTradingAccountDetail>(`/api/paper-trading/accounts/${encodeURIComponent(id)}`),
+  getPaperAccountTarget: (id: string) => request<SupervisedPaperTargetSnapshot | null>(`/api/paper-trading/accounts/${encodeURIComponent(id)}/target`),
   listSupervisedPaperSessions: (accountId: string) => request<SupervisedPaperSession[]>(`/api/paper-trading/sessions?account_id=${encodeURIComponent(accountId)}`),
   startSupervisedPaperSession: (account_id: string, strategy_id: number) => request<SupervisedPaperSession>("/api/paper-trading/sessions", { method: "POST", body: JSON.stringify({ account_id, strategy_id }) }),
   generateSupervisedPaperSignal: (sessionId: string | number, signal_session: string) => request<SupervisedPaperSession>(`/api/paper-trading/sessions/${encodeURIComponent(sessionId)}/signals`, { method: "POST", body: JSON.stringify({ signal_session }) }),

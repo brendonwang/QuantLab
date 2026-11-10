@@ -5,14 +5,15 @@ import tempfile
 import time
 import unittest
 from datetime import date, datetime, timedelta, timezone
-from math import sin
+from math import fsum, sin
 from pathlib import Path
 from threading import Event, Thread
 from unittest.mock import patch
+from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 import app.main as main
-from app.broker import MarketOrderRequest
+from app.broker import ExecutionMode, MarketOrderRequest, OrderSnapshot
 from app.main import (
     BrokerOrderIntent,
     SupervisedPaperSession,
@@ -21,7 +22,14 @@ from app.main import (
     app,
 )
 from fastapi.testclient import TestClient
-from quantlab_core import DailyOHLCV, next_xnys_session, previous_xnys_session, xnys_sessions
+from quantlab_core import (
+    DailyOHLCV,
+    PreTradeRiskContext,
+    RebalanceEvent,
+    next_xnys_session,
+    previous_xnys_session,
+    xnys_sessions,
+)
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -92,6 +100,29 @@ class SupervisedPaperSessionTest(unittest.TestCase):
             signal_session=SIGNAL_SESSION,
         )
 
+    def target_event(self, weights=None, cash_weight=1.0, signal_session=SIGNAL_SESSION):
+        return RebalanceEvent(
+            signal_session,
+            next_xnys_session(signal_session),
+            (),
+            {} if weights is None else weights,
+            cash_weight,
+        )
+
+    def target_lineage(self):
+        entries = []
+        return {
+            "provider_labels": ["synthetic"],
+            "data_origins": ["synthetic_generated"],
+            "operator_rights_attestations": [],
+            "parameters": {},
+            "account_ledger_bar_inputs": entries,
+            "account_ledger_bar_count": 0,
+            "account_ledger_bar_inputs_sha256": main._paper_target_ledger_lineage_digest(
+                entries
+            ),
+        }
+
     def bars(self, symbol, start, end):
         from quantlab_core import DailyOHLCV
 
@@ -105,6 +136,80 @@ class SupervisedPaperSessionTest(unittest.TestCase):
             for day in (SIGNAL_SESSION, date(2025, 1, 6))
         )
         return tuple(row for row in rows if start <= row.session <= end)
+
+    def test_paper_account_view_collects_every_history_and_mark_bar(self):
+        signal_day = date(2024, 12, 31)
+        fill_day = date(2025, 1, 2)
+        mark_day = SIGNAL_SESSION
+        history = [
+            DailyOHLCV(
+                "AAA",
+                day,
+                10,
+                10,
+                10,
+                10,
+                100_000,
+                "Fixture",
+                "test only",
+                dividend_cash=0.5 if day == mark_day else 0.0,
+                corporate_actions_status="verified",
+            )
+            for day in (signal_day, fill_day, mark_day)
+        ]
+        request = MarketOrderRequest(
+            client_order_id="ledger-history-order",
+            symbol="AAA",
+            side="buy",
+            quantity=1.0,
+            signal_session=signal_day,
+        )
+        filled = OrderSnapshot(
+            mode=ExecutionMode.LOCAL_SIMULATED,
+            client_order_id=request.client_order_id,
+            symbol=request.symbol,
+            side=request.side,
+            quantity=request.quantity,
+            signal_session=request.signal_session,
+            eligible_session=request.eligible_session,
+            status="filled",
+            filled_quantity=1.0,
+            average_fill_price_usd=10.0,
+        )
+        intent = BrokerOrderIntent(
+            broker_mode=ExecutionMode.LOCAL_SIMULATED.value,
+            broker_account_id=self.account["id"],
+            client_order_id=request.client_order_id,
+            request=request.model_dump(mode="json"),
+            status="filled",
+            snapshot=filled.model_dump(mode="json"),
+        )
+        account = main.SimulatedAccount(
+            id=self.account["id"], initial_cash_usd=10_000
+        )
+        used_bars = {}
+
+        def market_bars(symbol, start, end):
+            return tuple(
+                bar
+                for bar in history
+                if bar.symbol == symbol and start <= bar.session <= end
+            )
+
+        with patch("app.main._paper_market_bars", side_effect=market_bars):
+            view, _, data_session = main._paper_account_view(
+                account, [intent], through=mark_day, used_bars=used_bars
+            )
+
+        self.assertEqual(data_session, mark_day)
+        self.assertEqual(
+            view["positions"],
+            [{"symbol": "AAA", "quantity": 1.0, "market_value_usd": 10.0}],
+        )
+        self.assertEqual(
+            set(used_bars),
+            {("AAA", signal_day), ("AAA", fill_day), ("AAA", mark_day)},
+        )
 
     def account_intents(self):
         engine = _engines[str((Path(self.temp_dir.name) / "quantlab.db").resolve())]
@@ -191,7 +296,11 @@ class SupervisedPaperSessionTest(unittest.TestCase):
         with (
             patch(
                 "app.main._build_supervised_session_orders",
-                return_value=[self.request_for("session-order")],
+                return_value=(
+                    [self.request_for("session-order")],
+                    self.target_event({"AAA": 0.001}, 0.999),
+                    self.target_lineage(),
+                ),
             ),
             patch("app.main._paper_market_bars", side_effect=self.bars),
         ):
@@ -205,6 +314,18 @@ class SupervisedPaperSessionTest(unittest.TestCase):
         self.assertEqual(saved["last_signal_order_ids"], ["session-order"])
         self.assertEqual(saved["last_risk_outcome"], "passed")
         self.assertIsNone(saved["last_reconciliation_at"])
+        target = self.client.get(
+            f"/api/paper-trading/accounts/{self.account['id']}/target"
+        ).json()
+        self.assertEqual(target["account_id"], self.account["id"])
+        self.assertEqual(target["session_id"], session["id"])
+        self.assertEqual(target["signal_session"], SIGNAL_SESSION.isoformat())
+        self.assertEqual(target["strategy_id"], self.strategy["id"])
+        self.assertEqual(target["strategy_version"], self.strategy["version"])
+        self.assertEqual(target["status"], "generated")
+        self.assertEqual(target["weights"], {"AAA": 0.001})
+        self.assertAlmostEqual(target["cash_weight"], 0.999)
+        self.assertEqual(target["durable_order_intent_ids"], ["session-order"])
         intents = self.account_intents()
         self.assertEqual([item.client_order_id for item in intents], ["session-order"])
         self.assertEqual(intents[0].snapshot["status"], "filled")
@@ -241,7 +362,50 @@ class SupervisedPaperSessionTest(unittest.TestCase):
             saved.pending_signal_session = SIGNAL_SESSION
             saved.last_signal_session = SIGNAL_SESSION
             saved.last_signal_status = "queued"
-            saved.last_signal_order_ids = ["already-recorded-order"]
+            saved.last_signal_order_ids = []
+            now = datetime.now(timezone.utc)
+            db.add(
+                main.SupervisedPaperTargetSnapshot(
+                    id=str(uuid4()),
+                    session_id=supervised["id"],
+                    signal_session=SIGNAL_SESSION,
+                    strategy_id=self.strategy["id"],
+                    strategy_version=self.strategy["version"],
+                    strategy_name=self.strategy["name"],
+                    status="calculated",
+                    weights={"AAA": 0.1},
+                    cash_weight=0.9,
+                    rights_lineage=self.target_lineage(),
+                    planned_order_ids=["already-recorded-order"],
+                    durable_order_intent_ids=[],
+                    error=None,
+                    created_at=now,
+                    updated_at=now,
+                )
+            )
+            request = self.request_for("already-recorded-order")
+            intent_snapshot = OrderSnapshot(
+                mode=ExecutionMode.LOCAL_SIMULATED,
+                client_order_id=request.client_order_id,
+                symbol=request.symbol,
+                side=request.side,
+                quantity=request.quantity,
+                signal_session=request.signal_session,
+                eligible_session=request.eligible_session,
+                status="accepted",
+                filled_quantity=0,
+                average_fill_price_usd=None,
+            )
+            db.add(
+                BrokerOrderIntent(
+                    broker_mode=ExecutionMode.LOCAL_SIMULATED.value,
+                    broker_account_id=self.account["id"],
+                    client_order_id=request.client_order_id,
+                    request=request.model_dump(mode="json"),
+                    status="submitted",
+                    snapshot=intent_snapshot.model_dump(mode="json"),
+                )
+            )
             db.commit()
 
         with (
@@ -262,9 +426,19 @@ class SupervisedPaperSessionTest(unittest.TestCase):
             self.assertEqual(result["connection_state"], "disconnected")
             self.assertIsNone(result["pending_signal_session"])
             self.assertEqual(result["last_signal_status"], "failed")
-            self.assertEqual(result["last_risk_outcome"], "passed")
-            self.assertEqual(result["last_signal_order_ids"], ["already-recorded-order"])
+            self.assertEqual(result["last_risk_outcome"], "not_applicable")
+            self.assertEqual(result["last_signal_order_ids"], [])
             self.assertIn("inspect account orders before retrying", result["last_error"])
+            target = self.client.get(
+                f"/api/paper-trading/accounts/{self.account['id']}/target"
+            ).json()
+            self.assertEqual(target["status"], "failed")
+            self.assertEqual(target["weights"], {"AAA": 0.1})
+            self.assertEqual(
+                target["durable_order_intent_ids"], ["already-recorded-order"]
+            )
+            self.assertEqual(target["planned_order_ids"], ["already-recorded-order"])
+            self.assertTrue(target["error"])
 
             restart = self.client.post(
                 "/api/paper-trading/sessions",
@@ -275,7 +449,8 @@ class SupervisedPaperSessionTest(unittest.TestCase):
             )
             self.assertEqual(restart.status_code, 503, restart.text)
             self.assertEqual(restart.json()["detail"], "supervised_session_worker_unavailable")
-        self.assertEqual(self.account_intents(), [])
+        intents = self.account_intents()
+        self.assertEqual([item.client_order_id for item in intents], ["already-recorded-order"])
 
     def test_signal_builder_uses_point_in_time_features_and_exact_membership(self):
         prior_session = previous_xnys_session(SIGNAL_SESSION)
@@ -371,6 +546,14 @@ class SupervisedPaperSessionTest(unittest.TestCase):
         with (
             patch("app.main.ParquetMarketDataStore", InMemoryMarketDataStore),
             patch(
+                "app.main._paper_market_bars",
+                side_effect=lambda symbol, start, end: tuple(
+                    row
+                    for row in InMemoryMarketDataStore.rows
+                    if row.symbol == symbol and start <= row.session <= end
+                ),
+            ),
+            patch(
                 "app.main.build_point_in_time_features",
                 wraps=main.build_point_in_time_features,
             ) as feature_builder,
@@ -390,21 +573,58 @@ class SupervisedPaperSessionTest(unittest.TestCase):
                 "app.main.optimize_portfolio",
                 wraps=main.optimize_portfolio,
             ) as optimizer,
+            patch("app.main._stored_bar_allows_v2_scopes", return_value=True),
+            patch("app.main._paper_target_rights_status", return_value="affirmative"),
             Session(engine) as db,
         ):
             supervised = db.get(SupervisedPaperSession, supervised_payload["id"])
             self.assertIsNotNone(supervised)
+            prior_signal = previous_xnys_session(SIGNAL_SESSION)
+            prior_request = MarketOrderRequest(
+                client_order_id="previous-filled-order",
+                symbol="AAA",
+                side="buy",
+                quantity=1.0,
+                signal_session=prior_signal,
+            )
+            prior_fill = OrderSnapshot(
+                mode=ExecutionMode.LOCAL_SIMULATED,
+                client_order_id=prior_request.client_order_id,
+                symbol=prior_request.symbol,
+                side=prior_request.side,
+                quantity=prior_request.quantity,
+                signal_session=prior_request.signal_session,
+                eligible_session=prior_request.eligible_session,
+                status="filled",
+                filled_quantity=1.0,
+                average_fill_price_usd=10.0,
+            )
+            db.add(
+                BrokerOrderIntent(
+                    broker_mode=ExecutionMode.LOCAL_SIMULATED.value,
+                    broker_account_id=supervised.account_id,
+                    client_order_id=prior_request.client_order_id,
+                    request=prior_request.model_dump(mode="json"),
+                    status="filled",
+                    snapshot=prior_fill.model_dump(mode="json"),
+                )
+            )
+            db.commit()
             InMemoryMarketDataStore.rows = [*bars, future_bar]
             InMemoryMarketDataStore.calls = []
-            with_future = main._build_supervised_session_orders(
-                db, supervised, SIGNAL_SESSION, main.Settings.from_env()
+            with_future, with_future_target, with_future_lineage = (
+                main._build_supervised_session_orders(
+                    db, supervised, SIGNAL_SESSION, main.Settings.from_env()
+                )
             )
             future_queries = list(InMemoryMarketDataStore.calls)
 
             InMemoryMarketDataStore.rows = bars
             InMemoryMarketDataStore.calls = []
-            without_future = main._build_supervised_session_orders(
-                db, supervised, SIGNAL_SESSION, main.Settings.from_env()
+            without_future, without_future_target, without_future_lineage = (
+                main._build_supervised_session_orders(
+                    db, supervised, SIGNAL_SESSION, main.Settings.from_env()
+                )
             )
             historical_queries = list(InMemoryMarketDataStore.calls)
 
@@ -448,6 +668,16 @@ class SupervisedPaperSessionTest(unittest.TestCase):
             [request.client_order_id for request in with_future],
             [request.client_order_id for request in without_future],
         )
+        self.assertEqual(with_future_target.weights, without_future_target.weights)
+        self.assertEqual(with_future_target.cash_weight, without_future_target.cash_weight)
+        self.assertEqual(with_future_lineage, without_future_lineage)
+        self.assertEqual(
+            [
+                entry["session"]
+                for entry in with_future_lineage["account_ledger_bar_inputs"]
+            ],
+            [previous_xnys_session(SIGNAL_SESSION).isoformat(), SIGNAL_SESSION.isoformat()],
+        )
         self.assertTrue(future_queries and historical_queries)
         self.assertTrue(all(end == SIGNAL_SESSION for _, _, end in future_queries))
         self.assertTrue(all(end == SIGNAL_SESSION for _, _, end in historical_queries))
@@ -459,7 +689,11 @@ class SupervisedPaperSessionTest(unittest.TestCase):
         def blocked_builder(db, record, signal_session, settings):
             entered.set()
             self.assertTrue(release.wait(5), "test did not release the session worker")
-            return [self.request_for("stopped-session-order")]
+            return (
+                [self.request_for("stopped-session-order")],
+                self.target_event({"AAA": 0.001}, 0.999),
+                self.target_lineage(),
+            )
 
         with (
             patch("app.main._build_supervised_session_orders", side_effect=blocked_builder),
@@ -496,6 +730,11 @@ class SupervisedPaperSessionTest(unittest.TestCase):
         self.assertEqual(final["status"], "stopped")
         self.assertIsNone(final["pending_signal_session"])
         self.assertEqual(rejected.status_code, 409)
+        target = self.client.get(
+            f"/api/paper-trading/accounts/{self.account['id']}/target"
+        ).json()
+        self.assertEqual(target["status"], "generated")
+        self.assertEqual(target["durable_order_intent_ids"], ["stopped-session-order"])
         intents = self.account_intents()
         self.assertEqual(len(intents), 1)
         self.assertEqual(intents[0].snapshot["status"], "filled")
@@ -505,7 +744,11 @@ class SupervisedPaperSessionTest(unittest.TestCase):
         with (
             patch(
                 "app.main._build_supervised_session_orders",
-                return_value=[self.request_for("risk-blocked-order", quantity=1000)],
+                return_value=(
+                    [self.request_for("risk-blocked-order", quantity=1000)],
+                    self.target_event({"AAA": 0.2}, 0.8),
+                    self.target_lineage(),
+                ),
             ),
             patch("app.main._paper_market_bars", side_effect=self.bars),
         ):
@@ -517,7 +760,355 @@ class SupervisedPaperSessionTest(unittest.TestCase):
             saved = self.wait_for_session(session["id"], {"blocked", "failed", "generated"})
         self.assertEqual(saved["last_signal_status"], "blocked")
         self.assertEqual(saved["last_risk_outcome"], "blocked")
+        target = self.client.get(
+            f"/api/paper-trading/accounts/{self.account['id']}/target"
+        ).json()
+        self.assertEqual(target["status"], "blocked")
+        self.assertEqual(target["weights"], {"AAA": 0.2})
+        self.assertAlmostEqual(target["cash_weight"], 0.8)
+        self.assertEqual(target["durable_order_intent_ids"], [])
+        self.assertIsNotNone(target["error"])
         self.assertEqual(self.account_intents(), [])
+
+    def test_partial_submission_keeps_target_and_only_attempted_order_ids(self):
+        supervised = self.start_session()
+        requests = [
+            self.request_for("partial-first-order"),
+            MarketOrderRequest(
+                client_order_id="partial-second-order",
+                symbol="BBB",
+                side="buy",
+                quantity=1.0,
+                signal_session=SIGNAL_SESSION,
+            ),
+        ]
+        original_submit = main.submit_idempotent_order
+
+        def fail_second_order(db, broker, account_id, request, **kwargs):
+            if request.symbol == "BBB":
+                raise ValueError("second order submission failed")
+            return original_submit(db, broker, account_id, request, **kwargs)
+
+        with (
+            patch(
+                "app.main._build_supervised_session_orders",
+                return_value=(
+                    requests,
+                    self.target_event({"AAA": 0.1, "BBB": 0.1}, 0.8),
+                    self.target_lineage(),
+                ),
+            ),
+            patch(
+                "app.main._local_paper_risk_context",
+                return_value=(
+                    PreTradeRiskContext(
+                        "local_simulated",
+                        self.account["id"],
+                        SIGNAL_SESSION,
+                        10000,
+                        10000,
+                        {},
+                        (),
+                        (),
+                    ),
+                    None,
+                ),
+            ),
+            patch("app.main.evaluate_pretrade_risk", return_value=None),
+            patch("app.main.submit_idempotent_order", side_effect=fail_second_order),
+        ):
+            queued = self.client.post(
+                f"/api/paper-trading/sessions/{supervised['id']}/signals",
+                json={"signal_session": SIGNAL_SESSION.isoformat()},
+            )
+            self.assertEqual(queued.status_code, 202, queued.text)
+            saved = self.wait_for_session(supervised["id"], {"blocked"})
+
+        self.assertEqual(saved["last_signal_order_ids"], ["partial-first-order"])
+        target = self.client.get(
+            f"/api/paper-trading/accounts/{self.account['id']}/target"
+        ).json()
+        self.assertEqual(target["status"], "blocked")
+        self.assertEqual(target["weights"], {"AAA": 0.1, "BBB": 0.1})
+        self.assertEqual(target["durable_order_intent_ids"], ["partial-first-order"])
+        detail = self.client.get(f"/api/paper-trading/accounts/{self.account['id']}").json()
+        self.assertEqual(detail["account"]["positions"], [])
+        self.assertEqual(detail["orders"][0]["status"], "accepted")
+
+    def test_no_order_signal_persists_cash_only_target(self):
+        supervised = self.start_session()
+        with patch(
+            "app.main._build_supervised_session_orders",
+            return_value=([], self.target_event({}, 1.0), self.target_lineage()),
+        ):
+            queued = self.client.post(
+                f"/api/paper-trading/sessions/{supervised['id']}/signals",
+                json={"signal_session": SIGNAL_SESSION.isoformat()},
+            )
+            self.assertEqual(queued.status_code, 202, queued.text)
+            saved = self.wait_for_session(supervised["id"], {"generated"})
+        self.assertEqual(saved["last_risk_outcome"], "not_applicable")
+        target = self.client.get(
+            f"/api/paper-trading/accounts/{self.account['id']}/target"
+        ).json()
+        self.assertEqual(target["status"], "generated")
+        self.assertEqual(target["weights"], {})
+        self.assertEqual(target["cash_weight"], 1.0)
+        self.assertEqual(target["durable_order_intent_ids"], [])
+
+    def test_target_snapshot_corrects_only_optimizer_roundoff(self):
+        raw_weights = {"AAA": 0.6, "BBB": 0.4000000000005}
+        snapshot_weights, cash_weight = main._validated_paper_target(raw_weights, -5e-13)
+        self.assertEqual(raw_weights, {"AAA": 0.6, "BBB": 0.4000000000005})
+        self.assertLessEqual(fsum(snapshot_weights.values()), 1.0)
+        self.assertGreaterEqual(cash_weight, 0.0)
+        self.assertAlmostEqual(fsum(snapshot_weights.values()) + cash_weight, 1.0)
+        with self.assertRaisesRegex(ValueError, "invalid_paper_target_cash_weight"):
+            main._validated_paper_target({"AAA": 0.8, "BBB": 0.3}, 0.0)
+
+    def test_failed_new_signal_does_not_fall_back_to_prior_target(self):
+        supervised = self.start_session()
+        with patch(
+            "app.main._build_supervised_session_orders",
+            return_value=(
+                [],
+                self.target_event({"AAA": 0.1}, 0.9),
+                self.target_lineage(),
+            ),
+        ):
+            queued = self.client.post(
+                f"/api/paper-trading/sessions/{supervised['id']}/signals",
+                json={"signal_session": SIGNAL_SESSION.isoformat()},
+            )
+            self.assertEqual(queued.status_code, 202, queued.text)
+            self.wait_for_session(supervised["id"], {"generated"})
+
+        failed_session = date(2025, 1, 10)
+        with patch(
+            "app.main._build_supervised_session_orders",
+            side_effect=RuntimeError("unexpected generation error"),
+        ):
+            queued = self.client.post(
+                f"/api/paper-trading/sessions/{supervised['id']}/signals",
+                json={"signal_session": failed_session.isoformat()},
+            )
+            self.assertEqual(queued.status_code, 202, queued.text)
+            saved = self.wait_for_session(supervised["id"], {"failed"})
+        self.assertEqual(saved["last_signal_session"], failed_session.isoformat())
+        target = self.client.get(
+            f"/api/paper-trading/accounts/{self.account['id']}/target"
+        ).json()
+        self.assertEqual(target["signal_session"], failed_session.isoformat())
+        self.assertEqual(target["status"], "failed")
+        self.assertIsNone(target["weights"])
+        self.assertIsNone(target["cash_weight"])
+
+    def test_rights_failure_leaves_only_metadata_attempt(self):
+        prior_session = previous_xnys_session(SIGNAL_SESSION)
+        warmup_sessions = xnys_sessions(
+            prior_session - timedelta(days=365), SIGNAL_SESSION - timedelta(days=1)
+        )[-200:]
+        config = {
+            **self.strategy["config"],
+            "eligible_symbols_by_session": {
+                day.isoformat(): ["AAA"] for day in (*warmup_sessions, SIGNAL_SESSION)
+            },
+        }
+        updated = self.client.patch(
+            f"/api/strategies/{self.strategy['id']}", json={"config": config}
+        )
+        self.assertEqual(updated.status_code, 200, updated.text)
+        supervised = self.start_session()
+
+        class RightsDeniedMarketDataStore:
+            def __init__(self, _path):
+                pass
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, _exc_type, _exc, _traceback):
+                return False
+
+            def get_daily(self, symbol, start, end):
+                if not start <= SIGNAL_SESSION <= end:
+                    return ()
+                return (
+                    DailyOHLCV(
+                        symbol,
+                        SIGNAL_SESSION,
+                        10,
+                        10,
+                        10,
+                        10,
+                        100_000,
+                        "UnreviewedFixture",
+                        "test only",
+                        corporate_actions_status="verified",
+                    ),
+                )
+
+        with patch("app.main.ParquetMarketDataStore", RightsDeniedMarketDataStore):
+            queued = self.client.post(
+                f"/api/paper-trading/sessions/{supervised['id']}/signals",
+                json={"signal_session": SIGNAL_SESSION.isoformat()},
+            )
+            self.assertEqual(queued.status_code, 202, queued.text)
+            saved = self.wait_for_session(supervised["id"], {"blocked"})
+
+        self.assertEqual(saved["last_signal_status"], "blocked")
+        target = self.client.get(
+            f"/api/paper-trading/accounts/{self.account['id']}/target"
+        ).json()
+        self.assertEqual(target["status"], "blocked")
+        self.assertIsNone(target["weights"])
+        self.assertIsNone(target["cash_weight"])
+        self.assertEqual(target["planned_order_ids"], [])
+        self.assertEqual(target["durable_order_intent_ids"], [])
+        engine = _engines[str((Path(self.temp_dir.name) / "quantlab.db").resolve())]
+        with Session(engine) as db:
+            snapshot = main._latest_supervised_target_snapshot(
+                db, supervised["id"], SIGNAL_SESSION
+            )
+            self.assertIsNotNone(snapshot)
+            self.assertIsNone(snapshot.weights)
+            self.assertIsNone(snapshot.cash_weight)
+            self.assertIsNone(snapshot.rights_lineage)
+
+    def test_target_endpoint_withholds_candidate_with_missing_rights_lineage(self):
+        supervised = self.start_session()
+        engine = _engines[str((Path(self.temp_dir.name) / "quantlab.db").resolve())]
+        now = datetime.now(timezone.utc)
+        with Session(engine) as db:
+            db.add(
+                main.SupervisedPaperTargetSnapshot(
+                    id=str(uuid4()),
+                    session_id=supervised["id"],
+                    signal_session=SIGNAL_SESSION,
+                    strategy_id=self.strategy["id"],
+                    strategy_version=self.strategy["version"],
+                    strategy_name=self.strategy["name"],
+                    status="calculated",
+                    weights={"AAA": 0.1},
+                    cash_weight=0.9,
+                    rights_lineage=None,
+                    planned_order_ids=[],
+                    durable_order_intent_ids=[],
+                    error=None,
+                    created_at=now,
+                    updated_at=now,
+                )
+            )
+            db.commit()
+
+        response = self.client.get(
+            f"/api/paper-trading/accounts/{self.account['id']}/target"
+        )
+        self.assertEqual(response.status_code, 403, response.text)
+        self.assertNotIn("weights", response.text)
+
+    def test_target_endpoint_revalidates_persisted_long_only_weights(self):
+        supervised = self.start_session()
+        engine = _engines[str((Path(self.temp_dir.name) / "quantlab.db").resolve())]
+        now = datetime.now(timezone.utc)
+        with Session(engine) as db:
+            db.add(
+                main.SupervisedPaperTargetSnapshot(
+                    id=str(uuid4()),
+                    session_id=supervised["id"],
+                    signal_session=SIGNAL_SESSION,
+                    strategy_id=self.strategy["id"],
+                    strategy_version=self.strategy["version"],
+                    strategy_name=self.strategy["name"],
+                    status="calculated",
+                    weights={"AAA": 1.1},
+                    cash_weight=0.0,
+                    rights_lineage=self.target_lineage(),
+                    planned_order_ids=[],
+                    durable_order_intent_ids=[],
+                    error=None,
+                    created_at=now,
+                    updated_at=now,
+                )
+            )
+            db.commit()
+
+        response = self.client.get(
+            f"/api/paper-trading/accounts/{self.account['id']}/target"
+        )
+        self.assertEqual(response.status_code, 403, response.text)
+        self.assertNotIn("weights", response.text)
+
+    def test_account_target_endpoint_isolates_accounts_and_marks_old_session_stale(self):
+        first_session = self.start_session()
+        second_account = self.client.post(
+            "/api/paper-trading/accounts", json={"initial_cash_usd": 5000}
+        ).json()
+        second_session_response = self.client.post(
+            "/api/paper-trading/sessions",
+            json={"account_id": second_account["id"], "strategy_id": self.strategy["id"]},
+        )
+        self.assertEqual(second_session_response.status_code, 201, second_session_response.text)
+        second_session = second_session_response.json()
+        engine = _engines[str((Path(self.temp_dir.name) / "quantlab.db").resolve())]
+        now = datetime.now(timezone.utc)
+        with Session(engine) as db:
+            for account_session, weights in (
+                (first_session, {"AAA": 0.1}),
+                (second_session, {"BBB": 0.2}),
+            ):
+                db.add(
+                    main.SupervisedPaperTargetSnapshot(
+                        id=str(uuid4()),
+                        session_id=account_session["id"],
+                        signal_session=SIGNAL_SESSION,
+                        strategy_id=self.strategy["id"],
+                        strategy_version=self.strategy["version"],
+                        strategy_name=self.strategy["name"],
+                        status="generated",
+                        weights=weights,
+                        cash_weight=1 - sum(weights.values()),
+                        rights_lineage=self.target_lineage(),
+                        planned_order_ids=[],
+                        durable_order_intent_ids=[],
+                        error=None,
+                        created_at=now,
+                        updated_at=now,
+                    )
+                )
+            db.commit()
+
+        first_target = self.client.get(
+            f"/api/paper-trading/accounts/{self.account['id']}/target"
+        ).json()
+        second_target = self.client.get(
+            f"/api/paper-trading/accounts/{second_account['id']}/target"
+        ).json()
+        self.assertEqual(first_target["weights"], {"AAA": 0.1})
+        self.assertEqual(first_target["account_id"], self.account["id"])
+        self.assertEqual(second_target["weights"], {"BBB": 0.2})
+        self.assertEqual(second_target["account_id"], second_account["id"])
+        self.assertFalse(first_target["is_stale"])
+        self.assertFalse(second_target["is_stale"])
+
+        self.client.post(f"/api/paper-trading/sessions/{first_session['id']}/stop")
+        restarted = self.client.post(
+            "/api/paper-trading/sessions",
+            json={"account_id": self.account["id"], "strategy_id": self.strategy["id"]},
+        )
+        self.assertEqual(restarted.status_code, 201, restarted.text)
+        stale_target = self.client.get(
+            f"/api/paper-trading/accounts/{self.account['id']}/target"
+        ).json()
+        self.assertEqual(stale_target["session_id"], first_session["id"])
+        self.assertTrue(stale_target["is_stale"])
+
+    def test_account_target_is_empty_without_supervised_signal(self):
+        response = self.client.get(
+            f"/api/paper-trading/accounts/{self.account['id']}/target"
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertIsNone(response.json())
 
     def test_restart_marks_active_session_interrupted_without_resuming(self):
         session = self.start_session()
