@@ -3677,7 +3677,7 @@ def main() -> None:
                         page.get_by_role("region", name="Strategies list").get_by_text(
                             "Synthetic momentum demo QLSMOKE 2019-10-01 to 2024-02-02"
                         ).wait_for(timeout=30000)
-                        page.get_by_label("Search stored symbols").fill("QL")
+                        page.get_by_role("textbox", name="Search stored symbols").fill("QL")
                         with page.expect_response(
                             lambda response: response_matches(
                                 response, "/api/market-data/search", "GET"
@@ -3709,7 +3709,7 @@ def main() -> None:
                         stored_symbol.wait_for(timeout=10000)
                         market_panel.locator("svg.ohlcv-chart").wait_for(timeout=10000)
 
-                        page.get_by_label("Search stored symbols").fill("SP")
+                        page.get_by_role("textbox", name="Search stored symbols").fill("SP")
                         with page.expect_response(
                             lambda response: response_matches(
                                 response, "/api/market-data/search", "GET"
@@ -3746,7 +3746,7 @@ def main() -> None:
                             timeout=10000,
                         )
 
-                        page.get_by_label("Search stored symbols").fill("QL")
+                        page.get_by_role("textbox", name="Search stored symbols").fill("QL")
                         with page.expect_response(
                             lambda response: response_matches(
                                 response, "/api/market-data/search", "GET"

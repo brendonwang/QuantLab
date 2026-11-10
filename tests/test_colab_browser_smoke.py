@@ -3888,6 +3888,10 @@ class ColabBrowserSmokeTests(unittest.TestCase):
             "Reported action values or provider events are shown, but coverage is unverified.",
             source,
         )
+        self.assertIn(
+            'section.get_by_role("textbox", name="Search stored symbols").fill("QL")',
+            source,
+        )
         self.assertIn('Stored-symbol selection left previous query results visible', source)
         self.assertIn('Alpaca\'s mandatory full-range refresh control must be disabled', source)
         panel_source = panel.read_text(encoding="utf-8")
@@ -3993,6 +3997,10 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         self.assertIn('quality_panel.get_by_text(', source)
         self.assertIn('response, "/api/market-data/search", "GET"', source)
         self.assertIn('"Search locally stored"', source)
+        self.assertEqual(
+            source.count('page.get_by_role("textbox", name="Search stored symbols")'), 3
+        )
+        self.assertNotIn('page.get_by_label("Search stored symbols")', source)
         restart_market_data = source.split(
             "def check_synthetic_market_data_after_restart(", 1
         )[1].split("\ndef synthetic_model_bundle(", 1)[0]

@@ -2122,7 +2122,7 @@ def check_market_data_ingestion(
         "Reported action values or provider events are shown, but coverage is unverified.",
         exact=False,
     ).wait_for(timeout=10000)
-    section.get_by_label("Search stored symbols").fill("QL")
+    section.get_by_role("textbox", name="Search stored symbols").fill("QL")
     with page.expect_response(
         lambda response: response.url.split("?", 1)[0].endswith("/api/market-data/search")
         and response.request.method == "GET",
