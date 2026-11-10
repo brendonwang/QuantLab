@@ -56,6 +56,7 @@ class ServiceTests(unittest.TestCase):
                 with (
                     patch.object(service, "_operation_lock", side_effect=observed_operation_lock),
                     patch.object(service, "_pid", side_effect=lambda _: checked_pid.set() or None),
+                    patch.object(service, "_healthy", return_value=False),
                 ):
                     with advisory_lock(settings.config_dir / "service-operation.lock"):
                         future = executor.submit(service.status, settings)
@@ -63,6 +64,64 @@ class ServiceTests(unittest.TestCase):
                         self.assertFalse(checked_pid.is_set())
                     self.assertFalse(future.result(timeout=2))
                     self.assertTrue(checked_pid.is_set())
+
+    def test_status_cli_classifies_service_state_and_preserves_boolean_contract(self):
+        cases = (
+            ("owned healthy service", "123\n", True, True, True, "running", 0, True),
+            (
+                "owned draining service",
+                "123\n",
+                True,
+                True,
+                False,
+                "running (unhealthy or shutting down)",
+                1,
+                False,
+            ),
+            ("missing pid with healthy listener", None, False, False, True, "unknown", 1, False),
+            ("missing pid and unhealthy listener", None, False, False, False, "stopped", 1, False),
+            ("malformed pid", "invalid\n", False, False, False, "unknown", 1, False),
+            (
+                "malformed pid with healthy listener",
+                "invalid\n",
+                False,
+                False,
+                True,
+                "unknown",
+                1,
+                False,
+            ),
+            ("live unowned pid", "123\n", True, False, False, "unknown", 1, False),
+        )
+        for (
+            label,
+            pid_contents,
+            alive,
+            owns_service,
+            healthy,
+            expected,
+            expected_exit,
+            expected_bool,
+        ) in cases:
+            with self.subTest(label=label), tempfile.TemporaryDirectory() as data_dir:
+                settings = Settings(Path(data_dir))
+                settings.ensure_directories()
+                if pid_contents is not None:
+                    service._pid_path(settings).write_text(pid_contents)
+                stdout = io.StringIO()
+                with (
+                    patch.object(service.sys, "argv", ["quantlab", "status"]),
+                    patch.object(service.Settings, "from_env", return_value=settings),
+                    patch.object(service, "_alive", return_value=alive),
+                    patch.object(service, "_owns_service", return_value=owns_service),
+                    patch.object(service, "_healthy", return_value=healthy),
+                    redirect_stdout(stdout),
+                ):
+                    self.assertIs(service.status(settings), expected_bool)
+                    with self.assertRaises(SystemExit) as exit_code:
+                        service.main()
+                self.assertEqual(exit_code.exception.code, expected_exit)
+                self.assertEqual(stdout.getvalue(), f"{expected}\n")
 
     def test_backup_state_reports_owned_live_pid_running_when_unhealthy(self):
         with tempfile.TemporaryDirectory() as data_dir:

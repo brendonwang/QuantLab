@@ -196,10 +196,20 @@ def _start(settings: Settings) -> bool:
     raise RuntimeError(f"service did not become healthy; see {log}")
 
 
-def status(settings: Settings) -> bool:
+def _status_details(settings: Settings) -> tuple[str, bool]:
     with _operation_lock(settings):
-        pid = _pid(_pid_path(settings))
-        return bool(pid and _alive(pid) and _owns_service(pid) and _healthy())
+        state = backup_state(settings)
+        if state == "unknown":
+            return "unknown", False
+        if state == "stopped":
+            return "stopped", False
+        if _healthy():
+            return "running", True
+        return "running (unhealthy or shutting down)", False
+
+
+def status(settings: Settings) -> bool:
+    return _status_details(settings)[1]
 
 
 def backup_state(settings: Settings) -> str:
@@ -302,9 +312,9 @@ def main() -> None:
         if command == "start":
             print("running" if start(settings) else "already running")
         elif command == "status":
-            running = status(settings)
-            print("running" if running else "stopped")
-            raise SystemExit(0 if running else 1)
+            state, healthy = _status_details(settings)
+            print(state)
+            raise SystemExit(0 if healthy else 1)
         elif command == "backup-state":
             state = backup_state(settings)
             print(state)
