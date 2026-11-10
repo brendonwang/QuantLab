@@ -27,13 +27,39 @@ test("portfolio table scroll regions have a visible keyboard focus style", () =>
   const styles = readFileSync(new URL("./globals.css", import.meta.url), "utf8");
   const regions = [...source.matchAll(/<div className="table-scroll"([^>]*)>/g)];
 
-  assert.equal(regions.length, 2);
+  assert.equal(regions.length, 3);
   for (const [, attributes] of regions) {
     assert.match(attributes, /role="region"/);
     assert.match(attributes, /aria-label="[^"]+"/);
     assert.match(attributes, /tabIndex=\{0\}/);
   }
   assert.match(styles, /\.portfolio-section \.table-scroll:focus-visible\{outline:2px solid var\(--green\);outline-offset:2px\}/);
+});
+
+test("portfolio separates a stale-aware local simulated account from backtest history", () => {
+  const source = readFileSync(new URL("./portfolio-panel.tsx", import.meta.url), "utf8");
+
+  for (const label of ["Local paper account", "LOCAL SIMULATED", "Selected account", "MARKED EQUITY", "CASH ALLOCATION", "Market value (USD)", "Weight of equity", "Data status", "As of data session", "Historical backtest portfolio"]) {
+    assert.ok(source.includes(label), `missing ${label}`);
+  }
+  assert.match(source, /api\.listPaperTradingAccounts\(\)/);
+  assert.match(source, /api\.getPaperTradingAccount\(accountId\)/);
+  assert.match(source, /latest common stored close and may be stale/);
+  assert.match(source, /not broker or live account data/);
+  assert.match(source, /detailRequestId !== paperDetailRequestId\.current/);
+  assert.match(source, /setPaperDetail\(null\)/);
+  assert.match(source, /No local simulated accounts yet/);
+  assert.match(source, /Local simulated account data is unavailable/);
+  assert.match(source, /Loading local simulated account/);
+  assert.match(source, /equityWeight\(position\.market_value_usd, paperDetail\.account\.equity_usd\)/);
+  assert.match(source, /Use Refresh account after changes in Paper Trading to fetch a new snapshot/);
+});
+
+test("local account identifiers wrap inside the mobile metrics grid", () => {
+  const styles = readFileSync(new URL("./globals.css", import.meta.url), "utf8");
+
+  assert.match(styles, /\.portfolio-current-metrics>div:first-child\{min-width:0\}/);
+  assert.match(styles, /\.portfolio-current-metrics>div:first-child strong\{overflow-wrap:anywhere\}/);
 });
 
 test("portfolio marks invalid final cash percentages unavailable", () => {

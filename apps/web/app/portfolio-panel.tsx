@@ -1,9 +1,9 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { api, BacktestArtifact, BacktestJob } from "./api-client";
+import { useEffect, useRef, useState } from "react";
+import { api, BacktestArtifact, BacktestJob, PaperTradingAccount, PaperTradingAccountDetail } from "./api-client";
 import SectionHeading from "./section-heading";
-import { endingShareState } from "./portfolio-holdings";
+import { endingShareState, equityWeight, preferredPaperAccountId } from "./portfolio-holdings";
 import { loadLatestPortfolioResult } from "./portfolio-result.mjs";
 
 function money(value: number | undefined) {
@@ -12,6 +12,10 @@ function money(value: number | undefined) {
 
 function percent(value: number | null | undefined) {
   return value == null || !Number.isFinite(value) ? "Unavailable" : `${(value * 100).toFixed(2)}%`;
+}
+
+function quantity(value: number) {
+  return Number.isFinite(value) ? value.toLocaleString(undefined, { maximumFractionDigits: 6 }) : "Unavailable";
 }
 
 function exposureRows(exposure: Record<string, number> | null | undefined) {
@@ -43,6 +47,89 @@ export default function PortfolioPanel({ refreshKey }: { refreshKey: number }) {
   const [failureLookupError, setFailureLookupError] = useState(false);
   const [latestJob, setLatestJob] = useState<{ refreshKey: number; id: number } | null>(null);
   const [retryKey, setRetryKey] = useState(0);
+  const [paperAccounts, setPaperAccounts] = useState<PaperTradingAccount[]>([]);
+  const [paperAccountId, setPaperAccountId] = useState("");
+  const [paperDetail, setPaperDetail] = useState<PaperTradingAccountDetail | null>(null);
+  const [paperLoading, setPaperLoading] = useState(true);
+  const [paperError, setPaperError] = useState(false);
+  const [paperRetryKey, setPaperRetryKey] = useState(0);
+  const paperAccountIdRef = useRef("");
+  const paperListRequestId = useRef(0);
+  const paperDetailRequestId = useRef(0);
+
+  useEffect(() => {
+    let cancelled = false;
+    const requestId = ++paperListRequestId.current;
+    ++paperDetailRequestId.current;
+    setPaperLoading(true);
+    setPaperError(false);
+    setPaperDetail(null);
+
+    void (async () => {
+      let accounts: PaperTradingAccount[];
+      try {
+        accounts = await api.listPaperTradingAccounts();
+      } catch {
+        if (!cancelled && requestId === paperListRequestId.current) {
+          paperAccountIdRef.current = "";
+          setPaperAccounts([]);
+          setPaperAccountId("");
+          setPaperError(true);
+          setPaperLoading(false);
+        }
+        return;
+      }
+      if (cancelled || requestId !== paperListRequestId.current) return;
+      const accountId = preferredPaperAccountId(accounts, paperAccountIdRef.current);
+      paperAccountIdRef.current = accountId;
+      setPaperAccounts(accounts);
+      setPaperAccountId(accountId);
+      if (!accountId) {
+        setPaperLoading(false);
+        return;
+      }
+
+      const detailRequestId = ++paperDetailRequestId.current;
+      try {
+        const detail = await api.getPaperTradingAccount(accountId);
+        if (cancelled || detailRequestId !== paperDetailRequestId.current) return;
+        if (detail.account.id !== accountId) throw new Error("Account mismatch");
+        setPaperDetail(detail);
+      } catch {
+        if (!cancelled && detailRequestId === paperDetailRequestId.current) setPaperError(true);
+      } finally {
+        if (!cancelled && detailRequestId === paperDetailRequestId.current) setPaperLoading(false);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+      if (requestId === paperListRequestId.current) ++paperListRequestId.current;
+      ++paperDetailRequestId.current;
+    };
+  }, [refreshKey, paperRetryKey]);
+
+  function selectPaperAccount(accountId: string) {
+    paperAccountIdRef.current = accountId;
+    setPaperAccountId(accountId);
+    setPaperDetail(null);
+    setPaperError(false);
+    const requestId = ++paperDetailRequestId.current;
+    if (!accountId) {
+      setPaperLoading(false);
+      return;
+    }
+    setPaperLoading(true);
+    void api.getPaperTradingAccount(accountId).then(detail => {
+      if (requestId !== paperDetailRequestId.current) return;
+      if (detail.account.id !== accountId) throw new Error("Account mismatch");
+      setPaperDetail(detail);
+    }).catch(() => {
+      if (requestId === paperDetailRequestId.current) setPaperError(true);
+    }).finally(() => {
+      if (requestId === paperDetailRequestId.current) setPaperLoading(false);
+    });
+  }
 
   useEffect(() => {
     let cancelled = false;
@@ -76,7 +163,34 @@ export default function PortfolioPanel({ refreshKey }: { refreshKey: number }) {
   const cashPercent = final && Number.isFinite(final.cash) && Number.isFinite(final.equity) && final.equity !== 0 ? final.cash / final.equity * 100 : undefined;
 
   return <section className="portfolio-section" id="portfolio" aria-labelledby="portfolio-title">
-    <SectionHeading index="06" title="Portfolio" titleId="portfolio-title" aside={<span className="count">HISTORICAL SIMULATION</span>} />
+    <SectionHeading index="06" title="Portfolio" titleId="portfolio-title" aside={<span className="count">LOCAL PAPER + HISTORY</span>} />
+    <section className="portfolio-detail portfolio-current" aria-labelledby="portfolio-paper-title">
+      <h3 id="portfolio-paper-title">Local paper account <span>LOCAL SIMULATED</span></h3>
+      <p className="portfolio-muted">Use Refresh account after changes in Paper Trading to fetch a new snapshot. Position marks use the latest common stored close and may be stale. This is local simulated data, not broker or live account data.</p>
+      <div className="portfolio-current-toolbar">
+        <label htmlFor="portfolio-paper-account">Selected account</label>
+        <select id="portfolio-paper-account" value={paperAccountId} disabled={paperLoading || !paperAccounts.length} onChange={event => selectPaperAccount(event.target.value)}>
+          {paperAccounts.map(account => <option key={account.id} value={account.id}>{account.id}</option>)}
+        </select>
+        <button type="button" className="market-button secondary" disabled={paperLoading} onClick={() => setPaperRetryKey(value => value + 1)}>Refresh account</button>
+      </div>
+      {paperLoading ? <div className="state" role="status" aria-live="polite">Loading local simulated account…</div> : paperError ? <div className="state empty" role="alert">Local simulated account data is unavailable. <button type="button" className="market-button secondary" onClick={() => setPaperRetryKey(value => value + 1)}>Retry</button></div> : !paperAccounts.length ? <div className="state empty" role="status" aria-live="polite">No local simulated accounts yet. Create one in Paper Trading.</div> : paperDetail ? <>
+        <div className="paper-state portfolio-mark-state" role="status">
+          <span>Data status · {paperDetail.data_status === "available" ? "Available" : "Missing"}</span>
+          <span>As of data session · {paperDetail.data_session ?? (paperDetail.account.positions.length ? "Unavailable" : "Not applicable · cash-only account")}</span>
+        </div>
+        <div className="paper-metrics portfolio-current-metrics">
+          <div><span>SELECTED ACCOUNT</span><strong>{paperDetail.account.id}</strong></div>
+          <div><span>MARKED EQUITY</span><strong>{money(paperDetail.account.equity_usd)}</strong></div>
+          <div><span>CASH</span><strong>{money(paperDetail.account.cash_usd)}</strong></div>
+          <div><span>CASH ALLOCATION</span><strong>{percent(equityWeight(paperDetail.account.cash_usd, paperDetail.account.equity_usd))}</strong></div>
+        </div>
+        <div className="table-scroll" role="region" aria-label="Local simulated positions table" tabIndex={0}>
+          {paperDetail.account.positions.length ? <table><caption>Local simulated positions · values use stored close prices; weights are shares of marked equity.</caption><thead><tr><th scope="col">Ticker</th><th scope="col">Shares</th><th scope="col">Market value (USD)</th><th scope="col">Weight of equity</th></tr></thead><tbody>{[...paperDetail.account.positions].sort((a, b) => a.symbol.localeCompare(b.symbol)).map(position => <tr key={position.symbol}><td>{position.symbol}</td><td>{quantity(position.quantity)}</td><td>{money(position.market_value_usd)}</td><td>{percent(equityWeight(position.market_value_usd, paperDetail.account.equity_usd))}</td></tr>)}</tbody></table> : <p className="portfolio-muted">No open positions; this account is cash-only.</p>}
+        </div>
+      </> : <div className="state empty" role="alert">Selected local simulated account is unavailable. Refresh to try again.</div>}
+    </section>
+    <h3 className="portfolio-history-title">Historical backtest portfolio <span>HISTORICAL SIMULATION</span></h3>
     <p className="portfolio-disclaimer">Historical simulation data from the latest completed backtest. These are not live holdings or current portfolio weights.</p>
     {latestFailure ? <p className="portfolio-muted" role="status">Latest failed backtest #{latestFailure.id}: {latestFailure.error ?? "No error detail available."}</p> : failureLookupError ? <p className="portfolio-muted" role="status">Failed backtest history is unavailable.</p> : null}
     {loading ? <div className="state" role="status" aria-live="polite">Loading persisted backtest…</div> : error ? <div className="state empty" role="alert">{error} <button type="button" className="market-button secondary" onClick={() => setRetryKey(value => value + 1)}>Retry</button></div> : !artifact ? <div className="state empty" role="status" aria-live="polite">No completed backtest results yet.</div> : <>
