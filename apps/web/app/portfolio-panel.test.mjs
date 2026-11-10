@@ -42,8 +42,8 @@ test("portfolio separates a stale-aware local simulated account from backtest hi
   for (const label of ["Local paper account", "LOCAL SIMULATED", "Selected account", "MARKED EQUITY", "CASH ALLOCATION", "Market value (USD)", "Weight of equity", "Data status", "As of data session", "Historical backtest portfolio"]) {
     assert.ok(source.includes(label), `missing ${label}`);
   }
-  assert.match(source, /api\.listPaperTradingAccounts\(\)/);
-  assert.match(source, /api\.getPaperTradingAccount\(accountId\)/);
+  assert.match(source, /api\.listPaperAccountReferences\(\)/);
+  assert.match(source, /fetchPaperAccountDetail\(accountId, api\.getPaperTradingAccount\)/);
   assert.match(source, /latest common stored close and may be stale/);
   assert.match(source, /not broker or live account data/);
   assert.match(source, /detailRequestId !== paperDetailRequestId\.current/);

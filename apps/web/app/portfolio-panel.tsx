@@ -1,9 +1,9 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { api, BacktestArtifact, BacktestJob, PaperTradingAccount, PaperTradingAccountDetail } from "./api-client";
+import { api, BacktestArtifact, BacktestJob, PaperAccountReference, PaperTradingAccountDetail } from "./api-client";
 import SectionHeading from "./section-heading";
-import { endingShareState, equityWeight, preferredPaperAccountId } from "./portfolio-holdings";
+import { endingShareState, equityWeight, fetchPaperAccountDetail, preferredPaperAccountId } from "./portfolio-holdings";
 import { loadLatestPortfolioResult } from "./portfolio-result.mjs";
 
 function money(value: number | undefined) {
@@ -47,7 +47,7 @@ export default function PortfolioPanel({ refreshKey }: { refreshKey: number }) {
   const [failureLookupError, setFailureLookupError] = useState(false);
   const [latestJob, setLatestJob] = useState<{ refreshKey: number; id: number } | null>(null);
   const [retryKey, setRetryKey] = useState(0);
-  const [paperAccounts, setPaperAccounts] = useState<PaperTradingAccount[]>([]);
+  const [paperAccounts, setPaperAccounts] = useState<PaperAccountReference[]>([]);
   const [paperAccountId, setPaperAccountId] = useState("");
   const [paperDetail, setPaperDetail] = useState<PaperTradingAccountDetail | null>(null);
   const [paperLoading, setPaperLoading] = useState(true);
@@ -66,9 +66,9 @@ export default function PortfolioPanel({ refreshKey }: { refreshKey: number }) {
     setPaperDetail(null);
 
     void (async () => {
-      let accounts: PaperTradingAccount[];
+      let accounts: PaperAccountReference[];
       try {
-        accounts = await api.listPaperTradingAccounts();
+        accounts = await api.listPaperAccountReferences();
       } catch {
         if (!cancelled && requestId === paperListRequestId.current) {
           paperAccountIdRef.current = "";
@@ -91,9 +91,8 @@ export default function PortfolioPanel({ refreshKey }: { refreshKey: number }) {
 
       const detailRequestId = ++paperDetailRequestId.current;
       try {
-        const detail = await api.getPaperTradingAccount(accountId);
+        const detail = await fetchPaperAccountDetail(accountId, api.getPaperTradingAccount);
         if (cancelled || detailRequestId !== paperDetailRequestId.current) return;
-        if (detail.account.id !== accountId) throw new Error("Account mismatch");
         setPaperDetail(detail);
       } catch {
         if (!cancelled && detailRequestId === paperDetailRequestId.current) setPaperError(true);
@@ -120,9 +119,8 @@ export default function PortfolioPanel({ refreshKey }: { refreshKey: number }) {
       return;
     }
     setPaperLoading(true);
-    void api.getPaperTradingAccount(accountId).then(detail => {
+    void fetchPaperAccountDetail(accountId, api.getPaperTradingAccount).then(detail => {
       if (requestId !== paperDetailRequestId.current) return;
-      if (detail.account.id !== accountId) throw new Error("Account mismatch");
       setPaperDetail(detail);
     }).catch(() => {
       if (requestId === paperDetailRequestId.current) setPaperError(true);
