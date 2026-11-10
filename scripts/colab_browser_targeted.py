@@ -2203,7 +2203,7 @@ def check_market_data_csv_import(page, base_url: str) -> None:
     section.get_by_label("Daily market data CSV").set_input_files(
         {"name": "synthetic-qlcsv.csv", "mimeType": "text/csv", "buffer": csv_text.encode()}
     )
-    section.get_by_label("CSV provider label").fill(provider)
+    section.get_by_label("CSV provider").select_option("tiingo")
     section.get_by_label("CSV license label").fill(license_label)
 
     with page.expect_response(

@@ -3971,8 +3971,13 @@ class ColabBrowserSmokeTests(unittest.TestCase):
 
     def test_market_data_targeted_browser_checks_csv_import_persistence_and_unverified_labels(self):
         source = TARGETED_SCRIPT.read_text(encoding="utf-8")
+        panel = SCRIPT.parents[1] / "apps" / "web" / "app" / "market-data-panel.tsx"
+        panel_source = panel.read_text(encoding="utf-8")
 
         self.assertIn("def check_market_data_csv_import(page, base_url:", source)
+        self.assertIn('aria-label="CSV provider"', panel_source)
+        self.assertIn('section.get_by_label("CSV provider").select_option("tiingo")', source)
+        self.assertNotIn('get_by_label("CSV provider label")', source)
         self.assertIn('/api/market-data/{symbol}/quality?start={start}&end={end}', source)
         self.assertIn('"operator_rights_attestation"] is not None', source)
         self.assertIn('"data_origin"] != "operator_csv"', source)
