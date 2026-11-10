@@ -2119,7 +2119,8 @@ def check_market_data_ingestion(
     attestation.get_by_text("Synthetic test plan", exact=False).wait_for(timeout=10000)
     attestation.get_by_text("2026-10-17", exact=False).wait_for(timeout=10000)
     section.locator(".market-actions").get_by_text(
-        "No reported values do not confirm that no events occurred.", exact=False
+        "Reported action values or provider events are shown, but coverage is unverified.",
+        exact=False,
     ).wait_for(timeout=10000)
     section.get_by_label("Search stored symbols").fill("QL")
     with page.expect_response(

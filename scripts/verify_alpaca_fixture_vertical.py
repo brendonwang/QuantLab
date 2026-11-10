@@ -941,7 +941,11 @@ def main() -> None:
                                     "Synthetic raw/adjusted values or generated provenance "
                                     "differ across API, DuckDB, and Parquet."
                                 )
-                            if event_rows(persisted) or event_rows(api_bars) or parquet_events:
+                            if (
+                                event_rows(persisted)
+                                or event_rows(api_bars)
+                                or parquet_event_rows(parquet)
+                            ):
                                 raise AssertionError(
                                     "Verified synthetic demo bars unexpectedly carry provider "
                                     "action events."

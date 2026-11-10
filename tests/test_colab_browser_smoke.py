@@ -3884,6 +3884,10 @@ class ColabBrowserSmokeTests(unittest.TestCase):
             '"Corporate-action status is unverified for some or all rows.", exact=False',
             source,
         )
+        self.assertIn(
+            "Reported action values or provider events are shown, but coverage is unverified.",
+            source,
+        )
         self.assertIn('Stored-symbol selection left previous query results visible', source)
         self.assertIn('Alpaca\'s mandatory full-range refresh control must be disabled', source)
         panel_source = panel.read_text(encoding="utf-8")
