@@ -838,7 +838,7 @@ def main() -> None:
                                 raise AssertionError(
                                     "The browser rendered rights-gated provider values or rows."
                                 )
-                            page.get_by_label("Search stored symbols").fill("SPY")
+                            page.get_by_role("textbox", name="Search stored symbols").fill("SPY")
                             page.get_by_role(
                                 "button", name="Search locally stored"
                             ).click()

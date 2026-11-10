@@ -10,6 +10,7 @@ from unittest.mock import Mock
 from urllib.error import HTTPError
 
 import pytest
+from quantlab_core import is_verified_synthetic_bar
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "verify_macos_model_portability.py"
 SPEC = importlib.util.spec_from_file_location("verify_macos_model_portability", SCRIPT)
@@ -23,6 +24,24 @@ ARM64_MODULE = importlib.util.module_from_spec(ARM64_SPEC)
 ARM64_SPEC.loader.exec_module(ARM64_MODULE)
 SOURCE_SHA = MODULE.SOURCE_SHA
 _check_forecast = MODULE._check_forecast
+
+
+def test_model_portability_market_bars_have_verified_synthetic_provenance() -> None:
+    bars = MODULE._market_bars(MODULE.date.fromisoformat("2024-01-02"), "SPY")
+
+    assert bars
+    assert all(is_verified_synthetic_bar(bar) for bar in bars)
+    assert all(
+        (
+            bar.adjusted_open,
+            bar.adjusted_high,
+            bar.adjusted_low,
+            bar.adjusted_close,
+            bar.adjusted_volume,
+        )
+        == (bar.open, bar.high, bar.low, bar.close, bar.volume)
+        for bar in bars
+    )
 
 
 def test_model_portability_requires_full_lowercase_sha() -> None:

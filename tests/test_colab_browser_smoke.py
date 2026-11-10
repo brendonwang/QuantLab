@@ -3838,6 +3838,9 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         targeted = SCRIPT.parents[1] / "scripts" / "colab_browser_targeted.py"
         source = targeted.read_text(encoding="utf-8")
         panel = SCRIPT.parents[1] / "apps" / "web" / "app" / "market-data-panel.tsx"
+        seed = source.split("def seed_targeted_market_data(", 1)[1].split(
+            "\ndef seed_targeted_model_data", 1
+        )[0]
 
         self.assertIn("def mock_market_data_ingestion(page)", source)
         self.assertIn("def targeted_market_data_ui_fixtures()", source)
@@ -3855,11 +3858,12 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         self.assertIn("INGESTION_WAIT_WINDOW_MS = 60_000", panel.read_text(encoding="utf-8"))
         self.assertIn('Daily OHLC and volume for QLPOLL', source)
         self.assertIn("def seed_targeted_market_data(data_dir: Path)", source)
-        self.assertIn('dividend_cash=0.25', source)
-        self.assertIn('corporate_actions_status="snapshot"', source)
+        self.assertIn("verifiable_synthetic_daily_bars(", seed)
+        self.assertNotIn('provider="Synthetic fixture"', seed)
+        self.assertIn('bars[0]["corporate_actions_status"] != "verified"', source)
+        self.assertIn('bars[0].get("synthetic_provenance_json")', source)
         self.assertIn('/api/market-data/QLPOLL?start=2024-01-02&end=2024-01-02', source)
         self.assertIn('/api/market-data/QLPOLL/quality?start=2024-01-02&end=2024-01-02', source)
-        self.assertIn("rights_review_json=json.dumps(", source)
         self.assertIn('name="Provider rights attestations"', source)
         self.assertIn(
             "Unverified operator attestation. This does not establish legal clearance.",
@@ -3893,6 +3897,22 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         self.assertIn("The market-data UI did not receive the deterministic bar fixture", source)
         self.assertIn("route.continue_()", source)
         self.assertNotIn('page.route("**/api/market-data/search**"', source)
+
+    def test_targeted_market_data_api_seed_uses_verified_synthetic_bars(self):
+        from quantlab_core import ParquetMarketDataStore, is_verified_synthetic_bar
+
+        with tempfile.TemporaryDirectory() as temporary:
+            data_dir = Path(temporary) / "data"
+            TARGETED.seed_targeted_market_data(data_dir)
+            with ParquetMarketDataStore(
+                data_dir / "market-data" / "market.duckdb"
+            ) as store:
+                bars = store.get_daily("QLPOLL", date(2024, 1, 2), date(2024, 1, 2))
+
+        self.assertEqual(len(bars), 1)
+        self.assertTrue(is_verified_synthetic_bar(bars[0]))
+        self.assertEqual(bars[0].corporate_actions_status, "verified")
+        self.assertIsNone(bars[0].rights_review_json)
 
     def test_targeted_market_data_ui_fixture_is_deterministic_and_synthetic(self):
         first = TARGETED.targeted_market_data_ui_fixtures()

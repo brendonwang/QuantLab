@@ -447,39 +447,11 @@ def check_paper_trading_mobile_layout(page) -> None:
 def seed_targeted_market_data(data_dir: Path) -> None:
     from datetime import date
 
-    from quantlab_core import DailyOHLCV, ParquetMarketDataStore
+    from quantlab_core import ParquetMarketDataStore, verifiable_synthetic_daily_bars
 
-    rights_review = {
-        "provider": "Synthetic fixture",
-        "plan_tier": "Synthetic test plan",
-        "terms_url": "https://example.invalid/terms",
-        "reviewed_on": "2026-10-17",
-        "local_retention_allowed": True,
-        "derived_artifacts_allowed": True,
-        "cloud_processing_allowed": True,
-    }
-    bar = DailyOHLCV(
-        symbol="QLPOLL",
-        session=date(2024, 1, 2),
-        open=10,
-        high=12,
-        low=9,
-        close=11,
-        volume=100,
-        provider="Synthetic fixture",
-        license="Generated synthetic data; test only",
-        adjusted_open=10,
-        adjusted_high=12,
-        adjusted_low=9,
-        adjusted_close=11,
-        adjusted_volume=100,
-        dividend_cash=0.25,
-        rights_review_json=json.dumps(
-            rights_review, sort_keys=True, separators=(",", ":"), allow_nan=False
-        ),
-        data_origin="synthetic_generated",
-        corporate_actions_status="snapshot",
-    )
+    bar = verifiable_synthetic_daily_bars(
+        ("QLPOLL",), (date(2024, 1, 2),), seed=20261020
+    )[0]
     with ParquetMarketDataStore(data_dir / "market-data" / "market.duckdb") as store:
         store.put([bar])
 
@@ -1908,6 +1880,7 @@ def check_strategy_membership_csv_import(page) -> None:
 
 
 def targeted_market_data_ui_fixtures() -> dict[str, object]:
+    """Return render-only snapshot/rights-warning data, separate from the API seed."""
     symbol, start, end = "QLPOLL", "2024-01-02", "2024-01-02"
     rights_review = {
         "provider": "Synthetic fixture",
@@ -2103,11 +2076,16 @@ def check_market_data_ingestion(
     bars = bars_response.json()
     if (
         len(bars) != 1
-        or bars[0]["dividend_cash"] != 0.25
-        or bars[0]["corporate_actions_status"] != "snapshot"
+        or bars[0]["provider"] != "synthetic"
+        or bars[0]["license"] != "generated"
         or bars[0]["data_origin"] != "synthetic_generated"
+        or bars[0]["corporate_actions_status"] != "verified"
+        or not bars[0].get("synthetic_provenance_json")
+        or bars[0]["operator_rights_attestation"] is not None
+        or bars[0]["dividend_cash"] != 0
+        or bars[0]["split_factor"] != 1
     ):
-        raise AssertionError("The real bars endpoint did not return the persisted action snapshot")
+        raise AssertionError("The real bars endpoint did not return verified synthetic data")
     quality_response = page.request.get(
         f"{base_url}/api/market-data/QLPOLL/quality?start=2024-01-02&end=2024-01-02"
     )
@@ -2118,10 +2096,10 @@ def check_market_data_ingestion(
     quality = quality_response.json()
     if quality["corporate_actions_status_counts"] != {
         "unknown": 0,
-        "snapshot": 1,
-        "verified": 0,
+        "snapshot": 0,
+        "verified": 1,
     }:
-        raise AssertionError("The real quality endpoint did not count the persisted snapshot")
+        raise AssertionError("The real quality endpoint did not count the verified synthetic bar")
     section.get_by_role("img", name="Daily OHLC and volume for QLPOLL").wait_for(
         timeout=10000
     )

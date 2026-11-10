@@ -28,7 +28,7 @@ from quantlab_core import (
     ParquetMarketDataStore,
     infer_five_session_returns,
     load_model_bundle,
-    synthetic_daily_bars,
+    verifiable_synthetic_daily_bars,
     xnys_sessions,
 )
 
@@ -178,7 +178,9 @@ def _market_bars(signal_session: date, market_symbol: str):
             adjusted_close=bar.close,
             adjusted_volume=bar.volume,
         )
-        for bar in synthetic_daily_bars({"QLSMOKE", market_symbol}, sessions, seed=2026)
+        for bar in verifiable_synthetic_daily_bars(
+            {"QLSMOKE", market_symbol}, sessions, seed=2026
+        )
     )
 
 
