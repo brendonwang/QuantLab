@@ -1278,6 +1278,201 @@ def collect_paper_lifecycle_diagnostics(
     return diagnostics
 
 
+def check_portfolio_account_target(
+    page, base_url: str, account_id: str, session_id: str, signal_session: str
+) -> None:
+    from math import fsum, isclose, isfinite
+
+    target_path = f"/api/paper-trading/accounts/{account_id}/target"
+    response = page.request.get(f"{base_url}{target_path}")
+    if response.status != 200:
+        raise AssertionError(f"Synthetic account target returned HTTP {response.status}")
+    target = response.json()
+    weights = target.get("weights")
+    cash_weight = target.get("cash_weight")
+    if (
+        target.get("account_id") != account_id
+        or target.get("session_id") != session_id
+        or target.get("signal_session") != signal_session
+        or target.get("status") != "generated"
+        or target.get("rights_status") != "synthetic_only_not_market_evidence"
+        or target.get("is_stale") is not False
+        or not isinstance(weights, dict)
+        or cash_weight is None
+        or not all(isfinite(weight) and 0 <= weight <= 1 for weight in weights.values())
+        or not isfinite(cash_weight)
+        or not isclose(fsum(weights.values()) + cash_weight, 1.0, rel_tol=0, abs_tol=1e-6)
+    ):
+        raise AssertionError(f"Synthetic account target response is invalid: {target}")
+
+    page.goto(f"{base_url}/#portfolio", wait_until="domcontentloaded")
+    portfolio = page.locator("#portfolio")
+    portfolio.get_by_role("heading", name="Portfolio", exact=True).wait_for(timeout=10000)
+    account_select = portfolio.locator("#portfolio-paper-account")
+    refresh_account = portfolio.get_by_role("button", name="Refresh account", exact=True)
+
+    def wait_for_refresh_enabled() -> None:
+        page.wait_for_function(
+            "() => { const button = document.querySelector('#portfolio .portfolio-current-toolbar button'); "
+            "return button && !button.disabled; }",
+            timeout=10000,
+        )
+
+    wait_for_refresh_enabled()
+    with page.expect_response(
+        lambda item: item.request.method == "GET"
+        and urlsplit(item.url).path == "/api/accounts"
+        and item.status == 200,
+        timeout=10000,
+    ):
+        refresh_account.click()
+    account_select.locator(f'option[value="{account_id}"]').wait_for(
+        state="attached", timeout=10000
+    )
+    page.wait_for_function(
+        "() => !document.querySelector('#portfolio-paper-account')?.disabled",
+        timeout=10000,
+    )
+    if account_select.input_value() != account_id:
+        with page.expect_response(
+            lambda item: item.request.method == "GET"
+            and urlsplit(item.url).path == target_path
+            and item.status == 200,
+            timeout=10000,
+        ) as loaded_target:
+            account_select.select_option(account_id)
+    else:
+        wait_for_refresh_enabled()
+        with page.expect_response(
+            lambda item: item.request.method == "GET"
+            and urlsplit(item.url).path == target_path
+            and item.status == 200,
+            timeout=10000,
+        ) as loaded_target:
+            refresh_account.click()
+    if loaded_target.value.status != 200:
+        raise AssertionError("Portfolio did not load the supervised target endpoint")
+    target_panel = portfolio.locator(".portfolio-target")
+    if account_select.input_value() != account_id:
+        raise AssertionError("Portfolio did not select the account that generated the target")
+    target_panel.get_by_text("Signal status · GENERATED", exact=True).wait_for(timeout=10000)
+    target_panel.get_by_text(
+        f"Target signal session · {target['signal_session']}", exact=True
+    ).wait_for(timeout=10000)
+    target_panel.get_by_text(
+        "Synthetic-only target · not market evidence.", exact=True
+    ).wait_for(timeout=10000)
+    target_panel.get_by_text(
+        "They do not confirm that orders were accepted or filled.", exact=False
+    ).wait_for(timeout=10000)
+    target_panel.get_by_text(
+        "Snapshot belongs to the latest supervised session.", exact=True
+    ).wait_for(timeout=10000)
+
+    allocation_table = portfolio.get_by_role(
+        "region", name="Actual and target allocation table"
+    ).get_by_role("table")
+
+    def target_weight(symbol: str) -> str:
+        matching_rows = [
+            row for row in allocation_table.locator("tbody tr").all()
+            if row.locator("td").nth(0).inner_text() == symbol
+        ]
+        if len(matching_rows) != 1:
+            raise AssertionError(f"Expected one actual/target row for {symbol}")
+        return matching_rows[0].locator("td").nth(4).inner_text()
+
+    for symbol, weight in [*weights.items(), ("Cash", cash_weight)]:
+        if target_weight(symbol) != f"{weight * 100:.2f}%":
+            raise AssertionError(
+                f"Portfolio target weight for {symbol} differs from the API response"
+            )
+
+    second_account_response = page.request.post(
+        f"{base_url}/api/paper-trading/accounts", data={"initial_cash_usd": 1000}
+    )
+    if second_account_response.status != 201:
+        raise AssertionError(
+            f"Synthetic empty account creation returned HTTP {second_account_response.status}"
+        )
+    second_account_id = second_account_response.json()["id"]
+    second_target_path = f"/api/paper-trading/accounts/{second_account_id}/target"
+    held_target_routes = []
+
+    def hold_first_account_target(route) -> None:
+        request_path = urlsplit(route.request.url).path
+        if (
+            route.request.method == "GET"
+            and request_path == target_path
+            and not held_target_routes
+        ):
+            held_target_routes.append(route)
+            return
+        route.continue_()
+
+    page.route("**/api/paper-trading/accounts/*/target", hold_first_account_target)
+    try:
+        wait_for_refresh_enabled()
+        with page.expect_request(
+            lambda request: request.method == "GET"
+            and urlsplit(request.url).path == target_path,
+            timeout=10000,
+        ):
+            refresh_account.click()
+        if len(held_target_routes) != 1:
+            raise AssertionError("The first account target refresh was not held")
+        account_select.locator(f'option[value="{second_account_id}"]').wait_for(
+            state="attached", timeout=10000
+        )
+        page.wait_for_function(
+            "() => !document.querySelector('#portfolio-paper-account')?.disabled",
+            timeout=10000,
+        )
+        with page.expect_response(
+            lambda item: item.request.method == "GET"
+            and urlsplit(item.url).path == second_target_path,
+            timeout=10000,
+        ) as missing_target:
+            account_select.select_option(second_account_id)
+        if missing_target.value.status != 200 or missing_target.value.json() is not None:
+            raise AssertionError("The empty synthetic account unexpectedly had a target")
+
+        target_panel.get_by_text(
+            "No supervised target snapshot for this account yet.", exact=True
+        ).wait_for(timeout=10000)
+        if account_select.input_value() != second_account_id:
+            raise AssertionError("Portfolio did not select the second synthetic account")
+        if target_weight("Cash") != "Unavailable":
+            raise AssertionError("A missing target was shown as a cash target weight")
+
+        with page.expect_response(
+            lambda item: item.request.method == "GET"
+            and urlsplit(item.url).path == target_path
+            and item.status == 200,
+            timeout=10000,
+        ) as delayed_target:
+            held_target_routes.pop().continue_()
+        delayed_target.value.finished()
+        page.evaluate(
+            "() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))"
+        )
+        target_panel.get_by_text(
+            "No supervised target snapshot for this account yet.", exact=True
+        ).wait_for(timeout=10000)
+        if (
+            account_select.input_value() != second_account_id
+            or target_panel.get_by_text("Signal status · GENERATED", exact=True).count()
+            or target_panel.get_by_text(
+                "Synthetic-only target · not market evidence.", exact=True
+            ).count()
+        ):
+            raise AssertionError("A delayed prior-account target appeared after account switch")
+    finally:
+        if held_target_routes:
+            held_target_routes.pop().continue_()
+        page.unroute("**/api/paper-trading/accounts/*/target", hold_first_account_target)
+
+
 def check_supervised_paper_lifecycle(
     page, base_url: str, uvicorn_log_path: Path
 ) -> None:
@@ -1465,6 +1660,9 @@ def check_supervised_paper_lifecycle(
     if stopped.value.status != 200:
         raise AssertionError(f"Supervised session stop returned HTTP {stopped.value.status}")
     session_card.get_by_text("STOPPED · DISCONNECTED", exact=True).wait_for(timeout=10000)
+    check_portfolio_account_target(
+        page, base_url, account_id, session_id, signal_session.isoformat()
+    )
 
 
 def hold_initial_strategy_list(page) -> None:

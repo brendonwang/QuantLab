@@ -486,6 +486,7 @@ class SupervisedPaperTargetSnapshot(Base):
     cash_weight: Mapped[float | None] = mapped_column(Float)
     rights_lineage: Mapped[dict[str, Any] | None] = mapped_column(JSON)
     planned_order_ids: Mapped[list[str]] = mapped_column(JSON, nullable=False)
+    planned_order_requests: Mapped[list[dict[str, Any]] | None] = mapped_column(JSON)
     durable_order_intent_ids: Mapped[list[str]] = mapped_column(JSON, nullable=False)
     error: Mapped[str | None] = mapped_column(String(500))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
@@ -4521,7 +4522,9 @@ def paper_get_account_target(account_id: str, session: Session = Depends(get_ses
         cash_weight=snapshot.cash_weight,
         rights_status=rights_status,
         planned_order_ids=snapshot.planned_order_ids,
-        durable_order_intent_ids=snapshot.durable_order_intent_ids,
+        durable_order_intent_ids=_persisted_supervised_intent_ids(
+            session, account_id, snapshot.planned_order_requests
+        ),
         error=snapshot.error,
         is_stale=snapshot.session_id != latest_session_id,
         created_at=snapshot.created_at,
@@ -5029,6 +5032,7 @@ def _new_supervised_target_snapshot(
         cash_weight=None,
         rights_lineage=None,
         planned_order_ids=[],
+        planned_order_requests=[],
         durable_order_intent_ids=[],
         error=None,
         created_at=now,
@@ -5054,21 +5058,35 @@ def _latest_supervised_target_snapshot(
 
 
 def _persisted_supervised_intent_ids(
-    session: Session, account_id: str, planned_order_ids: list[str]
+    session: Session,
+    account_id: str,
+    planned_order_requests: list[dict[str, Any]] | None,
 ) -> list[str]:
-    if not planned_order_ids:
+    if not planned_order_requests:
         return []
-    persisted = set(
-        session.scalars(
-            select(BrokerOrderIntent.client_order_id).where(
+    expected = {
+        request.get("client_order_id"): request
+        for request in planned_order_requests
+        if isinstance(request, dict) and isinstance(request.get("client_order_id"), str)
+    }
+    if not expected:
+        return []
+    persisted = {
+        intent.client_order_id
+        for intent in session.scalars(
+            select(BrokerOrderIntent).where(
                 BrokerOrderIntent.broker_mode == ExecutionMode.LOCAL_SIMULATED.value,
                 BrokerOrderIntent.broker_account_id == account_id,
-                BrokerOrderIntent.client_order_id.in_(planned_order_ids),
+                BrokerOrderIntent.client_order_id.in_(expected),
             )
         )
-    )
+        if intent.request == expected[intent.client_order_id]
+    }
     return [
-        client_order_id for client_order_id in planned_order_ids if client_order_id in persisted
+        request["client_order_id"]
+        for request in planned_order_requests
+        if isinstance(request, dict)
+        and request.get("client_order_id") in persisted
     ]
 
 
@@ -5085,7 +5103,7 @@ def _finish_pending_target_snapshot(
         supervised = session.get(SupervisedPaperSession, session_id)
         if supervised is not None:
             snapshot.durable_order_intent_ids = _persisted_supervised_intent_ids(
-                session, supervised.account_id, snapshot.planned_order_ids
+                session, supervised.account_id, snapshot.planned_order_requests
             )
         snapshot.status = status
         snapshot.error = error[:500]
@@ -5467,7 +5485,7 @@ def _finish_supervised_signal(
     if target_snapshot is not None:
         target_snapshot.status = status
         target_snapshot.durable_order_intent_ids = _persisted_supervised_intent_ids(
-            session, row.account_id, target_snapshot.planned_order_ids
+            session, row.account_id, target_snapshot.planned_order_requests
         )
         target_snapshot.error = error
         target_snapshot.updated_at = now
@@ -5495,6 +5513,9 @@ def _process_supervised_signal(
         target_snapshot.cash_weight = cash_weight
         target_snapshot.rights_lineage = rights_lineage
         target_snapshot.planned_order_ids = [request.client_order_id for request in requests]
+        target_snapshot.planned_order_requests = [
+            request.model_dump(mode="json") for request in requests
+        ]
         target_snapshot.status = "calculated"
         target_snapshot.updated_at = datetime.now(timezone.utc)
         session.commit()
@@ -5557,7 +5578,7 @@ def _process_supervised_signal(
             )
             target_snapshot = session.get(SupervisedPaperTargetSnapshot, target_snapshot_id)
             target_snapshot.durable_order_intent_ids = _persisted_supervised_intent_ids(
-                session, row.account_id, target_snapshot.planned_order_ids
+                session, row.account_id, target_snapshot.planned_order_requests
             )
             target_snapshot.updated_at = datetime.now(timezone.utc)
             if snapshot.status == "rejected":

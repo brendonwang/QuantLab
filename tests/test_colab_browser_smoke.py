@@ -3472,6 +3472,49 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         self.assertIn("check_supervised_paper_lifecycle(", source)
         self.assertIn("page, base_url, uvicorn_log_path", source)
 
+    def test_targeted_supervised_signal_checks_portfolio_target_and_account_switch_race(self):
+        source = TARGETED_SCRIPT.read_text(encoding="utf-8")
+        lifecycle = source.split("def check_supervised_paper_lifecycle(", 1)[1].split(
+            "\ndef hold_initial_strategy_list(", 1
+        )[0]
+        check = source.split("def check_portfolio_account_target(", 1)[1].split(
+            "\ndef check_supervised_paper_lifecycle(", 1
+        )[0]
+
+        for contract in (
+            'target.get("account_id") != account_id',
+            'target.get("session_id") != session_id',
+            'target.get("signal_session") != signal_session',
+            'target.get("rights_status") != "synthetic_only_not_market_evidence"',
+            'target.get("status") != "generated"',
+            'f"Target signal session · {target[\'signal_session\']}"',
+            '"Synthetic-only target · not market evidence."',
+            '"They do not confirm that orders were accepted or filled."',
+            'for symbol, weight in [*weights.items(), ("Cash", cash_weight)]',
+            '"No supervised target snapshot for this account yet."',
+            'second_target_path',
+            'held_target_routes.pop().continue_()',
+            '"A delayed prior-account target appeared after account switch"',
+            'urlsplit(item.url).path == "/api/accounts"',
+            'account_select.select_option(account_id)',
+        ):
+            with self.subTest(contract=contract):
+                self.assertIn(contract, check)
+        self.assertLess(
+            check.index('page.goto(f"{base_url}/#portfolio"'),
+            check.index('urlsplit(item.url).path == "/api/accounts"'),
+        )
+        self.assertLess(
+            check.index('urlsplit(item.url).path == "/api/accounts"'),
+            check.index('account_select.select_option(account_id)'),
+        )
+        self.assertLess(
+            check.index('account_select.select_option(account_id)'),
+            check.index('page.route("**/api/paper-trading/accounts/*/target"'),
+        )
+        self.assertIn("check_portfolio_account_target(", lifecycle)
+        self.assertNotRegex(check, r"planned_order_ids|durable_order_intent_ids")
+
     def test_paper_lifecycle_timeout_diagnostics_capture_safe_session_and_worker_state(self):
         session_id = "synthetic-session-17"
         sessions = [

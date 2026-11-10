@@ -364,6 +364,7 @@ class SupervisedPaperSessionTest(unittest.TestCase):
             saved.last_signal_status = "queued"
             saved.last_signal_order_ids = []
             now = datetime.now(timezone.utc)
+            request = self.request_for("already-recorded-order")
             db.add(
                 main.SupervisedPaperTargetSnapshot(
                     id=str(uuid4()),
@@ -377,13 +378,13 @@ class SupervisedPaperSessionTest(unittest.TestCase):
                     cash_weight=0.9,
                     rights_lineage=self.target_lineage(),
                     planned_order_ids=["already-recorded-order"],
+                    planned_order_requests=[request.model_dump(mode="json")],
                     durable_order_intent_ids=[],
                     error=None,
                     created_at=now,
                     updated_at=now,
                 )
             )
-            request = self.request_for("already-recorded-order")
             intent_snapshot = OrderSnapshot(
                 mode=ExecutionMode.LOCAL_SIMULATED,
                 client_order_id=request.client_order_id,
@@ -1109,6 +1110,125 @@ class SupervisedPaperSessionTest(unittest.TestCase):
         )
         self.assertEqual(response.status_code, 200, response.text)
         self.assertIsNone(response.json())
+
+    def test_target_durable_intents_match_request_and_account(self):
+        supervised = self.start_session()
+        other_account = self.client.post(
+            "/api/paper-trading/accounts", json={"initial_cash_usd": 5000}
+        ).json()
+        request = self.request_for("shared-client-id")
+        engine = _engines[str((Path(self.temp_dir.name) / "quantlab.db").resolve())]
+        now = datetime.now(timezone.utc)
+        with Session(engine) as db:
+            db.add(
+                main.SupervisedPaperTargetSnapshot(
+                    id=str(uuid4()),
+                    session_id=supervised["id"],
+                    signal_session=SIGNAL_SESSION,
+                    strategy_id=self.strategy["id"],
+                    strategy_version=self.strategy["version"],
+                    strategy_name=self.strategy["name"],
+                    status="calculated",
+                    weights={"AAA": 0.1},
+                    cash_weight=0.9,
+                    rights_lineage=self.target_lineage(),
+                    planned_order_ids=[request.client_order_id],
+                    planned_order_requests=[request.model_dump(mode="json")],
+                    durable_order_intent_ids=[],
+                    error=None,
+                    created_at=now,
+                    updated_at=now,
+                )
+            )
+            db.add(
+                BrokerOrderIntent(
+                    broker_mode=ExecutionMode.LOCAL_SIMULATED.value,
+                    broker_account_id=other_account["id"],
+                    client_order_id=request.client_order_id,
+                    request=request.model_dump(mode="json"),
+                    status="intent",
+                    snapshot=None,
+                )
+            )
+            db.commit()
+
+        target_url = f"/api/paper-trading/accounts/{self.account['id']}/target"
+        self.assertEqual(self.client.get(target_url).json()["durable_order_intent_ids"], [])
+
+        wrong_request = request.model_copy(update={"quantity": 2.0})
+        with Session(engine) as db:
+            db.add(
+                BrokerOrderIntent(
+                    broker_mode=ExecutionMode.LOCAL_SIMULATED.value,
+                    broker_account_id=self.account["id"],
+                    client_order_id=request.client_order_id,
+                    request=wrong_request.model_dump(mode="json"),
+                    status="rejected",
+                    snapshot=None,
+                )
+            )
+            db.commit()
+
+        self.assertEqual(self.client.get(target_url).json()["durable_order_intent_ids"], [])
+        with Session(engine) as db:
+            intent = db.scalar(
+                select(BrokerOrderIntent).where(
+                    BrokerOrderIntent.broker_account_id == self.account["id"],
+                    BrokerOrderIntent.client_order_id == request.client_order_id,
+                )
+            )
+            intent.request = request.model_dump(mode="json")
+            db.commit()
+
+        self.assertEqual(
+            self.client.get(target_url).json()["durable_order_intent_ids"],
+            [request.client_order_id],
+        )
+
+    def test_legacy_target_does_not_infer_intents_from_ids(self):
+        supervised = self.start_session()
+        request = self.request_for("legacy-client-id")
+        engine = _engines[str((Path(self.temp_dir.name) / "quantlab.db").resolve())]
+        now = datetime.now(timezone.utc)
+        with Session(engine) as db:
+            db.add(
+                main.SupervisedPaperTargetSnapshot(
+                    id=str(uuid4()),
+                    session_id=supervised["id"],
+                    signal_session=SIGNAL_SESSION,
+                    strategy_id=self.strategy["id"],
+                    strategy_version=self.strategy["version"],
+                    strategy_name=self.strategy["name"],
+                    status="failed",
+                    weights={"AAA": 0.1},
+                    cash_weight=0.9,
+                    rights_lineage=self.target_lineage(),
+                    planned_order_ids=[request.client_order_id],
+                    planned_order_requests=None,
+                    durable_order_intent_ids=[request.client_order_id],
+                    error="recovered from old snapshot",
+                    created_at=now,
+                    updated_at=now,
+                )
+            )
+            db.add(
+                BrokerOrderIntent(
+                    broker_mode=ExecutionMode.LOCAL_SIMULATED.value,
+                    broker_account_id=self.account["id"],
+                    client_order_id=request.client_order_id,
+                    request=request.model_dump(mode="json"),
+                    status="submitted",
+                    snapshot=None,
+                )
+            )
+            db.commit()
+
+        response = self.client.get(
+            f"/api/paper-trading/accounts/{self.account['id']}/target"
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["planned_order_ids"], [request.client_order_id])
+        self.assertEqual(response.json()["durable_order_intent_ids"], [])
 
     def test_restart_marks_active_session_interrupted_without_resuming(self):
         session = self.start_session()
