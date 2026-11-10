@@ -944,7 +944,7 @@ def main() -> None:
                             if (
                                 event_rows(persisted)
                                 or event_rows(api_bars)
-                                or event_rows(parquet_bars)
+                                or parquet_event_rows(parquet)
                             ):
                                 raise AssertionError(
                                     "Verified synthetic demo bars unexpectedly carry provider "
