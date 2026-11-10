@@ -30,7 +30,7 @@ from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 from quantlab_core import (
     FEATURE_COLUMNS,
     MAX_MODEL_BUNDLE_BYTES,
@@ -83,6 +83,7 @@ from quantlab_core.market_data import (
     _CsvDailyMarketDataError,
     _symbol,
 )
+from quantlab_core.optimizer import _aggregate_sector_exposure
 from quantlab_core.risk import MAX_SYMBOL_WEIGHT
 from quantlab_core.synthetic import is_verified_synthetic_bar
 from quantlab_core.training_run import _load_dataset_manifest
@@ -487,6 +488,8 @@ class SupervisedPaperTargetSnapshot(Base):
     rights_lineage: Mapped[dict[str, Any] | None] = mapped_column(JSON)
     planned_order_ids: Mapped[list[str]] = mapped_column(JSON, nullable=False)
     planned_order_requests: Mapped[list[dict[str, Any]] | None] = mapped_column(JSON)
+    optimizer_diagnostics: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+    optimizer_inputs: Mapped[dict[str, Any] | None] = mapped_column(JSON)
     durable_order_intent_ids: Mapped[list[str]] = mapped_column(JSON, nullable=False)
     error: Mapped[str | None] = mapped_column(String(500))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
@@ -610,6 +613,41 @@ class SupervisedPaperSessionOut(BaseModel):
     stopped_at: datetime | None
 
 
+class SupervisedPaperTargetTransactionCostModelOut(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    commission_bps: float = Field(ge=0, allow_inf_nan=False)
+    slippage_bps: float = Field(ge=0, allow_inf_nan=False)
+    cost_basis: Literal["modeled_not_observed"]
+
+
+class SupervisedPaperTargetConstraintsOut(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    current_weights: dict[str, float]
+    turnover_penalty: float = Field(ge=0, allow_inf_nan=False)
+    transaction_cost_model: SupervisedPaperTargetTransactionCostModelOut
+    min_cash_weight: float = Field(ge=0, le=1, allow_inf_nan=False)
+    symbol_max_weights: dict[str, float] | None
+    average_daily_dollar_volume: dict[str, float] | None
+    portfolio_equity: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+    participation_rate: float = Field(ge=0, le=1, allow_inf_nan=False)
+    sector_exposures: dict[str, dict[str, float]] | None
+    max_sector_exposure: float | None = Field(default=None, ge=0, le=1, allow_inf_nan=False)
+
+
+class SupervisedPaperTargetOptimizerInputsOut(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    method: Literal["mean_variance"]
+    scope: Literal["effective_optimizer_settings_only"]
+    signal_session: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
+    horizon_sessions: Literal[5]
+    risk_aversion: float = Field(gt=0, allow_inf_nan=False)
+    max_weight: float = Field(gt=0, le=1, allow_inf_nan=False)
+    constraints: SupervisedPaperTargetConstraintsOut
+
+
 class SupervisedPaperTargetSnapshotOut(BaseModel):
     account_id: str
     session_id: str
@@ -620,6 +658,8 @@ class SupervisedPaperTargetSnapshotOut(BaseModel):
     status: Literal["queued", "calculated", "blocked", "generated", "failed"]
     weights: dict[str, float] | None
     cash_weight: float | None
+    optimizer_diagnostics: dict[str, Any] | None
+    optimizer_inputs: SupervisedPaperTargetOptimizerInputsOut | None
     rights_status: str = Field(
         description=(
             "Revalidated rights for target-weight and account-equity inputs only; risk-context "
@@ -4510,6 +4550,16 @@ def paper_get_account_target(account_id: str, session: Session = Depends(get_ses
         rights_status = _paper_target_rights_status(snapshot.rights_lineage)
         if rights_status not in {"affirmative", "synthetic_only_not_market_evidence"}:
             raise HTTPException(403, "paper target rights are not affirmative")
+    try:
+        if snapshot.weights is None and (
+            snapshot.optimizer_diagnostics is not None or snapshot.optimizer_inputs is not None
+        ):
+            raise ValueError("optimizer details cannot exist without target weights")
+        optimizer_diagnostics, optimizer_inputs = _validated_supervised_optimizer_details(
+            snapshot
+        )
+    except (TypeError, ValueError, ValidationError):
+        raise HTTPException(403, "paper target snapshot is unavailable") from None
     return SupervisedPaperTargetSnapshotOut(
         account_id=account_id,
         session_id=snapshot.session_id,
@@ -4520,6 +4570,8 @@ def paper_get_account_target(account_id: str, session: Session = Depends(get_ses
         status=snapshot.status,
         weights=snapshot.weights,
         cash_weight=snapshot.cash_weight,
+        optimizer_diagnostics=optimizer_diagnostics,
+        optimizer_inputs=optimizer_inputs,
         rights_status=rights_status,
         planned_order_ids=snapshot.planned_order_ids,
         durable_order_intent_ids=_persisted_supervised_intent_ids(
@@ -5090,6 +5142,235 @@ def _persisted_supervised_intent_ids(
     ]
 
 
+def _optimizer_diagnostics_data(
+    diagnostics: OptimizerDiagnostics | None,
+) -> dict[str, Any] | None:
+    if diagnostics is None:
+        return None
+    if not isinstance(diagnostics, OptimizerDiagnostics):
+        raise ValueError("optimizer diagnostics are invalid")
+    return {
+        "expected_return_5d": diagnostics.expected_return_5d,
+        "expected_risk_5d": diagnostics.expected_risk_5d,
+        "turnover_fraction": diagnostics.turnover_fraction,
+        "estimated_cost_fraction": diagnostics.estimated_cost_fraction,
+        "actual_sector_exposure": (
+            None
+            if diagnostics.actual_sector_exposure is None
+            else dict(diagnostics.actual_sector_exposure)
+        ),
+        "target_sector_exposure": (
+            None
+            if diagnostics.target_sector_exposure is None
+            else dict(diagnostics.target_sector_exposure)
+        ),
+        "sector_classifications": (
+            None
+            if diagnostics.sector_classifications is None
+            else {
+                symbol: dict(sectors)
+                for symbol, sectors in diagnostics.sector_classifications.items()
+            }
+        ),
+    }
+
+
+def _supervised_optimizer_inputs(
+    expected: ExpectedReturns,
+    constraints: PortfolioConstraints,
+    *,
+    risk_aversion: float,
+    max_weight: float,
+) -> dict[str, Any]:
+    transaction_cost_model = constraints.transaction_cost_model
+    inputs = SupervisedPaperTargetOptimizerInputsOut(
+        method="mean_variance",
+        scope="effective_optimizer_settings_only",
+        signal_session=expected.signal_session.isoformat(),
+        horizon_sessions=expected.horizon_sessions,
+        risk_aversion=float(risk_aversion),
+        max_weight=float(max_weight),
+        constraints={
+            "current_weights": dict(constraints.current_weights),
+            "turnover_penalty": constraints.turnover_penalty,
+            "transaction_cost_model": {
+                "commission_bps": transaction_cost_model.commission_bps,
+                "slippage_bps": transaction_cost_model.slippage_bps,
+                "cost_basis": "modeled_not_observed",
+            },
+            "min_cash_weight": constraints.min_cash_weight,
+            "symbol_max_weights": (
+                None
+                if constraints.symbol_max_weights is None
+                else dict(constraints.symbol_max_weights)
+            ),
+            "average_daily_dollar_volume": (
+                None
+                if constraints.average_daily_dollar_volume is None
+                else dict(constraints.average_daily_dollar_volume)
+            ),
+            "portfolio_equity": constraints.portfolio_equity,
+            "participation_rate": constraints.participation_rate,
+            "sector_exposures": (
+                None
+                if constraints.sector_exposures is None
+                else {
+                    symbol: dict(sectors)
+                    for symbol, sectors in constraints.sector_exposures.items()
+                }
+            ),
+            "max_sector_exposure": constraints.max_sector_exposure,
+        },
+    )
+    return inputs.model_dump(mode="json")
+
+
+def _validated_supervised_optimizer_details(
+    snapshot: SupervisedPaperTargetSnapshot,
+) -> tuple[dict[str, Any] | None, SupervisedPaperTargetOptimizerInputsOut | None]:
+    diagnostics_data = snapshot.optimizer_diagnostics
+    inputs_data = snapshot.optimizer_inputs
+    if diagnostics_data is None and inputs_data is None:
+        return None, None
+    if not isinstance(diagnostics_data, dict) or not isinstance(inputs_data, dict):
+        raise ValueError("optimizer details are incomplete")
+    diagnostics = OptimizerDiagnostics(**diagnostics_data)
+    inputs = SupervisedPaperTargetOptimizerInputsOut.model_validate(inputs_data)
+    if inputs.signal_session != snapshot.signal_session.isoformat():
+        raise ValueError("optimizer signal session does not match target")
+    input_constraints = inputs.constraints
+    constraints = PortfolioConstraints(
+        signal_session=date.fromisoformat(inputs.signal_session),
+        current_weights=input_constraints.current_weights,
+        turnover_penalty=input_constraints.turnover_penalty,
+        transaction_cost_model=TransactionCostModel(
+            input_constraints.transaction_cost_model.commission_bps,
+            input_constraints.transaction_cost_model.slippage_bps,
+        ),
+        min_cash_weight=input_constraints.min_cash_weight,
+        symbol_max_weights=input_constraints.symbol_max_weights,
+        average_daily_dollar_volume=input_constraints.average_daily_dollar_volume,
+        portfolio_equity=input_constraints.portfolio_equity,
+        participation_rate=input_constraints.participation_rate,
+        sector_exposures=input_constraints.sector_exposures,
+        max_sector_exposure=input_constraints.max_sector_exposure,
+    )
+    symbols = tuple(constraints.current_weights)
+    if not symbols or dict(constraints.current_weights) != input_constraints.current_weights:
+        raise ValueError("optimizer current weights do not define a normalized universe")
+    if fsum(constraints.current_weights.values()) > 1 + 1e-9:
+        raise ValueError("optimizer current weights exceed the unlevered budget")
+    if constraints.average_daily_dollar_volume is not None and tuple(
+        constraints.average_daily_dollar_volume
+    ) != symbols:
+        raise ValueError("optimizer ADV does not cover the saved symbol universe")
+    if constraints.average_daily_dollar_volume is not None and dict(
+        constraints.average_daily_dollar_volume
+    ) != input_constraints.average_daily_dollar_volume:
+        raise ValueError("optimizer ADV symbols are not normalized")
+    if constraints.sector_exposures is not None and tuple(
+        constraints.sector_exposures
+    ) != symbols:
+        raise ValueError("optimizer sector classifications do not cover the saved universe")
+    if constraints.sector_exposures is not None and {
+        symbol: dict(sectors) for symbol, sectors in constraints.sector_exposures.items()
+    } != input_constraints.sector_exposures:
+        raise ValueError("optimizer sector symbols are not normalized")
+    if constraints.symbol_max_weights is not None:
+        if dict(constraints.symbol_max_weights) != input_constraints.symbol_max_weights:
+            raise ValueError("optimizer symbol caps are not normalized")
+        if set(constraints.symbol_max_weights) - set(symbols):
+            raise ValueError("optimizer symbol caps include an unknown symbol")
+    if inputs.max_weight > 0.20 and (
+        constraints.symbol_max_weights is None
+        or set(constraints.symbol_max_weights) != set(symbols)
+    ):
+        raise ValueError("optimizer caps do not cover the universe above the 20% limit")
+
+    if snapshot.weights is None or snapshot.cash_weight is None:
+        raise ValueError("optimizer details require saved target weights")
+    target_weights, target_cash_weight = _validated_paper_target(
+        snapshot.weights, snapshot.cash_weight
+    )
+    if tuple(target_weights) != symbols:
+        raise ValueError("optimizer target does not cover the saved symbol universe")
+    position_caps = constraints.symbol_max_weights or {}
+    for symbol in symbols:
+        if target_weights[symbol] > position_caps.get(symbol, inputs.max_weight) + 1e-12:
+            raise ValueError("optimizer target exceeds a position cap")
+    if fsum(target_weights.values()) > 1 - constraints.min_cash_weight + 1e-12:
+        raise ValueError("optimizer target violates the cash reserve")
+    if constraints.average_daily_dollar_volume is not None:
+        max_delta = {
+            symbol: min(
+                1.0,
+                constraints.average_daily_dollar_volume[symbol]
+                / constraints.portfolio_equity
+                * constraints.participation_rate,
+            )
+            if constraints.participation_rate
+            else 0.0
+            for symbol in symbols
+        }
+        if any(
+            abs(target_weights[symbol] - constraints.current_weights[symbol])
+            > max_delta[symbol] + 1e-12
+            for symbol in symbols
+        ):
+            raise ValueError("optimizer target violates a liquidity limit")
+    if constraints.sector_exposures is not None:
+        target_sector_exposure = _aggregate_sector_exposure(
+            target_weights, constraints.sector_exposures
+        ) or {}
+        if any(
+            exposure > constraints.max_sector_exposure + 1e-12
+            for exposure in target_sector_exposure.values()
+        ):
+            raise ValueError("optimizer target violates a sector limit")
+
+    turnover = diagnostics.turnover_fraction
+    estimated_cost = diagnostics.estimated_cost_fraction
+    if turnover is None or estimated_cost is None:
+        raise ValueError("optimizer turnover and modeled cost are required")
+    expected_turnover = fsum(
+        abs(target_weights[symbol] - constraints.current_weights[symbol])
+        for symbol in symbols
+    )
+    cost_rate = (
+        constraints.transaction_cost_model.commission_bps / 10_000
+        + constraints.transaction_cost_model.slippage_bps / 10_000
+    )
+    expected_cost = expected_turnover * cost_rate
+    if not isclose(turnover, expected_turnover, rel_tol=1e-9, abs_tol=1e-12):
+        raise ValueError("optimizer turnover does not match saved target weights")
+    if not isclose(estimated_cost, expected_cost, rel_tol=1e-9, abs_tol=1e-12):
+        raise ValueError("optimizer modeled cost does not match saved assumptions")
+
+    if diagnostics.sector_classifications != constraints.sector_exposures:
+        raise ValueError("optimizer classifications do not match effective inputs")
+    expected_actual_exposure = _aggregate_sector_exposure(
+        constraints.current_weights, constraints.sector_exposures
+    )
+    expected_target_exposure = _aggregate_sector_exposure(
+        target_weights, constraints.sector_exposures
+    )
+    for actual, expected in (
+        (diagnostics.actual_sector_exposure, expected_actual_exposure),
+        (diagnostics.target_sector_exposure, expected_target_exposure),
+    ):
+        if (actual is None) != (expected is None):
+            raise ValueError("optimizer exposures do not match saved classifications")
+        if actual is not None and expected is not None and (
+            actual.keys() != expected.keys()
+            or any(
+                not isclose(actual[sector], expected[sector], rel_tol=1e-9, abs_tol=1e-12)
+                for sector in expected
+            )
+        ):
+            raise ValueError("optimizer exposures do not match saved weights")
+    return _optimizer_diagnostics_data(diagnostics), inputs
+
+
 def _finish_pending_target_snapshot(
     session: Session,
     session_id: str,
@@ -5115,7 +5396,12 @@ def _build_supervised_session_orders(
     supervised: SupervisedPaperSession,
     signal_session: date,
     settings: Settings,
-) -> tuple[list[MarketOrderRequest], RebalanceEvent, dict[str, Any]]:
+) -> tuple[
+    list[MarketOrderRequest],
+    RebalanceEvent,
+    dict[str, Any],
+    dict[str, Any] | None,
+]:
     if not is_xnys_session(signal_session):
         raise ValueError("signal_session_not_xnys")
     if signal_session > _paper_session_cutoff():
@@ -5292,6 +5578,7 @@ def _build_supervised_session_orders(
         }
         if not selected:
             event = RebalanceEvent(signal_session, next_xnys_session(signal_session), (), {}, 1.0)
+            optimizer_inputs = None
         else:
             expected = ExpectedReturns(
                 signal_session,
@@ -5357,7 +5644,24 @@ def _build_supervised_session_orders(
                 tuple(selected[symbol] for symbol in sorted(selected)),
                 dict(targets.weights),
                 targets.cash_weight,
+                optimizer_diagnostics=OptimizerDiagnostics(
+                    expected_return_5d=targets.expected_return,
+                    expected_risk_5d=sqrt(max(0.0, targets.variance)),
+                    turnover_fraction=targets.turnover_fraction,
+                    estimated_cost_fraction=targets.estimated_cost_fraction,
+                    actual_sector_exposure=targets.actual_sector_exposure,
+                    target_sector_exposure=targets.target_sector_exposure,
+                    sector_classifications=constraints.sector_exposures,
+                ),
             )
+            optimizer_inputs = _supervised_optimizer_inputs(
+                expected,
+                constraints,
+                risk_aversion=config["risk_aversion"],
+                max_weight=config["max_weight"],
+            )
+    else:
+        optimizer_inputs = None
 
     _validated_paper_target(event.weights, event.cash_weight)
     target_weights = event.weights
@@ -5458,6 +5762,7 @@ def _build_supervised_session_orders(
         sorted(request_rows, key=lambda request: (request.side != "sell", request.symbol)),
         event,
         rights_lineage,
+        optimizer_inputs,
     )
 
 
@@ -5504,14 +5809,19 @@ def _process_supervised_signal(
     try:
         if session.get(BrokerEmergencyStop, (ExecutionMode.LOCAL_SIMULATED.value, row.account_id)):
             raise _SupervisedSignalBlocked("emergency_stop_active")
-        requests, event, rights_lineage = _build_supervised_session_orders(
+        requests, event, rights_lineage, optimizer_inputs = _build_supervised_session_orders(
             session, row, signal_session, settings
         )
+        optimizer_diagnostics = _optimizer_diagnostics_data(event.optimizer_diagnostics)
+        if (optimizer_diagnostics is None) != (optimizer_inputs is None):
+            raise ValueError("supervised optimizer details are incomplete")
         weights, cash_weight = _validated_paper_target(event.weights, event.cash_weight)
         target_snapshot = session.get(SupervisedPaperTargetSnapshot, target_snapshot_id)
         target_snapshot.weights = weights
         target_snapshot.cash_weight = cash_weight
         target_snapshot.rights_lineage = rights_lineage
+        target_snapshot.optimizer_diagnostics = optimizer_diagnostics
+        target_snapshot.optimizer_inputs = optimizer_inputs
         target_snapshot.planned_order_ids = [request.client_order_id for request in requests]
         target_snapshot.planned_order_requests = [
             request.model_dump(mode="json") for request in requests

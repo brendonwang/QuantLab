@@ -22,6 +22,49 @@ function exposureRows(exposure: Record<string, number> | null | undefined) {
   return exposure == null ? null : Object.entries(exposure).sort(([a], [b]) => a.localeCompare(b));
 }
 
+function exposureText(exposure: Record<string, number> | null | undefined) {
+  const rows = exposureRows(exposure);
+  return rows == null ? "Unavailable" : rows.length ? rows.map(([sector, weight]) => `${sector}: ${percent(weight)}`).join(" · ") : "None";
+}
+
+function decimal(value: number | null | undefined) {
+  return value == null || !Number.isFinite(value) ? "Unavailable" : value.toLocaleString(undefined, { maximumFractionDigits: 6 });
+}
+
+function optimizerConstraintText(
+  inputs: NonNullable<SupervisedPaperTargetSnapshot["optimizer_inputs"]>,
+  diagnostics: SupervisedPaperTargetSnapshot["optimizer_diagnostics"] | undefined,
+) {
+  const constraints = inputs.constraints;
+  const symbolCaps = Object.entries(constraints.symbol_max_weights ?? {}).sort(([a], [b]) => a.localeCompare(b));
+  const hasLiquidityInputs = constraints.average_daily_dollar_volume != null && constraints.portfolio_equity != null;
+  const noLiquidityInputs = constraints.average_daily_dollar_volume == null && constraints.portfolio_equity == null;
+  const liquidityConstraint = hasLiquidityInputs
+    ? `Liquidity limit ${percent(constraints.participation_rate)} of 20-session ADV / equity`
+    : noLiquidityInputs ? "No liquidity limit" : "Liquidity limit unavailable";
+  const hasClassifications = constraints.sector_exposures != null
+    && Object.keys(constraints.sector_exposures).length > 0
+    && diagnostics?.sector_classifications != null
+    && Object.keys(diagnostics.sector_classifications).length > 0;
+  const noSectorCap = constraints.max_sector_exposure == null
+    && constraints.sector_exposures == null
+    && diagnostics?.sector_classifications == null;
+  const sectorConstraint = noSectorCap
+    ? "No sector cap"
+    : constraints.max_sector_exposure != null && hasClassifications
+      ? `Sector cap ${percent(constraints.max_sector_exposure)}`
+      : "Sector cap unavailable";
+  return [
+    `Risk aversion λ ${decimal(inputs.risk_aversion)}`,
+    `Maximum position ${percent(inputs.max_weight)}`,
+    `Minimum cash ${percent(constraints.min_cash_weight)}`,
+    `Turnover penalty ${decimal(constraints.turnover_penalty)}`,
+    liquidityConstraint,
+    sectorConstraint,
+    symbolCaps.length ? `Symbol caps ${symbolCaps.map(([symbol, weight]) => `${symbol} ${percent(weight)}`).join(", ")}` : null,
+  ].filter((value): value is string => value != null).join(" · ");
+}
+
 function allocationRows(
   weights: Record<string, number> | null | undefined,
   otherWeights?: Record<string, number>,
@@ -192,6 +235,9 @@ export default function PortfolioPanel({ refreshKey }: { refreshKey: number }) {
   const paperRows = paperDetail
     ? paperAllocationRows(paperDetail.account.positions, paperDetail.account.cash_usd, paperDetail.account.equity_usd, paperTarget)
     : [];
+  const targetDiagnostics = paperTarget?.optimizer_diagnostics;
+  const targetOptimizerInputs = paperTarget?.optimizer_inputs;
+  const targetCostModel = targetOptimizerInputs?.constraints.transaction_cost_model;
 
   return <section className="portfolio-section" id="portfolio" aria-labelledby="portfolio-title">
     <SectionHeading index="06" title="Portfolio" titleId="portfolio-title" aside={<span className="count">LOCAL PAPER + HISTORY</span>} />
@@ -218,7 +264,7 @@ export default function PortfolioPanel({ refreshKey }: { refreshKey: number }) {
         </div>
         {paperAccounts.length > 0 && paperAccountId && <section className="portfolio-target" aria-labelledby="portfolio-target-title">
           <h4 id="portfolio-target-title">Supervised target allocation</h4>
-          <p className="portfolio-muted">Target weights are from a local simulated signal. They do not confirm that orders were accepted or filled.</p>
+          <p className="portfolio-muted">Target weights and optimizer diagnostics are signal-time estimates from a local simulated signal. They do not confirm that orders were accepted or filled.</p>
           {paperTargetLoading ? <p className="portfolio-muted" role="status" aria-live="polite">Loading target snapshot…</p> : paperTargetError ? <p className="portfolio-muted" role="alert">Target snapshot is unavailable. Refresh account to try again.</p> : !paperTarget ? <p className="portfolio-muted" role="status">No supervised target snapshot for this account yet.</p> : <>
             <div className="paper-state portfolio-mark-state" role="status">
               <span>Signal status · {paperTarget.status.toUpperCase()}</span>
@@ -228,6 +274,20 @@ export default function PortfolioPanel({ refreshKey }: { refreshKey: number }) {
             </div>
             {paperTarget.rights_status === "synthetic_only_not_market_evidence" && <p className="portfolio-muted" role="status">Synthetic-only target · not market evidence.</p>}
             {(paperTarget.weights == null || paperTarget.cash_weight == null) && <p className="portfolio-muted">{paperTarget.status === "queued" ? "Target weights have not been calculated yet." : "Target weights are unavailable for this signal."}</p>}
+            {(paperTarget.status === "blocked" || paperTarget.status === "failed") && <p className="portfolio-muted" role="status">Signal processing did not complete. See Paper Trading for session status.</p>}
+            {targetDiagnostics ? <>
+              <div className="paper-metrics portfolio-target-diagnostics">
+                <div><span>EXPECTED RETURN (5 SESSIONS)</span><strong>{percent(targetDiagnostics.expected_return_5d)}</strong></div>
+                <div><span>EXPECTED RISK (5 SESSIONS)</span><strong>{percent(targetDiagnostics.expected_risk_5d)}</strong></div>
+                <div><span>GROSS TURNOVER</span><strong>{percent(targetDiagnostics.turnover_fraction)}</strong></div>
+                <div><span>MODELED COST</span><strong>{percent(targetDiagnostics.estimated_cost_fraction)}</strong></div>
+              </div>
+              <p className="portfolio-muted">Expected risk is the unannualized standard deviation of five-session returns. Modeled cost is based on assumptions, not observed fills{targetCostModel ? ` · commission ${decimal(targetCostModel.commission_bps)} bps · slippage ${decimal(targetCostModel.slippage_bps)} bps` : ""}.</p>
+              <p className="portfolio-muted">Actual sector exposure · {exposureText(targetDiagnostics.actual_sector_exposure)}</p>
+              <p className="portfolio-muted">Target sector exposure · {exposureText(targetDiagnostics.target_sector_exposure)}</p>
+            </> : <p className="portfolio-muted" role="status">{paperTarget.status === "queued" ? "Target calculation is queued; optimizer diagnostics are pending." : "Optimizer diagnostics are unavailable for this target."}</p>}
+            {targetOptimizerInputs && <p className="portfolio-muted">Applied constraints · {optimizerConstraintText(targetOptimizerInputs, targetDiagnostics)}</p>}
+            <p className="portfolio-muted">Sector exposure reflects operator-supplied mappings for the signal session; missing classifications are unavailable.</p>
           </>}
         </section>}
         <div className="table-scroll" role="region" aria-label="Actual and target allocation table" tabIndex={0}>
@@ -252,11 +312,8 @@ export default function PortfolioPanel({ refreshKey }: { refreshKey: number }) {
           <h3>Allocation history <span>Historical simulation</span></h3>
           {events.length ? <div className="table-scroll" role="region" aria-label="Allocation history table" tabIndex={0}><table><caption>Historical signal-close actual weights and next-session target weights; not current holdings</caption><thead><tr><th scope="col">Signal date</th><th scope="col">Execution date</th><th scope="col">Signal-close actual allocation</th><th scope="col">Signal-close cash</th><th scope="col">Next-session target allocation</th><th scope="col">Next-session target cash</th><th scope="col">Expected return (5 sessions)</th><th scope="col">Expected risk (5 sessions)</th><th scope="col">Gross turnover</th><th scope="col">Estimated cost</th><th scope="col">Actual sector exposure</th><th scope="col">Target sector exposure</th></tr></thead><tbody>{[...events].reverse().map((event) => {
             const diagnostics = event.optimizer_diagnostics;
-            const actualSectors = exposureRows(diagnostics?.actual_sector_exposure);
-            const targetSectors = exposureRows(diagnostics?.target_sector_exposure);
             const turnover = diagnostics?.turnover_fraction ?? grossTurnover(event.actual_weights, event.weights);
-            const sectorText = (rows: [string, number][] | null) => rows == null ? "Unavailable" : rows.length ? rows.map(([sector, weight]) => `${sector}: ${percent(weight)}`).join(" · ") : "None";
-            return <tr key={`${event.signal_session}-${event.execution_session}`}><td>{event.signal_session ?? "Unavailable"}</td><td>{event.execution_session ?? "Unavailable"}</td><td>{allocationRows(event.actual_weights, event.weights)}</td><td>{percent(event.actual_cash_weight)}</td><td>{allocationRows(event.weights, event.actual_weights)}</td><td>{percent(event.cash_weight)}</td><td>{diagnostics ? percent(diagnostics.expected_return_5d) : "Unavailable"}</td><td>{diagnostics ? percent(diagnostics.expected_risk_5d) : "Unavailable"}</td><td>{percent(turnover)}</td><td>{percent(diagnostics?.estimated_cost_fraction)}</td><td>{sectorText(actualSectors)}</td><td>{sectorText(targetSectors)}</td></tr>;
+            return <tr key={`${event.signal_session}-${event.execution_session}`}><td>{event.signal_session ?? "Unavailable"}</td><td>{event.execution_session ?? "Unavailable"}</td><td>{allocationRows(event.actual_weights, event.weights)}</td><td>{percent(event.actual_cash_weight)}</td><td>{allocationRows(event.weights, event.actual_weights)}</td><td>{percent(event.cash_weight)}</td><td>{diagnostics ? percent(diagnostics.expected_return_5d) : "Unavailable"}</td><td>{diagnostics ? percent(diagnostics.expected_risk_5d) : "Unavailable"}</td><td>{percent(turnover)}</td><td>{percent(diagnostics?.estimated_cost_fraction)}</td><td>{exposureText(diagnostics?.actual_sector_exposure)}</td><td>{exposureText(diagnostics?.target_sector_exposure)}</td></tr>;
           })}</tbody></table></div> : <p className="portfolio-muted">No rebalance events were recorded in this artifact.</p>}
           <p className="portfolio-muted">Sector exposure reflects operator-supplied mappings used at each signal date; missing classifications are unavailable.</p>
           <p className="portfolio-muted">Configured constraints: {manifest?.parameters ? Object.entries(manifest.parameters).filter(([key]) => /constraint|sector|weight|turnover|risk|exposure/i.test(key)).map(([key, value]) => `${key}: ${typeof value === "string" ? value : JSON.stringify(value)}`).join(" · ") || "None recorded" : "Unavailable in artifact"}</p>

@@ -29,7 +29,26 @@ export type PaperTradingAccount = { id: string; mode: "local_simulated"; currenc
 export type PaperAccountReference = Pick<PaperTradingAccount, "id">;
 export type PaperTradingOrder = { mode: "local_simulated"; client_order_id: string; broker_order_id: string | null; symbol: string; side: "buy" | "sell"; quantity: number; signal_session: string; eligible_session: string; status: "accepted" | "partially_filled" | "filled" | "canceled" | "rejected"; rejection_reason: string | null; filled_quantity: number; average_fill_price_usd: number | null };
 export type PaperTradingAccountDetail = { account: PaperTradingAccount; orders: PaperTradingOrder[]; emergency_stop: boolean; data_session: string | null; data_status: "available" | "missing"; equity_curve: { session: string; equity_usd: number; cash_usd: number }[]; execution_assumptions: { commission_bps: 0; slippage_bps: 0; participation_rate: number } };
-export type SupervisedPaperTargetSnapshot = { account_id: string; session_id: string; signal_session: string; strategy_id: number; strategy_version: number; strategy_name: string; status: "queued" | "calculated" | "blocked" | "generated" | "failed"; weights: Record<string, number> | null; cash_weight: number | null; rights_status: RightsDisplayStatus | "not_applicable"; is_stale: boolean };
+export type SupervisedPaperTargetSnapshot = {
+  account_id: string; session_id: string; signal_session: string; strategy_id: number; strategy_version: number; strategy_name: string;
+  status: "queued" | "calculated" | "blocked" | "generated" | "failed"; weights: Record<string, number> | null; cash_weight: number | null;
+  rights_status: RightsDisplayStatus | "not_applicable"; is_stale: boolean;
+  optimizer_diagnostics: {
+    expected_return_5d: number; expected_risk_5d: number; turnover_fraction: number | null; estimated_cost_fraction: number | null;
+    actual_sector_exposure: Record<string, number> | null; target_sector_exposure: Record<string, number> | null;
+    sector_classifications: Record<string, Record<string, number>> | null;
+  } | null;
+  optimizer_inputs: {
+    method: "mean_variance"; scope: "effective_optimizer_settings_only"; signal_session: string; horizon_sessions: 5; risk_aversion: number; max_weight: number;
+    constraints: {
+      current_weights: Record<string, number>; turnover_penalty: number;
+      transaction_cost_model: { commission_bps: number; slippage_bps: number; cost_basis: "modeled_not_observed" };
+      min_cash_weight: number; symbol_max_weights: Record<string, number> | null;
+      average_daily_dollar_volume: Record<string, number> | null; portfolio_equity: number | null; participation_rate: number;
+      sector_exposures: Record<string, Record<string, number>> | null; max_sector_exposure: number | null;
+    };
+  } | null;
+};
 export type SupervisedPaperSession = {
   id: string; account_id: string; strategy_id: number; strategy_version: number; strategy_name: string;
   mode: "local_simulated"; data_source: "replayed_bars"; status: "active" | "stopped" | "interrupted" | "failed";

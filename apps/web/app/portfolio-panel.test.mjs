@@ -65,6 +65,38 @@ test("portfolio separates a stale-aware local simulated account from backtest hi
   assert.ok(source.indexOf("Target signal session ·") < source.indexOf('aria-label="Actual and target allocation table"'));
 });
 
+test("portfolio shows persisted signal-time optimizer diagnostics without implying fills", () => {
+  const source = readFileSync(new URL("./portfolio-panel.tsx", import.meta.url), "utf8");
+
+  for (const label of ["EXPECTED RETURN (5 SESSIONS)", "EXPECTED RISK (5 SESSIONS)", "GROSS TURNOVER", "MODELED COST", "Applied constraints ·", "Actual sector exposure ·", "Target sector exposure ·"]) {
+    assert.ok(source.includes(label), `missing ${label}`);
+  }
+  assert.match(source, /paperTarget\?\.optimizer_diagnostics/);
+  assert.match(source, /paperTarget\?\.optimizer_inputs/);
+  assert.match(source, /\{targetDiagnostics \? <>/);
+  assert.match(source, /value == null \|\| !Number\.isFinite\(value\) \? "Unavailable"/);
+  assert.match(source, /Expected risk is the unannualized standard deviation of five-session returns/);
+  assert.match(source, /Modeled cost is based on assumptions, not observed fills/);
+  assert.match(source, /commission \$\{decimal\(targetCostModel\.commission_bps\)\} bps/);
+  assert.match(source, /slippage \$\{decimal\(targetCostModel\.slippage_bps\)\} bps/);
+  assert.match(source, /Sector exposure reflects operator-supplied mappings/);
+  assert.match(source, /Optimizer diagnostics are unavailable for this target/);
+  assert.match(source, /Signal processing did not complete\. See Paper Trading for session status/);
+  assert.doesNotMatch(source, /paperTarget\.error/);
+});
+
+test("portfolio labels liquidity and sector constraints unavailable when their inputs are incomplete", () => {
+  const source = readFileSync(new URL("./portfolio-panel.tsx", import.meta.url), "utf8");
+
+  assert.match(source, /constraints\.average_daily_dollar_volume != null && constraints\.portfolio_equity != null/);
+  assert.match(source, /constraints\.average_daily_dollar_volume == null && constraints\.portfolio_equity == null/);
+  assert.match(source, /"Liquidity limit unavailable"/);
+  assert.match(source, /constraints\.sector_exposures != null[\s\S]*diagnostics\?\.sector_classifications != null/);
+  assert.match(source, /constraints\.max_sector_exposure != null && hasClassifications/);
+  assert.match(source, /"Sector cap unavailable"/);
+  assert.match(source, /optimizerConstraintText\(targetOptimizerInputs, targetDiagnostics\)/);
+});
+
 test("local account identifiers wrap inside the mobile metrics grid", () => {
   const styles = readFileSync(new URL("./globals.css", import.meta.url), "utf8");
 

@@ -13,6 +13,8 @@ from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 import app.main as main
+from alembic import command
+from alembic.config import Config
 from app.broker import ExecutionMode, MarketOrderRequest, OrderSnapshot
 from app.main import (
     BrokerOrderIntent,
@@ -24,13 +26,14 @@ from app.main import (
 from fastapi.testclient import TestClient
 from quantlab_core import (
     DailyOHLCV,
+    OptimizerDiagnostics,
     PreTradeRiskContext,
     RebalanceEvent,
     next_xnys_session,
     previous_xnys_session,
     xnys_sessions,
 )
-from sqlalchemy import select
+from sqlalchemy import create_engine, select, text
 from sqlalchemy.orm import Session
 
 SIGNAL_SESSION = date(2025, 1, 3)
@@ -100,14 +103,47 @@ class SupervisedPaperSessionTest(unittest.TestCase):
             signal_session=SIGNAL_SESSION,
         )
 
-    def target_event(self, weights=None, cash_weight=1.0, signal_session=SIGNAL_SESSION):
+    def target_event(
+        self,
+        weights=None,
+        cash_weight=1.0,
+        signal_session=SIGNAL_SESSION,
+        optimizer_diagnostics=None,
+    ):
         return RebalanceEvent(
             signal_session,
             next_xnys_session(signal_session),
             (),
             {} if weights is None else weights,
             cash_weight,
+            optimizer_diagnostics=optimizer_diagnostics,
         )
+
+    def optimizer_inputs(self):
+        return {
+            "method": "mean_variance",
+            "scope": "effective_optimizer_settings_only",
+            "signal_session": SIGNAL_SESSION.isoformat(),
+            "horizon_sessions": 5,
+            "risk_aversion": 1.0,
+            "max_weight": 0.2,
+            "constraints": {
+                "current_weights": {"AAA": 0.0},
+                "turnover_penalty": 0.5,
+                "transaction_cost_model": {
+                    "commission_bps": 0.0,
+                    "slippage_bps": 0.0,
+                    "cost_basis": "modeled_not_observed",
+                },
+                "min_cash_weight": 0.0,
+                "symbol_max_weights": None,
+                "average_daily_dollar_volume": {"AAA": 100_000.0},
+                "portfolio_equity": 10_000.0,
+                "participation_rate": 0.01,
+                "sector_exposures": {"AAA": {"Technology": 1.0}},
+                "max_sector_exposure": 0.8,
+            },
+        }
 
     def target_lineage(self):
         entries = []
@@ -122,6 +158,43 @@ class SupervisedPaperSessionTest(unittest.TestCase):
                 entries
             ),
         }
+
+    def test_optimizer_migration_preserves_legacy_target_as_null(self):
+        data_dir = Path(self.temp_dir.name) / "legacy"
+        data_dir.mkdir()
+        config = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
+        db_path = data_dir / "quantlab.db"
+        with patch.dict(os.environ, {"QUANTLAB_DATA_DIR": str(data_dir)}):
+            command.upgrade(config, "0017_supervised_target_order_requests")
+            engine = create_engine(f"sqlite:///{db_path}")
+            try:
+                with engine.begin() as connection:
+                    connection.exec_driver_sql("PRAGMA foreign_keys=OFF")
+                    connection.exec_driver_sql(
+                        """INSERT INTO supervised_paper_target_snapshots
+                            (id, session_id, signal_session, strategy_id, strategy_version,
+                             strategy_name, status, weights, cash_weight, rights_lineage,
+                             planned_order_ids, planned_order_requests,
+                             durable_order_intent_ids, error, created_at, updated_at)
+                            VALUES ('legacy', 'session', '2025-01-03', 1, 1, 'legacy',
+                                    'generated', '{"AAA":0.1}', 0.9, '{}', '[]', NULL,
+                                    '[]', NULL, '2025-01-03', '2025-01-03')"""
+                    )
+            finally:
+                engine.dispose()
+            command.upgrade(config, "head")
+            engine = create_engine(f"sqlite:///{db_path}")
+            try:
+                with engine.connect() as connection:
+                    row = connection.execute(
+                        text(
+                            "SELECT optimizer_diagnostics, optimizer_inputs "
+                            "FROM supervised_paper_target_snapshots WHERE id = 'legacy'"
+                        )
+                    ).one()
+                self.assertEqual(row, (None, None))
+            finally:
+                engine.dispose()
 
     def bars(self, symbol, start, end):
         from quantlab_core import DailyOHLCV
@@ -298,8 +371,21 @@ class SupervisedPaperSessionTest(unittest.TestCase):
                 "app.main._build_supervised_session_orders",
                 return_value=(
                     [self.request_for("session-order")],
-                    self.target_event({"AAA": 0.001}, 0.999),
+                    self.target_event(
+                        {"AAA": 0.001},
+                        0.999,
+                        optimizer_diagnostics=OptimizerDiagnostics(
+                            expected_return_5d=0.01,
+                            expected_risk_5d=0.02,
+                            turnover_fraction=0.001,
+                            estimated_cost_fraction=0.0,
+                            actual_sector_exposure={"Technology": 0.0},
+                            target_sector_exposure={"Technology": 0.001},
+                            sector_classifications={"AAA": {"Technology": 1.0}},
+                        ),
+                    ),
                     self.target_lineage(),
+                    self.optimizer_inputs(),
                 ),
             ),
             patch("app.main._paper_market_bars", side_effect=self.bars),
@@ -325,6 +411,19 @@ class SupervisedPaperSessionTest(unittest.TestCase):
         self.assertEqual(target["status"], "generated")
         self.assertEqual(target["weights"], {"AAA": 0.001})
         self.assertAlmostEqual(target["cash_weight"], 0.999)
+        self.assertEqual(
+            target["optimizer_diagnostics"],
+            {
+                "expected_return_5d": 0.01,
+                "expected_risk_5d": 0.02,
+                "turnover_fraction": 0.001,
+                "estimated_cost_fraction": 0.0,
+                "actual_sector_exposure": {"Technology": 0.0},
+                "target_sector_exposure": {"Technology": 0.001},
+                "sector_classifications": {"AAA": {"Technology": 1.0}},
+            },
+        )
+        self.assertEqual(target["optimizer_inputs"], self.optimizer_inputs())
         self.assertEqual(target["durable_order_intent_ids"], ["session-order"])
         intents = self.account_intents()
         self.assertEqual([item.client_order_id for item in intents], ["session-order"])
@@ -613,7 +712,7 @@ class SupervisedPaperSessionTest(unittest.TestCase):
             db.commit()
             InMemoryMarketDataStore.rows = [*bars, future_bar]
             InMemoryMarketDataStore.calls = []
-            with_future, with_future_target, with_future_lineage = (
+            with_future, with_future_target, with_future_lineage, with_future_optimizer = (
                 main._build_supervised_session_orders(
                     db, supervised, SIGNAL_SESSION, main.Settings.from_env()
                 )
@@ -622,7 +721,12 @@ class SupervisedPaperSessionTest(unittest.TestCase):
 
             InMemoryMarketDataStore.rows = bars
             InMemoryMarketDataStore.calls = []
-            without_future, without_future_target, without_future_lineage = (
+            (
+                without_future,
+                without_future_target,
+                without_future_lineage,
+                without_future_optimizer,
+            ) = (
                 main._build_supervised_session_orders(
                     db, supervised, SIGNAL_SESSION, main.Settings.from_env()
                 )
@@ -671,6 +775,22 @@ class SupervisedPaperSessionTest(unittest.TestCase):
         )
         self.assertEqual(with_future_target.weights, without_future_target.weights)
         self.assertEqual(with_future_target.cash_weight, without_future_target.cash_weight)
+        self.assertIsNotNone(with_future_target.optimizer_diagnostics)
+        self.assertGreaterEqual(with_future_target.optimizer_diagnostics.expected_risk_5d, 0)
+        self.assertIsNotNone(with_future_optimizer)
+        self.assertEqual(with_future_optimizer, without_future_optimizer)
+        self.assertEqual(with_future_optimizer["horizon_sessions"], 5)
+        self.assertEqual(
+            with_future_optimizer["constraints"]["transaction_cost_model"],
+            {
+                "commission_bps": 0.0,
+                "slippage_bps": 0.0,
+                "cost_basis": "modeled_not_observed",
+            },
+        )
+        self.assertIsNone(with_future_target.optimizer_diagnostics.actual_sector_exposure)
+        self.assertIsNone(with_future_target.optimizer_diagnostics.target_sector_exposure)
+        self.assertIsNone(with_future_target.optimizer_diagnostics.sector_classifications)
         self.assertEqual(with_future_lineage, without_future_lineage)
         self.assertEqual(
             [
@@ -694,6 +814,7 @@ class SupervisedPaperSessionTest(unittest.TestCase):
                 [self.request_for("stopped-session-order")],
                 self.target_event({"AAA": 0.001}, 0.999),
                 self.target_lineage(),
+                None,
             )
 
         with (
@@ -749,6 +870,7 @@ class SupervisedPaperSessionTest(unittest.TestCase):
                     [self.request_for("risk-blocked-order", quantity=1000)],
                     self.target_event({"AAA": 0.2}, 0.8),
                     self.target_lineage(),
+                    None,
                 ),
             ),
             patch("app.main._paper_market_bars", side_effect=self.bars),
@@ -797,6 +919,7 @@ class SupervisedPaperSessionTest(unittest.TestCase):
                     requests,
                     self.target_event({"AAA": 0.1, "BBB": 0.1}, 0.8),
                     self.target_lineage(),
+                    None,
                 ),
             ),
             patch(
@@ -840,7 +963,7 @@ class SupervisedPaperSessionTest(unittest.TestCase):
         supervised = self.start_session()
         with patch(
             "app.main._build_supervised_session_orders",
-            return_value=([], self.target_event({}, 1.0), self.target_lineage()),
+            return_value=([], self.target_event({}, 1.0), self.target_lineage(), None),
         ):
             queued = self.client.post(
                 f"/api/paper-trading/sessions/{supervised['id']}/signals",
@@ -855,6 +978,8 @@ class SupervisedPaperSessionTest(unittest.TestCase):
         self.assertEqual(target["status"], "generated")
         self.assertEqual(target["weights"], {})
         self.assertEqual(target["cash_weight"], 1.0)
+        self.assertIsNone(target["optimizer_diagnostics"])
+        self.assertIsNone(target["optimizer_inputs"])
         self.assertEqual(target["durable_order_intent_ids"], [])
 
     def test_target_snapshot_corrects_only_optimizer_roundoff(self):
@@ -875,6 +1000,7 @@ class SupervisedPaperSessionTest(unittest.TestCase):
                 [],
                 self.target_event({"AAA": 0.1}, 0.9),
                 self.target_lineage(),
+                None,
             ),
         ):
             queued = self.client.post(
@@ -994,6 +1120,16 @@ class SupervisedPaperSessionTest(unittest.TestCase):
                     cash_weight=0.9,
                     rights_lineage=None,
                     planned_order_ids=[],
+                    optimizer_diagnostics={
+                        "expected_return_5d": 0.01,
+                        "expected_risk_5d": 0.02,
+                        "turnover_fraction": 0.1,
+                        "estimated_cost_fraction": 0.0,
+                        "actual_sector_exposure": None,
+                        "target_sector_exposure": None,
+                        "sector_classifications": None,
+                    },
+                    optimizer_inputs=self.optimizer_inputs(),
                     durable_order_intent_ids=[],
                     error=None,
                     created_at=now,
@@ -1007,6 +1143,239 @@ class SupervisedPaperSessionTest(unittest.TestCase):
         )
         self.assertEqual(response.status_code, 403, response.text)
         self.assertNotIn("weights", response.text)
+        self.assertNotIn("optimizer_diagnostics", response.text)
+        self.assertNotIn("optimizer_inputs", response.text)
+
+    def test_target_endpoint_rejects_malformed_optimizer_details(self):
+        supervised = self.start_session()
+        engine = _engines[str((Path(self.temp_dir.name) / "quantlab.db").resolve())]
+        now = datetime.now(timezone.utc)
+        inputs = self.optimizer_inputs()
+        inputs["horizon_sessions"] = 6
+        with Session(engine) as db:
+            db.add(
+                main.SupervisedPaperTargetSnapshot(
+                    id=str(uuid4()),
+                    session_id=supervised["id"],
+                    signal_session=SIGNAL_SESSION,
+                    strategy_id=self.strategy["id"],
+                    strategy_version=self.strategy["version"],
+                    strategy_name=self.strategy["name"],
+                    status="calculated",
+                    weights={"AAA": 0.1},
+                    cash_weight=0.9,
+                    rights_lineage=self.target_lineage(),
+                    planned_order_ids=[],
+                    optimizer_diagnostics={
+                        "expected_return_5d": 0.01,
+                        "expected_risk_5d": 0.02,
+                        "turnover_fraction": 0.1,
+                        "estimated_cost_fraction": 0.0,
+                        "actual_sector_exposure": None,
+                        "target_sector_exposure": None,
+                        "sector_classifications": None,
+                    },
+                    optimizer_inputs=inputs,
+                    durable_order_intent_ids=[],
+                    error=None,
+                    created_at=now,
+                    updated_at=now,
+                )
+            )
+            db.commit()
+
+        response = self.client.get(
+            f"/api/paper-trading/accounts/{self.account['id']}/target"
+        )
+        self.assertEqual(response.status_code, 403, response.text)
+        self.assertEqual(response.json()["detail"], "paper target snapshot is unavailable")
+
+    def test_target_endpoint_rejects_inconsistent_optimizer_snapshot(self):
+        supervised = self.start_session()
+        engine = _engines[str((Path(self.temp_dir.name) / "quantlab.db").resolve())]
+        now = datetime.now(timezone.utc)
+
+        def invalid_risk_aversion(inputs, diagnostics):
+            inputs["risk_aversion"] = 0.0
+
+        def invalid_max_weight(inputs, diagnostics):
+            inputs["max_weight"] = 0.0
+
+        def overweight_current_position(inputs, diagnostics):
+            inputs["constraints"]["current_weights"] = {"AAA": 1.01}
+
+        def unknown_symbol_cap(inputs, diagnostics):
+            inputs["constraints"]["symbol_max_weights"] = {"ZZZ": 0.1}
+
+        def incomplete_adv_universe(inputs, diagnostics):
+            inputs["constraints"]["average_daily_dollar_volume"] = {}
+
+        def incomplete_sector_universe(inputs, diagnostics):
+            inputs["constraints"]["sector_exposures"] = {}
+
+        def unpaired_adv_and_equity(inputs, diagnostics):
+            inputs["constraints"]["average_daily_dollar_volume"] = None
+
+        def unpaired_sector_limit(inputs, diagnostics):
+            inputs["constraints"]["max_sector_exposure"] = None
+
+        def incomplete_caps_above_twenty_percent(inputs, diagnostics):
+            inputs["max_weight"] = 0.25
+
+        def inaccurate_turnover(inputs, diagnostics):
+            diagnostics["turnover_fraction"] = 0.2
+
+        def inaccurate_cost(inputs, diagnostics):
+            inputs["constraints"]["transaction_cost_model"]["commission_bps"] = 10.0
+
+        def inaccurate_sector_diagnostic(inputs, diagnostics):
+            diagnostics["target_sector_exposure"] = {"Technology": 0.2}
+
+        def missing_turnover(inputs, diagnostics):
+            diagnostics["turnover_fraction"] = None
+
+        def below_cash_reserve(inputs, diagnostics):
+            inputs["constraints"]["min_cash_weight"] = 0.95
+
+        def over_position_cap(inputs, diagnostics):
+            pass
+
+        def over_liquidity_limit(inputs, diagnostics):
+            pass
+
+        def over_sector_limit(inputs, diagnostics):
+            inputs["constraints"]["participation_rate"] = 1.0
+            inputs["constraints"]["max_sector_exposure"] = 0.1
+
+        cases = [
+            ("nonpositive risk aversion", invalid_risk_aversion, {"AAA": 0.1}, 0.9),
+            ("zero max weight", invalid_max_weight, {"AAA": 0.1}, 0.9),
+            ("current weight budget", overweight_current_position, {"AAA": 0.1}, 0.9),
+            ("unknown symbol cap", unknown_symbol_cap, {"AAA": 0.1}, 0.9),
+            ("incomplete ADV universe", incomplete_adv_universe, {"AAA": 0.1}, 0.9),
+            ("incomplete sector universe", incomplete_sector_universe, {"AAA": 0.1}, 0.9),
+            ("unpaired ADV and equity", unpaired_adv_and_equity, {"AAA": 0.1}, 0.9),
+            ("unpaired sector limit", unpaired_sector_limit, {"AAA": 0.1}, 0.9),
+            (
+                "caps required above twenty percent",
+                incomplete_caps_above_twenty_percent,
+                {"AAA": 0.1},
+                0.9,
+            ),
+            ("turnover mismatch", inaccurate_turnover, {"AAA": 0.1}, 0.9),
+            ("modeled cost mismatch", inaccurate_cost, {"AAA": 0.1}, 0.9),
+            ("sector diagnostic mismatch", inaccurate_sector_diagnostic, {"AAA": 0.1}, 0.9),
+            ("missing computed turnover", missing_turnover, {"AAA": 0.1}, 0.9),
+            ("cash reserve", below_cash_reserve, {"AAA": 0.1}, 0.9),
+            ("position cap", over_position_cap, {"AAA": 0.3}, 0.7),
+            ("liquidity limit", over_liquidity_limit, {"AAA": 0.15}, 0.85),
+            ("sector limit", over_sector_limit, {"AAA": 0.15}, 0.85),
+            (
+                "target universe mismatch",
+                lambda inputs, diagnostics: None,
+                {"AAA": 0.1, "BBB": 0.0},
+                0.9,
+            ),
+        ]
+
+        with Session(engine) as db:
+            for index, (label, mutate, weights, cash_weight) in enumerate(cases):
+                with self.subTest(case=label):
+                    inputs = self.optimizer_inputs()
+                    diagnostics = {
+                        "expected_return_5d": 0.01,
+                        "expected_risk_5d": 0.02,
+                        "turnover_fraction": abs(weights.get("AAA", 0.0) - 0.0),
+                        "estimated_cost_fraction": 0.0,
+                        "actual_sector_exposure": {"Technology": 0.0},
+                        "target_sector_exposure": {"Technology": weights.get("AAA", 0.0)},
+                        "sector_classifications": {"AAA": {"Technology": 1.0}},
+                    }
+                    mutate(inputs, diagnostics)
+                    db.add(
+                        main.SupervisedPaperTargetSnapshot(
+                            id=str(uuid4()),
+                            session_id=supervised["id"],
+                            signal_session=SIGNAL_SESSION,
+                            strategy_id=self.strategy["id"],
+                            strategy_version=self.strategy["version"],
+                            strategy_name=self.strategy["name"],
+                            status="calculated",
+                            weights=weights,
+                            cash_weight=cash_weight,
+                            rights_lineage=self.target_lineage(),
+                            planned_order_ids=[],
+                            optimizer_diagnostics=diagnostics,
+                            optimizer_inputs=inputs,
+                            durable_order_intent_ids=[],
+                            error=None,
+                            created_at=now + timedelta(seconds=index),
+                            updated_at=now + timedelta(seconds=index),
+                        )
+                    )
+                    db.commit()
+                    response = self.client.get(
+                        f"/api/paper-trading/accounts/{self.account['id']}/target"
+                    )
+                    self.assertEqual(response.status_code, 403, response.text)
+
+    def test_target_endpoint_accepts_core_optimizer_rounding_tolerances(self):
+        supervised = self.start_session()
+        engine = _engines[str((Path(self.temp_dir.name) / "quantlab.db").resolve())]
+        inputs = self.optimizer_inputs()
+        constraints = inputs["constraints"]
+        constraints["current_weights"] = {"AAA": 0.5000000005, "BBB": 0.5}
+        constraints["average_daily_dollar_volume"] = {
+            "AAA": 10_000_000.0,
+            "BBB": 10_000_000.0,
+        }
+        constraints["participation_rate"] = 1.0
+        constraints["sector_exposures"] = {
+            "AAA": {"Technology": 1.0},
+            "BBB": {"Finance": 1.0},
+        }
+        diagnostics = {
+            "expected_return_5d": 0.01,
+            "expected_risk_5d": 0.02,
+            "turnover_fraction": 0.8000000005,
+            "estimated_cost_fraction": 0.0,
+            "actual_sector_exposure": {
+                "Technology": 0.5000000005,
+                "Finance": 0.5,
+            },
+            "target_sector_exposure": {"Technology": 0.1, "Finance": 0.1},
+            "sector_classifications": constraints["sector_exposures"],
+        }
+        now = datetime.now(timezone.utc)
+        with Session(engine) as db:
+            db.add(
+                main.SupervisedPaperTargetSnapshot(
+                    id=str(uuid4()),
+                    session_id=supervised["id"],
+                    signal_session=SIGNAL_SESSION,
+                    strategy_id=self.strategy["id"],
+                    strategy_version=self.strategy["version"],
+                    strategy_name=self.strategy["name"],
+                    status="calculated",
+                    weights={"AAA": 0.1, "BBB": 0.1},
+                    cash_weight=0.8,
+                    rights_lineage=self.target_lineage(),
+                    planned_order_ids=[],
+                    optimizer_diagnostics=diagnostics,
+                    optimizer_inputs=inputs,
+                    durable_order_intent_ids=[],
+                    error=None,
+                    created_at=now,
+                    updated_at=now,
+                )
+            )
+            db.commit()
+
+        response = self.client.get(
+            f"/api/paper-trading/accounts/{self.account['id']}/target"
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["weights"], {"AAA": 0.1, "BBB": 0.1})
 
     def test_target_endpoint_revalidates_persisted_long_only_weights(self):
         supervised = self.start_session()
