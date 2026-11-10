@@ -222,7 +222,9 @@ class ModelBundleTests(unittest.TestCase):
             training_job=training_job({"type": "ridge", "alpha": 1.0}),
             validation_mse=0.0,
         )
-        malformed = corrupt_deflate_stream(bundle, "manifest.json")
+        malformed = corrupt_deflate_stream(
+            rewrite(bundle, lambda members: None), "manifest.json"
+        )
         with self.assertRaisesRegex(ValueError, "invalid model bundle"):
             load_model_bundle(malformed)
 
@@ -634,6 +636,7 @@ class ModelBundleTests(unittest.TestCase):
                                 "manifest.json": json.dumps(
                                     dict(
                                         json.loads(members["manifest.json"]),
+                                        format="quantlab-model-bundle-v1",
                                         created_at=value,
                                     )
                                 ).encode()
