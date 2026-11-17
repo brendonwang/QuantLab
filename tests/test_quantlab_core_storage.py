@@ -60,6 +60,28 @@ def test_parquet_store_round_trips_metadata_and_rejects_provenance_conflicts(tmp
         assert store.get_daily("SPY", bar.session, bar.session) == (bar,)
 
 
+def test_search_instruments_paginates_and_validates_offset(tmp_path):
+    database = tmp_path / "market.duckdb"
+    session = date(2024, 1, 2)
+    bars = [
+        DailyOHLCV(f"SP{index:02d}", session, 10, 12, 9, 11, 100, "Tiingo", "fixture")
+        for index in range(25)
+    ]
+
+    with ParquetMarketDataStore(database) as store:
+        store.put(bars)
+        first_page = store.search_instruments("sp")
+        second_page = store.search_instruments("sp", offset=len(first_page))
+
+        assert [item["symbol"] for item in first_page] == [f"SP{index:02d}" for index in range(20)]
+        assert [item["symbol"] for item in second_page] == [
+            f"SP{index:02d}" for index in range(20, 25)
+        ]
+        for offset in (-1, 1.5, True):
+            with pytest.raises(ValueError, match="search offset must be a non-negative integer"):
+                store.search_instruments("sp", offset=offset)
+
+
 def test_synthetic_generator_provenance_round_trips_and_cannot_be_backfilled(tmp_path):
     database = tmp_path / "market.duckdb"
     bar = verifiable_synthetic_daily_bars(

@@ -446,14 +446,16 @@ class ParquetMarketDataStore:
             for row in rows
         )
 
-    def search_instruments(self, query: str) -> tuple[dict[str, object], ...]:
+    def search_instruments(self, query: str, offset: int = 0) -> tuple[dict[str, object], ...]:
         ticker = _symbol(query)
         if len(ticker) > 16:
             raise ValueError("search query must be at most 16 characters")
+        if isinstance(offset, bool) or not isinstance(offset, int) or offset < 0:
+            raise ValueError("search offset must be a non-negative integer")
         rows = self._connection.execute(
             """SELECT symbol, min(session), max(session), count(*) FROM daily_bars
-               WHERE symbol LIKE ? GROUP BY symbol ORDER BY symbol LIMIT 20""",
-            [f"{ticker}%"],
+               WHERE symbol LIKE ? GROUP BY symbol ORDER BY symbol LIMIT 20 OFFSET ?""",
+            [f"{ticker}%", offset],
         ).fetchall()
         return tuple(
             {"symbol": row[0], "first_session": row[1], "last_session": row[2], "bar_count": row[3]}

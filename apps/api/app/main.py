@@ -3057,45 +3057,52 @@ def _stored_bar_allows_v2_scopes(bar: Any, *required_scopes: str) -> bool:
 def search_market_data_instruments(q: str = Query(min_length=1, max_length=16)):
     try:
         with ParquetMarketDataStore(Settings.from_env().market_data_dir / "market.duckdb") as store:
-            matches = store.search_instruments(q)
             visible = []
-            for match in matches:
-                first_session = match["first_session"]
-                last_session = match["last_session"]
-                if isinstance(first_session, str):
-                    first_session = date.fromisoformat(first_session)
-                if isinstance(last_session, str):
-                    last_session = date.fromisoformat(last_session)
-                if (
-                    not isinstance(first_session, date)
-                    or isinstance(first_session, datetime)
-                    or not isinstance(last_session, date)
-                    or isinstance(last_session, datetime)
-                ):
-                    raise ValueError("stored market-data session is invalid")
-                bars = store.get_daily(
-                    match["symbol"],
-                    first_session,
-                    last_session,
-                )
-                allowed = [
-                    bar
-                    for bar in bars
-                    if _stored_bar_allows_v2_scopes(
-                        bar,
-                        "derived_artifacts_allowed",
-                        "local_visualization_allowed",
+            offset = 0
+            while len(visible) < 20:
+                matches = store.search_instruments(q, offset=offset)
+                if not matches:
+                    break
+                offset += len(matches)
+                for match in matches:
+                    first_session = match["first_session"]
+                    last_session = match["last_session"]
+                    if isinstance(first_session, str):
+                        first_session = date.fromisoformat(first_session)
+                    if isinstance(last_session, str):
+                        last_session = date.fromisoformat(last_session)
+                    if (
+                        not isinstance(first_session, date)
+                        or isinstance(first_session, datetime)
+                        or not isinstance(last_session, date)
+                        or isinstance(last_session, datetime)
+                    ):
+                        raise ValueError("stored market-data session is invalid")
+                    bars = store.get_daily(
+                        match["symbol"],
+                        first_session,
+                        last_session,
                     )
-                ]
-                if allowed:
-                    visible.append(
-                        {
-                            "symbol": match["symbol"],
-                            "first_session": min(bar.session for bar in allowed),
-                            "last_session": max(bar.session for bar in allowed),
-                            "bar_count": len(allowed),
-                        }
-                    )
+                    allowed = [
+                        bar
+                        for bar in bars
+                        if _stored_bar_allows_v2_scopes(
+                            bar,
+                            "derived_artifacts_allowed",
+                            "local_visualization_allowed",
+                        )
+                    ]
+                    if allowed:
+                        visible.append(
+                            {
+                                "symbol": match["symbol"],
+                                "first_session": min(bar.session for bar in allowed),
+                                "last_session": max(bar.session for bar in allowed),
+                                "bar_count": len(allowed),
+                            }
+                        )
+                        if len(visible) == 20:
+                            break
             return visible
     except ValueError as error:
         raise HTTPException(status_code=422, detail=str(error)) from None
