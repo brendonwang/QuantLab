@@ -119,6 +119,7 @@ test("decorative strategy glyphs are hidden from assistive technology", () => {
   assert.ok(list);
   assert.match(list, /<div className="empty-icon" aria-hidden="true">⌁<\/div>/);
   assert.match(list, /<div className="strategy-icon" aria-hidden="true">⌁<\/div>/);
+  assert.match(page, /<span className="plus" aria-hidden="true">\{editingId === null \? "\+" : "✎"\}<\/span>/);
 });
 
 test("strategy model selector uses the dark form and focus styles", () => {

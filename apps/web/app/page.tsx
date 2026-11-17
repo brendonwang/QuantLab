@@ -295,7 +295,7 @@ export default function Home() {
             </section>
 
             <section className="form-panel" aria-labelledby="strategy-form-heading">
-              <div className="form-heading"><span className="plus">{editingId === null ? "+" : "✎"}</span><div><h2 id="strategy-form-heading">{editingId === null ? "New strategy" : "Edit strategy"}</h2><p>Save research metadata and versioned configuration.</p></div></div>
+              <div className="form-heading"><span className="plus" aria-hidden="true">{editingId === null ? "+" : "✎"}</span><div><h2 id="strategy-form-heading">{editingId === null ? "New strategy" : "Edit strategy"}</h2><p>Save research metadata and versioned configuration.</p></div></div>
               <form onSubmit={saveStrategy}>
                 <label htmlFor="strategy-name">NAME <span>REQUIRED</span></label>
                 <input id="strategy-name" value={name} onChange={(event) => setName(event.target.value)} maxLength={200} placeholder="e.g. Momentum rotation" required disabled={saving || actionBusy || eligibilityImporting} />
