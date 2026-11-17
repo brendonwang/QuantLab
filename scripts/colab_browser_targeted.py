@@ -444,7 +444,7 @@ def check_paper_trading_mobile_layout(page) -> None:
     print("Populated Paper Trading 320px layout passed: " + json.dumps(metrics, sort_keys=True))
 
 
-def seed_targeted_market_data(data_dir: Path) -> None:
+def seed_targeted_market_data(data_dir: Path):
     from datetime import date
 
     from quantlab_core import ParquetMarketDataStore, verifiable_synthetic_daily_bars
@@ -454,6 +454,7 @@ def seed_targeted_market_data(data_dir: Path) -> None:
     )[0]
     with ParquetMarketDataStore(data_dir / "market-data" / "market.duckdb") as store:
         store.put([bar])
+    return bar
 
 
 def seed_targeted_model_data(data_dir: Path) -> str:
@@ -1254,16 +1255,204 @@ def collect_paper_lifecycle_diagnostics(
     return diagnostics
 
 
-def check_portfolio_account_target(
-    page, base_url: str, account_id: str, session_id: str, signal_session: str
+def assert_portfolio_account_view(
+    page, detail: dict[str, object], target: dict[str, object]
 ) -> None:
     from math import fsum, isclose, isfinite
 
+    account = detail.get("account")
+    positions = account.get("positions") if isinstance(account, dict) else None
+    weights = target.get("weights")
+    cash_weight = target.get("cash_weight")
+    if (
+        not isinstance(account, dict)
+        or account.get("id") != target.get("account_id")
+        or account.get("mode") != "local_simulated"
+        or not isinstance(positions, list)
+        or not isinstance(weights, dict)
+        or isinstance(cash_weight, bool)
+        or not isinstance(cash_weight, (int, float))
+        or not isfinite(cash_weight)
+        or not 0 <= cash_weight <= 1
+        or any(
+            isinstance(weight, bool)
+            or not isinstance(weight, (int, float))
+            or not isfinite(weight)
+            or not 0 <= weight <= 1
+            for weight in weights.values()
+        )
+    ):
+        raise AssertionError("Portfolio account or target response is incomplete")
+    cash = account.get("cash_usd")
+    equity = account.get("equity_usd")
+    if (
+        isinstance(cash, bool)
+        or not isinstance(cash, (int, float))
+        or not isfinite(cash)
+        or isinstance(equity, bool)
+        or not isinstance(equity, (int, float))
+        or not isfinite(equity)
+        or equity <= 0
+    ):
+        raise AssertionError("Portfolio account cash or equity is invalid")
+    positions_by_symbol = {}
+    for position in positions:
+        if not isinstance(position, dict):
+            raise AssertionError("Portfolio account position is invalid")
+        symbol = position.get("symbol")
+        quantity = position.get("quantity")
+        market_value = position.get("market_value_usd")
+        if (
+            not isinstance(symbol, str)
+            or symbol in positions_by_symbol
+            or isinstance(quantity, bool)
+            or not isinstance(quantity, (int, float))
+            or not isfinite(quantity)
+            or isinstance(market_value, bool)
+            or not isinstance(market_value, (int, float))
+            or not isfinite(market_value)
+        ):
+            raise AssertionError("Portfolio account position values are invalid")
+        positions_by_symbol[symbol] = (quantity, market_value)
+    if not isclose(
+        cash + fsum(value for _, value in positions_by_symbol.values()),
+        equity,
+        rel_tol=1e-9,
+        abs_tol=1e-6,
+    ):
+        raise AssertionError("Portfolio marked positions and cash do not reconcile to equity")
+    data_session = detail.get("data_session")
+    data_status = detail.get("data_status")
+    if data_status not in {"available", "missing"} or (
+        (data_session is None) != (data_status == "missing")
+    ):
+        raise AssertionError("Portfolio account data session and status do not reconcile")
+
+    def money(value: float) -> str:
+        return f"${value:,.2f}"
+
+    def percent(value: float) -> str:
+        return f"{value * 100:.2f}%"
+
+    def quantity_text(value: float) -> str:
+        return f"{value:,.6f}".rstrip("0").rstrip(".")
+
+    current = page.locator("#portfolio .portfolio-current")
+    status = current.locator(".portfolio-mark-state")
+    status.get_by_text(f"Actual data status · {data_status.title()}", exact=True).wait_for(
+        timeout=10000
+    )
+    expected_session = data_session or (
+        "Unavailable" if positions else "Not applicable · cash-only account"
+    )
+    status.get_by_text(f"Actual data session · {expected_session}", exact=True).wait_for(
+        timeout=10000
+    )
+    current.get_by_text(
+        "Position marks use the latest common stored close and may be stale.", exact=False
+    ).wait_for(timeout=10000)
+    metrics = current.locator(".portfolio-current-metrics > div")
+    expected_metrics = (
+        ("SELECTED ACCOUNT", account["id"]),
+        ("MARKED EQUITY", money(equity)),
+        ("CASH", money(cash)),
+        ("CASH ALLOCATION", percent(cash / equity)),
+    )
+    if metrics.count() != len(expected_metrics):
+        raise AssertionError("Portfolio did not render all marked account values")
+    for index, (label, value) in enumerate(expected_metrics):
+        metric = metrics.nth(index)
+        if (
+            metric.locator("span").inner_text().strip() != label
+            or metric.locator("strong").inner_text().strip() != value
+        ):
+            raise AssertionError(f"Portfolio account metric differs from the API: {label}")
+
+    table = current.get_by_role("region", name="Actual and target allocation table").get_by_role(
+        "table"
+    )
+    rendered_rows = []
+    for row in table.locator("tbody tr").all():
+        cells = row.locator("td").all_text_contents()
+        if len(cells) != 5:
+            raise AssertionError("Portfolio allocation row has an unexpected column count")
+        rendered_rows.append([cell.strip() for cell in cells])
+    rows = {cells[0]: cells for cells in rendered_rows}
+    expected_symbols = set(positions_by_symbol) | set(weights)
+    if len(rows) != len(rendered_rows) or set(rows) != expected_symbols | {"Cash"}:
+        raise AssertionError("Portfolio allocation rows differ from API holdings and target")
+    for symbol in expected_symbols:
+        shares, market_value = positions_by_symbol.get(symbol, (0.0, 0.0))
+        expected = [
+            symbol,
+            quantity_text(shares),
+            money(market_value),
+            percent(market_value / equity),
+            percent(weights.get(symbol, 0.0)),
+        ]
+        if rows[symbol] != expected:
+            raise AssertionError(
+                f"Portfolio actual/target allocation differs from the API: {symbol}"
+            )
+    expected_cash = ["Cash", "—", money(cash), percent(cash / equity), percent(cash_weight)]
+    if rows["Cash"] != expected_cash:
+        raise AssertionError("Portfolio cash row differs from the account and target APIs")
+    target_panel = page.locator("#portfolio .portfolio-target")
+    target_panel.get_by_text(
+        f"Signal status · {target['status'].upper()}", exact=True
+    ).wait_for(timeout=10000)
+    target_panel.get_by_text(
+        f"Target signal session · {target['signal_session']}", exact=True
+    ).wait_for(timeout=10000)
+    target_panel.get_by_text(
+        "Synthetic-only target · not market evidence.", exact=True
+    ).wait_for(timeout=10000)
+    stale_copy = (
+        "Snapshot belongs to the latest supervised session."
+        if target["is_stale"] is False
+        else "Previous supervised session snapshot · may not match the latest session."
+    )
+    target_panel.get_by_text(stale_copy, exact=True).wait_for(timeout=10000)
+    target_panel.get_by_text(
+        "They do not confirm that orders were accepted or filled.", exact=False
+    ).wait_for(timeout=10000)
+    diagnostics = target.get("optimizer_diagnostics")
+    if isinstance(diagnostics, dict):
+        diagnostic_metrics = (
+            ("EXPECTED RETURN (5 SESSIONS)", diagnostics["expected_return_5d"]),
+            ("EXPECTED RISK (5 SESSIONS)", diagnostics["expected_risk_5d"]),
+            ("GROSS TURNOVER", diagnostics["turnover_fraction"]),
+            ("MODELED COST", diagnostics["estimated_cost_fraction"]),
+        )
+        rendered_metrics = target_panel.locator(".portfolio-target-diagnostics > div")
+        if rendered_metrics.count() != len(diagnostic_metrics):
+            raise AssertionError("Portfolio did not render the persisted optimizer diagnostics")
+        for index, (label, value) in enumerate(diagnostic_metrics):
+            metric = rendered_metrics.nth(index)
+            if (
+                metric.locator("span").inner_text().strip() != label
+                or metric.locator("strong").inner_text().strip() != percent(value)
+            ):
+                raise AssertionError(
+                    f"Portfolio optimizer diagnostic differs from the target API: {label}"
+                )
+
+
+def check_portfolio_account_target(
+    page, base_url: str, account_id: str, session_id: str, signal_session: str
+) -> dict[str, object]:
+    from math import fsum, isclose, isfinite
+
     target_path = f"/api/paper-trading/accounts/{account_id}/target"
+    account_path = f"/api/paper-trading/accounts/{account_id}"
     response = page.request.get(f"{base_url}{target_path}")
     if response.status != 200:
         raise AssertionError(f"Synthetic account target returned HTTP {response.status}")
     target = response.json()
+    account_response = page.request.get(f"{base_url}{account_path}")
+    if account_response.status != 200:
+        raise AssertionError(f"Synthetic account detail returned HTTP {account_response.status}")
+    account_detail = account_response.json()
     weights = target.get("weights")
     cash_weight = target.get("cash_weight")
     if (
@@ -1313,22 +1502,40 @@ def check_portfolio_account_target(
     if account_select.input_value() != account_id:
         with page.expect_response(
             lambda item: item.request.method == "GET"
-            and urlsplit(item.url).path == target_path
+            and urlsplit(item.url).path == account_path
             and item.status == 200,
             timeout=10000,
-        ) as loaded_target:
-            account_select.select_option(account_id)
+        ) as loaded_account:
+            with page.expect_response(
+                lambda item: item.request.method == "GET"
+                and urlsplit(item.url).path == target_path
+                and item.status == 200,
+                timeout=10000,
+            ) as loaded_target:
+                account_select.select_option(account_id)
     else:
         wait_for_refresh_enabled()
         with page.expect_response(
             lambda item: item.request.method == "GET"
-            and urlsplit(item.url).path == target_path
+            and urlsplit(item.url).path == account_path
             and item.status == 200,
             timeout=10000,
-        ) as loaded_target:
-            refresh_account.click()
-    if loaded_target.value.status != 200:
-        raise AssertionError("Portfolio did not load the supervised target endpoint")
+        ) as loaded_account:
+            with page.expect_response(
+                lambda item: item.request.method == "GET"
+                and urlsplit(item.url).path == target_path
+                and item.status == 200,
+                timeout=10000,
+            ) as loaded_target:
+                refresh_account.click()
+    if (
+        loaded_account.value.status != 200
+        or loaded_account.value.json() != account_detail
+        or loaded_target.value.status != 200
+        or loaded_target.value.json() != target
+    ):
+        raise AssertionError("Portfolio did not load the saved account and target API responses")
+    assert_portfolio_account_view(page, account_detail, target)
     target_panel = portfolio.locator(".portfolio-target")
     if account_select.input_value() != account_id:
         raise AssertionError("Portfolio did not select the account that generated the target")
@@ -1450,7 +1657,7 @@ def check_portfolio_account_target(
             held_target_routes.pop().continue_()
         page.unroute("**/api/paper-trading/accounts/*/target", hold_first_account_target)
 
-    check_synthetic_mean_variance_target(page, base_url, second_account_id)
+    return check_synthetic_mean_variance_target(page, base_url, second_account_id)
 
 
 def assert_supervised_target_optimizer_diagnostics(
@@ -1567,7 +1774,9 @@ def assert_supervised_target_optimizer_diagnostics(
     return diagnostics, inputs
 
 
-def check_synthetic_mean_variance_target(page, base_url: str, account_id: str) -> None:
+def check_synthetic_mean_variance_target(
+    page, base_url: str, account_id: str
+) -> dict[str, object]:
     from datetime import date, timedelta
 
     from quantlab_core import previous_xnys_session, xnys_sessions
@@ -1667,6 +1876,13 @@ def check_synthetic_mean_variance_target(page, base_url: str, account_id: str) -
     diagnostics, inputs = assert_supervised_target_optimizer_diagnostics(
         target, signal_session.isoformat()
     )
+    account_path = f"/api/paper-trading/accounts/{account_id}"
+    account_response = page.request.get(f"{base_url}{account_path}")
+    if account_response.status != 200:
+        raise AssertionError(
+            f"Synthetic mean-variance account detail returned HTTP {account_response.status}."
+        )
+    account_detail = account_response.json()
 
     page.wait_for_function(
         "() => { const button = document.querySelector("
@@ -1676,15 +1892,27 @@ def check_synthetic_mean_variance_target(page, base_url: str, account_id: str) -
     )
     with page.expect_response(
         lambda response: response.request.method == "GET"
-        and urlsplit(response.url).path == target_path
+        and urlsplit(response.url).path == account_path
         and response.status == 200,
         timeout=10000,
-    ) as loaded_target:
-        page.locator("#portfolio").get_by_role(
-            "button", name="Refresh account", exact=True
-        ).click()
-    if loaded_target.value.json() != target:
-        raise AssertionError("Portfolio did not render the mean-variance target API response.")
+    ) as loaded_account:
+        with page.expect_response(
+            lambda response: response.request.method == "GET"
+            and urlsplit(response.url).path == target_path
+            and response.status == 200,
+            timeout=10000,
+        ) as loaded_target:
+            page.locator("#portfolio").get_by_role(
+                "button", name="Refresh account", exact=True
+            ).click()
+    if (
+        loaded_account.value.json() != account_detail
+        or loaded_target.value.json() != target
+    ):
+        raise AssertionError(
+            "Portfolio did not render the mean-variance account and target API responses."
+        )
+    assert_portfolio_account_view(page, account_detail, target)
 
     if page.locator("#portfolio-paper-account").input_value() != account_id:
         raise AssertionError("Portfolio displayed optimizer details for the wrong account.")
@@ -1756,11 +1984,16 @@ def check_synthetic_mean_variance_target(page, base_url: str, account_id: str) -
     target_panel.get_by_text(
         "They do not confirm that orders were accepted or filled.", exact=False
     ).wait_for(timeout=10000)
+    return {
+        "account_id": account_id,
+        "account_detail": account_detail,
+        "target": target,
+    }
 
 
 def check_supervised_paper_lifecycle(
     page, base_url: str, uvicorn_log_path: Path
-) -> None:
+) -> dict[str, object]:
     """Exercise a local supervised paper session with deterministic synthetic bars."""
     from datetime import date, timedelta
 
@@ -1945,7 +2178,7 @@ def check_supervised_paper_lifecycle(
     if stopped.value.status != 200:
         raise AssertionError(f"Supervised session stop returned HTTP {stopped.value.status}")
     session_card.get_by_text("STOPPED · DISCONNECTED", exact=True).wait_for(timeout=10000)
-    check_portfolio_account_target(
+    return check_portfolio_account_target(
         page, base_url, account_id, session_id, signal_session.isoformat()
     )
 
@@ -2526,7 +2759,7 @@ def accelerate_market_data_timeout(page) -> None:
 
 
 def check_market_data_ingestion(
-    page, state: dict[str, int | bool], base_url: str
+    page, state: dict[str, int | bool], base_url: str, persisted_bar
 ) -> None:
     section = page.get_by_role("region", name="Market data lookup")
     section.get_by_label("Historical data provider").select_option("alpaca")
@@ -2668,6 +2901,152 @@ def check_market_data_ingestion(
     ):
         raise AssertionError(
             "The mocked market-data UI flow missed a queue or result fixture"
+        )
+
+    check_market_data_persisted_readback(page, base_url, persisted_bar)
+
+
+def check_market_data_persisted_readback(page, base_url: str, expected_bar) -> None:
+    from quantlab_core import input_bars_sha256
+
+    section = page.get_by_role("region", name="Market data lookup")
+    fields = (
+        "open",
+        "high",
+        "low",
+        "close",
+        "volume",
+        "adjusted_open",
+        "adjusted_high",
+        "adjusted_low",
+        "adjusted_close",
+        "adjusted_volume",
+    )
+    expected_values = [getattr(expected_bar, field) for field in fields]
+    start = end = expected_bar.session.isoformat()
+    bars_response = page.request.get(
+        f"{base_url}/api/market-data/{expected_bar.symbol}?start={start}&end={end}"
+    )
+    if bars_response.status != 200:
+        raise AssertionError(
+            f"Persisted synthetic bars read returned HTTP {bars_response.status}"
+        )
+    persisted_bars = bars_response.json()
+    if (
+        len(persisted_bars) != 1
+        or [persisted_bars[0].get(field) for field in fields] != expected_values
+        or persisted_bars[0]["provider"] != expected_bar.provider
+        or persisted_bars[0]["license"] != expected_bar.license
+    ):
+        raise AssertionError(
+            "Persisted API raw/adjusted OHLCV differed from the synthetic store row"
+        )
+
+    quality_response = page.request.get(
+        f"{base_url}/api/market-data/{expected_bar.symbol}/quality?start={start}&end={end}"
+    )
+    if quality_response.status != 200:
+        raise AssertionError(
+            f"Persisted synthetic quality read returned HTTP {quality_response.status}"
+        )
+    quality = quality_response.json()
+    expected_fingerprint = input_bars_sha256([expected_bar])
+    if (
+        not quality["valid"]
+        or quality["expected_sessions"] != 1
+        or quality["observed_sessions"] != 1
+        or quality["missing_sessions"]
+        or quality["duplicate_sessions"]
+        or quality["unexpected_sessions"]
+        or quality["snapshot_sha256"] != expected_fingerprint
+        or quality["corporate_actions_status_counts"]
+        != {"unknown": 0, "snapshot": 0, "verified": 1}
+    ):
+        raise AssertionError("Persisted synthetic quality differed from the synthetic store row")
+
+    page.unroute("**/api/market-data/QLPOLL**")
+    with page.expect_response(
+        lambda response: urlsplit(response.url).path
+        == f"/api/market-data/{expected_bar.symbol}/quality"
+        and response.request.method == "GET",
+        timeout=10000,
+    ) as ui_quality_response:
+        with page.expect_response(
+            lambda response: urlsplit(response.url).path
+            == f"/api/market-data/{expected_bar.symbol}"
+            and response.request.method == "GET",
+            timeout=10000,
+        ) as ui_bars_response:
+            section.get_by_role("button", name="Retrieve history").click()
+    if (
+        ui_bars_response.value.status != 200
+        or ui_bars_response.value.json() != persisted_bars
+        or ui_quality_response.value.status != 200
+        or ui_quality_response.value.json() != quality
+    ):
+        raise AssertionError("The Market Data UI did not receive the persisted API records")
+
+    if section.locator(".market-facts strong").nth(1).inner_text().strip() != (
+        f"{expected_bar.provider} / {expected_bar.license}"
+    ):
+        raise AssertionError("The UI provider/license label differed from persisted bars")
+    reports = section.locator(".market-reports strong").all_text_contents()
+    expected_fingerprint_label = (
+        "SHA-256 fingerprint of bars currently stored in the requested range: "
+        f"{expected_fingerprint}"
+    )
+    if (
+        reports[0] != "Valid · 0 duplicate · 0 unexpected"
+        or reports[1] != "0 missing · 1 observed / 1 expected"
+        or reports[2] != "1 verified · 0 snapshot · 0 unknown rows"
+        or reports[3] != expected_fingerprint_label
+    ):
+        raise AssertionError("The Market Data UI quality report differed from persisted data")
+
+    section.get_by_text("View daily OHLCV records", exact=True).click()
+    table = section.get_by_role("region", name="Daily OHLCV records")
+    row = table.get_by_role("row").filter(has_text=start)
+    cells = [cell.strip() for cell in row.get_by_role("cell").all_text_contents()]
+    if len(cells) != 11 or cells[0] != start or [float(value) for value in cells[1:]] != [
+        float(value) for value in expected_values
+    ]:
+        raise AssertionError("The expanded OHLCV table differed from the persisted synthetic row")
+    for width in (390, 320):
+        check_market_data_table_scrolling(page, width)
+
+
+def check_market_data_table_scrolling(page, width: int) -> None:
+    page.set_viewport_size({"width": width, "height": 844})
+    metrics = page.get_by_role("region", name="Daily OHLCV records").evaluate(
+        """wrapper => {
+          const rect = wrapper.getBoundingClientRect();
+          const table = wrapper.querySelector('table');
+          return {
+            viewport: window.innerWidth,
+            documentWidth: document.documentElement.scrollWidth,
+            bodyWidth: document.body.scrollWidth,
+            left: rect.left,
+            right: rect.right,
+            clientWidth: wrapper.clientWidth,
+            scrollWidth: wrapper.scrollWidth,
+            overflowX: getComputedStyle(wrapper).overflowX,
+            tableWidth: table?.getBoundingClientRect().width ?? 0,
+          };
+        }"""
+    )
+    if (
+        metrics["viewport"] != width
+        or metrics["documentWidth"] > width
+        or metrics["bodyWidth"] > width
+        or metrics["left"] < 0
+        or metrics["right"] > width
+        or metrics["clientWidth"] <= 0
+        or metrics["scrollWidth"] <= metrics["clientWidth"]
+        or metrics["overflowX"] not in {"auto", "scroll"}
+        or metrics["tableWidth"] <= metrics["clientWidth"]
+    ):
+        raise AssertionError(
+            f"Populated OHLCV table does not scroll within its wrapper at {width}px: {metrics}"
         )
 
 
@@ -3463,8 +3842,98 @@ def check_persisted_portfolio_artifact(page, artifact: dict[str, object]) -> Non
         )
 
 
-def restart_portfolio_api(page, base_url: str, process, env: dict[str, str], log_path: Path,
-                          job_id: int, artifact: dict[str, object]):
+def check_persisted_paper_portfolio_snapshot(
+    page, base_url: str, snapshot: dict[str, object]
+) -> None:
+    account_id = snapshot.get("account_id")
+    account_detail = snapshot.get("account_detail")
+    target = snapshot.get("target")
+    if (
+        not isinstance(account_id, str)
+        or not isinstance(account_detail, dict)
+        or not isinstance(target, dict)
+    ):
+        raise AssertionError("Portfolio paper snapshot is incomplete")
+    account_path = f"/api/paper-trading/accounts/{account_id}"
+    target_path = f"{account_path}/target"
+    saved_account = page.request.get(f"{base_url}{account_path}")
+    saved_target = page.request.get(f"{base_url}{target_path}")
+    if (
+        saved_account.status != 200
+        or saved_account.json() != account_detail
+        or saved_target.status != 200
+        or saved_target.json() != target
+    ):
+        raise AssertionError("Portfolio account or target snapshot changed after API restart")
+
+    page.goto(f"{base_url}/#portfolio", wait_until="domcontentloaded")
+    portfolio = page.locator("#portfolio")
+    portfolio.get_by_role("heading", name="Portfolio", exact=True).wait_for(timeout=10000)
+    account_select = portfolio.locator("#portfolio-paper-account")
+    account_select.locator(f'option[value="{account_id}"]').wait_for(
+        state="attached", timeout=10000
+    )
+    page.wait_for_function(
+        "() => !document.querySelector('#portfolio-paper-account')?.disabled",
+        timeout=10000,
+    )
+    account_button = portfolio.get_by_role("button", name="Refresh account", exact=True)
+    page.wait_for_function(
+        "() => { const button = document.querySelector("
+        "'#portfolio .portfolio-current-toolbar button'); "
+        "return button && !button.disabled; }",
+        timeout=10000,
+    )
+    if account_select.input_value() == account_id:
+        with page.expect_response(
+            lambda response: response.request.method == "GET"
+            and urlsplit(response.url).path == account_path
+            and response.status == 200,
+            timeout=10000,
+        ) as loaded_account:
+            with page.expect_response(
+                lambda response: response.request.method == "GET"
+                and urlsplit(response.url).path == target_path
+                and response.status == 200,
+                timeout=10000,
+            ) as loaded_target:
+                account_button.click()
+    else:
+        with page.expect_response(
+            lambda response: response.request.method == "GET"
+            and urlsplit(response.url).path == account_path
+            and response.status == 200,
+            timeout=10000,
+        ) as loaded_account:
+            with page.expect_response(
+                lambda response: response.request.method == "GET"
+                and urlsplit(response.url).path == target_path
+                and response.status == 200,
+                timeout=10000,
+            ) as loaded_target:
+                account_select.select_option(account_id)
+    if (
+        account_select.input_value() != account_id
+        or loaded_account.value.json() != account_detail
+        or loaded_target.value.json() != target
+    ):
+        raise AssertionError("Portfolio did not reload the persisted account and target")
+    assert_portfolio_account_view(page, account_detail, target)
+
+
+def restart_portfolio_api(
+    page,
+    base_url: str,
+    process,
+    env: dict[str, str],
+    log_path: Path,
+    job_id: int | None,
+    artifact: dict[str, object] | None,
+    *,
+    paper_snapshot: dict[str, object] | None = None,
+):
+    if (job_id is None) != (artifact is None) or (job_id is None and paper_snapshot is None):
+        raise ValueError("API restart requires a backtest artifact or a paper account snapshot")
     process.terminate()
     process.wait(timeout=10)
     port = urlsplit(base_url).port
@@ -3496,28 +3965,31 @@ def restart_portfolio_api(page, base_url: str, process, env: dict[str, str], log
         else:
             raise RuntimeError("QuantLab API did not recover after Portfolio restart.")
 
-        job = page.request.get(f"{base_url}/api/backtests/{job_id}")
-        result = page.request.get(f"{base_url}/api/backtests/{job_id}/result")
-        exported = page.request.get(f"{base_url}/api/backtests/{job_id}/export")
-        if (
-            job.status != 200
-            or job.json().get("status") != "completed"
-            or job.json().get("artifact_id") != artifact.get("run_id")
-            or result.status != 200
-            or result.json() != artifact
-            or exported.status != 200
-            or exported.json() != artifact
-        ):
-            raise AssertionError("Portfolio job/result/export changed after API restart.")
-        with page.expect_response(
-            lambda response: response.request.method == "GET"
-            and response.url.endswith(f"/api/backtests/{job_id}/result"),
-            timeout=30000,
-        ):
-            page.reload(wait_until="domcontentloaded")
-        check_persisted_portfolio_artifact(page, result.json())
-        if result.json().get("run_id") != artifact.get("run_id"):
-            raise AssertionError("Portfolio run ID did not persist after API restart.")
+        if paper_snapshot is not None:
+            check_persisted_paper_portfolio_snapshot(page, base_url, paper_snapshot)
+        if job_id is not None and artifact is not None:
+            job = page.request.get(f"{base_url}/api/backtests/{job_id}")
+            result = page.request.get(f"{base_url}/api/backtests/{job_id}/result")
+            exported = page.request.get(f"{base_url}/api/backtests/{job_id}/export")
+            if (
+                job.status != 200
+                or job.json().get("status") != "completed"
+                or job.json().get("artifact_id") != artifact.get("run_id")
+                or result.status != 200
+                or result.json() != artifact
+                or exported.status != 200
+                or exported.json() != artifact
+            ):
+                raise AssertionError("Portfolio job/result/export changed after API restart.")
+            with page.expect_response(
+                lambda response: response.request.method == "GET"
+                and response.url.endswith(f"/api/backtests/{job_id}/result"),
+                timeout=30000,
+            ):
+                page.reload(wait_until="domcontentloaded")
+            check_persisted_portfolio_artifact(page, result.json())
+            if result.json().get("run_id") != artifact.get("run_id"):
+                raise AssertionError("Portfolio run ID did not persist after API restart.")
     except Exception:
         if process.poll() is None:
             process.terminate()
@@ -4711,8 +5183,9 @@ def main() -> None:
         model_signal_date = None
         if args.section == "research-models":
             model_signal_date = seed_targeted_model_data(temporary_path / "data")
+        market_data_seed = None
         if args.section == "market-data":
-            seed_targeted_market_data(temporary_path / "data")
+            market_data_seed = seed_targeted_market_data(temporary_path / "data")
         if args.section == "paper-trading":
             seed_targeted_paper_data(temporary_path / "data")
         uvicorn_log_path = temporary_path / "uvicorn.log"
@@ -4948,8 +5421,9 @@ def main() -> None:
                         desktop_navigation_checked = True
                         if args.section == "market-data":
                             assert market_data_state is not None
+                            assert market_data_seed is not None
                             check_market_data_ingestion(
-                                page, market_data_state, base_url
+                                page, market_data_state, base_url, market_data_seed
                             )
                             check_market_data_csv_import(page, base_url)
                         if args.section == "backtesting":
@@ -5024,8 +5498,18 @@ def main() -> None:
                                 ) from error
                         if args.section == "paper-trading":
                             check_paper_account_feedback_scope(page)
-                            check_supervised_paper_lifecycle(
+                            paper_snapshot = check_supervised_paper_lifecycle(
                                 page, base_url, uvicorn_log_path
+                            )
+                            process = restart_portfolio_api(
+                                page,
+                                base_url,
+                                process,
+                                env,
+                                uvicorn_log_path,
+                                None,
+                                None,
+                                paper_snapshot=paper_snapshot,
                             )
                             check_paper_trading_mobile_layout(page)
                         if args.section == "settings":

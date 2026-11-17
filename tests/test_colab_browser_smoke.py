@@ -3601,6 +3601,55 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         self.assertIn("covariance_sessions[-(252 * 5 + 1):]", fixture)
         self.assertIn("execution_session]", fixture)
 
+    def test_targeted_portfolio_checks_marked_account_values_and_restart_persistence(self):
+        source = TARGETED_SCRIPT.read_text(encoding="utf-8")
+        account_view = source.split("def assert_portfolio_account_view(", 1)[1].split(
+            "\ndef check_portfolio_account_target(", 1
+        )[0]
+        account_target = source.split("def check_portfolio_account_target(", 1)[1].split(
+            "\ndef assert_supervised_target_optimizer_diagnostics(", 1
+        )[0]
+        mean_variance = source.split("def check_synthetic_mean_variance_target(", 1)[1].split(
+            "\ndef check_supervised_paper_lifecycle(", 1
+        )[0]
+        persisted = source.split("def check_persisted_paper_portfolio_snapshot(", 1)[1].split(
+            "\ndef restart_portfolio_api(", 1
+        )[0]
+        restart = source.split("def restart_portfolio_api(", 1)[1].split(
+            "\ndef check_backtest_progress(", 1
+        )[0]
+        dispatch = source.split('if args.section == "paper-trading":', 1)[1].split(
+            'if args.section == "settings":', 1
+        )[0]
+
+        for contract in (
+            'positions = account.get("positions")',
+            'cash = account.get("cash_usd")',
+            'equity = account.get("equity_usd")',
+            'market_value = position.get("market_value_usd")',
+            'data_session = detail.get("data_session")',
+            'data_status = detail.get("data_status")',
+            'cash + fsum(value for _, value in positions_by_symbol.values())',
+            '"MARKED EQUITY"',
+            '"CASH ALLOCATION"',
+            'f"Actual data session · {expected_session}"',
+            '"Position marks use the latest common stored close and may be stale."',
+        ):
+            with self.subTest(contract=contract):
+                self.assertIn(contract, account_view)
+        self.assertIn('account_path = f"/api/paper-trading/accounts/{account_id}"', account_target)
+        self.assertIn("assert_portfolio_account_view(page, account_detail, target)", account_target)
+        self.assertIn('"account_detail": account_detail', mean_variance)
+        self.assertIn('"target": target', mean_variance)
+        self.assertIn("saved_account.json() != account_detail", persisted)
+        self.assertIn("saved_target.json() != target", persisted)
+        self.assertIn("assert_portfolio_account_view(page, account_detail, target)", persisted)
+        self.assertIn("if paper_snapshot is not None:", restart)
+        self.assertIn(
+            "check_persisted_paper_portfolio_snapshot(page, base_url, paper_snapshot)", restart
+        )
+        self.assertIn("paper_snapshot=paper_snapshot", dispatch)
+
     def test_targeted_paper_fixture_has_minimum_covariance_history_and_execution_bar(self):
         from datetime import date
 
@@ -4008,11 +4057,7 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         self.assertIn("def check_market_data_ingestion(", source)
         self.assertIn('Market data job #93 is still running.', source)
         self.assertIn('get_by_role("button", name="Job #93 active")', source)
-        self.assertRegex(
-            source,
-            r'"Stored operator-review metadata: 0 of 2 returned bars have an attestation; '
-            r'2 have none\."\s*,\s*exact=False',
-        )
+        self.assertIn('"Synthetic test plan", exact=False', source)
         self.assertIn('Check status for job #93', source)
         self.assertIn("waitForIngestion", panel.read_text(encoding="utf-8"))
         self.assertIn("INGESTION_WAIT_WINDOW_MS = 60_000", panel.read_text(encoding="utf-8"))
@@ -4066,18 +4111,49 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         self.assertIn("route.continue_()", source)
         self.assertNotIn('page.route("**/api/market-data/search**"', source)
 
+    def test_market_data_targeted_browser_check_covers_persisted_ohlcv_and_mobile_table(self):
+        source = TARGETED_SCRIPT.read_text(encoding="utf-8")
+        readback = source.split("def check_market_data_persisted_readback(", 1)[1].split(
+            "\ndef check_market_data_table_scrolling", 1
+        )[0]
+
+        self.assertIn("input_bars_sha256([expected_bar])", readback)
+        for field in (
+            '"open"',
+            '"high"',
+            '"low"',
+            '"close"',
+            '"volume"',
+            '"adjusted_open"',
+            '"adjusted_high"',
+            '"adjusted_low"',
+            '"adjusted_close"',
+            '"adjusted_volume"',
+        ):
+            self.assertIn(field, readback)
+        self.assertIn('page.unroute("**/api/market-data/QLPOLL**")', readback)
+        self.assertIn('f"{expected_bar.provider} / {expected_bar.license}"', readback)
+        self.assertIn(
+            'section.get_by_text("View daily OHLCV records", exact=True).click()',
+            readback,
+        )
+        self.assertIn("for width in (390, 320):", readback)
+        self.assertIn('metrics["scrollWidth"] <= metrics["clientWidth"]', source)
+        self.assertIn('metrics["tableWidth"] <= metrics["clientWidth"]', source)
+
     def test_targeted_market_data_api_seed_uses_verified_synthetic_bars(self):
         from quantlab_core import ParquetMarketDataStore, is_verified_synthetic_bar
 
         with tempfile.TemporaryDirectory() as temporary:
             data_dir = Path(temporary) / "data"
-            TARGETED.seed_targeted_market_data(data_dir)
+            expected = TARGETED.seed_targeted_market_data(data_dir)
             with ParquetMarketDataStore(
                 data_dir / "market-data" / "market.duckdb"
             ) as store:
                 bars = store.get_daily("QLPOLL", date(2024, 1, 2), date(2024, 1, 2))
 
         self.assertEqual(len(bars), 1)
+        self.assertEqual(expected, bars[0])
         self.assertTrue(is_verified_synthetic_bar(bars[0]))
         self.assertEqual(bars[0].corporate_actions_status, "verified")
         self.assertIsNone(bars[0].rights_review_json)

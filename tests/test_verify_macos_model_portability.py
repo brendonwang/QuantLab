@@ -284,6 +284,27 @@ def test_packaged_model_verifier_accepts_only_loopback_http() -> None:
         MODULE._local_base_url("https://example.com")
 
 
+def test_full_model_verification_requires_matching_training_artifacts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    bundle = tmp_path / "model.qmodel"
+    bundle.write_bytes(b"synthetic model fixture")
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [str(SCRIPT), "--model-bundle", str(bundle), "--source-sha", "a" * 40],
+    )
+
+    with pytest.raises(SystemExit) as error:
+        MODULE.main()
+
+    assert error.value.code == 2
+    assert (
+        "--mode full requires --training-result and --dataset-manifest"
+        in capsys.readouterr().err
+    )
+
+
 def test_restart_receipt_must_match_the_bundle_and_hold_a_finite_forecast(tmp_path: Path) -> None:
     receipt = tmp_path / "model.json"
     bundle_sha = "c" * 64

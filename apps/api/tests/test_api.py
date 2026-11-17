@@ -1093,7 +1093,7 @@ class ApiTest(unittest.TestCase):
         )
         self.assertIn("terminal state remains unpersisted after shutdown retries", logs.output[-1])
 
-    def test_backtest_worker_ignores_transient_progress_commit_failure(self):
+    def test_backtest_worker_reconciles_transient_terminal_progress_commit_failure(self):
         main._worker_stop.set()
         main._worker.join()
 
@@ -1124,9 +1124,10 @@ class ApiTest(unittest.TestCase):
             commits = 0
             scalar_calls = 0
             failed_commit = False
+            terminal_progress_failures = 0
 
             def __init__(self, _engine):
-                pass
+                self.job = None
 
             def __enter__(self):
                 return self
@@ -1148,17 +1149,23 @@ class ApiTest(unittest.TestCase):
                 return None
 
             def get(self, _model, _job_id):
+                self.job = job
                 return job
 
             def commit(self):
                 type(self).commits += 1
-                if type(self).commits == 2:
+                if (
+                    self.job is not None
+                    and self.job.phase == "simulating"
+                    and self.job.completed_sessions == self.job.total_sessions
+                ):
+                    type(self).terminal_progress_failures += 1
                     type(self).failed_commit = True
                     raise RuntimeError("temporary database failure")
 
-        def run_backtest(_snapshot, _settings, report_progress, **_kwargs):
-            report_progress("simulating", 10, 20)
-            report_progress("simulating", 10, 20)
+        def run_backtest(_snapshot, _settings, report_progress, *, artifact_id_callback):
+            report_progress("simulating", 20, 20)
+            artifact_id_callback("a" * 64)
             return "a" * 64
 
         stop = StopAfterIdle()
@@ -1172,6 +1179,7 @@ class ApiTest(unittest.TestCase):
             _backtest_worker(stop)
 
         self.assertEqual(ProgressSession.commits, 4)
+        self.assertEqual(ProgressSession.terminal_progress_failures, 1)
         self.assertEqual(execute.call_count, 1)
         self.assertEqual(
             (
@@ -1180,8 +1188,9 @@ class ApiTest(unittest.TestCase):
                 job.completed_sessions,
                 job.total_sessions,
                 job.artifact_id,
+                job.error,
             ),
-            ("completed", "completed", 10, 20, "a" * 64),
+            ("completed", "completed", 20, 20, "a" * 64, None),
         )
         self.assertIn("Backtest job progress persistence failed with RuntimeError", logs.output[0])
 

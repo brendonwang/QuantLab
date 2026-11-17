@@ -2599,9 +2599,18 @@ def _backtest_worker(stop: Event) -> None:
         if job_kind == "backtest":
             try:
                 last_persisted = -1
+                final_session_total = None
 
                 def report_progress(phase: str, completed: int, total: int | None) -> None:
-                    nonlocal last_persisted
+                    nonlocal final_session_total, last_persisted
+                    if (
+                        phase == "simulating"
+                        and type(completed) is int
+                        and type(total) is int
+                        and total > 0
+                        and completed == total
+                    ):
+                        final_session_total = total
                     should_persist = phase != "simulating" or (
                         total is not None
                         and (
@@ -2701,6 +2710,9 @@ def _backtest_worker(stop: Event) -> None:
                                     artifact_id,
                                     error,
                                 )
+                                if status == "completed" and final_session_total is not None:
+                                    job.completed_sessions = final_session_total
+                                    job.total_sessions = final_session_total
                                 session.commit()
                         persisted = True
                         break

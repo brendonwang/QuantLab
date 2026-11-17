@@ -424,6 +424,8 @@ def main() -> None:
     if args.mode == "full":
         if args.data_dir or args.base_url or args.receipt_file:
             parser.error("--data-dir, --base-url, and --receipt-file require a non-full mode")
+        if args.training_result is None:
+            parser.error("--mode full requires --training-result and --dataset-manifest")
     else:
         if args.training_result is not None and args.mode != "import":
             parser.error("--training-result and --dataset-manifest require --mode full or import")

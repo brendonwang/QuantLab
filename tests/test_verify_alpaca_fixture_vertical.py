@@ -1,4 +1,5 @@
 import importlib.util
+import tempfile
 import unittest
 from datetime import date
 from pathlib import Path
@@ -139,6 +140,31 @@ class AlpacaFixtureVerticalTests(unittest.TestCase):
         self.assertIn("'end'", message)
         self.assertIn("'corporate_actions_status_counts'", message)
         self.assertIn("'snapshot_sha256'", message)
+
+    def test_invalid_action_fixtures_reject_without_partial_snapshot_writes(self):
+        from quantlab_core import DailyOHLCV, ParquetMarketDataStore
+
+        expected_scenarios = (
+            "unsupported_dated_cash_merger",
+            "unsupported_undated_cash_merger",
+            "undatable",
+            "non_usd",
+            "unit_split",
+            "duplicate",
+            "revised",
+            "session_mismatch",
+        )
+        with tempfile.TemporaryDirectory() as data_dir:
+            database = Path(data_dir) / "market.duckdb"
+            with ParquetMarketDataStore(database) as store:
+                store.put([DailyOHLCV(
+                    "SPY", RUNNER.START, 99, 101, 98, 100, 10, "fixture", "generated"
+                )])
+
+            self.assertEqual(
+                RUNNER.assert_action_rejections_preserve_snapshot(database),
+                expected_scenarios,
+            )
 
 
 if __name__ == "__main__":

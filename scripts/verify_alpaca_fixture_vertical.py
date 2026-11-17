@@ -152,6 +152,97 @@ def provider_fixtures() -> list[FixtureResponse]:
     ]
 
 
+def assert_action_rejections_preserve_snapshot(database: Path) -> tuple[str, ...]:
+    """Check malformed or unmatched action snapshots fail before persistence."""
+    from quantlab_core import AlpacaMarketDataProvider, ParquetMarketDataStore, ingest_daily
+
+    action = {
+        "id": "00000000-0000-0000-0000-000000000031",
+        "process_date": END.isoformat(), "symbol": "SPY", "cusip": "123456789",
+        "rate": 0.3, "currency": "USD", "special": False, "foreign": False,
+        "ex_date": SESSION.isoformat(),
+    }
+    unsupported_dated = {
+        "id": "00000000-0000-0000-0000-000000000032",
+        "process_date": END.isoformat(), "acquiree_symbol": "SPY",
+        "acquiree_cusip": "123456789", "rate": 0.3, "acquirer_symbol": "QQQ",
+        "effective_date": SESSION.isoformat(),
+    }
+    unsupported_undated = {
+        "id": "00000000-0000-0000-0000-000000000033",
+        "process_date": END.isoformat(), "acquiree_symbol": "SPY",
+        "acquiree_cusip": "123456789", "rate": 0.3, "acquirer_symbol": "QQQ",
+    }
+    unit_split = {
+        "id": "00000000-0000-0000-0000-000000000034",
+        "process_date": END.isoformat(), "effective_date": SESSION.isoformat(),
+        "old_symbol": "SPY", "old_cusip": "123456789", "old_rate": 1,
+        "new_symbol": "SPY", "new_cusip": "123456789", "new_rate": 1,
+        "alternate_symbol": "SPY.WS", "alternate_cusip": "987654321",
+        "alternate_rate": 1,
+    }
+    scenarios = {
+        "unsupported_dated_cash_merger": [{"cash_mergers": [unsupported_dated]}],
+        "unsupported_undated_cash_merger": [{"cash_mergers": [unsupported_undated]}],
+        "undatable": [
+            {"cash_dividends": [{key: value for key, value in action.items() if key != "ex_date"}]}
+        ],
+        "non_usd": [{"cash_dividends": [{**action, "currency": "EUR"}]}],
+        "unit_split": [{"unit_splits": [unit_split]}],
+        "duplicate": [
+            {"cash_dividends": [action]}, {"cash_dividends": [action]},
+        ],
+        "revised": [
+            {"cash_dividends": [action]},
+            {"cash_dividends": [{**action, "rate": 0.4}]},
+        ],
+        "session_mismatch": [
+            {"cash_dividends": [{**action, "ex_date": START.isoformat()}]}
+        ],
+    }
+    parquet = database.with_suffix(".parquet")
+    with ParquetMarketDataStore(database) as store:
+        baseline = store.get_daily("SPY", START, END)
+        if not baseline or not parquet.is_file():
+            raise AssertionError("Action rejection check requires a persisted SPY snapshot.")
+        snapshot = parquet.read_bytes()
+        for label, action_pages in scenarios.items():
+            action_responses = [
+                FixtureResponse({
+                    "corporate_actions": payload,
+                    "next_page_token": (
+                        f"actions-page-{index + 2}"
+                        if index < len(action_pages) - 1 else None
+                    ),
+                })
+                for index, payload in enumerate(action_pages)
+            ]
+            responses = [*provider_fixtures()[:4], *action_responses]
+            with patch("quantlab_core.market_data.urlopen", side_effect=responses):
+                try:
+                    ingest_daily(
+                        AlpacaMarketDataProvider("fixture-only-api-key", "fixture-only-secret"),
+                        store, "SPY", START, END,
+                    )
+                except ValueError as error:
+                    expected = (
+                        "no matching raw bar session"
+                        if label == "session_mismatch"
+                        else "invalid or ambiguous Alpaca corporate-action record"
+                    )
+                    if expected not in str(error):
+                        raise AssertionError(
+                            f"{label} action failed for the wrong reason: {error}"
+                        ) from error
+                else:
+                    raise AssertionError(f"{label} Alpaca action was accepted.")
+            if store.get_daily("SPY", START, END) != baseline:
+                raise AssertionError(f"{label} action partially changed stored daily bars.")
+            if parquet.read_bytes() != snapshot:
+                raise AssertionError(f"{label} action partially changed the Parquet snapshot.")
+    return tuple(scenarios)
+
+
 def assert_synthetic_quality_report(quality: object, persisted_fingerprint: str) -> str:
     if not isinstance(quality, dict):
         raise AssertionError(f"Market-data quality report is not an object: {quality!r}")
@@ -694,6 +785,9 @@ def main() -> None:
                                     "Alpaca response sequence."
                                 )
                             observations["nonaffirmative_fixture_calls"] = len(fixture_calls)
+                            observations["action_rejection_scenarios"] = list(
+                                assert_action_rejections_preserve_snapshot(database)
+                            )
 
                             nonaffirmative_response = page.request.get(
                                 f"{base_url}/api/market-data/SPY?start={START}&end={END}"
@@ -1107,6 +1201,7 @@ def main() -> None:
         "ALPACA_FIXTURE_VERTICAL=PASS "
         f"SOURCE_SHA={revision} NO_REVIEW={observations['gated_ingestion_status']} "
         f"NONAFFIRMATIVE_REVIEW={observations['nonaffirmative_ingestion_status']} "
+        f"ACTION_REJECTION_SCENARIOS={len(observations['action_rejection_scenarios'])} "
         f"SYNTHETIC_SESSIONS={observations['synthetic_demo_sessions']} "
         f"ALPACA_FIXTURE_HTTP_CALLS={len(fixture_calls)} "
         "NONAFFIRMATIVE_FIXTURE_STORAGE_SHA256="
