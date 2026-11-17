@@ -139,6 +139,20 @@ def test_arm64_verifier_generates_source_bound_synthetic_bundle(
     assert model.predict(features).tolist() == repeated_model.predict(features).tolist()
 
 
+def test_arm64_verifier_does_not_pass_colab_sync_token_to_api(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("QUANTLAB_GITHUB_TOKEN", "must-not-reach-api")
+    monkeypatch.setenv("TIINGO_API_TOKEN", "must-not-reach-api")
+
+    environment = ARM64_MODULE._api_environment(str(tmp_path), tmp_path / "static")
+
+    assert "QUANTLAB_GITHUB_TOKEN" not in environment
+    assert "TIINGO_API_TOKEN" not in environment
+    assert environment["QUANTLAB_DATA_DIR"] == str(tmp_path)
+    assert environment["QUANTLAB_STATIC_DIR"] == str(tmp_path / "static")
+
+
 def test_prepare_data_rejects_a_mismatched_bundle_before_seeding(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -332,6 +346,33 @@ def test_restart_receipt_must_match_the_bundle_and_hold_a_finite_forecast(tmp_pa
         encoding="utf-8",
     )
     with pytest.raises(ValueError, match="does not match this bundle"):
+        MODULE._read_receipt(receipt, bundle_sha, manifest_sha, source_revision)
+
+
+def test_restart_receipt_rejects_duplicate_json_keys(tmp_path: Path) -> None:
+    receipt = tmp_path / "model.json"
+    bundle_sha = "c" * 64
+    manifest_sha = "d" * 64
+    source_revision = "f" * 40
+    receipt.write_text(
+        '{"artifact_id":"wrong","artifact_id":"'
+        + bundle_sha
+        + '","forecast":0.05,"training_result":{'
+        + '"artifact_id":"'
+        + bundle_sha
+        + '","dataset_manifest_sha256":"'
+        + manifest_sha
+        + '","source_revision":"'
+        + source_revision
+        + '","data_provider":"synthetic",'
+        + '"rights_status":"synthetic_only_not_market_evidence",'
+        + '"verification_status":"unverified","result_sha256":"'
+        + "e" * 64
+        + '"}}',
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ValueError, match="valid JSON without duplicate keys"):
         MODULE._read_receipt(receipt, bundle_sha, manifest_sha, source_revision)
 
 

@@ -83,6 +83,25 @@ def _start_api_process(port: int, env: dict[str, str]) -> subprocess.Popen[str]:
     )
 
 
+def _api_environment(data_dir: str, static_dir: Path) -> dict[str, str]:
+    env = os.environ.copy()
+    for key in (
+        "TIINGO_API_TOKEN",
+        "ALPACA_PAPER_API_KEY",
+        "ALPACA_PAPER_SECRET_KEY",
+        "TIINGO_RIGHTS_REVIEW_JSON",
+        "ALPACA_MARKET_DATA_RIGHTS_REVIEW_JSON",
+        "QUANTLAB_GITHUB_TOKEN",
+    ):
+        env.pop(key, None)
+    env["QUANTLAB_DATA_DIR"] = data_dir
+    env["QUANTLAB_STATIC_DIR"] = str(static_dir)
+    env["PYTHONPATH"] = os.pathsep.join(
+        [str(ROOT / "apps" / "api"), str(ROOT / "packages" / "quantlab_core" / "src")]
+    )
+    return env
+
+
 def _stop_process(process: subprocess.Popen[str]) -> None:
     if process.poll() is not None:
         return
@@ -255,20 +274,7 @@ def main() -> None:
         with socket.socket() as sock:
             sock.bind(("127.0.0.1", 0))
             port = sock.getsockname()[1]
-        env = os.environ.copy()
-        for key in (
-            "TIINGO_API_TOKEN",
-            "ALPACA_PAPER_API_KEY",
-            "ALPACA_PAPER_SECRET_KEY",
-            "TIINGO_RIGHTS_REVIEW_JSON",
-            "ALPACA_MARKET_DATA_RIGHTS_REVIEW_JSON",
-        ):
-            env.pop(key, None)
-        env["QUANTLAB_DATA_DIR"] = data_dir
-        env["QUANTLAB_STATIC_DIR"] = str(static_dir)
-        env["PYTHONPATH"] = os.pathsep.join(
-            [str(ROOT / "apps" / "api"), str(ROOT / "packages" / "quantlab_core" / "src")]
-        )
+        env = _api_environment(data_dir, static_dir)
         Path(data_dir).chmod(0o755)
         process = _start_api_process(port, env)
         base_url = f"http://127.0.0.1:{port}"

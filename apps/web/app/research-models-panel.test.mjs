@@ -129,6 +129,15 @@ test("Research / Models scrollable tables are named and keyboard focusable", () 
   assert.match(panel, /aria-label=\{`Feature importance for \$\{model\.model_type\} artifact \$\{model\.artifact_id\}`\}/);
 });
 
+test("Research / Models scroll regions show keyboard focus on narrow screens", () => {
+  const styles = readFileSync(new URL("./globals.css", import.meta.url), "utf8");
+
+  assert.match(
+    styles,
+    /\.research-models-section \.table-scroll:focus-visible\{outline:2px solid var\(--green\);outline-offset:2px\}/,
+  );
+});
+
 test("expanded model and experiment JSON wraps on narrow screens", () => {
   const panel = readFileSync(new URL("./research-models-panel.tsx", import.meta.url), "utf8");
   const preElements = [...panel.matchAll(/<pre\b([^>]*)>/g)];

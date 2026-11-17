@@ -189,6 +189,8 @@ def matches_source_revision(static_export: Path, revision: str) -> bool:
 def resolve_output_path(path: Path) -> Path:
     if path.is_symlink():
         raise ValueError("output archive must not be a symlink")
+    if path.exists() and not path.is_file():
+        raise ValueError("output archive must be a regular file when it already exists")
     return path.resolve()
 
 

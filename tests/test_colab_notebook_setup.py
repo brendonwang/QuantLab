@@ -2183,6 +2183,8 @@ class ColabNotebookSetupTests(unittest.TestCase):
         cases = (
             ("could not resolve host api.canary.invalid", "network/DNS"),
             ("Authentication failed for https://canary.invalid/repo", "auth/permission"),
+            ("fatal: could not read Password for https://canary.invalid/repo", "auth/permission"),
+            ("fatal: unable to access https://canary.invalid/repo: HTTP 403", "auth/permission"),
             ("remote: Repository not found.", "repo/ref/access"),
             ("couldn't find remote ref canary-sha", "missing repo/ref"),
             ("fatal: unexpected canary diagnostic", "other"),

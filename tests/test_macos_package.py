@@ -127,6 +127,16 @@ class MacOSPackageTests(unittest.TestCase):
             self.assertTrue(output.is_symlink())
             self.assertEqual(target.read_text(encoding="utf-8"), "keep")
 
+    def test_package_rejects_existing_directory_output(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "release.tar.gz"
+            output.mkdir()
+
+            with self.assertRaisesRegex(ValueError, "regular file"):
+                resolve_output_path(output)
+
+            self.assertTrue(output.is_dir())
+
     def test_corrupt_package_is_not_replaced_and_temporary_is_removed(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

@@ -253,12 +253,7 @@ def _check_training_result_linkage(
 def _read_receipt(
     path: Path, bundle_sha: str, manifest_sha: str, source_revision: str
 ) -> tuple[str, float, dict]:
-    if path.is_symlink() or not path.is_file():
-        raise ValueError("model acceptance receipt must be a regular file")
-    try:
-        receipt = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
-        raise ValueError("model acceptance receipt is unavailable") from None
+    _, receipt = _read_json_object(path, "model acceptance receipt")
     if (
         not isinstance(receipt, dict)
         or receipt.get("artifact_id") != bundle_sha
