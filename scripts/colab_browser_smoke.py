@@ -26,6 +26,9 @@ ROOT = Path(__file__).resolve().parents[1]
 HOST = "127.0.0.1"
 PORT = 8765
 BASE_URL = f"http://{HOST}:{PORT}"
+MODEL_BUNDLE_IMPORT_STATUS = (
+    "Model bundle imported. Content integrity validated; provenance unverified."
+)
 SMOKE_HOLDOUT_START = date(2023, 1, 20)
 SMOKE_HOLDOUT_END = date(2024, 12, 31)
 SMOKE_BACKTEST_START = date(2024, 1, 2)
@@ -1095,13 +1098,17 @@ def run_registered_ridge_backtest(
         model_path = Path(temporary) / "synthetic-smoke.qmodel"
         model_path.write_bytes(model_bundle)
         page.locator("#model-bundle").set_input_files(str(model_path))
-        page.get_by_text(
-            "Content integrity validated · provenance unverified", exact=True
-        ).wait_for(timeout=30000)
         imported_model = page.locator('[aria-label="Model bundle import"]')
+        imported_model.get_by_role("status").get_by_text(
+            MODEL_BUNDLE_IMPORT_STATUS, exact=True
+        ).wait_for(timeout=30000)
+        imported_model.get_by_text("Model metadata", exact=True).wait_for(timeout=30000)
         model_id = imported_model.locator("code").inner_text()
         if model_id != hashlib.sha256(model_bundle).hexdigest():
             raise RuntimeError("Synthetic model import returned an invalid ID.")
+        imported_model.get_by_text(f"Artifact ID: {model_id}", exact=True).wait_for(
+            timeout=30000
+        )
         with page.expect_response(
             lambda response: (
                 response.url.endswith(f"/api/models/{model_id}/register")
@@ -4037,14 +4044,19 @@ def main() -> None:
                             )
                             model_path.write_bytes(model_bundle)
                             page.locator("#model-bundle").set_input_files(str(model_path))
-                            page.get_by_text(
-                                "Content integrity validated · provenance unverified",
-                                exact=True,
-                            ).wait_for(timeout=30000)
                             imported_model = page.locator('[aria-label="Model bundle import"]')
+                            imported_model.get_by_role("status").get_by_text(
+                                MODEL_BUNDLE_IMPORT_STATUS, exact=True
+                            ).wait_for(timeout=30000)
+                            imported_model.get_by_text(
+                                "Model metadata", exact=True
+                            ).wait_for(timeout=30000)
                             model_id_text = imported_model.locator("code").inner_text()
                             if model_id_text != hashlib.sha256(model_bundle).hexdigest():
                                 raise RuntimeError("Synthetic model import returned an invalid ID.")
+                            imported_model.get_by_text(
+                                f"Artifact ID: {model_id_text}", exact=True
+                            ).wait_for(timeout=30000)
                             with page.expect_response(
                                 lambda response: (
                                     response.url.endswith(f"/api/models/{model_id_text}/register")

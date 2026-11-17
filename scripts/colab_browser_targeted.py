@@ -4651,12 +4651,17 @@ def check_research_models(
         bundle_path.write_bytes(bundle)
         section.get_by_label("MODEL BUNDLE (.zip or .qmodel)").set_input_files(str(bundle_path))
         imported = section.get_by_role("region", name="Model bundle import")
-        imported.get_by_text(
-            "Content integrity validated · provenance unverified"
+        imported.get_by_role("status").get_by_text(
+            "Model bundle imported. Content integrity validated; provenance unverified.",
+            exact=True,
         ).wait_for(timeout=30000)
+        imported.get_by_text("Model metadata", exact=True).wait_for(timeout=30000)
         artifact_id = imported.locator("code").first.inner_text()
         if artifact_id != hashlib.sha256(bundle).hexdigest():
             raise AssertionError("Synthetic model import returned an invalid ID.")
+        imported.get_by_text(f"Artifact ID: {artifact_id}", exact=True).wait_for(
+            timeout=30000
+        )
         with page.expect_response(
             lambda response: response.url.endswith(
                 f"/api/models/{artifact_id}/register"

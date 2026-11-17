@@ -2084,6 +2084,24 @@ class ColabNotebookSetupTests(unittest.TestCase):
         self.assertIn('"https://github.com/{REPO}.git"', sync)
         self.assertNotIn("token", git_runner)
 
+    def test_authenticated_git_environments_disable_inherited_tracing(self):
+        for cell_id, env_name in (
+            ("acae54e37e7d407bbb7b55eff062a284", "env"),
+            ("a1f58cdbff034a5f", "git_env"),
+        ):
+            source = notebook_cell_source(cell_id)
+            copy = f"{env_name} = os.environ.copy()"
+            sanitize = (
+                f"for name in tuple({env_name}):\n"
+                f'        if name.startswith("GIT_TRACE") or name == "GIT_CURL_VERBOSE":\n'
+                f"            {env_name}.pop(name, None)"
+            )
+            with self.subTest(cell_id=cell_id):
+                self.assertIn(copy, source)
+                self.assertIn(sanitize, source)
+                self.assertLess(source.index(copy), source.index(sanitize))
+                self.assertLess(source.index(sanitize), source.index(f"{env_name}.update("))
+
     def test_source_sync_classifies_git_errors_without_exposing_diagnostics(self):
         sync = notebook_cell_source("acae54e37e7d407bbb7b55eff062a284")
         functions = {

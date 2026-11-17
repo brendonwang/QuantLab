@@ -323,6 +323,10 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         for expected in (
             "source_revision = checked_out_source_revision()",
             "synthetic_model_bundle(source_revision)",
+            'get_by_role("status").get_by_text(',
+            "Model bundle imported. Content integrity validated; provenance unverified.",
+            'get_by_text("Model metadata", exact=True)',
+            'get_by_text(f"Artifact ID: {artifact_id}", exact=True)',
             'name="Register this artifact"',
             'name="Activate explicitly"',
             'name="Run local forecast"',
@@ -427,6 +431,22 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         self.assertIn("--synthetic-hyperparameter-search-report", source)
         self.assertIn("args.synthetic_hyperparameter_search_report", source)
         self.assertIn("--synthetic-model-comparison-directory", source)
+
+    def test_colab_browser_smoke_model_import_asserts_accessible_status_and_metadata(self):
+        smoke_source = SCRIPT.read_text(encoding="utf-8")
+        self.assertIn(
+            'MODEL_BUNDLE_IMPORT_STATUS = (\n    "Model bundle imported. Content integrity '
+            'validated; provenance unverified."\n)',
+            smoke_source,
+        )
+        self.assertEqual(smoke_source.count("MODEL_BUNDLE_IMPORT_STATUS"), 3)
+        self.assertEqual(
+            smoke_source.count('imported_model.get_by_role("status").get_by_text('), 2
+        )
+        self.assertEqual(smoke_source.count('"Model metadata", exact=True'), 2)
+        self.assertIn('get_by_text(f"Artifact ID: {model_id}", exact=True)', smoke_source)
+        self.assertIn('f"Artifact ID: {model_id_text}", exact=True', smoke_source)
+        self.assertEqual(smoke_source.count("hashlib.sha256(model_bundle).hexdigest()"), 2)
 
     def test_targeted_research_models_accepts_the_single_model_smoke_archive(self):
         source = TARGETED_SCRIPT.read_text(encoding="utf-8")

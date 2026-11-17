@@ -50,7 +50,9 @@ test("strategy creation and updates announce accurate success and clear stale st
   assert.match(saveStrategy, /await loadStrategies\(\);\s*setStrategySaveStatus\(successStatus\)/);
   assert.match(editStrategy, /setStrategySaveStatus\(""\)/);
   assert.match(resetStrategyForm, /setStrategySaveStatus\(""\)/);
-  assert.match(page, /\{strategySaveStatus && <div className="config-help" role="status" aria-live="polite">\{strategySaveStatus\}<\/div>\}/);
+  assert.match(page, /const \[strategySaveStatus, setStrategySaveStatus\] = useState\(""\)/);
+  assert.match(page, /<div className="config-help" role="status" aria-live="polite">\{strategySaveStatus\}<\/div>/);
+  assert.doesNotMatch(page, /strategySaveStatus &&/);
 });
 
 test("long strategy names wrap within their list card", () => {

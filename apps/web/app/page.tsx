@@ -317,7 +317,7 @@ export default function Home() {
                 <textarea id="strategy-config" className="config-editor" value={configText} onChange={(event) => { setConfigText(event.target.value); setEligibilityPreview(null); setEligibilityError(""); }} rows={7} spellCheck={false} aria-describedby="strategy-config-help" disabled={saving || eligibilityImporting} />
               <p className="config-help" id="strategy-config-help">Backtests snapshot this version and require `eligibility_source` plus `eligible_symbols_by_session` for each requested and warm-up session. For mean-variance allocation, set `allocation_method`, positive `risk_aversion`, and nonnegative `turnover_penalty`; optional cash, symbol, and point-in-time sector limits are supported. <a href="#backtesting">Configure a backtest</a>.</p>
                 {formError && <div className="form-error" role="alert">{formError}</div>}
-                {strategySaveStatus && <div className="config-help" role="status" aria-live="polite">{strategySaveStatus}</div>}
+                <div className="config-help" role="status" aria-live="polite">{strategySaveStatus}</div>
                 <button className="submit" type="submit" disabled={saving || actionBusy || eligibilityImporting || !name.trim()}>{saving ? "Saving…" : editingId === null ? "Create strategy" : "Save changes"}<span>↗</span></button>
                 {editingId !== null && <button className="cancel-edit" type="button" onClick={resetStrategyForm} disabled={saving || eligibilityImporting}>Cancel editing</button>}
               </form>
