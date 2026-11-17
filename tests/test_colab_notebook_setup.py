@@ -2076,6 +2076,52 @@ class ColabNotebookSetupTests(unittest.TestCase):
         self.assertIn('"https://github.com/{REPO}.git"', sync)
         self.assertNotIn("token", git_runner)
 
+    def test_source_sync_classifies_git_errors_without_exposing_diagnostics(self):
+        sync = notebook_cell_source("acae54e37e7d407bbb7b55eff062a284")
+        functions = {
+            node.name: node
+            for node in ast.walk(ast.parse(sync))
+            if isinstance(node, ast.FunctionDef)
+        }
+        function_module = ast.Module(
+            body=[functions[name] for name in ("classify_git_error", "run_git_safely")],
+            type_ignores=[],
+        )
+        secret = "ghp_error_canary_123"
+        environment_value = "env_canary_value"
+        namespace = {
+            "env": {"GITHUB_TOKEN": secret, "COLAB_ENV_CANARY": environment_value},
+            "subprocess": SimpleNamespace(),
+        }
+        exec(compile(function_module, "<source-sync safety harness>", "exec"), namespace)
+        cases = (
+            ("could not resolve host api.canary.invalid", "network/DNS"),
+            ("Authentication failed for https://canary.invalid/repo", "auth/permission"),
+            ("remote: Repository not found.", "repo/ref/access"),
+            ("couldn't find remote ref canary-sha", "missing repo/ref"),
+            ("fatal: unexpected canary diagnostic", "other"),
+        )
+
+        for diagnostic, category in cases:
+            diagnostic = f"{diagnostic}; token={secret}; env={environment_value}"
+            namespace["subprocess"].run = (
+                lambda *args, message=diagnostic, **kwargs: SimpleNamespace(
+                    returncode=128, stderr=message
+                )
+            )
+            with self.subTest(category=category), self.assertRaises(RuntimeError) as raised:
+                namespace["run_git_safely"](["git", "clone"], "clone", authenticated=True)
+
+            message = str(raised.exception)
+            self.assertIn(f"category: {category}", message)
+            self.assertNotIn(diagnostic, message)
+            self.assertNotIn("https://", message)
+            self.assertNotIn("canary.invalid", message)
+            self.assertNotIn("ghp_", message)
+            self.assertNotIn(secret, message)
+            self.assertNotIn(str(len(secret)), message)
+            self.assertNotIn(environment_value, message)
+
     def test_source_sync_prompts_for_ref_only_when_environment_override_is_empty(self):
         notebook = json.loads(NOTEBOOK.read_text(encoding="utf-8"))
         sync = "".join(notebook["cells"][1].get("source", []))
