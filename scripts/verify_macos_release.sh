@@ -205,6 +205,7 @@ if command -v uv >/dev/null 2>&1; then
   exit 1
 fi
 sh "$SOURCE/scripts/install-macos.sh"
+"$SOURCE/tools/uv" --offline --no-cache pip check --python "$APP/.venv/bin/python"
 test -x "$TEST_HOME/Applications/QuantLab.command"
 test -x "$TEST_HOME/Applications/QuantLab Stop.command"
 mv "$TEST_ROOT/package" "$TEST_ROOT/package-unavailable"

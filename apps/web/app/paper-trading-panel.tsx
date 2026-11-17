@@ -135,7 +135,12 @@ export default function PaperTradingPanel({ strategies }: { strategies: Strategy
   async function stopAlpacaAccount(accountId: string) {
     if (alpacaBusy) return;
     setAlpacaBusy(true); setAlpacaError(""); setAlpacaNotice("");
-    try { const result = await api.stopAlpacaPaperAccount(accountId); await refreshAlpaca(); setAlpacaNotice(`Alpaca paper account ${accountId} · ${emergencyStopMessage(result)}`); }
+    try {
+      const result = await api.stopAlpacaPaperAccount(accountId);
+      const refreshed = await refreshAlpaca();
+      const success = `Alpaca paper account ${accountId} · ${emergencyStopMessage(result)}`;
+      setAlpacaNotice(refreshed ? success : `${success} The snapshot refresh failed; use Refresh account to verify the latest state.`);
+    }
     catch (e) { setAlpacaError(e instanceof Error ? e.message : "Alpaca emergency stop failed."); await refreshAlpaca(); }
     finally { setAlpacaBusy(false); }
   }

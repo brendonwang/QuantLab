@@ -42,6 +42,22 @@ test("malformed pending ingestion state is discarded", () => {
   assert.equal(storage.getItem("quantlab:market-data-ingestion:v1"), null);
 });
 
+test("pending ingestion dates must be real calendar dates", () => {
+  const storage = memoryStorage();
+  const key = "quantlab:market-data-ingestion:v1";
+  const valid = { id: 19, symbol: "SPY", start: "2024-02-29", end: "2025-03-01" };
+  storage.setItem(key, JSON.stringify(valid));
+  assert.deepEqual(readPendingIngestion(storage), valid);
+
+  storage.setItem(key, JSON.stringify({ ...valid, start: "2025-02-29" }));
+  assert.equal(readPendingIngestion(storage), null);
+  assert.equal(storage.getItem(key), null);
+
+  storage.setItem(key, JSON.stringify({ ...valid, start: "0000-01-01" }));
+  assert.equal(readPendingIngestion(storage), null);
+  assert.equal(storage.getItem(key), null);
+});
+
 test("pending ingestion reports when browser storage cannot save recovery state", () => {
   const unavailableStorage = { setItem() { throw new Error("storage disabled"); } };
   const pending = { id: 19, symbol: "SPY", start: "2025-01-01", end: "2025-12-31" };

@@ -206,6 +206,16 @@ class MacOSInstallerTests(unittest.TestCase):
         self.assertLess(hide_package, installed_launch)
         self.assertIn('test ! -e "$SOURCE"', source[hide_package:installed_launch])
 
+    def test_release_acceptance_checks_installed_dependencies_offline(self):
+        source = RELEASE_SCRIPT.read_text(encoding="utf-8")
+        install = source.index('sh "$SOURCE/scripts/install-macos.sh"')
+        dependency_check = source.index(
+            '"$SOURCE/tools/uv" --offline --no-cache pip check --python "$APP/.venv/bin/python"'
+        )
+        hide_package = source.index('mv "$TEST_ROOT/package" "$TEST_ROOT/package-unavailable"')
+        self.assertLess(install, dependency_check)
+        self.assertLess(dependency_check, hide_package)
+
     def test_release_acceptance_serves_the_supplied_static_export_homepage(self):
         source = RELEASE_SCRIPT.read_text(encoding="utf-8")
         self.assertIn(

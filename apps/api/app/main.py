@@ -6862,12 +6862,24 @@ async def import_training_result(
     }
     serialized = json.dumps(record, sort_keys=True, separators=(",", ":"), allow_nan=False)
 
-    def add_experiment_history(imported_at: datetime) -> bool:
+    def add_experiment_history(training_job_sha256: str, imported_at: datetime) -> None:
         source_revision = bundle.get("source_revision")
-        if not source_revision or session.scalar(
-            select(ExperimentRun.id).where(ExperimentRun.artifact_id == artifact_id)
-        ) is not None:
-            return False
+        if source_revision is None:
+            return
+        model_settings = {key: value for key, value in job["model"].items() if key != "type"}
+        existing_settings = session.scalars(
+            select(ExperimentRun.model_settings).where(
+                ExperimentRun.artifact_id == artifact_id,
+                ExperimentRun.training_job_sha256 == training_job_sha256,
+                ExperimentRun.status == "completed",
+                ExperimentRun.model == result.model_type,
+                ExperimentRun.code_revision == source_revision,
+                ExperimentRun.shared_core_version == record["shared_core_version"],
+                ExperimentRun.selected_validation_mse == result.validation_mse,
+            )
+        )
+        if any(settings == model_settings for settings in existing_settings):
+            return
         session.add(
             ExperimentRun(
                 status="completed",
@@ -6878,25 +6890,22 @@ async def import_training_result(
                 validation_start=date.fromisoformat(job["split"]["validation_start"]),
                 validation_end=date.fromisoformat(job["split"]["validation_end"]),
                 seed=job["seed"],
-                model_settings={key: value for key, value in job["model"].items() if key != "type"},
+                model_settings=model_settings,
                 trials=[
                     {
-                        "settings": {
-                            key: value for key, value in job["model"].items() if key != "type"
-                        },
+                        "settings": model_settings,
                         "validation_mse": result.validation_mse,
                     }
                 ],
                 selected_validation_mse=result.validation_mse,
                 code_revision=source_revision,
-                shared_core_version=bundle["software"]["quantlab-core"],
+                shared_core_version=record["shared_core_version"],
                 artifact_id=artifact_id,
-                training_job_sha256=training_job_row.sha256,
+                training_job_sha256=training_job_sha256,
                 failure_code=None,
                 created_at=imported_at,
             )
         )
-        return True
 
     with _training_result_lock:
         training_job_row = _register_training_job(session, job)
@@ -6910,7 +6919,7 @@ async def import_training_result(
             imported_at = existing.imported_at
             if imported_at.tzinfo is None:
                 imported_at = imported_at.replace(tzinfo=timezone.utc)
-            add_experiment_history(imported_at)
+            add_experiment_history(training_job_row.sha256, imported_at)
             session.commit()
             return {
                 **response_record,
@@ -6926,7 +6935,7 @@ async def import_training_result(
                 imported_at=imported_at,
             )
         )
-        add_experiment_history(imported_at)
+        add_experiment_history(training_job_row.sha256, imported_at)
         session.commit()
     return {
         **response_record,

@@ -550,7 +550,7 @@ class ColabNotebookSetupTests(unittest.TestCase):
         self.assertIn('archive.write(training_result_path, "training-result.json")', check)
         self.assertIn('receipt.get("training_result_sha256")', check)
         browser_check = check.split('"t057-ridge-model-smoke-browser"', 1)[1].split(
-            "model_smoke_sha", 1
+            "finally:", 1
         )[0]
         self.assertIn('"--synthetic-model-smoke-archive"', browser_check)
         self.assertIn("str(model_smoke_archive)", browser_check)
@@ -566,6 +566,66 @@ class ColabNotebookSetupTests(unittest.TestCase):
                 if "## Full browser smoke release gate" in cell
             ),
         )
+
+    def test_ridge_smoke_archive_is_downloadable_after_browser_failure(self):
+        source_sha = "a" * 40
+        downloads = []
+        messages = []
+        colab = ModuleType("google.colab")
+        colab.files = SimpleNamespace(download=downloads.append)
+
+        def run_check(name, command):
+            if name == "t057-ridge-model-smoke-browser":
+                self.assertTrue(
+                    any(message.startswith("MODEL_SMOKE_ARCHIVE=") for message in messages)
+                )
+                raise subprocess.CalledProcessError(1, command)
+            self.assertEqual(name, "focused-ridge-model-export")
+            output = Path(command[command.index("--output-directory") + 1])
+            output.mkdir()
+            model = b"mock Ridge bundle"
+            input_hashes = {"bars.parquet": "b" * 64, "eligibility.parquet": "c" * 64}
+            manifest = json.dumps({"provider": "synthetic", "files": input_hashes}).encode()
+            manifest_hash = hashlib.sha256(manifest).hexdigest()
+            result = json.dumps({
+                "dataset_manifest_sha256": manifest_hash,
+                "input_files_sha256": input_hashes,
+            }).encode()
+            receipt = {
+                "source_sha": source_sha,
+                "synthetic_only": True,
+                "model_bundle_sha256": hashlib.sha256(model).hexdigest(),
+                "synthetic_fixture_manifest_sha256": manifest_hash,
+                "training_result_sha256": hashlib.sha256(result).hexdigest(),
+            }
+            (output / "model.qmodel").write_bytes(model)
+            (output / "dataset-manifest.json").write_bytes(manifest)
+            (output / "training-result.json").write_bytes(result)
+            (output / "smoke-result.json").write_text(json.dumps(receipt), encoding="utf-8")
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = notebook_cell_source("ridge-model-portability-check").replace(
+                'Path("/content")', "work_directory"
+            )
+            namespace = {
+                "SOURCE_REVISION": source_sha,
+                "DEST": root / "checkout",
+                "work_directory": root,
+                "uv": "uv",
+                "json": json,
+                "print": messages.append,
+                "run_verification_check": run_check,
+            }
+            with patch.dict(sys.modules, {"google.colab": colab}):
+                with self.assertRaises(subprocess.CalledProcessError) as error:
+                    exec(compile(source, "<Ridge portability cell>", "exec"), namespace)
+
+            self.assertEqual(len(downloads), 1)
+            archive_path = Path(downloads[0])
+            self.assertIn(str(archive_path), error.exception.cmd)
+            archive_sha = hashlib.sha256(archive_path.read_bytes()).hexdigest()
+            self.assertIn(f"MODEL_SMOKE_ARCHIVE={archive_path} SHA256={archive_sha}", messages)
 
     def test_t090_registered_model_backtest_uses_same_run_bundle_and_source_sha(self):
         notebook = json.loads(NOTEBOOK.read_text(encoding="utf-8"))

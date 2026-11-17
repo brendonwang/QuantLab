@@ -2452,6 +2452,55 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(duplicate.status_code, 200)
         self.assertEqual(len(self.client.get("/api/experiments").json()), 1)
 
+    def test_synthetic_training_result_preserves_history_for_its_bundle_revision(self):
+        revision = "c" * 40
+        _, bundle, result = self._training_result_fixture(revision, provider="synthetic")
+        _, metadata = load_model_bundle(bundle)
+        job = metadata["training_job"]
+        registered_job = self.client.post("/api/training-jobs/register", json=job)
+        self.assertEqual(registered_job.status_code, 201, registered_job.text)
+        job_sha = registered_job.json()["sha256"]
+        imported_model = self.client.post(
+            "/api/models/import",
+            content=bundle,
+            headers={"Content-Type": "application/octet-stream"},
+        )
+        self.assertEqual(imported_model.status_code, 201, imported_model.text)
+        artifact_id = imported_model.json()["artifact_id"]
+        settings = {"alpha": job["model"]["alpha"]}
+        prior_revision = "a" * 40
+        prior_experiment = self.client.post(
+            "/api/experiments",
+            json={
+                "status": "completed",
+                "model": "ridge",
+                "target": job["target"]["name"],
+                "train_start": job["split"]["train_start"],
+                "train_end": job["split"]["train_end"],
+                "validation_start": job["split"]["validation_start"],
+                "validation_end": job["split"]["validation_end"],
+                "seed": job["seed"],
+                "model_settings": settings,
+                "trials": [{"settings": settings, "validation_mse": result["validation_mse"]}],
+                "selected_validation_mse": result["validation_mse"],
+                "code_revision": prior_revision,
+                "shared_core_version": metadata["software"]["quantlab-core"],
+                "artifact_id": artifact_id,
+                "training_job_sha256": job_sha,
+            },
+        )
+        self.assertEqual(prior_experiment.status_code, 201, prior_experiment.text)
+
+        for status in (201, 200):
+            imported = self.client.post("/api/training-results/import", json=result)
+            self.assertEqual(imported.status_code, status, imported.text)
+            self.assertEqual(imported.json()["source_revision"], revision)
+            history = self.client.get("/api/experiments").json()
+            self.assertEqual([row["code_revision"] for row in history], [revision, prior_revision])
+            self.assertEqual(history[0]["artifact_id"], artifact_id)
+            self.assertEqual(history[0]["training_job_sha256"], job_sha)
+            self.assertEqual(history[0]["verification_status"], "unverified")
+
     def test_training_result_import_rejects_hash_and_bundle_metadata_mismatches(self):
         manifest, bundle, result = self._training_result_fixture()
         self.client.post(
@@ -8786,7 +8835,10 @@ class ApiTest(unittest.TestCase):
             "shared_core_version": source["shared_core_version"],
             "best_settings": settings,
             "best_validation_mse": result["validation_mse"],
-            "trials": [{"settings": settings, "validation_mse": result["validation_mse"]}],
+            "trials": [
+                {"settings": settings, "validation_mse": result["validation_mse"]},
+                {"settings": {"alpha": 1.0}, "validation_mse": result["validation_mse"] + 0.01},
+            ],
             "verification_status": "unverified",
         }
         imported = self.client.post(

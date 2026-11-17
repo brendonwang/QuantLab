@@ -3,6 +3,17 @@
 const storageKey = "quantlab:market-data-ingestion:v1";
 const datePattern = /^\d{4}-\d{2}-\d{2}$/;
 
+function validDate(value) {
+  if (!datePattern.test(value)) return false;
+  const [year, month, day] = value.split("-").map(Number);
+  if (year < 1) return false;
+  const date = new Date(0);
+  date.setUTCFullYear(year, month - 1, day);
+  return date.getUTCFullYear() === year
+    && date.getUTCMonth() === month - 1
+    && date.getUTCDate() === day;
+}
+
 function validPendingIngestion(value) {
   return value !== null
     && typeof value === "object"
@@ -12,9 +23,9 @@ function validPendingIngestion(value) {
     && value.symbol.length > 0
     && value.symbol.length <= 16
     && typeof value.start === "string"
-    && datePattern.test(value.start)
+    && validDate(value.start)
     && typeof value.end === "string"
-    && datePattern.test(value.end)
+    && validDate(value.end)
     && value.start <= value.end;
 }
 
