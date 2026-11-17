@@ -1279,6 +1279,16 @@ class SupervisedPaperSessionTest(unittest.TestCase):
         self.assertEqual(response.status_code, 403, response.text)
 
         with Session(engine) as db:
+            saved = db.get(main.SupervisedPaperTargetSnapshot, snapshot_id)
+            saved.optimizer_diagnostics = None
+            saved.optimizer_inputs = None
+            saved.strategy_version = self.strategy["version"]
+            saved.strategy_name = "Different strategy"
+            db.commit()
+        response = self.client.get(endpoint)
+        self.assertEqual(response.status_code, 403, response.text)
+
+        with Session(engine) as db:
             saved_session = db.get(main.SupervisedPaperSession, supervised["id"])
             saved_session.strategy_config = {"invalid": "legacy settings"}
             db.commit()

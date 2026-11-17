@@ -11,6 +11,36 @@ SPEC.loader.exec_module(RUNNER)
 
 
 class AlpacaFixtureVerticalTests(unittest.TestCase):
+    def test_fixture_provider_review_stays_exact_nonaffirmative_v1(self):
+        review = RUNNER.NONAFFIRMATIVE_TEST_REVIEW
+        v1_rights = {
+            "local_retention_allowed",
+            "derived_artifacts_allowed",
+            "cloud_processing_allowed",
+        }
+
+        self.assertEqual(
+            set(review),
+            {
+                "provider",
+                "plan_tier",
+                "feed",
+                "terms_url",
+                "reviewed_on",
+                *v1_rights,
+            },
+        )
+        self.assertTrue(all(type(review[field]) is bool for field in v1_rights))
+        self.assertTrue(all(review[field] is False for field in v1_rights))
+        self.assertTrue(
+            {
+                "rights_review_version",
+                "personal_research_allowed",
+                "local_visualization_allowed",
+                "redistribution_allowed",
+            }.isdisjoint(review)
+        )
+
     def test_daily_table_expectations_cover_raw_and_adjusted_ohlcv(self):
         row = (
             date(2024, 1, 3),

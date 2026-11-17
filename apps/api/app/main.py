@@ -5231,6 +5231,11 @@ def _validated_supervised_optimizer_details(
 ) -> tuple[dict[str, Any] | None, SupervisedPaperTargetOptimizerInputsOut | None]:
     diagnostics_data = snapshot.optimizer_diagnostics
     inputs_data = snapshot.optimizer_inputs
+    if (
+        (snapshot.strategy_id, snapshot.strategy_version, snapshot.strategy_name)
+        != (supervised.strategy_id, supervised.strategy_version, supervised.strategy_name)
+    ):
+        raise ValueError("target strategy identity does not match session")
     if diagnostics_data is None and inputs_data is None:
         return None, None
     if not isinstance(diagnostics_data, dict) or not isinstance(inputs_data, dict):
@@ -5239,11 +5244,6 @@ def _validated_supervised_optimizer_details(
     inputs = SupervisedPaperTargetOptimizerInputsOut.model_validate(inputs_data)
     if inputs.signal_session != snapshot.signal_session.isoformat():
         raise ValueError("optimizer signal session does not match target")
-    if (
-        (snapshot.strategy_id, snapshot.strategy_version, snapshot.strategy_name)
-        != (supervised.strategy_id, supervised.strategy_version, supervised.strategy_name)
-    ):
-        raise ValueError("optimizer strategy identity does not match session")
     strategy_config = _validated_strategy_config(supervised.strategy_config)
     input_constraints = inputs.constraints
     if (
