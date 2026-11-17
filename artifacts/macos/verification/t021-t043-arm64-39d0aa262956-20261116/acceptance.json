@@ -1,0 +1,85 @@
+{
+  "source_sha": "39d0aa262956dbd9d822ead1b5e8ef2c8fb39f4d",
+  "base_sha": "08f61337fac2e1e9268fca20e83d2521d0a2dcaa",
+  "platform": "macOS ARM64",
+  "status": "passed",
+  "recorded_at_utc": "2026-11-17T04:14:56Z",
+  "run_log": "verify.log",
+  "run_log_sha256": "7134eb2daaf5492f6025f7d20130923e1656a3d3ac4efca5e42ba52031578a86",
+  "checks": [
+    {
+      "name": "provider-rights-url-validation",
+      "command": "./.venv/bin/python -m pytest -q apps/api/tests/test_api.py::ApiTest::test_provider_rights_reviews_reject_invalid_terms_urls",
+      "passed": 1,
+      "status": "passed",
+      "elapsed_seconds": 1.88
+    },
+    {
+      "name": "market-data-and-synthetic-export-smoke-regressions",
+      "command": "./.venv/bin/python -m pytest -q tests/test_colab_browser_smoke.py::ColabBrowserSmokeTests::test_synthetic_model_bundle_is_pinned_to_the_checked_out_sha tests/test_colab_browser_smoke.py::ColabBrowserSmokeTests::test_synthetic_market_data_smoke_checks_quality_and_fingerprint_in_ui tests/test_colab_browser_smoke.py::ColabBrowserSmokeTests::test_synthetic_ohlcv_row_assertion_checks_all_adjusted_values",
+      "passed": 3,
+      "status": "passed",
+      "elapsed_seconds": 0.95
+    },
+    {
+      "name": "clean-source-revision-guard",
+      "command": "./.venv/bin/python -m pytest -q tests/test_colab_browser_smoke.py::ColabBrowserSmokeTests::test_checked_out_source_revision_requires_a_clean_checkout",
+      "passed": 1,
+      "status": "passed",
+      "elapsed_seconds": 1.36
+    },
+    {
+      "name": "market-data-node-tests",
+      "command": "node --experimental-strip-types --test apps/web/app/market-data-errors.test.mjs apps/web/app/market-data-polling.test.mjs apps/web/app/market-data-pending.test.mjs apps/web/app/market-data-accessibility.test.mjs",
+      "passed": 30,
+      "status": "passed",
+      "elapsed_ms": 68.17
+    },
+    {
+      "name": "web-typecheck",
+      "command": "pnpm web:typecheck",
+      "status": "passed"
+    },
+    {
+      "name": "scoped-ruff",
+      "command": "./.venv/bin/ruff check apps/api/app/main.py apps/api/tests/test_api.py scripts/colab_browser_smoke.py scripts/export_synthetic_model_smoke.py tests/test_colab_browser_smoke.py",
+      "status": "passed"
+    },
+    {
+      "name": "macos-arm64-source-tree-acceptance",
+      "command": "./.venv/bin/python scripts/verify_macos_arm64.py --source-sha 39d0aa262956dbd9d822ead1b5e8ef2c8fb39f4d",
+      "status": "passed",
+      "elapsed_seconds": 12.0,
+      "coverage": [
+        "synthetic local paper lifecycle and persistence",
+        "optimizer and model load/inference",
+        "shared quantlab_core imports",
+        "SQLite compatibility",
+        "DuckDB and Parquet persistence",
+        "stored-market search",
+        "API startup, restart, and shutdown"
+      ]
+    }
+  ],
+  "macos_attempts": [
+    {
+      "status": "sandbox_blocked_before_checks",
+      "message": "PermissionError at ephemeral 127.0.0.1 bind"
+    },
+    {
+      "status": "passed",
+      "message": "Reran with scoped loopback permission; exit completed with PASS output"
+    }
+  ],
+  "provider_or_broker_calls": false,
+  "colab_linux_fixture_integration": "pending",
+  "targeted_browser_acceptance": "pending",
+  "release_gates": {
+    "serial_full_python_suite_with_durations_20": "pending",
+    "full_ruff": "pending",
+    "full_browser_smoke": "pending",
+    "deterministic_synthetic_historical_backtest": "pending",
+    "separate_clean_colab_runtime": "pending",
+    "packaged_mac_browser_acceptance": "pending"
+  }
+}

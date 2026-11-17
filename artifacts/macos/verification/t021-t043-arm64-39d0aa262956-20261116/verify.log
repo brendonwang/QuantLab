@@ -1,0 +1,9 @@
+Exact source SHA: 39d0aa262956dbd9d822ead1b5e8ef2c8fb39f4d
+Command: ./.venv/bin/python scripts/verify_macos_arm64.py --source-sha 39d0aa262956dbd9d822ead1b5e8ef2c8fb39f4d
+
+Initial sandboxed attempt stopped before API startup:
+PermissionError: [Errno 1] Operation not permitted (127.0.0.1 bind)
+
+Rerun with scoped loopback permission:
+PASS: local paper lifecycle fixture=QLARM64 account=b5de1d6d-56cb-4861-8a90-879fc040a7cf rejected=arm64-stop-before-restart,arm64-stop-after-restart accepted=arm64-accepted-next-session signal=2024-01-02 eligible=2024-01-03 data=2024-01-03 raw_open_fill=229.040000 position_mark=227.310000 cash=9770.960000 equity=9998.270000
+PASS: optimizer, model load/inference, shared core, SQLite, DuckDB/Parquet, stored-market search, API startup, persistence, and shutdown APP_SOURCE_SHA=39d0aa262956dbd9d822ead1b5e8ef2c8fb39f4d BUNDLE_SOURCE_SHA=39d0aa262956dbd9d822ead1b5e8ef2c8fb39f4d
