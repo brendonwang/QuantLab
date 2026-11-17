@@ -223,6 +223,7 @@ def test_alpaca_adjusted_session_mismatch_preserves_existing_snapshot(tmp_path):
 @pytest.mark.parametrize(
     "scenario", [
         "undated",
+        "unsupported-dated",
         "unsupported-undated",
         "non-usd",
         "unit-split",
@@ -267,6 +268,18 @@ def test_invalid_alpaca_actions_preserve_existing_snapshot(tmp_path, scenario):
                 "mergers": [{
                     "id": action["id"],
                     "process_date": action["process_date"],
+                    "symbol": "SPY",
+                }]
+            },
+            "next_page_token": None,
+        }]
+    elif scenario == "unsupported-dated":
+        action_pages = [{
+            "corporate_actions": {
+                "mergers": [{
+                    "id": action["id"],
+                    "process_date": action["process_date"],
+                    "effective_date": session.isoformat(),
                     "symbol": "SPY",
                 }]
             },

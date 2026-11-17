@@ -1,0 +1,20 @@
+{
+  "source_sha": "9a696d9bbaf67171b344c0c8f8ecc6cdb4f5c960",
+  "bundle_source_sha": "9a696d9bbaf67171b344c0c8f8ecc6cdb4f5c960",
+  "platform": "macOS 26.5.1 ARM64",
+  "python": "3.12.10",
+  "status": "passed",
+  "run_log": "run-host.txt",
+  "run_log_sha256": "db0ca97c2f197857387b602d9519e102513f176d40245b03afabeaa24a2e980f",
+  "coverage": [
+    "synthetic local paper lifecycle",
+    "optimizer and model load/inference",
+    "shared quantlab_core imports",
+    "SQLite compatibility",
+    "DuckDB and Parquet persistence",
+    "stored-market search",
+    "API startup, persistence, and shutdown"
+  ],
+  "provider_or_broker_calls": false,
+  "sandboxed_attempt": "The sandboxed run was denied before API startup at ephemeral localhost bind; the same source-pinned command passed with scoped permission for its ephemeral 127.0.0.1 listener."
+}

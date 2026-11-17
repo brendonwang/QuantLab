@@ -1,0 +1,14 @@
+Source SHA: 9a696d9bbaf67171b344c0c8f8ecc6cdb4f5c960
+Platform: Darwin arm64, macOS 26.5.1, Python 3.12.10
+Provider environment: TIINGO_API_TOKEN, TIINGO_RIGHTS_REVIEW_JSON, ALPACA_PAPER_API_KEY, ALPACA_PAPER_SECRET_KEY, and ALPACA_MARKET_DATA_RIGHTS_REVIEW_JSON unset
+
+Sandboxed attempt:
+  Command: env -u TIINGO_API_TOKEN -u TIINGO_RIGHTS_REVIEW_JSON -u ALPACA_PAPER_API_KEY -u ALPACA_PAPER_SECRET_KEY -u ALPACA_MARKET_DATA_RIGHTS_REVIEW_JSON ./.venv/bin/python scripts/verify_macos_arm64.py --source-sha 9a696d9bbaf67171b344c0c8f8ecc6cdb4f5c960
+  Result: denied before API startup because binding the ephemeral 127.0.0.1 listener was not permitted.
+
+Scoped loopback retry:
+  Same command; permission limited to the verifier's ephemeral 127.0.0.1 API listener.
+  PASS: local paper lifecycle fixture=QLARM64 account=e7f05214-9120-4302-b3ad-99077c21a516 rejected=arm64-stop-before-restart,arm64-stop-after-restart accepted=arm64-accepted-next-session signal=2024-01-02 eligible=2024-01-03 data=2024-01-03 raw_open_fill=229.040000 position_mark=227.310000 cash=9770.960000 equity=9998.270000
+  PASS: optimizer, model load/inference, shared core, SQLite, DuckDB/Parquet, stored-market search, API startup, persistence, and shutdown APP_SOURCE_SHA=9a696d9bbaf67171b344c0c8f8ecc6cdb4f5c960 BUNDLE_SOURCE_SHA=9a696d9bbaf67171b344c0c8f8ecc6cdb4f5c960
+
+No provider data or external broker orders were used.
