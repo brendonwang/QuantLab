@@ -4534,7 +4534,7 @@ def paper_get_account_target(account_id: str, session: Session = Depends(get_ses
     ).first()
     if latest is None:
         return None
-    snapshot, _ = latest
+    snapshot, supervised = latest
     rights_status = "not_applicable"
     if (snapshot.weights is None) != (snapshot.cash_weight is None):
         raise HTTPException(403, "paper target rights are not affirmative")
@@ -4556,7 +4556,7 @@ def paper_get_account_target(account_id: str, session: Session = Depends(get_ses
         ):
             raise ValueError("optimizer details cannot exist without target weights")
         optimizer_diagnostics, optimizer_inputs = _validated_supervised_optimizer_details(
-            snapshot
+            snapshot, supervised
         )
     except (TypeError, ValueError, ValidationError):
         raise HTTPException(403, "paper target snapshot is unavailable") from None
@@ -5227,6 +5227,7 @@ def _supervised_optimizer_inputs(
 
 def _validated_supervised_optimizer_details(
     snapshot: SupervisedPaperTargetSnapshot,
+    supervised: SupervisedPaperSession,
 ) -> tuple[dict[str, Any] | None, SupervisedPaperTargetOptimizerInputsOut | None]:
     diagnostics_data = snapshot.optimizer_diagnostics
     inputs_data = snapshot.optimizer_inputs
@@ -5238,7 +5239,46 @@ def _validated_supervised_optimizer_details(
     inputs = SupervisedPaperTargetOptimizerInputsOut.model_validate(inputs_data)
     if inputs.signal_session != snapshot.signal_session.isoformat():
         raise ValueError("optimizer signal session does not match target")
+    if (
+        (snapshot.strategy_id, snapshot.strategy_version, snapshot.strategy_name)
+        != (supervised.strategy_id, supervised.strategy_version, supervised.strategy_name)
+    ):
+        raise ValueError("optimizer strategy identity does not match session")
+    strategy_config = _validated_strategy_config(supervised.strategy_config)
     input_constraints = inputs.constraints
+    if (
+        strategy_config["allocation_method"] != inputs.method
+        or strategy_config["risk_aversion"] != inputs.risk_aversion
+        or strategy_config["max_weight"] != inputs.max_weight
+        or strategy_config["turnover_penalty"] != input_constraints.turnover_penalty
+        or strategy_config["min_cash_weight"] != input_constraints.min_cash_weight
+        or strategy_config.get("max_sector_exposure")
+        != input_constraints.max_sector_exposure
+    ):
+        raise ValueError("optimizer settings do not match saved strategy configuration")
+    symbols = tuple(input_constraints.current_weights)
+    configured_caps = strategy_config.get("symbol_max_weights")
+    expected_caps = (
+        None
+        if configured_caps is None
+        else {symbol: configured_caps[symbol] for symbol in symbols if symbol in configured_caps}
+    )
+    if input_constraints.symbol_max_weights != expected_caps:
+        raise ValueError("optimizer symbol caps do not match saved strategy configuration")
+    expected_sector_exposures = None
+    if strategy_config.get("max_sector_exposure") is not None:
+        configured_sectors = strategy_config.get("sector_exposures_by_session", {}).get(
+            inputs.signal_session
+        )
+        if not isinstance(configured_sectors, dict) or not set(symbols) <= set(configured_sectors):
+            raise ValueError(
+                "saved strategy sector classifications do not cover optimizer universe"
+            )
+        expected_sector_exposures = {
+            symbol: configured_sectors[symbol] for symbol in symbols
+        }
+    if input_constraints.sector_exposures != expected_sector_exposures:
+        raise ValueError("optimizer sector classifications do not match saved strategy config")
     constraints = PortfolioConstraints(
         signal_session=date.fromisoformat(inputs.signal_session),
         current_weights=input_constraints.current_weights,

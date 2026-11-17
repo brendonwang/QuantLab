@@ -3436,12 +3436,9 @@ class ColabBrowserSmokeTests(unittest.TestCase):
             check,
         )
         self.assertIn("execution_session = next_xnys_session(signal_session)", fixture)
-        self.assertIn('provider="Synthetic browser fixture"', fixture)
-        self.assertIn('license="Generated synthetic data; test only"', fixture)
-        self.assertIn('data_origin="synthetic_generated"', fixture)
-        self.assertIn('corporate_actions_status="verified"', fixture)
-        self.assertIn("dividend_cash=0", fixture)
-        self.assertIn("split_factor=1", fixture)
+        self.assertIn('verifiable_synthetic_daily_bars(("SPY", "QLFLOW")', fixture)
+        self.assertNotIn('provider="Synthetic browser fixture"', fixture)
+        self.assertNotIn('license="Generated synthetic data; test only"', fixture)
         self.assertIn("check_paper_trading_mobile_layout(page)", dispatch)
         self.assertIn("store.put(bars)", fixture)
         self.assertNotIn("/import-csv", check)
@@ -3513,7 +3510,126 @@ class ColabBrowserSmokeTests(unittest.TestCase):
             check.index('page.route("**/api/paper-trading/accounts/*/target"'),
         )
         self.assertIn("check_portfolio_account_target(", lifecycle)
+        self.assertIn(
+            "check_synthetic_mean_variance_target(page, base_url, second_account_id)",
+            check,
+        )
         self.assertNotRegex(check, r"planned_order_ids|durable_order_intent_ids")
+
+    def test_targeted_supervised_optimizer_contract_checks_api_diagnostics_against_inputs(self):
+        target = {
+            "weights": {"QLFLOW": 0.2},
+            "cash_weight": 0.8,
+            "optimizer_diagnostics": {
+                "expected_return_5d": 0.01,
+                "expected_risk_5d": 0.02,
+                "turnover_fraction": 0.2,
+                "estimated_cost_fraction": 0.0,
+                "actual_sector_exposure": {"Technology": 0.0},
+                "target_sector_exposure": {"Technology": 0.2},
+                "sector_classifications": {"QLFLOW": {"Technology": 1.0}},
+            },
+            "optimizer_inputs": {
+                "method": "mean_variance",
+                "scope": "effective_optimizer_settings_only",
+                "signal_session": "2025-01-10",
+                "horizon_sessions": 5,
+                "risk_aversion": 1.0,
+                "max_weight": 0.2,
+                "constraints": {
+                    "current_weights": {"QLFLOW": 0.0},
+                    "turnover_penalty": 0.0,
+                    "transaction_cost_model": {
+                        "commission_bps": 0.0,
+                        "slippage_bps": 0.0,
+                        "cost_basis": "modeled_not_observed",
+                    },
+                    "min_cash_weight": 0.1,
+                    "symbol_max_weights": None,
+                    "average_daily_dollar_volume": {"QLFLOW": 1_000_000.0},
+                    "portfolio_equity": 1000.0,
+                    "participation_rate": 0.01,
+                    "sector_exposures": {"QLFLOW": {"Technology": 1.0}},
+                    "max_sector_exposure": 0.8,
+                },
+            },
+        }
+
+        diagnostics, inputs = TARGETED.assert_supervised_target_optimizer_diagnostics(
+            target, "2025-01-10"
+        )
+        self.assertIs(diagnostics, target["optimizer_diagnostics"])
+        self.assertIs(inputs, target["optimizer_inputs"])
+        for mutate in (
+            lambda value: value["optimizer_diagnostics"].pop("expected_risk_5d"),
+            lambda value: value["optimizer_diagnostics"].update(expected_risk_5d=float("nan")),
+            lambda value: value["optimizer_diagnostics"].update(turnover_fraction=0.1),
+            lambda value: value["optimizer_inputs"].update(method="equal_weight"),
+        ):
+            with self.subTest(mutation=mutate):
+                import copy
+
+                malformed = copy.deepcopy(target)
+                mutate(malformed)
+                with self.assertRaises(AssertionError):
+                    TARGETED.assert_supervised_target_optimizer_diagnostics(
+                        malformed, "2025-01-10"
+                    )
+
+    def test_targeted_supervised_mean_variance_browser_flow_checks_api_and_ui_parity(self):
+        source = TARGETED_SCRIPT.read_text(encoding="utf-8")
+        check = source.split("def check_synthetic_mean_variance_target(", 1)[1].split(
+            "\ndef check_supervised_paper_lifecycle(", 1
+        )[0]
+        fixture = source.split("def seed_targeted_paper_data(", 1)[1].split(
+            "\ndef open_server_socket(", 1
+        )[0]
+
+        for expected in (
+            '"allocation_method": "mean_variance"',
+            'f"{base_url}/api/paper-trading/sessions"',
+            'target_path = f"/api/paper-trading/accounts/{account_id}/target"',
+            "assert_supervised_target_optimizer_diagnostics(",
+            "loaded_target.value.json() != target",
+            'metric.locator("strong").inner_text() != f"{value * 100:.2f}%"',
+            '"Synthetic-only target · not market evidence."',
+            '"Modeled cost is based on assumptions, not observed fills"',
+        ):
+            with self.subTest(contract=expected):
+                self.assertIn(expected, check)
+        self.assertIn("covariance_sessions[-(252 * 5 + 1):]", fixture)
+        self.assertIn("execution_session]", fixture)
+
+    def test_targeted_paper_fixture_has_minimum_covariance_history_and_execution_bar(self):
+        from datetime import date
+
+        from quantlab_core import ParquetMarketDataStore, is_verified_synthetic_bar
+
+        signal_session = date(2025, 1, 10)
+        execution_session = next_xnys_session(signal_session)
+        covariance_sessions = xnys_sessions(date(2018, 1, 1), signal_session)
+        expected_sessions = (*covariance_sessions[-(252 * 5 + 1):], execution_session)
+        with tempfile.TemporaryDirectory() as directory:
+            TARGETED.seed_targeted_paper_data(Path(directory))
+            with ParquetMarketDataStore(Path(directory) / "market-data" / "market.duckdb") as store:
+                for symbol in ("SPY", "QLFLOW"):
+                    bars = store.get_daily(symbol, date(2018, 1, 1), execution_session)
+                    self.assertEqual(tuple(bar.session for bar in bars), expected_sessions)
+                    self.assertTrue(
+                        all(
+                            bar.data_origin == "synthetic_generated"
+                            and bar.provider == "synthetic"
+                            and bar.license == "generated"
+                            and is_verified_synthetic_bar(bar)
+                            for bar in bars
+                        )
+                    )
+                    if symbol == "QLFLOW":
+                        covariance, used_bars = estimate_5d_covariance_with_inputs(
+                            bars, ExpectedReturns(signal_session, {symbol: 0.01})
+                        )
+                        self.assertEqual(covariance.signal_session, signal_session)
+                        self.assertEqual(len(used_bars), 252 * 5 + 1)
 
     def test_paper_lifecycle_timeout_diagnostics_capture_safe_session_and_worker_state(self):
         session_id = "synthetic-session-17"
@@ -4038,7 +4154,9 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         self.assertIn('"license": [license_label]', source)
         self.assertIn('"feed": ["iex"]', source)
         self.assertIn("response.json().get(\"detail\")", source)
-        self.assertIn("configured provider review must permit persistent market-data retention", source)
+        self.assertIn(
+            "configured provider review must permit persistent market-data retention", source
+        )
         self.assertIn('section.get_by_role("alert").filter(', source)
         self.assertIn("if bars_response.json() != []:", source)
         self.assertIn("check_market_data_csv_import(page, base_url)", source)

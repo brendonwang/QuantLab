@@ -469,46 +469,22 @@ def seed_targeted_model_data(data_dir: Path) -> str:
 
 
 def seed_targeted_paper_data(data_dir: Path) -> None:
-    from datetime import date, timedelta
+    from datetime import date
 
     from quantlab_core import (
-        DailyOHLCV,
         ParquetMarketDataStore,
         next_xnys_session,
-        previous_xnys_session,
+        verifiable_synthetic_daily_bars,
         xnys_sessions,
     )
 
-    signal_session = date(2025, 1, 3)
-    warmup_start = previous_xnys_session(signal_session) - timedelta(days=365)
+    signal_session = date(2025, 1, 10)
     execution_session = next_xnys_session(signal_session)
-    sessions = xnys_sessions(warmup_start, execution_session)
-    bars = []
-    for index, session in enumerate(sessions):
-        for symbol, starting_price in (("SPY", 100.0), ("QLFLOW", 10.0)):
-            price = starting_price + index * 0.05
-            bars.append(
-                DailyOHLCV(
-                    symbol=symbol,
-                    session=session,
-                    open=price,
-                    high=price,
-                    low=price,
-                    close=price,
-                    volume=100_000,
-                    provider="Synthetic browser fixture",
-                    license="Generated synthetic data; test only",
-                    adjusted_open=price,
-                    adjusted_high=price,
-                    adjusted_low=price,
-                    adjusted_close=price,
-                    adjusted_volume=100_000,
-                    dividend_cash=0,
-                    split_factor=1,
-                    data_origin="synthetic_generated",
-                    corporate_actions_status="verified",
-                )
-            )
+    covariance_sessions = xnys_sessions(
+        date(signal_session.year - 7, 1, 1), signal_session
+    )
+    sessions = [*covariance_sessions[-(252 * 5 + 1):], execution_session]
+    bars = verifiable_synthetic_daily_bars(("SPY", "QLFLOW"), sessions, seed=20261020)
     with ParquetMarketDataStore(data_dir / "market-data" / "market.duckdb") as store:
         store.put(bars)
 
@@ -1313,7 +1289,8 @@ def check_portfolio_account_target(
 
     def wait_for_refresh_enabled() -> None:
         page.wait_for_function(
-            "() => { const button = document.querySelector('#portfolio .portfolio-current-toolbar button'); "
+            "() => { const button = document.querySelector("
+            "'#portfolio .portfolio-current-toolbar button'); "
             "return button && !button.disabled; }",
             timeout=10000,
         )
@@ -1454,7 +1431,8 @@ def check_portfolio_account_target(
             held_target_routes.pop().continue_()
         delayed_target.value.finished()
         page.evaluate(
-            "() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))"
+            "() => new Promise(resolve => requestAnimationFrame("
+            "() => requestAnimationFrame(resolve)))"
         )
         target_panel.get_by_text(
             "No supervised target snapshot for this account yet.", exact=True
@@ -1471,6 +1449,313 @@ def check_portfolio_account_target(
         if held_target_routes:
             held_target_routes.pop().continue_()
         page.unroute("**/api/paper-trading/accounts/*/target", hold_first_account_target)
+
+    check_synthetic_mean_variance_target(page, base_url, second_account_id)
+
+
+def assert_supervised_target_optimizer_diagnostics(
+    target: dict[str, object], signal_session: str
+) -> tuple[dict[str, object], dict[str, object]]:
+    from math import fsum, isclose, isfinite
+
+    diagnostics = target.get("optimizer_diagnostics")
+    inputs = target.get("optimizer_inputs")
+    if not isinstance(diagnostics, dict) or not isinstance(inputs, dict):
+        raise AssertionError("Synthetic mean-variance target omitted optimizer details.")
+    if not {
+        "expected_return_5d",
+        "expected_risk_5d",
+        "turnover_fraction",
+        "estimated_cost_fraction",
+        "actual_sector_exposure",
+        "target_sector_exposure",
+        "sector_classifications",
+    } <= diagnostics.keys():
+        raise AssertionError("Synthetic target optimizer diagnostics are incomplete.")
+    numeric_diagnostics = (
+        diagnostics[name]
+        for name in (
+            "expected_return_5d",
+            "expected_risk_5d",
+            "turnover_fraction",
+            "estimated_cost_fraction",
+        )
+    )
+    if any(
+        isinstance(value, bool)
+        or not isinstance(value, (int, float))
+        or not isfinite(value)
+        for value in numeric_diagnostics
+    ):
+        raise AssertionError("Synthetic target optimizer diagnostics are non-finite.")
+    if any(
+        diagnostics[name] < 0
+        for name in ("expected_risk_5d", "turnover_fraction", "estimated_cost_fraction")
+    ):
+        raise AssertionError(
+            "Synthetic target optimizer diagnostics contain negative risk or costs."
+        )
+    constraints = inputs.get("constraints")
+    if (
+        inputs.get("method") != "mean_variance"
+        or inputs.get("scope") != "effective_optimizer_settings_only"
+        or inputs.get("signal_session") != signal_session
+        or inputs.get("horizon_sessions") != 5
+        or not isinstance(constraints, dict)
+    ):
+        raise AssertionError("Synthetic target optimizer inputs do not match the signal.")
+    weights = target.get("weights")
+    current_weights = constraints.get("current_weights")
+    cash_weight = target.get("cash_weight")
+    if (
+        not isinstance(weights, dict)
+        or not weights
+        or not isinstance(current_weights, dict)
+        or current_weights.keys() != weights.keys()
+        or isinstance(cash_weight, bool)
+        or not isinstance(cash_weight, (int, float))
+        or not isfinite(cash_weight)
+        or cash_weight < 0
+        or any(
+            isinstance(value, bool)
+            or not isinstance(value, (int, float))
+            or not isfinite(value)
+            or value < 0
+            for mapping in (weights, current_weights)
+            for value in mapping.values()
+        )
+        or not isclose(fsum(weights.values()) + cash_weight, 1.0, rel_tol=0, abs_tol=1e-6)
+    ):
+        raise AssertionError("Synthetic target optimizer inputs do not match its symbol universe.")
+    turnover = fsum(
+        abs(weights[symbol] - current_weights[symbol]) for symbol in weights
+    )
+    cost_model = constraints.get("transaction_cost_model")
+    if (
+        not isinstance(cost_model, dict)
+        or cost_model.get("cost_basis") != "modeled_not_observed"
+        or any(
+            isinstance(cost_model.get(name), bool)
+            or not isinstance(cost_model.get(name), (int, float))
+            or not isfinite(cost_model[name])
+            or cost_model[name] < 0
+            for name in ("commission_bps", "slippage_bps")
+        )
+    ):
+        raise AssertionError("Synthetic target cost inputs do not identify modeled costs.")
+    expected_cost = turnover * (
+        cost_model.get("commission_bps", 0) + cost_model.get("slippage_bps", 0)
+    ) / 10_000
+    if (
+        not isclose(diagnostics["turnover_fraction"], turnover, rel_tol=1e-9, abs_tol=1e-12)
+        or not isclose(
+            diagnostics["estimated_cost_fraction"], expected_cost, rel_tol=1e-9, abs_tol=1e-12
+        )
+        or diagnostics["sector_classifications"] != constraints.get("sector_exposures")
+    ):
+        raise AssertionError(
+            "Synthetic target diagnostics do not match their saved optimizer inputs."
+        )
+    if (
+        constraints.get("average_daily_dollar_volume") is None
+        or isinstance(constraints.get("portfolio_equity"), bool)
+        or not isinstance(constraints.get("portfolio_equity"), (int, float))
+        or not isfinite(constraints["portfolio_equity"])
+        or constraints["portfolio_equity"] <= 0
+    ):
+        raise AssertionError("Synthetic target omitted its effective liquidity inputs.")
+    return diagnostics, inputs
+
+
+def check_synthetic_mean_variance_target(page, base_url: str, account_id: str) -> None:
+    from datetime import date, timedelta
+
+    from quantlab_core import previous_xnys_session, xnys_sessions
+
+    signal_session = date(2025, 1, 10)
+    warmup_start = previous_xnys_session(signal_session) - timedelta(days=365)
+    membership = {
+        session.isoformat(): ["QLFLOW"]
+        for session in xnys_sessions(warmup_start, signal_session)
+    }
+    strategy_response = page.request.post(
+        f"{base_url}/api/strategies",
+        data={
+            "name": "Synthetic mean-variance diagnostics",
+            "description": "Generated synthetic browser fixture only.",
+            "config": {
+                "eligibility_source": "synthetic browser fixture",
+                "eligible_symbols_by_session": membership,
+                "threshold": -1.0,
+                "max_weight": 0.2,
+                "allocation_method": "mean_variance",
+                "risk_aversion": 1.0,
+                "turnover_penalty": 0.0,
+                "min_cash_weight": 0.1,
+                "sector_exposures_by_session": {
+                    signal_session.isoformat(): {"QLFLOW": {"Technology": 1.0}}
+                },
+                "max_sector_exposure": 0.8,
+            },
+        },
+    )
+    if strategy_response.status != 201:
+        raise AssertionError(
+            f"Synthetic mean-variance strategy returned HTTP {strategy_response.status}."
+        )
+    session_response = page.request.post(
+        f"{base_url}/api/paper-trading/sessions",
+        data={"account_id": account_id, "strategy_id": strategy_response.json()["id"]},
+    )
+    if session_response.status != 201:
+        raise AssertionError(
+            f"Synthetic mean-variance session returned HTTP {session_response.status}."
+        )
+    session_id = session_response.json()["id"]
+    signal_response = page.request.post(
+        f"{base_url}/api/paper-trading/sessions/{session_id}/signals",
+        data={"signal_session": signal_session.isoformat()},
+    )
+    if signal_response.status != 202:
+        raise AssertionError(
+            f"Synthetic mean-variance signal returned HTTP {signal_response.status}."
+        )
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline:
+        sessions_response = page.request.get(
+            f"{base_url}/api/paper-trading/sessions?account_id={account_id}"
+        )
+        if sessions_response.status != 200:
+            raise AssertionError(
+                f"Synthetic mean-variance session refresh returned HTTP {sessions_response.status}."
+            )
+        saved_session = next(
+            row for row in sessions_response.json() if row["id"] == session_id
+        )
+        if saved_session["last_signal_status"] == "generated":
+            break
+        if saved_session["last_signal_status"] in {"blocked", "failed"}:
+            raise AssertionError(
+                "Synthetic mean-variance signal did not complete: "
+                f"{saved_session.get('last_error')}"
+            )
+        time.sleep(0.1)
+    else:
+        raise AssertionError("Synthetic mean-variance signal did not complete within 30 seconds.")
+    stopped = page.request.post(f"{base_url}/api/paper-trading/sessions/{session_id}/stop")
+    if stopped.status != 200:
+        raise AssertionError(
+            f"Synthetic mean-variance session stop returned HTTP {stopped.status}."
+        )
+
+    target_path = f"/api/paper-trading/accounts/{account_id}/target"
+    target_response = page.request.get(f"{base_url}{target_path}")
+    if target_response.status != 200:
+        raise AssertionError(
+            f"Synthetic mean-variance target returned HTTP {target_response.status}."
+        )
+    target = target_response.json()
+    if (
+        target.get("account_id") != account_id
+        or target.get("session_id") != session_id
+        or target.get("signal_session") != signal_session.isoformat()
+        or target.get("status") != "generated"
+        or target.get("rights_status") != "synthetic_only_not_market_evidence"
+        or target.get("is_stale") is not False
+    ):
+        raise AssertionError("Synthetic mean-variance target provenance is invalid.")
+    diagnostics, inputs = assert_supervised_target_optimizer_diagnostics(
+        target, signal_session.isoformat()
+    )
+
+    page.wait_for_function(
+        "() => { const button = document.querySelector("
+        "'#portfolio .portfolio-current-toolbar button'); "
+        "return button && !button.disabled; }",
+        timeout=10000,
+    )
+    with page.expect_response(
+        lambda response: response.request.method == "GET"
+        and urlsplit(response.url).path == target_path
+        and response.status == 200,
+        timeout=10000,
+    ) as loaded_target:
+        page.locator("#portfolio").get_by_role(
+            "button", name="Refresh account", exact=True
+        ).click()
+    if loaded_target.value.json() != target:
+        raise AssertionError("Portfolio did not render the mean-variance target API response.")
+
+    if page.locator("#portfolio-paper-account").input_value() != account_id:
+        raise AssertionError("Portfolio displayed optimizer details for the wrong account.")
+    target_panel = page.locator("#portfolio .portfolio-target")
+    metrics = target_panel.locator(".portfolio-target-diagnostics > div")
+    metric_names = (
+        "EXPECTED RETURN (5 SESSIONS)",
+        "EXPECTED RISK (5 SESSIONS)",
+        "GROSS TURNOVER",
+        "MODELED COST",
+    )
+    metric_values = (
+        diagnostics["expected_return_5d"],
+        diagnostics["expected_risk_5d"],
+        diagnostics["turnover_fraction"],
+        diagnostics["estimated_cost_fraction"],
+    )
+    if metrics.count() != len(metric_names):
+        raise AssertionError("Portfolio did not render all supervised optimizer diagnostics.")
+    for index, (name, value) in enumerate(zip(metric_names, metric_values)):
+        metric = metrics.nth(index)
+        if (
+            metric.locator("span").inner_text() != name
+            or metric.locator("strong").inner_text() != f"{value * 100:.2f}%"
+        ):
+            raise AssertionError(f"Portfolio optimizer metric differs from the API: {name}.")
+
+    def percent(value: float) -> str:
+        return f"{value * 100:.2f}%"
+
+    def decimal(value: float) -> str:
+        return f"{value:g}"
+
+    def exposure_text(exposure: dict[str, float] | None) -> str:
+        return "Unavailable" if exposure is None else " · ".join(
+            f"{sector}: {percent(weight)}" for sector, weight in sorted(exposure.items())
+        ) or "None"
+
+    constraints = inputs["constraints"]
+    target_panel.get_by_text(
+        f"Actual sector exposure · {exposure_text(diagnostics['actual_sector_exposure'])}",
+        exact=True,
+    ).wait_for(timeout=10000)
+    target_panel.get_by_text(
+        f"Target sector exposure · {exposure_text(diagnostics['target_sector_exposure'])}",
+        exact=True,
+    ).wait_for(timeout=10000)
+    constraint_parts = [
+        f"Risk aversion λ {decimal(inputs['risk_aversion'])}",
+        f"Maximum position {percent(inputs['max_weight'])}",
+        f"Minimum cash {percent(constraints['min_cash_weight'])}",
+        f"Turnover penalty {decimal(constraints['turnover_penalty'])}",
+        f"Liquidity limit {percent(constraints['participation_rate'])} of 20-session ADV / equity",
+        f"Sector cap {percent(constraints['max_sector_exposure'])}",
+    ]
+    target_panel.get_by_text(
+        "Applied constraints · " + " · ".join(constraint_parts), exact=True
+    ).wait_for(timeout=10000)
+    target_panel.get_by_text("Synthetic-only target · not market evidence.", exact=True).wait_for(
+        timeout=10000
+    )
+    target_panel.get_by_text(
+        "Expected risk is the unannualized standard deviation of five-session returns.",
+        exact=False,
+    ).wait_for(timeout=10000)
+    target_panel.get_by_text(
+        "Modeled cost is based on assumptions, not observed fills", exact=False
+    ).wait_for(timeout=10000)
+    target_panel.get_by_text(
+        "They do not confirm that orders were accepted or filled.", exact=False
+    ).wait_for(timeout=10000)
 
 
 def check_supervised_paper_lifecycle(

@@ -145,6 +145,33 @@ class SupervisedPaperSessionTest(unittest.TestCase):
             },
         }
 
+    def configure_mean_variance_strategy(self):
+        response = self.client.patch(
+            f"/api/strategies/{self.strategy['id']}",
+            json={
+                "config": {
+                    "eligibility_source": "optimizer test universe",
+                    "eligible_symbols_by_session": {
+                        SIGNAL_SESSION.isoformat(): ["AAA", "BBB"]
+                    },
+                    "allocation_method": "mean_variance",
+                    "risk_aversion": 1.0,
+                    "turnover_penalty": 0.5,
+                    "min_cash_weight": 0.0,
+                    "max_weight": 0.2,
+                    "sector_exposures_by_session": {
+                        SIGNAL_SESSION.isoformat(): {
+                            "AAA": {"Technology": 1.0},
+                            "BBB": {"Finance": 1.0},
+                        }
+                    },
+                    "max_sector_exposure": 0.8,
+                }
+            },
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.strategy = response.json()
+
     def target_lineage(self):
         entries = []
         return {
@@ -365,6 +392,7 @@ class SupervisedPaperSessionTest(unittest.TestCase):
         self.assertIsNone(saved["last_reconciliation_at"])
 
     def test_generated_signal_uses_local_paper_risk_and_order_path(self):
+        self.configure_mean_variance_strategy()
         session = self.start_session()
         with (
             patch(
@@ -1147,6 +1175,7 @@ class SupervisedPaperSessionTest(unittest.TestCase):
         self.assertNotIn("optimizer_inputs", response.text)
 
     def test_target_endpoint_rejects_malformed_optimizer_details(self):
+        self.configure_mean_variance_strategy()
         supervised = self.start_session()
         engine = _engines[str((Path(self.temp_dir.name) / "quantlab.db").resolve())]
         now = datetime.now(timezone.utc)
@@ -1190,7 +1219,74 @@ class SupervisedPaperSessionTest(unittest.TestCase):
         self.assertEqual(response.status_code, 403, response.text)
         self.assertEqual(response.json()["detail"], "paper target snapshot is unavailable")
 
+    def test_target_endpoint_binds_optimizer_details_to_saved_strategy(self):
+        self.configure_mean_variance_strategy()
+        supervised = self.start_session()
+        engine = _engines[str((Path(self.temp_dir.name) / "quantlab.db").resolve())]
+        now = datetime.now(timezone.utc)
+        snapshot_id = str(uuid4())
+        snapshot = main.SupervisedPaperTargetSnapshot(
+            id=snapshot_id,
+            session_id=supervised["id"],
+            signal_session=SIGNAL_SESSION,
+            strategy_id=self.strategy["id"],
+            strategy_version=self.strategy["version"],
+            strategy_name=self.strategy["name"],
+            status="calculated",
+            weights={"AAA": 0.1},
+            cash_weight=0.9,
+            rights_lineage=self.target_lineage(),
+            planned_order_ids=[],
+            optimizer_diagnostics={
+                "expected_return_5d": 0.01,
+                "expected_risk_5d": 0.02,
+                "turnover_fraction": 0.1,
+                "estimated_cost_fraction": 0.0,
+                "actual_sector_exposure": {"Technology": 0.0},
+                "target_sector_exposure": {"Technology": 0.1},
+                "sector_classifications": {"AAA": {"Technology": 1.0}},
+            },
+            optimizer_inputs=self.optimizer_inputs(),
+            durable_order_intent_ids=[],
+            error=None,
+            created_at=now,
+            updated_at=now,
+        )
+        with Session(engine) as db:
+            db.add(snapshot)
+            db.commit()
+
+        endpoint = f"/api/paper-trading/accounts/{self.account['id']}/target"
+        response = self.client.get(endpoint)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["optimizer_inputs"], self.optimizer_inputs())
+
+        tampered_inputs = self.optimizer_inputs()
+        tampered_inputs["constraints"]["turnover_penalty"] = 0.75
+        with Session(engine) as db:
+            saved = db.get(main.SupervisedPaperTargetSnapshot, snapshot_id)
+            saved.optimizer_inputs = tampered_inputs
+            db.commit()
+        response = self.client.get(endpoint)
+        self.assertEqual(response.status_code, 403, response.text)
+
+        with Session(engine) as db:
+            saved = db.get(main.SupervisedPaperTargetSnapshot, snapshot_id)
+            saved.optimizer_inputs = self.optimizer_inputs()
+            saved.strategy_version += 1
+            db.commit()
+        response = self.client.get(endpoint)
+        self.assertEqual(response.status_code, 403, response.text)
+
+        with Session(engine) as db:
+            saved_session = db.get(main.SupervisedPaperSession, supervised["id"])
+            saved_session.strategy_config = {"invalid": "legacy settings"}
+            db.commit()
+        response = self.client.get(endpoint)
+        self.assertEqual(response.status_code, 403, response.text)
+
     def test_target_endpoint_rejects_inconsistent_optimizer_snapshot(self):
+        self.configure_mean_variance_strategy()
         supervised = self.start_session()
         engine = _engines[str((Path(self.temp_dir.name) / "quantlab.db").resolve())]
         now = datetime.now(timezone.utc)
@@ -1320,6 +1416,7 @@ class SupervisedPaperSessionTest(unittest.TestCase):
                     self.assertEqual(response.status_code, 403, response.text)
 
     def test_target_endpoint_accepts_core_optimizer_rounding_tolerances(self):
+        self.configure_mean_variance_strategy()
         supervised = self.start_session()
         engine = _engines[str((Path(self.temp_dir.name) / "quantlab.db").resolve())]
         inputs = self.optimizer_inputs()
