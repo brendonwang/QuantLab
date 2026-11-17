@@ -14,6 +14,10 @@ test("settings diagnostics loading state is announced to assistive technology", 
   assert.match(source, /<div className="settings-state" role="status" aria-live="polite">Loading local diagnostics/);
 });
 
+test("failed diagnostics refresh labels the retained snapshot as stale", () => {
+  assert.match(source, /\{logRefreshError && <p className="error-banner" role="alert">\{logRefreshError\} Showing the last successful diagnostics and service log; they may be stale\.<\/p>\}/);
+});
+
 test("storage table has an accessible caption and column headers", () => {
   const wrapper = source.match(/<div className="table-scroll"([^>]*)><table>(.*?)<\/table><\/div>/s);
   assert.ok(wrapper, "storage table must have a scroll wrapper");

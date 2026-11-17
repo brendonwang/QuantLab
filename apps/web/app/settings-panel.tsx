@@ -334,7 +334,7 @@ export default function SettingsPanel() {
         <p className="settings-state">Clearing removes the current service log; new entries may appear while QuantLab is running.</p>
         <button type="button" className="market-button secondary" onClick={() => void refreshDiagnostics()} disabled={logClearBusy || logRefreshBusy || credentialBusy || riskBusy}>{logRefreshBusy ? "Refreshing…" : "Refresh diagnostics and log"}</button>
         <button type="button" className="market-button secondary" onClick={() => void clearServiceLog()} disabled={logClearBusy || logRefreshBusy || credentialBusy || riskBusy || storageBusy}>{logClearBusy ? "Clearing…" : "Clear service log"}</button>
-        {logRefreshError && <p className="error-banner" role="alert">{logRefreshError}</p>}
+        {logRefreshError && <p className="error-banner" role="alert">{logRefreshError} Showing the last successful diagnostics and service log; they may be stale.</p>}
         {logClearError && <p className="error-banner" role="alert">{logClearError}</p>}
         {logClearStatus && <p className="settings-state" role="status">{logClearStatus}</p>}
         {diagnostics.log.lines.length ? <pre className="settings-log">{diagnostics.log.lines.join("\n")}</pre> : <p className="settings-state">No service log has been written yet.</p>}
