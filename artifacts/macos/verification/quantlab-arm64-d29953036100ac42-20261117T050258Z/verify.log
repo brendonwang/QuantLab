@@ -1,0 +1,4 @@
+COMMAND=./.venv/bin/python scripts/verify_macos_arm64.py --source-sha d29953036100ac42bc542f779bd42031ad833827
+PASS: local paper lifecycle fixture=QLARM64 account=f46e3f1b-07ae-433c-8720-3fcb0976a49a rejected=arm64-stop-before-restart,arm64-stop-after-restart accepted=arm64-accepted-next-session signal=2024-01-02 eligible=2024-01-03 data=2024-01-03 raw_open_fill=229.040000 position_mark=227.310000 cash=9770.960000 equity=9998.270000
+PASS: optimizer, model load/inference, shared core, SQLite, DuckDB/Parquet, stored-market search, API startup, persistence, and shutdown APP_SOURCE_SHA=d29953036100ac42bc542f779bd42031ad833827 BUNDLE_SOURCE_SHA=d29953036100ac42bc542f779bd42031ad833827
+EXIT_CODE=0

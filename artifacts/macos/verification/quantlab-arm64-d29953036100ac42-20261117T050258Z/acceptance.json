@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "status": "passed",
+  "source_sha": "d29953036100ac42bc542f779bd42031ad833827",
+  "bundle_source_sha": "d29953036100ac42bc542f779bd42031ad833827",
+  "verified_at_utc": "2026-11-17T05:02:58Z",
+  "platform": "macOS ARM64",
+  "command": "./.venv/bin/python scripts/verify_macos_arm64.py --source-sha d29953036100ac42bc542f779bd42031ad833827",
+  "exit_code": 0,
+  "checks": [
+    "synthetic local-paper emergency-stop and next-session execution lifecycle",
+    "raw-open fill, stored-close position mark, cash and equity reconciliation",
+    "optimizer and model load/inference",
+    "shared quantlab_core, SQLite, DuckDB and Parquet",
+    "stored-market search",
+    "API startup, persistence across restart, and shutdown"
+  ],
+  "external_provider_requests": false,
+  "external_broker_orders": false,
+  "performance_claim": false,
+  "scope": "macOS ARM64 source-tree compatibility only; not Colab/Linux, packaged-app, browser, or release acceptance"
+}
