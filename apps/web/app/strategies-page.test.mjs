@@ -36,6 +36,33 @@ test("successful strategy creation reports a failed refresh and keeps loaded row
   assert.match(list, /strategies\.length === 0 && listError \?[\s\S]*?: <ul className="strategy-list">\{strategies\.map/);
 });
 
+test("strategy creation and updates announce accurate success and clear stale status", () => {
+  const page = readFileSync(new URL("./page.tsx", import.meta.url), "utf8");
+  const saveStrategy = page.match(/async function saveStrategy\(event: FormEvent<HTMLFormElement>\) \{([\s\S]*?)\n  \}/)?.[1];
+  const editStrategy = page.match(/function editStrategy\(strategy: Strategy\) \{([\s\S]*?)\n  \}/)?.[1];
+  const resetStrategyForm = page.match(/function resetStrategyForm\(\) \{([\s\S]*?)\n  \}/)?.[1];
+
+  assert.ok(saveStrategy);
+  assert.ok(editStrategy);
+  assert.ok(resetStrategyForm);
+  assert.match(saveStrategy, /setStrategySaveStatus\(""\)/);
+  assert.match(saveStrategy, /const successStatus = editingId === null \? "Strategy created\." : "Strategy updated\."/);
+  assert.match(saveStrategy, /await loadStrategies\(\);\s*setStrategySaveStatus\(successStatus\)/);
+  assert.match(editStrategy, /setStrategySaveStatus\(""\)/);
+  assert.match(resetStrategyForm, /setStrategySaveStatus\(""\)/);
+  assert.match(page, /\{strategySaveStatus && <div className="config-help" role="status" aria-live="polite">\{strategySaveStatus\}<\/div>\}/);
+});
+
+test("long strategy names wrap within their list card", () => {
+  const page = readFileSync(new URL("./page.tsx", import.meta.url), "utf8");
+  const css = readFileSync(new URL("./globals.css", import.meta.url), "utf8");
+  const nameInput = page.split('<input id="strategy-name"')[1]?.split("/>")[0];
+
+  assert.ok(nameInput);
+  assert.match(nameInput, /maxLength=\{200\}/);
+  assert.match(css, /\.strategy-copy strong\{[^}]*overflow-wrap:\s*anywhere/);
+});
+
 test("only strategy-list failures show the list retry action", () => {
   const page = readFileSync(new URL("./page.tsx", import.meta.url), "utf8");
   const listError = page.match(/\{listError && <div className="error-banner" role="alert">([\s\S]*?)<\/div>\}/)?.[1];

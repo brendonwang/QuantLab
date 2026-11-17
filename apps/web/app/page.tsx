@@ -34,6 +34,7 @@ export default function Home() {
   const [modelArtifactId, setModelArtifactId] = useState("");
   const [editingId, setEditingId] = useState<number | null>(null);
   const [formError, setFormError] = useState("");
+  const [strategySaveStatus, setStrategySaveStatus] = useState("");
   const [saving, setSaving] = useState(false);
   const [actionBusy, setActionBusy] = useState(false);
   const [activeSection, setActiveSection] = useState<"overview" | "strategies" | "market-data" | "backtesting" | "portfolio" | "paper-trading" | "research-models" | "settings">("overview");
@@ -130,6 +131,7 @@ export default function Home() {
   }, [loadModels, loadStrategies]);
 
   function editStrategy(strategy: Strategy) {
+    setStrategySaveStatus("");
     setEditingId(strategy.id);
     setName(strategy.name);
     setDescription(strategy.description ?? "");
@@ -142,6 +144,7 @@ export default function Home() {
   }
 
   function resetStrategyForm() {
+    setStrategySaveStatus("");
     setEditingId(null);
     setName("");
     setDescription("");
@@ -157,6 +160,7 @@ export default function Home() {
     const file = input.files?.[0];
     input.value = "";
     if (!file || eligibilityImportBusy.current) return;
+    setStrategySaveStatus("");
     eligibilityImportBusy.current = true;
     setEligibilityImporting(true);
     setEligibilityError("");
@@ -183,6 +187,7 @@ export default function Home() {
   async function saveStrategy(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (saving || eligibilityImportBusy.current || actionBusy || !name.trim()) return;
+    setStrategySaveStatus("");
     let config: Record<string, unknown>;
     try {
       const parsed: unknown = JSON.parse(configText);
@@ -192,6 +197,7 @@ export default function Home() {
       setFormError("Configuration must be a valid JSON object.");
       return;
     }
+    const successStatus = editingId === null ? "Strategy created." : "Strategy updated.";
     if (modelArtifactId) config.model_artifact_id = modelArtifactId;
     else delete config.model_artifact_id;
     setSaving(true);
@@ -207,6 +213,7 @@ export default function Home() {
       else await api.updateStrategy(editingId, payload);
       resetStrategyForm();
       await loadStrategies();
+      setStrategySaveStatus(successStatus);
     } catch (err) {
       setOperationError(err instanceof Error ? err.message : "Could not save strategy.");
     } finally {
@@ -216,6 +223,7 @@ export default function Home() {
 
   async function duplicateStrategy(strategy: Strategy) {
     if (saving || actionBusy || eligibilityImportBusy.current) return;
+    setStrategySaveStatus("");
     setActionBusy(true);
     setOperationError("");
     try {
@@ -230,6 +238,7 @@ export default function Home() {
 
   async function archiveStrategy(strategy: Strategy) {
     if (saving || actionBusy || eligibilityImportBusy.current || !window.confirm(`Archive "${strategy.name}"? It will be removed from the active strategy list.`)) return;
+    setStrategySaveStatus("");
     setActionBusy(true);
     setOperationError("");
     try {
@@ -264,7 +273,7 @@ export default function Home() {
       </aside>
 
       <section className="main-pane" id="overview">
-        <header className="topbar"><div className="mobile-brand">QuantLab</div><nav className="mobile-nav" aria-label="Mobile navigation" ref={mobileNavigationRef}><a className={activeSection === "overview" ? "active" : ""} aria-current={activeSection === "overview" ? "location" : undefined} href="#overview">Overview</a><a className={activeSection === "strategies" ? "active" : ""} aria-current={activeSection === "strategies" ? "location" : undefined} href="#strategies">Strategies</a><a className={activeSection === "market-data" ? "active" : ""} aria-current={activeSection === "market-data" ? "location" : undefined} href="#market-data">Market</a><a className={activeSection === "backtesting" ? "active" : ""} aria-current={activeSection === "backtesting" ? "location" : undefined} href="#backtesting">Backtest</a><a className={activeSection === "portfolio" ? "active" : ""} aria-current={activeSection === "portfolio" ? "location" : undefined} href="#portfolio">Portfolio</a><a className={activeSection === "paper-trading" ? "active" : ""} aria-current={activeSection === "paper-trading" ? "location" : undefined} href="#paper-trading">Paper</a><a className={activeSection === "research-models" ? "active" : ""} aria-current={activeSection === "research-models" ? "location" : undefined} href="#research-models">Models</a><a className={activeSection === "settings" ? "active" : ""} aria-current={activeSection === "settings" ? "location" : undefined} href="#settings">Settings</a></nav><div className="breadcrumb">Workspace <b>/</b> {sectionLabels[activeSection]}</div><div className="top-status"><i className={health === "online" ? "dot good" : health === "offline" ? "dot bad" : "dot"} />{health === "online" ? "Connected" : health === "offline" ? "API unavailable" : "Connecting"}</div></header>
+        <header className="topbar"><div className="mobile-brand">QuantLab</div><nav className="mobile-nav" aria-label="Mobile navigation" ref={mobileNavigationRef}><a className={activeSection === "overview" ? "active" : ""} aria-current={activeSection === "overview" ? "location" : undefined} href="#overview">Overview</a><a className={activeSection === "strategies" ? "active" : ""} aria-current={activeSection === "strategies" ? "location" : undefined} href="#strategies">Strategies</a><a className={activeSection === "market-data" ? "active" : ""} aria-current={activeSection === "market-data" ? "location" : undefined} href="#market-data">Market</a><a className={activeSection === "backtesting" ? "active" : ""} aria-current={activeSection === "backtesting" ? "location" : undefined} href="#backtesting">Backtest</a><a className={activeSection === "portfolio" ? "active" : ""} aria-current={activeSection === "portfolio" ? "location" : undefined} href="#portfolio">Portfolio</a><a className={activeSection === "paper-trading" ? "active" : ""} aria-current={activeSection === "paper-trading" ? "location" : undefined} href="#paper-trading">Paper</a><a className={activeSection === "research-models" ? "active" : ""} aria-current={activeSection === "research-models" ? "location" : undefined} href="#research-models">Models</a><a className={activeSection === "settings" ? "active" : ""} aria-current={activeSection === "settings" ? "location" : undefined} href="#settings">Settings</a></nav><div className="breadcrumb">Workspace <b>/</b> {sectionLabels[activeSection]}</div><div className="top-status" role="status" aria-live="polite"><i className={health === "online" ? "dot good" : health === "offline" ? "dot bad" : "dot"} />{health === "online" ? "Connected" : health === "offline" ? "API unavailable" : "Connecting"}</div></header>
         <div className="content">
           <div className="heading-row"><div><div className="eyebrow">RESEARCH WORKSPACE</div><h1 id="main-content" tabIndex={-1}>{sectionLabels[activeSection]}</h1><p className="subtitle">Portfolio performance and research activity.</p></div><div className="date-chip">LOCAL <span>·</span> RESEARCH</div></div>
 
@@ -308,6 +317,7 @@ export default function Home() {
                 <textarea id="strategy-config" className="config-editor" value={configText} onChange={(event) => { setConfigText(event.target.value); setEligibilityPreview(null); setEligibilityError(""); }} rows={7} spellCheck={false} aria-describedby="strategy-config-help" disabled={saving || eligibilityImporting} />
               <p className="config-help" id="strategy-config-help">Backtests snapshot this version and require `eligibility_source` plus `eligible_symbols_by_session` for each requested and warm-up session. For mean-variance allocation, set `allocation_method`, positive `risk_aversion`, and nonnegative `turnover_penalty`; optional cash, symbol, and point-in-time sector limits are supported. <a href="#backtesting">Configure a backtest</a>.</p>
                 {formError && <div className="form-error" role="alert">{formError}</div>}
+                {strategySaveStatus && <div className="config-help" role="status" aria-live="polite">{strategySaveStatus}</div>}
                 <button className="submit" type="submit" disabled={saving || actionBusy || eligibilityImporting || !name.trim()}>{saving ? "Saving…" : editingId === null ? "Create strategy" : "Save changes"}<span>↗</span></button>
                 {editingId !== null && <button className="cancel-edit" type="button" onClick={resetStrategyForm} disabled={saving || eligibilityImporting}>Cancel editing</button>}
               </form>

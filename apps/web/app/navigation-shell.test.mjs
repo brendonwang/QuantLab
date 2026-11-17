@@ -42,6 +42,20 @@ test("desktop and mobile shells use the QuantLab identity and document metadata"
   assert.match(layout, /description:\s*"Local quantitative trading research and paper trading workspace\."/);
 });
 
+test("API connection changes are announced politely only in the top bar", () => {
+  const page = readFileSync(new URL("./page.tsx", import.meta.url), "utf8");
+  const topStatus = page.match(/<div className="top-status"([^>]*)>([\s\S]*?)<\/div>/);
+  const sidebarStatus = page.match(/<div className="connection"([^>]*)>([\s\S]*?)<\/div>/);
+
+  assert.ok(topStatus);
+  assert.match(topStatus[1], /role="status"/);
+  assert.match(topStatus[1], /aria-live="polite"/);
+  assert.match(topStatus[2], /health === "online" \? "Connected"/);
+  assert.match(topStatus[2], /health === "offline" \? "API unavailable"/);
+  assert.ok(sidebarStatus);
+  assert.doesNotMatch(sidebarStatus[1], /role="status"|aria-live=/);
+});
+
 test("decorative shell and desktop navigation glyphs are hidden from assistive technology", () => {
   const page = readFileSync(new URL("./page.tsx", import.meta.url), "utf8");
   const navigation = page.match(/<nav aria-label="Main navigation">([\s\S]*?)<\/nav>/)?.[1];
