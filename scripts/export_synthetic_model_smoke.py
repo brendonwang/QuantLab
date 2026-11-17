@@ -9,13 +9,12 @@ import json
 import math
 import platform
 import re
-import subprocess
 import sys
 import tempfile
 from datetime import date
 from pathlib import Path
 
-from colab_browser_smoke import ROOT
+from colab_browser_smoke import ROOT, checked_out_source_revision
 
 SHA = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})\Z")
 
@@ -23,13 +22,7 @@ SHA = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})\Z")
 def export_smoke(source_revision: str, output_directory: Path) -> dict[str, object]:
     if not SHA.fullmatch(source_revision):
         raise ValueError("source revision must be a full lowercase Git SHA")
-    actual_revision = subprocess.run(
-        ["git", "rev-parse", "HEAD"],
-        cwd=ROOT,
-        check=True,
-        capture_output=True,
-        text=True,
-    ).stdout.strip()
+    actual_revision = checked_out_source_revision()
     if actual_revision != source_revision:
         raise ValueError("source revision does not match the checked-out HEAD")
     if not output_directory.is_absolute() or not re.fullmatch(

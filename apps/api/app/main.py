@@ -2913,6 +2913,7 @@ def _valid_tiingo_rights_review(review: Any) -> bool:
         return False
     try:
         parsed = urlsplit(terms_url)
+        parsed.port
         if (
             parsed.scheme != "https" or not parsed.hostname
             or not (
@@ -2920,6 +2921,7 @@ def _valid_tiingo_rights_review(review: Any) -> bool:
                 or parsed.hostname.casefold().endswith(".tiingo.com")
             )
             or parsed.username or parsed.password
+            or any(character.isspace() for character in terms_url)
         ):
             return False
         review_date = date.fromisoformat(reviewed_on)
@@ -2977,6 +2979,7 @@ def _valid_alpaca_rights_review(review: Any) -> bool:
         return False
     try:
         parsed = urlsplit(terms_url)
+        parsed.port
         if (
             parsed.scheme != "https" or not parsed.hostname
             or not (

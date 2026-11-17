@@ -2139,6 +2139,7 @@ class ColabBrowserSmokeTests(unittest.TestCase):
             exporter,
         )
         self.assertIn("run_training_job(", exporter)
+        self.assertIn("checked_out_source_revision()", exporter)
         self.assertIn('(stage / "dataset-manifest.json").write_bytes(dataset_manifest)', exporter)
         self.assertIn("metadata.get(\"source_revision\") != source_revision", exporter)
         self.assertIn("\"synthetic_only\": True", exporter)
@@ -4179,6 +4180,14 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         restart_market_data = source.split(
             "def check_synthetic_market_data_after_restart(", 1
         )[1].split("\ndef synthetic_model_bundle(", 1)[0]
+        self.assertIn(
+            "assert_synthetic_ohlcv_row(cells, expected_bars[0])", restart_market_data
+        )
+        self.assertIn(
+            "assert_synthetic_ohlcv_row(first_bar_cells, market_bars[0])", source
+        )
+        self.assertIn('"adjusted_open"', source)
+        self.assertIn('"adjusted_volume"', source)
         self.assertIn("bars_response.json() != expected_bars", restart_market_data)
         self.assertIn('quality.get("snapshot_sha256") != expected_fingerprint', restart_market_data)
         self.assertIn('page.goto(f"{BASE_URL}/#market-data"', restart_market_data)
@@ -4204,6 +4213,41 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         )
         self.assertIn("it does not verify provider rights or data provenance", panel_source)
         self.assertIn("“verified” is an operator attestation", panel_source)
+
+    def test_synthetic_ohlcv_row_assertion_checks_all_adjusted_values(self):
+        fields = (
+            "open",
+            "high",
+            "low",
+            "close",
+            "volume",
+            "adjusted_open",
+            "adjusted_high",
+            "adjusted_low",
+            "adjusted_close",
+            "adjusted_volume",
+        )
+        bar = {"session": "2024-01-02"}
+        bar.update({field: index + 1 for index, field in enumerate(fields)})
+        rendered = [bar["session"], *(str(bar[field]) for field in fields)]
+
+        class Cells:
+            def __init__(self, values):
+                self.values = values
+
+            def count(self):
+                return len(self.values)
+
+            def nth(self, index):
+                return SimpleNamespace(inner_text=lambda: str(self.values[index]))
+
+        SMOKE.assert_synthetic_ohlcv_row(Cells(rendered), bar)
+        for index in range(6, 11):
+            corrupted = rendered.copy()
+            corrupted[index] = str(float(corrupted[index]) + 1)
+            with self.subTest(column=index):
+                with self.assertRaisesRegex(RuntimeError, "persisted API bar"):
+                    SMOKE.assert_synthetic_ohlcv_row(Cells(corrupted), bar)
 
     def test_waits_until_the_requested_run_completes(self):
         page = FakePage(("Run #17 · Queued", "Run #17 · Completed"))

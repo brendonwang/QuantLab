@@ -5544,6 +5544,28 @@ class ApiTest(unittest.TestCase):
         ):
             self.assertFalse(_tiingo_rights_review_is_current(review))
 
+    def test_provider_rights_reviews_reject_invalid_terms_urls(self):
+        cases = (
+            (
+                json.loads(TIINGO_REVIEW),
+                main._valid_tiingo_rights_review,
+                "https://app.tiingo.com:invalid/tos/",
+            ),
+            (
+                json.loads(TIINGO_REVIEW),
+                main._valid_tiingo_rights_review,
+                "https://app.tiingo.com/tos path",
+            ),
+            (
+                json.loads(ALPACA_REVIEW),
+                main._valid_alpaca_rights_review,
+                "https://docs.alpaca.markets:invalid/terms",
+            ),
+        )
+        for review, validate, terms_url in cases:
+            with self.subTest(provider=review["provider"], terms_url=terms_url):
+                self.assertFalse(validate({**review, "terms_url": terms_url}))
+
     def test_market_data_full_refresh_flag_is_persisted_and_passed_to_core(self):
         token = "private-test-token"
         bar = DailyOHLCV("SPY", date(2024, 1, 2), 10, 12, 9, 11, 100, "Mock", "local")

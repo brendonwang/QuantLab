@@ -5,6 +5,7 @@ import { api, AlpacaMarketDataFeed, BackgroundJobStatus, DailyBar, HistoricalDat
 import { clearPendingIngestion, readPendingIngestion, savePendingIngestion } from "./market-data-pending.mjs";
 import { waitForIngestion } from "./market-data-polling.mjs";
 import { operatorRightsReviewCoverage } from "./market-data-provenance.mjs";
+import { marketDataErrorMessage } from "./market-data-errors.mjs";
 import styles from "./market-data-panel.module.css";
 import SectionHeading from "./section-heading";
 
@@ -14,13 +15,6 @@ const INGESTION_WAIT_WINDOW_MS = 60_000;
 const INGESTION_POLL_INTERVAL_MS = 1_000;
 const INGESTION_STATUS_REQUEST_TIMEOUT_MS = 15_000;
 const INGESTION_RECOVERY_WARNING = "Browser storage could not save this job's recovery state; keep this page open to check status.";
-
-function marketDataErrorMessage(error: unknown, fallback: string) {
-  if (error instanceof DOMException && error.name === "AbortError") {
-    return "The market data status request timed out.";
-  }
-  return error instanceof Error ? error.message : fallback;
-}
 
 function localDate(date: Date) {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
@@ -162,7 +156,7 @@ export default function MarketDataPanel({ onDemoCreated }: { onDemoCreated: (str
     } catch (err) {
       if (searchId === storedSearchId.current) {
         setStoredInstruments([]);
-        setSearchError(err instanceof Error ? err.message : "Could not search stored instruments.");
+        setSearchError(marketDataErrorMessage(err, "Could not search stored instruments."));
       }
     }
   }
@@ -174,7 +168,7 @@ export default function MarketDataPanel({ onDemoCreated }: { onDemoCreated: (str
     try {
       setQuality(await api.getMarketDataQuality(query.symbol, query.start, query.end));
     } catch (err) {
-      setQualityError(err instanceof Error ? err.message : "Could not load the data quality report.");
+      setQualityError(marketDataErrorMessage(err, "Could not load the data quality report."));
     }
   }
 
@@ -336,11 +330,11 @@ export default function MarketDataPanel({ onDemoCreated }: { onDemoCreated: (str
         await loadStoredData(query);
       } catch (err) {
         setError(
-          `The CSV was imported, but stored market data could not be refreshed: ${err instanceof Error ? err.message : "request failed"}`,
+          `The CSV was imported, but stored market data could not be refreshed: ${marketDataErrorMessage(err, "request failed")}`,
         );
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not import the market-data CSV.");
+      setError(marketDataErrorMessage(err, "Could not import the market-data CSV."));
     } finally {
       setBusy("");
     }
@@ -359,15 +353,15 @@ export default function MarketDataPanel({ onDemoCreated }: { onDemoCreated: (str
       try {
         setBars(await api.getMarketData(symbol.trim(), start, end));
       } catch (err) {
-        setError(`Demo and strategy were saved, but market data could not be refreshed: ${err instanceof Error ? err.message : "request failed"}`);
+        setError(`Demo and strategy were saved, but market data could not be refreshed: ${marketDataErrorMessage(err, "request failed")}`);
       }
       try {
         setQuality(await api.getMarketDataQuality(symbol.trim(), start, end));
       } catch (err) {
-        setQualityError(err instanceof Error ? err.message : "Could not load the data quality report.");
+        setQualityError(marketDataErrorMessage(err, "Could not load the data quality report."));
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not create the synthetic demo.");
+      setError(marketDataErrorMessage(err, "Could not create the synthetic demo."));
     } finally { setBusy(""); }
   }
 

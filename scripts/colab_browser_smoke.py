@@ -333,6 +333,34 @@ def restart_smoke_api(
         raise
 
 
+def assert_synthetic_ohlcv_row(cells, bar) -> None:
+    fields = (
+        "open",
+        "high",
+        "low",
+        "close",
+        "volume",
+        "adjusted_open",
+        "adjusted_high",
+        "adjusted_low",
+        "adjusted_close",
+        "adjusted_volume",
+    )
+    if (
+        cells.count() != len(fields) + 1
+        or cells.nth(0).inner_text().strip() != bar["session"]
+        or not all(
+            isclose(
+                float(cells.nth(index + 1).inner_text()),
+                float(bar[field]),
+                rel_tol=1e-12,
+            )
+            for index, field in enumerate(fields)
+        )
+    ):
+        raise RuntimeError("Market Data UI OHLCV row does not match the persisted API bar.")
+
+
 def check_synthetic_market_data_after_restart(page, expected_bars, expected_fingerprint) -> None:
     market_data_path = "/api/market-data/QLSMOKE"
     market_data_range = {"start": "2019-10-01", "end": "2024-02-02"}
@@ -373,21 +401,7 @@ def check_synthetic_market_data_after_restart(page, expected_bars, expected_fing
     if rows.count() < 2:
         raise RuntimeError("Market Data did not render persisted OHLCV rows after API restart.")
     cells = rows.nth(1).locator("td")
-    first_bar = expected_bars[0]
-    if (
-        cells.count() != 6
-        or cells.nth(0).inner_text().strip() != first_bar["session"]
-        or not all(
-            isclose(
-                float(cells.nth(index + 1).inner_text()),
-                float(first_bar[field]),
-                rel_tol=1e-12,
-            )
-            for index, field in enumerate(("open", "high", "low", "close"))
-        )
-        or int(cells.nth(5).inner_text()) != first_bar["volume"]
-    ):
-        raise RuntimeError("Market Data UI does not match the persisted OHLCV row after restart.")
+    assert_synthetic_ohlcv_row(cells, expected_bars[0])
 
 
 def check_synthetic_demo_strategy_after_restart(page, expected_snapshot: str) -> None:
@@ -3657,23 +3671,7 @@ def main() -> None:
                             )
                         market_bars = market_response.json()
                         first_bar_cells = ohlcv_rows.nth(1).locator("td")
-                        first_bar = market_bars[0]
-                        if (
-                            first_bar_cells.count() != 6
-                            or first_bar_cells.nth(0).inner_text().strip() != first_bar["session"]
-                            or not all(
-                                isclose(
-                                    float(first_bar_cells.nth(index + 1).inner_text()),
-                                    float(first_bar[field]),
-                                    rel_tol=1e-12,
-                                )
-                                for index, field in enumerate(("open", "high", "low", "close"))
-                            )
-                            or int(first_bar_cells.nth(5).inner_text()) != first_bar["volume"]
-                        ):
-                            raise RuntimeError(
-                                "Market Data OHLCV table does not match the persisted API row."
-                            )
+                        assert_synthetic_ohlcv_row(first_bar_cells, market_bars[0])
                         page.get_by_role("region", name="Strategies list").get_by_text(
                             "Synthetic momentum demo QLSMOKE 2019-10-01 to 2024-02-02"
                         ).wait_for(timeout=30000)
