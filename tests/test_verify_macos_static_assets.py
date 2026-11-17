@@ -3,8 +3,8 @@ from __future__ import annotations
 import sys
 from io import BytesIO
 from pathlib import Path
-from urllib.error import HTTPError
 from unittest.mock import Mock, call
+from urllib.error import HTTPError
 
 import pytest
 

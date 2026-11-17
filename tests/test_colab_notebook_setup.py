@@ -1671,11 +1671,13 @@ class ColabNotebookSetupTests(unittest.TestCase):
             targeted_browser_instructions,
         )
         self.assertIn(
-            "Reuse an existing static export only when compatibility with the pinned full source SHA is already established",
+            "Reuse an existing static export only when compatibility with the pinned "
+            "full source SHA is already established",
             targeted_browser_instructions,
         )
         self.assertIn(
-            "If no compatible export is established or the export is missing, run the static build/export-validation cell in Colab at the pinned source SHA.",
+            "If no compatible export is established or the export is missing, run the "
+            "static build/export-validation cell in Colab at the pinned source SHA.",
             targeted_browser_instructions,
         )
         self.assertIn(
