@@ -1,0 +1,18 @@
+{
+  "source_sha": "fedeb2fc2e0e94704e403bdbff96b867d12ea572",
+  "bundle_source_sha": "fedeb2fc2e0e94704e403bdbff96b867d12ea572",
+  "platform": "macOS ARM64",
+  "status": "passed",
+  "run_log": "run-host.txt",
+  "run_log_sha256": "27c5e9a096f5c8f82a7f6d52526e18fe71503e77c9033f074c932dfcd96863d7",
+  "coverage": [
+    "synthetic local paper lifecycle and persistence",
+    "optimizer and model load/inference",
+    "shared quantlab_core imports",
+    "SQLite compatibility",
+    "DuckDB and Parquet persistence",
+    "local API startup, restart, and shutdown"
+  ],
+  "provider_or_broker_calls": false,
+  "sandboxed_attempt": "run.txt failed before API startup because localhost binding was denied; run-host.txt passed with localhost-only escalation"
+}
