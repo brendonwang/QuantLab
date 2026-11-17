@@ -7,6 +7,7 @@ import socket
 import subprocess
 import tempfile
 import unittest
+import zipfile
 from dataclasses import asdict, replace
 from datetime import date, timedelta
 from math import sqrt
@@ -81,6 +82,88 @@ def make_packaged_service_cli(root: Path, source_revision: str) -> tuple[Path, P
         json.dumps(manifest) + "\n", encoding="utf-8"
     )
     return service_cli, static_dir
+
+
+def make_synthetic_model_smoke_archive(
+    root: Path,
+    source_revision: str,
+    *,
+    receipt_source_sha: str | None = None,
+    metadata_source_sha: str | None = None,
+    archive_result_bytes: bytes | None = None,
+    extra_member: tuple[str, bytes] | None = None,
+):
+    files = {"bars.parquet": "b" * 64, "eligibility.parquet": "c" * 64}
+    manifest = {
+        "format": "quantlab-synthetic-training-dataset-v1",
+        "provider": "synthetic",
+        "eligibility_source": "all non-benchmark generated symbols per session",
+        "generator": {
+            "name": "quantlab_core.synthetic_daily_bars",
+            "seed": 42,
+            "symbols": ["AAA", "SPY"],
+            "sessions": ["2022-01-03"],
+            "eligibility_policy": "all_non_benchmark_symbols_each_session",
+        },
+        "files": files,
+    }
+    manifest_bytes = (
+        json.dumps(manifest, sort_keys=True, separators=(",", ":"), allow_nan=False) + "\n"
+    ).encode()
+    manifest_sha = hashlib.sha256(manifest_bytes).hexdigest()
+    bundle = b"synthetic Ridge bundle fixture"
+    bundle_sha = hashlib.sha256(bundle).hexdigest()
+    job = {
+        "job_id": "quantlab-ridge-synthetic-smoke",
+        "model": {"type": "ridge", "alpha": 1.0},
+        "target": {"name": "absolute_five_session_open_to_open_return"},
+        "dataset": {"provider": "synthetic", "manifest_sha256": manifest_sha},
+    }
+    metadata = {
+        "source_revision": metadata_source_sha or source_revision,
+        "model_type": "ridge",
+        "training_job": job,
+        "validation_mse": 0.0,
+    }
+    result = {
+        "job_id": job["job_id"],
+        "model_type": "ridge",
+        "settings": job["model"],
+        "train_rows": 132,
+        "validation_rows": 98,
+        "validation_mse": 0.0,
+        "model_bundle_sha256": bundle_sha,
+        "dataset_manifest_sha256": manifest_sha,
+        "input_files_sha256": files,
+    }
+    result_bytes = (
+        json.dumps(result, sort_keys=True, separators=(",", ":"), allow_nan=False) + "\n"
+    ).encode()
+    receipt = {
+        "format": "quantlab-synthetic-model-smoke-v1",
+        "source_sha": receipt_source_sha or source_revision,
+        "model_type": "ridge",
+        "target": job["target"]["name"],
+        "synthetic_only": True,
+        "performance_claim": False,
+        "training_result_import": (
+            "not attempted by exporter; synthetic import remains unverified; "
+            "provider-backed import remains rights-gated"
+        ),
+        "synthetic_fixture_manifest_sha256": manifest_sha,
+        "training_result_sha256": hashlib.sha256(result_bytes).hexdigest(),
+        "model_bundle_sha256": bundle_sha,
+    }
+    receipt_bytes = (json.dumps(receipt, sort_keys=True, indent=2) + "\n").encode()
+    archive_path = root / "model-smoke.zip"
+    with zipfile.ZipFile(archive_path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("model.qmodel", bundle)
+        archive.writestr("training-result.json", archive_result_bytes or result_bytes)
+        archive.writestr("dataset-manifest.json", manifest_bytes)
+        archive.writestr("smoke-result.json", receipt_bytes)
+        if extra_member is not None:
+            archive.writestr(*extra_member)
+    return archive_path, metadata, (bundle, manifest_bytes, result_bytes)
 
 
 class FakeStatus:
@@ -344,6 +427,87 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         self.assertIn("--synthetic-hyperparameter-search-report", source)
         self.assertIn("args.synthetic_hyperparameter_search_report", source)
         self.assertIn("--synthetic-model-comparison-directory", source)
+
+    def test_targeted_research_models_accepts_the_single_model_smoke_archive(self):
+        source = TARGETED_SCRIPT.read_text(encoding="utf-8")
+        flow = source.split("def check_research_models(", 1)[1].split(
+            "\ndef load_synthetic_model_smoke_archive(", 1
+        )[0]
+        for expected in (
+            "load_synthetic_model_smoke_archive(",
+            "if comparison_manifest is not None and training_result_bytes is not None:",
+            "if comparison_report is not None:",
+            "Imported synthetic training result changed after persistence",
+            '"targets" in payload',
+            '"weights" in payload',
+            "/api/paper-trading/accounts",
+            "simulated_accounts",
+            "broker_order_intents",
+            "supervised_paper_target_snapshots",
+        ):
+            with self.subTest(browser_contract=expected):
+                self.assertIn(expected, flow)
+        self.assertEqual(flow.count("assert_no_orders_or_targets()"), 3)
+        self.assertIn("--synthetic-model-smoke-archive", source)
+        self.assertIn("args.synthetic_model_smoke_archive", source)
+
+    def test_synthetic_model_smoke_archive_loader_checks_receipt_hashes_and_provenance(self):
+        source_revision = "a" * 40
+        with tempfile.TemporaryDirectory() as temporary:
+            archive_path, metadata, expected = make_synthetic_model_smoke_archive(
+                Path(temporary), source_revision
+            )
+            with patch("quantlab_core.load_model_bundle", return_value=(None, metadata)):
+                self.assertEqual(
+                    TARGETED.load_synthetic_model_smoke_archive(
+                        archive_path, source_revision
+                    ),
+                    expected,
+                )
+
+    def test_synthetic_model_smoke_archive_loader_rejects_mismatches_and_malformed_members(self):
+        source_revision = "b" * 40
+        cases = (
+            (
+                {"receipt_source_sha": "c" * 40},
+                "receipt provenance is invalid",
+            ),
+            (
+                {"metadata_source_sha": "c" * 40},
+                "bundle provenance does not match",
+            ),
+            (
+                {"archive_result_bytes": b"tampered result"},
+                "archive digest mismatch",
+            ),
+            (
+                {"extra_member": ("unexpected.txt", b"unexpected")},
+                "archive members are invalid",
+            ),
+        )
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            for index, (changes, error) in enumerate(cases):
+                with self.subTest(error=error):
+                    case_directory = root / str(index)
+                    case_directory.mkdir()
+                    archive_path, metadata, _ = make_synthetic_model_smoke_archive(
+                        case_directory, source_revision, **changes
+                    )
+                    with patch(
+                        "quantlab_core.load_model_bundle", return_value=(None, metadata)
+                    ):
+                        with self.assertRaisesRegex(ValueError, error):
+                            TARGETED.load_synthetic_model_smoke_archive(
+                                archive_path, source_revision
+                            )
+
+            malformed_archive = root / "malformed.zip"
+            malformed_archive.write_bytes(b"not a zip")
+            with self.assertRaisesRegex(ValueError, "archive is invalid"):
+                TARGETED.load_synthetic_model_smoke_archive(
+                    malformed_archive, source_revision
+                )
 
     def test_targeted_manifest_registration_uses_the_ui(self):
         source = TARGETED_SCRIPT.read_text(encoding="utf-8")

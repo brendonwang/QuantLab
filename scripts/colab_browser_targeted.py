@@ -7,10 +7,12 @@ import os
 import platform
 import re
 import socket
+import sqlite3
 import subprocess
 import sys
 import tempfile
 import time
+import zipfile
 from pathlib import Path
 from urllib.error import URLError
 from urllib.parse import parse_qs, urlsplit
@@ -4395,6 +4397,7 @@ def check_research_models(
     page, base_url: str, process, env: dict[str, str], log_path: Path, signal_date: str,
     comparison_directory: Path | None = None,
     synthetic_search_report: Path | None = None,
+    synthetic_model_smoke_archive: Path | None = None,
 ):
     from datetime import date, timedelta
     from math import isclose, isfinite
@@ -4413,6 +4416,7 @@ def check_research_models(
         comparison_manifest = None
         comparison_report = None
         training_result_bytes = None
+        imported_training_result_payload = None
         synthetic_search_payload = None
         synthetic_search_path = None
         imported_search_payload = None
@@ -4458,6 +4462,10 @@ def check_research_models(
                 raise AssertionError(
                     "Synthetic HPO must be scoped to the registered T061 training result"
                 )
+            if imported_training_result_payload is not None and synthetic_results != [
+                imported_training_result_payload
+            ]:
+                raise AssertionError("Imported synthetic training result changed after persistence")
 
             source_runs = provider_search.locator("#search-source-experiment option")
             if (
@@ -4619,7 +4627,13 @@ def check_research_models(
             synthetic_search_path = Path(temporary) / "synthetic-hyperparameter-search.json"
             synthetic_search_path.write_bytes(report_bytes)
 
-        if comparison_directory is None:
+        if synthetic_model_smoke_archive is not None:
+            bundle, comparison_manifest, training_result_bytes = (
+                load_synthetic_model_smoke_archive(
+                    synthetic_model_smoke_archive, source_revision
+                )
+            )
+        elif comparison_directory is None:
             bundle = synthetic_model_bundle(source_revision)
         else:
             includes_search_report = (
@@ -4641,6 +4655,8 @@ def check_research_models(
             "Content integrity validated · provenance unverified"
         ).wait_for(timeout=30000)
         artifact_id = imported.locator("code").first.inner_text()
+        if artifact_id != hashlib.sha256(bundle).hexdigest():
+            raise AssertionError("Synthetic model import returned an invalid ID.")
         with page.expect_response(
             lambda response: response.url.endswith(
                 f"/api/models/{artifact_id}/register"
@@ -4693,6 +4709,8 @@ def check_research_models(
                 or payload.get("provenance_verified") is not False
                 or payload.get("data_freshness_verified") is not False
                 or payload.get("eligibility_source_verified") is not False
+                or "targets" in payload
+                or "weights" in payload
                 or len(payload.get("predictions", [])) != 1
                 or payload["predictions"][0].get("symbol") != "QLTARGET"
             ):
@@ -4715,7 +4733,26 @@ def check_research_models(
                 raise AssertionError("Synthetic forecast did not return the eligible symbol")
             return value
 
+        def assert_no_orders_or_targets():
+            accounts = page.request.get(f"{base_url}/api/paper-trading/accounts")
+            if accounts.status != 200 or accounts.json() != []:
+                raise AssertionError("Synthetic model inference created a paper account or target")
+            with sqlite3.connect(Path(env["QUANTLAB_DATA_DIR"]) / "quantlab.db") as database:
+                counts = tuple(
+                    database.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
+                    for table in (
+                        "simulated_accounts",
+                        "broker_order_intents",
+                        "supervised_paper_target_snapshots",
+                    )
+                )
+            if counts != (0, 0, 0):
+                raise AssertionError(
+                    "Synthetic model inference persisted paper accounts, orders, or targets"
+                )
+
         first_prediction = run_forecast()
+        assert_no_orders_or_targets()
         inference.get_by_label("ELIGIBILITY SOURCE").fill("changed synthetic browser fixture")
         if inference.get_by_role("status").count():
             raise AssertionError("Editing inference input left a stale forecast visible")
@@ -4723,19 +4760,16 @@ def check_research_models(
 
         comparison_artifact_id = None
         training_result_artifact_id = None
-        if (
-            comparison_manifest is not None
-            and training_result_bytes is not None
-            and comparison_report is not None
-        ):
+        if comparison_manifest is not None and training_result_bytes is not None:
             manifest_sha256 = hashlib.sha256(comparison_manifest).hexdigest()
             manifest_files = json.loads(comparison_manifest).get("files")
             manifest_path = Path(temporary) / "dataset-manifest.json"
             training_result_path = Path(temporary) / "training-result.json"
-            report_path = Path(temporary) / "model-comparison.json"
             manifest_path.write_bytes(comparison_manifest)
             training_result_path.write_bytes(training_result_bytes)
-            report_path.write_bytes(comparison_report)
+            if comparison_report is not None:
+                report_path = Path(temporary) / "model-comparison.json"
+                report_path.write_bytes(comparison_report)
 
             training_manifest_section = section.get_by_role(
                 "region", name="Training manifest registration"
@@ -4777,6 +4811,7 @@ def check_research_models(
                     f"HTTP {imported_training_result.value.status}"
                 )
             training_result_payload = imported_training_result.value.json()
+            imported_training_result_payload = training_result_payload
             training_result_artifact_id = training_result_payload.get("artifact_id")
             if (
                 training_result_payload.get("verification_status") != "unverified"
@@ -4905,42 +4940,43 @@ def check_research_models(
 
                 assert_synthetic_search_visible()
 
-            comparison_section = section.get_by_role(
-                "region", name="Model comparison reports"
-            )
-            with page.expect_response(
-                lambda response: response.url.endswith("/api/model-comparisons/import")
-                and response.request.method == "POST"
-            ) as imported_comparison:
-                comparison_section.locator("#model-comparison-report").set_input_files(
-                    str(report_path)
+            if comparison_report is not None:
+                comparison_section = section.get_by_role(
+                    "region", name="Model comparison reports"
                 )
-            if imported_comparison.value.status != 201:
-                raise AssertionError(
-                    "Synthetic comparison import failed: "
-                    f"HTTP {imported_comparison.value.status}"
-                )
-            imported_payload = imported_comparison.value.json()
-            imported_report = imported_payload.get("report", {})
-            if (
-                imported_report.get("format") != "quantlab-model-comparison-synthetic-v1"
-                or imported_report.get("data_status")
-                != "synthetic_only_not_market_evidence"
-                or "license_review" in imported_report
-                or imported_report.get("dataset_manifest_sha256") != manifest_sha256
-                or imported_report.get("input_files_sha256")
-                != json.loads(comparison_manifest).get("files")
-            ):
-                raise AssertionError("Imported synthetic comparison provenance is invalid.")
-            comparison_artifact_id = imported_payload.get("artifact_id")
-            if not isinstance(comparison_artifact_id, str) or not re.fullmatch(
-                r"[0-9a-f]{64}", comparison_artifact_id
-            ):
-                raise AssertionError("Imported synthetic comparison ID is invalid.")
-            comparison_section.get_by_text(
-                "Generated synthetic report · diagnostics only · not market evidence",
-                exact=True,
-            ).wait_for(timeout=30000)
+                with page.expect_response(
+                    lambda response: response.url.endswith("/api/model-comparisons/import")
+                    and response.request.method == "POST"
+                ) as imported_comparison:
+                    comparison_section.locator("#model-comparison-report").set_input_files(
+                        str(report_path)
+                    )
+                if imported_comparison.value.status != 201:
+                    raise AssertionError(
+                        "Synthetic comparison import failed: "
+                        f"HTTP {imported_comparison.value.status}"
+                    )
+                imported_payload = imported_comparison.value.json()
+                imported_report = imported_payload.get("report", {})
+                if (
+                    imported_report.get("format") != "quantlab-model-comparison-synthetic-v1"
+                    or imported_report.get("data_status")
+                    != "synthetic_only_not_market_evidence"
+                    or "license_review" in imported_report
+                    or imported_report.get("dataset_manifest_sha256") != manifest_sha256
+                    or imported_report.get("input_files_sha256")
+                    != json.loads(comparison_manifest).get("files")
+                ):
+                    raise AssertionError("Imported synthetic comparison provenance is invalid.")
+                comparison_artifact_id = imported_payload.get("artifact_id")
+                if not isinstance(comparison_artifact_id, str) or not re.fullmatch(
+                    r"[0-9a-f]{64}", comparison_artifact_id
+                ):
+                    raise AssertionError("Imported synthetic comparison ID is invalid.")
+                comparison_section.get_by_text(
+                    "Generated synthetic report · diagnostics only · not market evidence",
+                    exact=True,
+                ).wait_for(timeout=30000)
 
         page.reload(wait_until="domcontentloaded")
         section = page.locator("#research-models")
@@ -5021,12 +5057,175 @@ def check_research_models(
         restarted_prediction = run_forecast()
         if not isclose(restarted_prediction, first_prediction, rel_tol=0, abs_tol=0):
             raise AssertionError("Forecast changed after API restart")
+        assert_no_orders_or_targets()
     except Exception:
         if process.poll() is None:
             process.terminate()
             process.wait(timeout=10)
         raise
     return process
+
+
+def load_synthetic_model_smoke_archive(
+    archive_path: Path, source_revision: str
+) -> tuple[bytes, bytes, bytes]:
+    from math import isfinite
+
+    from quantlab_core import load_model_bundle
+    from quantlab_core.model_bundle import MAX_MODEL_BUNDLE_BYTES
+    from quantlab_core.training_run import _load_dataset_manifest
+
+    if not FULL_GIT_SHA.fullmatch(source_revision):
+        raise ValueError("synthetic model smoke requires a full lowercase source SHA")
+    if archive_path.is_symlink() or not archive_path.is_file():
+        raise ValueError("synthetic model smoke archive must be a regular non-symlink file")
+    if archive_path.stat().st_size > MAX_MODEL_BUNDLE_BYTES + 4 * 64 * 1024:
+        raise ValueError("synthetic model smoke archive exceeds the size limit")
+
+    expected_members = {
+        "dataset-manifest.json",
+        "model.qmodel",
+        "smoke-result.json",
+        "training-result.json",
+    }
+    member_limits = {
+        "dataset-manifest.json": 64 * 1024,
+        "model.qmodel": MAX_MODEL_BUNDLE_BYTES,
+        "smoke-result.json": 64 * 1024,
+        "training-result.json": 64 * 1024,
+    }
+    try:
+        with zipfile.ZipFile(archive_path) as archive:
+            infos = archive.infolist()
+            names = [info.filename for info in infos]
+            if len(names) != len(set(names)) or set(names) != expected_members:
+                raise ValueError("synthetic model smoke archive members are invalid")
+            if any(
+                info.flag_bits & 1
+                or not 0 < info.file_size <= member_limits[info.filename]
+                for info in infos
+            ):
+                raise ValueError("synthetic model smoke archive member size is invalid")
+            files = {info.filename: archive.read(info) for info in infos}
+    except (OSError, zipfile.BadZipFile, RuntimeError) as error:
+        raise ValueError("synthetic model smoke archive is invalid") from error
+
+    def read_json_object(data: bytes, label: str) -> dict:
+        def unique_object(pairs):
+            result = {}
+            for key, value in pairs:
+                if key in result:
+                    raise ValueError("duplicate JSON key")
+                result[key] = value
+            return result
+
+        def reject_constant(value):
+            raise ValueError(f"invalid JSON constant: {value}")
+
+        try:
+            value = json.loads(
+                data,
+                object_pairs_hook=unique_object,
+                parse_constant=reject_constant,
+            )
+        except (UnicodeDecodeError, json.JSONDecodeError, RecursionError, ValueError) as error:
+            raise ValueError(f"{label} must be a valid JSON object") from error
+        if not isinstance(value, dict):
+            raise ValueError(f"{label} must be a valid JSON object")
+        return value
+
+    receipt = read_json_object(files["smoke-result.json"], "smoke receipt")
+    expected_receipt_fields = {
+        "format",
+        "source_sha",
+        "model_type",
+        "target",
+        "synthetic_only",
+        "performance_claim",
+        "training_result_import",
+        "synthetic_fixture_manifest_sha256",
+        "training_result_sha256",
+        "model_bundle_sha256",
+    }
+    if (
+        set(receipt) != expected_receipt_fields
+        or receipt.get("format") != "quantlab-synthetic-model-smoke-v1"
+        or receipt.get("source_sha") != source_revision
+        or receipt.get("model_type") != "ridge"
+        or receipt.get("synthetic_only") is not True
+        or receipt.get("performance_claim") is not False
+        or receipt.get("training_result_import")
+        != (
+            "not attempted by exporter; synthetic import remains unverified; "
+            "provider-backed import remains rights-gated"
+        )
+    ):
+        raise ValueError("synthetic model smoke receipt provenance is invalid")
+
+    bundle = files["model.qmodel"]
+    result_bytes = files["training-result.json"]
+    manifest_bytes = files["dataset-manifest.json"]
+    bundle_sha = hashlib.sha256(bundle).hexdigest()
+    result_sha = hashlib.sha256(result_bytes).hexdigest()
+    manifest_sha = hashlib.sha256(manifest_bytes).hexdigest()
+    if (
+        receipt.get("model_bundle_sha256") != bundle_sha
+        or receipt.get("training_result_sha256") != result_sha
+        or receipt.get("synthetic_fixture_manifest_sha256") != manifest_sha
+    ):
+        raise ValueError("synthetic model smoke archive digest mismatch")
+
+    _, metadata = load_model_bundle(bundle)
+    if (
+        not isinstance(metadata, dict)
+        or metadata.get("source_revision") != source_revision
+        or metadata.get("model_type") != "ridge"
+        or not isinstance(metadata.get("training_job"), dict)
+    ):
+        raise ValueError("synthetic Ridge bundle provenance does not match the checkout")
+    job = metadata["training_job"]
+    if (
+        not isinstance(job.get("dataset"), dict)
+        or job["dataset"].get("provider") != "synthetic"
+        or not isinstance(job.get("model"), dict)
+        or job["model"].get("type") != "ridge"
+        or not isinstance(job.get("target"), dict)
+        or receipt.get("target") != job["target"].get("name")
+    ):
+        raise ValueError("synthetic Ridge training job provenance is invalid")
+    manifest = _load_dataset_manifest(manifest_bytes, job, allow_synthetic=True)
+    if manifest_bytes != (
+        json.dumps(manifest, sort_keys=True, separators=(",", ":"), allow_nan=False) + "\n"
+    ).encode("utf-8"):
+        raise ValueError("synthetic dataset manifest must be canonical JSON")
+
+    result = read_json_object(result_bytes, "training result")
+    mse = result.get("validation_mse")
+    bundle_mse = metadata.get("validation_mse")
+    if (
+        result.get("job_id") != job.get("job_id")
+        or result.get("model_type") != "ridge"
+        or result.get("settings") != job["model"]
+        or result.get("model_bundle_sha256") != bundle_sha
+        or result.get("dataset_manifest_sha256") != manifest_sha
+        or result.get("input_files_sha256") != manifest["files"]
+        or any(
+            isinstance(result.get(key), bool)
+            or not isinstance(result.get(key), int)
+            or result[key] < 1
+            for key in ("train_rows", "validation_rows")
+        )
+        or isinstance(mse, bool)
+        or not isinstance(mse, (int, float))
+        or not isfinite(mse)
+        or mse < 0
+        or isinstance(bundle_mse, bool)
+        or not isinstance(bundle_mse, (int, float))
+        or not isfinite(bundle_mse)
+        or mse != bundle_mse
+    ):
+        raise ValueError("synthetic training result does not match its bundle and manifest")
+    return bundle, manifest_bytes, result_bytes
 
 
 def load_synthetic_model_comparison(
@@ -5126,6 +5325,11 @@ def main() -> None:
         help="Import the generated synthetic training bundle and comparison report.",
     )
     parser.add_argument(
+        "--synthetic-model-smoke-archive",
+        type=Path,
+        help="Import one generated synthetic Ridge bundle and its matching result archive.",
+    )
+    parser.add_argument(
         "--synthetic-hyperparameter-search-report",
         type=Path,
         help="Optionally import a generated-only HPO report for that synthetic training run.",
@@ -5138,6 +5342,10 @@ def main() -> None:
     args = parser.parse_args()
     if args.synthetic_model_comparison_directory and args.section != "research-models":
         parser.error("--synthetic-model-comparison-directory requires --section research-models")
+    if args.synthetic_model_smoke_archive and args.section != "research-models":
+        parser.error("--synthetic-model-smoke-archive requires --section research-models")
+    if args.synthetic_model_comparison_directory and args.synthetic_model_smoke_archive:
+        parser.error("choose one synthetic model archive input")
     if args.synthetic_hyperparameter_search_report:
         if args.section != "research-models":
             parser.error(
@@ -5455,6 +5663,7 @@ def main() -> None:
                                 model_signal_date or "",
                                 args.synthetic_model_comparison_directory,
                                 args.synthetic_hyperparameter_search_report,
+                                args.synthetic_model_smoke_archive,
                             )
                         if args.section == "overview":
                             check_dashboard_alerts(page)
