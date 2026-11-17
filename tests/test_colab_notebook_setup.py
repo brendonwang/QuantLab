@@ -549,6 +549,14 @@ class ColabNotebookSetupTests(unittest.TestCase):
         self.assertIn("archive.namelist()) != expected_members", check)
         self.assertIn('archive.write(training_result_path, "training-result.json")', check)
         self.assertIn('receipt.get("training_result_sha256")', check)
+        browser_check = check.split('"t057-ridge-model-smoke-browser"', 1)[1].split(
+            "model_smoke_sha", 1
+        )[0]
+        self.assertIn('"--synthetic-model-smoke-archive"', browser_check)
+        self.assertIn("str(model_smoke_archive)", browser_check)
+        self.assertLess(check.index('"t057-ridge-model-smoke-browser"'), check.index(
+            'files.download(str(model_smoke_archive))'
+        ))
         self.assertIn('files.download(str(model_smoke_archive))', check)
         self.assertLess(
             cells.index(check),
