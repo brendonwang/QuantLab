@@ -36,6 +36,14 @@ test("historical models with incomplete rights stay out of new local-use actions
   assert.match(panel, /disabled=\{model\.rights_status !== "affirmative" && model\.rights_status !== "synthetic_only_not_market_evidence"\}/);
 });
 
+test("registered-model activation buttons identify the artifact", () => {
+  const panel = readFileSync(new URL("./research-models-panel.tsx", import.meta.url), "utf8");
+  const label = "Activate explicitly";
+  const button = panel.slice(panel.lastIndexOf("<button", panel.indexOf(label)), panel.indexOf(label) + label.length);
+
+  assert.match(button, /aria-label=\{`Activate \$\{model\.model_type\} model artifact \$\{model\.artifact_id\}`\}/);
+});
+
 test("Research / Models announces refresh outcomes and marks its region busy", () => {
   const panel = readFileSync(new URL("./research-models-panel.tsx", import.meta.url), "utf8");
   const status = panel.indexOf('<p style={{ position: "absolute", width: 1, height: 1, padding: 0, margin: -1, overflow: "hidden", clip: "rect(0, 0, 0, 0)", whiteSpace: "nowrap", border: 0 }} role="status" aria-live="polite" aria-atomic="true">');

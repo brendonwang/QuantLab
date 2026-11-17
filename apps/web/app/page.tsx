@@ -66,24 +66,29 @@ export default function Home() {
   }, []);
 
   useEffect(() => {
-    const navigation = mobileNavigationRef.current;
-    const activeLink = navigation?.querySelector<HTMLAnchorElement>('[aria-current="location"]');
-    if (!navigation || !activeLink) return;
-    const navigationBounds = navigation.getBoundingClientRect();
-    const linkBounds = activeLink.getBoundingClientRect();
-    const scrollLeft = horizontalNavigationScrollLeft({
-      currentScrollLeft: navigation.scrollLeft,
-      viewportLeft: navigationBounds.left,
-      viewportRight: navigationBounds.right,
-      itemLeft: linkBounds.left,
-      itemRight: linkBounds.right,
-    });
-    if (scrollLeft !== navigation.scrollLeft) {
-      navigation.scrollTo({
-        left: scrollLeft,
-        behavior: mobileNavigationScrollBehavior(window.matchMedia("(prefers-reduced-motion: reduce)").matches),
+    const syncMobileNavigation = () => {
+      const navigation = mobileNavigationRef.current;
+      const activeLink = navigation?.querySelector<HTMLAnchorElement>('[aria-current="location"]');
+      if (!navigation || !activeLink) return;
+      const navigationBounds = navigation.getBoundingClientRect();
+      const linkBounds = activeLink.getBoundingClientRect();
+      const scrollLeft = horizontalNavigationScrollLeft({
+        currentScrollLeft: navigation.scrollLeft,
+        viewportLeft: navigationBounds.left,
+        viewportRight: navigationBounds.right,
+        itemLeft: linkBounds.left,
+        itemRight: linkBounds.right,
       });
-    }
+      if (scrollLeft !== navigation.scrollLeft) {
+        navigation.scrollTo({
+          left: scrollLeft,
+          behavior: mobileNavigationScrollBehavior(window.matchMedia("(prefers-reduced-motion: reduce)").matches),
+        });
+      }
+    };
+    syncMobileNavigation();
+    window.addEventListener("resize", syncMobileNavigation);
+    return () => window.removeEventListener("resize", syncMobileNavigation);
   }, [activeSection]);
 
   const loadStrategies = useCallback(async () => {
@@ -293,11 +298,11 @@ export default function Home() {
               <div className="form-heading"><span className="plus">{editingId === null ? "+" : "✎"}</span><div><h2 id="strategy-form-heading">{editingId === null ? "New strategy" : "Edit strategy"}</h2><p>Save research metadata and versioned configuration.</p></div></div>
               <form onSubmit={saveStrategy}>
                 <label htmlFor="strategy-name">NAME <span>REQUIRED</span></label>
-                <input id="strategy-name" value={name} onChange={(event) => setName(event.target.value)} maxLength={200} placeholder="e.g. Momentum rotation" required disabled={saving || eligibilityImporting} />
+                <input id="strategy-name" value={name} onChange={(event) => setName(event.target.value)} maxLength={200} placeholder="e.g. Momentum rotation" required disabled={saving || actionBusy || eligibilityImporting} />
                 <label htmlFor="strategy-description">DESCRIPTION <span>OPTIONAL</span></label>
-                <textarea id="strategy-description" value={description} onChange={(event) => setDescription(event.target.value)} maxLength={2000} rows={3} placeholder="What are you researching?" disabled={saving || eligibilityImporting} />
+                <textarea id="strategy-description" value={description} onChange={(event) => setDescription(event.target.value)} maxLength={2000} rows={3} placeholder="What are you researching?" disabled={saving || actionBusy || eligibilityImporting} />
                 <label htmlFor="strategy-model">FIVE-SESSION RETURN MODEL <span>OPTIONAL</span></label>
-                <select id="strategy-model" value={modelArtifactId} onChange={(event) => setModelArtifactId(event.target.value)} disabled={saving || eligibilityImporting || models === null}>
+                <select id="strategy-model" value={modelArtifactId} onChange={(event) => setModelArtifactId(event.target.value)} disabled={saving || actionBusy || eligibilityImporting || models === null}>
                   <option value="">Momentum baseline</option>
                   {modelArtifactId && !models?.some((model) => model.artifact_id === modelArtifactId) && <option value={modelArtifactId}>Unlisted artifact · {modelArtifactId}</option>}
                   {(models ?? []).filter((model) => model.target === "absolute_five_session_open_to_open_return").map((model) => <option key={model.artifact_id} value={model.artifact_id}>{model.artifact_id} · {model.model_type} · registry v{model.registry_version}</option>)}
@@ -305,7 +310,7 @@ export default function Home() {
                 {modelsError && <div className="form-error" role="alert">{modelsError} <button type="button" className="market-button secondary" onClick={() => void loadModels()}>Retry model list</button></div>}
                 <p className="config-help">Selected models use the exact registered artifact SHA-256. Model provenance is unverified; selection is explicit and does not follow the active model.</p>
                 <label htmlFor="strategy-eligibility-csv">POINT-IN-TIME MEMBERSHIP CSV <span>SESSION, SYMBOL</span></label>
-                <input id="strategy-eligibility-csv" type="file" accept=".csv,text/csv" onChange={importEligibilityCsv} aria-describedby="strategy-eligibility-help" disabled={saving || eligibilityImporting} />
+                <input id="strategy-eligibility-csv" type="file" accept=".csv,text/csv" onChange={importEligibilityCsv} aria-describedby="strategy-eligibility-help" disabled={saving || actionBusy || eligibilityImporting} />
                 <p className="config-help" id="strategy-eligibility-help">Choose a CSV with exactly `session,symbol` columns. Each row adds one symbol for that ISO date. Import replaces this draft’s membership map and keeps other configuration fields. The source is labeled “Operator supplied CSV”; provenance and complete point-in-time coverage are unverified. Include every requested and warm-up session needed by a backtest.</p>
                 {eligibilityImporting && <div className="config-help" role="status" aria-live="polite">Importing membership CSV…</div>}
                 {eligibilityError && <div className="form-error" role="alert">{eligibilityError}</div>}
@@ -314,12 +319,12 @@ export default function Home() {
                   <details><summary>Review imported membership map</summary><pre>{JSON.stringify(eligibilityPreview, null, 2)}</pre></details>
                 </div>}
                 <label htmlFor="strategy-config">CONFIGURATION JSON <span>OBJECT</span></label>
-                <textarea id="strategy-config" className="config-editor" value={configText} onChange={(event) => { setConfigText(event.target.value); setEligibilityPreview(null); setEligibilityError(""); }} rows={7} spellCheck={false} aria-describedby="strategy-config-help" disabled={saving || eligibilityImporting} />
+                <textarea id="strategy-config" className="config-editor" value={configText} onChange={(event) => { setConfigText(event.target.value); setEligibilityPreview(null); setEligibilityError(""); }} rows={7} spellCheck={false} aria-describedby="strategy-config-help" disabled={saving || actionBusy || eligibilityImporting} />
               <p className="config-help" id="strategy-config-help">Backtests snapshot this version and require `eligibility_source` plus `eligible_symbols_by_session` for each requested and warm-up session. For mean-variance allocation, set `allocation_method`, positive `risk_aversion`, and nonnegative `turnover_penalty`; optional cash, symbol, and point-in-time sector limits are supported. <a href="#backtesting">Configure a backtest</a>.</p>
                 {formError && <div className="form-error" role="alert">{formError}</div>}
                 <div className="config-help" role="status" aria-live="polite">{strategySaveStatus}</div>
                 <button className="submit" type="submit" disabled={saving || actionBusy || eligibilityImporting || !name.trim()}>{saving ? "Saving…" : editingId === null ? "Create strategy" : "Save changes"}<span>↗</span></button>
-                {editingId !== null && <button className="cancel-edit" type="button" onClick={resetStrategyForm} disabled={saving || eligibilityImporting}>Cancel editing</button>}
+                {editingId !== null && <button className="cancel-edit" type="button" onClick={resetStrategyForm} disabled={saving || actionBusy || eligibilityImporting}>Cancel editing</button>}
               </form>
               <div className="form-foot">Strategies are saved to your research API.</div>
             </section>

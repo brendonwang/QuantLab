@@ -9,6 +9,13 @@ test("mobile navigation scrolls a hash-selected tab into view", () => {
   assert.equal(horizontalNavigationScrollLeft({ currentScrollLeft: 50, viewportLeft: 10, viewportRight: 110, itemLeft: 30, itemRight: 70 }), 50);
 });
 
+test("mobile navigation keeps the active tab visible when the viewport becomes narrow", () => {
+  const page = readFileSync(new URL("./page.tsx", import.meta.url), "utf8");
+
+  assert.match(page, /window\.addEventListener\("resize", syncMobileNavigation\)/);
+  assert.match(page, /window\.removeEventListener\("resize", syncMobileNavigation\)/);
+});
+
 test("mobile navigation respects reduced-motion preferences", () => {
   assert.equal(mobileNavigationScrollBehavior(true), "instant");
   assert.equal(mobileNavigationScrollBehavior(false), "smooth");

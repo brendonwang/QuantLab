@@ -104,6 +104,36 @@ test("local account identifiers wrap inside the mobile metrics grid", () => {
   assert.match(styles, /\.portfolio-current-metrics>div:first-child strong\{overflow-wrap:anywhere\}/);
 });
 
+test("portfolio labels and table headings meet normal-text contrast", () => {
+  const styles = readFileSync(new URL("./globals.css", import.meta.url), "utf8");
+  const root = styles.match(/:root\{([^}]+)\}/)?.[1] ?? "";
+  const variable = name => root.match(new RegExp(`--${name}:(#[0-9a-f]{6})`, "i"))?.[1];
+  const muted = variable("muted");
+  const panel = variable("panel");
+  const background = variable("bg");
+  const covered = [
+    /\.portfolio-facts span,.portfolio-detail dt\{[^}]*\}/,
+    /\.portfolio-detail h3 span\{[^}]*\}/,
+    /\.portfolio-detail caption\{[^}]*\}/,
+    /\.portfolio-history-title span\{[^}]*\}/,
+    /\.portfolio-section th\{[^}]*\}/,
+  ];
+  const channel = hex => {
+    const value = Number.parseInt(hex, 16) / 255;
+    return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+  };
+  const luminance = hex => [1, 3, 5].reduce((total, start, index) => total + channel(hex.slice(start, start + 2)) * [0.2126, 0.7152, 0.0722][index], 0);
+  const contrast = (first, second) => {
+    const [lighter, darker] = [luminance(first), luminance(second)].sort((a, b) => b - a);
+    return (lighter + 0.05) / (darker + 0.05);
+  };
+
+  assert.ok(muted && panel && background);
+  for (const selector of covered) assert.match(styles.match(selector)?.[0] ?? "", /color:var\(--muted\)/);
+  assert.ok(contrast(muted, panel) >= 4.5);
+  assert.ok(contrast(muted, background) >= 4.5);
+});
+
 test("portfolio marks invalid final cash percentages unavailable", () => {
   const source = readFileSync(new URL("./portfolio-panel.tsx", import.meta.url), "utf8");
 
