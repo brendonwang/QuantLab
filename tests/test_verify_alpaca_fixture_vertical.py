@@ -93,7 +93,7 @@ class AlpacaFixtureVerticalTests(unittest.TestCase):
             'observations["synthetic_demo_api_status"]', 1
         )[0]
 
-        self.assertIn('== "/api/market-data/search"', flow)
+        self.assertIn('== "/api/market-data/search"', source)
         for expected in (
             'name="Search locally stored"',
             'name="Use symbol"',
