@@ -198,6 +198,11 @@ class DailyOHLCV:
             "provider_api", "operator_csv", "synthetic_generated", "unspecified"
         }:
             raise ValueError("data_origin must be a supported origin value")
+        if self.data_origin != "unspecified" and any(
+            not isinstance(value, str) or not value.strip()
+            for value in (self.provider, self.license)
+        ):
+            raise ValueError("known data origins require provider and license labels")
         if not isinstance(self.corporate_actions_status, str) or (
             self.corporate_actions_status not in {"unknown", "snapshot", "verified"}
         ):

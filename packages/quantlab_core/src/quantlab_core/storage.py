@@ -161,6 +161,12 @@ class ParquetMarketDataStore:
                 self._connection.execute(
                     f"INSERT INTO daily_bars SELECT {select_fields} FROM read_parquet('{parquet}')"
                 )
+            self._connection.execute(
+                """UPDATE daily_bars SET data_origin = 'unspecified'
+                   WHERE data_origin IN ('provider_api', 'operator_csv', 'synthetic_generated')
+                     AND (provider IS NULL OR trim(provider) = ''
+                          OR license IS NULL OR trim(license) = '')"""
+            )
             self._connection.execute("COMMIT")
         except Exception:
             try:

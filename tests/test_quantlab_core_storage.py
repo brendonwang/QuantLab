@@ -196,6 +196,39 @@ def test_data_origin_conflicting_known_values_still_fail(tmp_path):
             )
 
 
+def test_startup_downgrades_invalid_origin_without_changing_bar_data(tmp_path):
+    database = tmp_path / "market.duckdb"
+    bar = DailyOHLCV("SPY", date(2024, 1, 2), 100, 102, 99, 101, 50)
+    with ParquetMarketDataStore(database) as store:
+        store.put([bar])
+
+    connection = duckdb.connect(str(database))
+    connection.execute(
+        """UPDATE daily_bars SET provider = ' ', license = '', data_origin = 'provider_api'
+           WHERE symbol = 'SPY' AND session = '2024-01-02'"""
+    )
+    connection.close()
+
+    with ParquetMarketDataStore(database) as store:
+        recovered = store.get_daily("SPY", bar.session, bar.session)[0]
+        assert (
+            recovered.open, recovered.high, recovered.low, recovered.close, recovered.volume
+        ) == (
+            bar.open, bar.high, bar.low, bar.close, bar.volume
+        )
+        assert recovered.data_origin == "unspecified"
+    connection = duckdb.connect(str(database))
+    try:
+        snapshot = connection.execute(
+            """SELECT open, high, low, close, volume, data_origin
+               FROM read_parquet(?) WHERE symbol = 'SPY' AND session = '2024-01-02'""",
+            [str(database.with_suffix(".parquet"))],
+        ).fetchone()
+    finally:
+        connection.close()
+    assert snapshot == (bar.open, bar.high, bar.low, bar.close, bar.volume, "unspecified")
+
+
 def test_migrates_legacy_database_and_parquet_snapshot(tmp_path):
     database = tmp_path / "market.duckdb"
     connection = duckdb.connect(str(database))

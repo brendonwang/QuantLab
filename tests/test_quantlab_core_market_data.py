@@ -71,6 +71,23 @@ class MarketDataTests(unittest.TestCase):
             with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):
                 DailyOHLCV(**values)
 
+    def test_known_data_origins_require_nonblank_provider_and_license(self):
+        for origin in ("provider_api", "operator_csv", "synthetic_generated"):
+            for field in ("provider", "license"):
+                for invalid in (" ", None):
+                    labels = {"provider": "Tiingo", "license": "internal use"}
+                    labels[field] = invalid
+                    with self.subTest(origin=origin, field=field, invalid=invalid):
+                        with self.assertRaises(ValueError):
+                            DailyOHLCV(
+                                "SPY", date(2024, 1, 2), 100, 102, 99, 101, 5,
+                                data_origin=origin, **labels,
+                            )
+        self.assertEqual(
+            DailyOHLCV("SPY", date(2024, 1, 2), 100, 102, 99, 101, 5).data_origin,
+            "unspecified",
+        )
+
     def test_corporate_action_event_validates_and_normalizes_provenance(self):
         event = CorporateActionEvent(
             "00000000-0000-0000-0000-00000000000A",
