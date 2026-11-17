@@ -20,6 +20,25 @@ In Colab, upload exactly `training-job.json` and `dataset-manifest.json` in the 
 
 Mac-local source editing and GitHub remain the source of truth. Use Colab for Linux verification, browser checks, large backtests, preprocessing, training, and compatible frontend builds. Source sync refuses an existing destination. Keep a running checkout untouched; use a new direct child of `/content` when a second checkout is needed. Reuse the active runtime's installed dependencies and Chromium when compatible, and install again only when the runtime or lockfiles require it. The frontend build writes the synced full SHA to `apps/web/out/quantlab-source-revision.txt`, which the Mac packager requires to match the backend source commit. Current shared-core Ridge and LightGBM training is deterministic CPU execution; use GPU only for workloads and implementations that benefit from it.
 
+## Synthetic Ridge portability smoke
+
+Use this path when no provider dataset has been cleared for Colab. It generates synthetic OHLCV and point-in-time eligibility inputs, then trains one Ridge model through the same `quantlab_core.run_training_job` used by the application. It does not use provider data or credentials, require a provider-rights attestation, evaluate the final holdout, or make a performance claim; outputs remain labeled synthetic-only and unverified.
+
+In the free Colab runtime, sync a clean checkout at the full source SHA you intend to check and complete the pinned setup and focused checks. Build and validate the static frontend at that same SHA before running the notebook's **Synthetic Ridge portability check** cell, because its targeted Research / Models browser flow requires the matching static export. The cell runs the training/export check, imports the generated bundle in the targeted browser workflow, checks forecast-only inference and absence of orders or portfolio targets, then downloads one ZIP. The archive contains `model.qmodel`, `training-result.json`, `dataset-manifest.json`, and `smoke-result.json`; the receipt and printed hashes bind those artifacts to the source SHA and synthetic fixture. `/content` is temporary, so keep the downloaded ZIP and its printed SHA-256 on the Mac or another durable location. This browser check is Linux/Colab evidence, not Mac acceptance.
+
+On macOS ARM64, extract the ZIP in a clean source checkout at that exact SHA and run the source-tree portability verifier:
+
+```sh
+uv run --package quantlab-api python scripts/verify_macos_model_portability.py \
+  --mode full \
+  --model-bundle /path/to/model.qmodel \
+  --training-result /path/to/training-result.json \
+  --dataset-manifest /path/to/dataset-manifest.json \
+  --source-sha "$(git rev-parse HEAD)"
+```
+
+This check imports, registers, and activates the synthetic model through the local API, imports its matching training result, compares finite forecast-only inference with `quantlab_core`, and checks persistence and repeat inference after restart. It runs against an isolated source-tree service; it does not replace the installed-package walkthrough or packaged Mac browser acceptance in the root README. A matching SHA and passing smoke do not prove that a provider granted any rights or that a model performs well.
+
 ## Change-based verification and release gates
 
 The notebook's **T061 synthetic model comparison vertical** runs named focused Python tests, the Research / Models Node tests, synthetic training/export, frontend typecheck/build/export validation, and the targeted Research / Models browser flow at the synced full SHA. It downloads a deterministic ZIP of only the synthetic output allowlist and dataset Parquet files, with SHA-256 manifest. After the optional HPO cell, the **T061 synthetic HPO report import check** runs two fixed Ridge candidates on the same generated dataset, then verifies the report appears only as a separate unverified synthetic diagnostic after reload and API restart. The artifacts are pipeline evidence only; they contain no provider data and make no performance claim.

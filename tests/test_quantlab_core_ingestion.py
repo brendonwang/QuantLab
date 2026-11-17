@@ -226,6 +226,9 @@ def test_alpaca_adjusted_session_mismatch_preserves_existing_snapshot(tmp_path):
         "unsupported-dated",
         "unsupported-undated",
         "non-usd",
+        "capital-gains-non-usd",
+        "capital-gains-missing-rates",
+        "capital-gains-negative-rate",
         "unit-split",
         "negative-split-rate",
         "revised",
@@ -260,6 +263,16 @@ def test_invalid_alpaca_actions_preserve_existing_snapshot(tmp_path, scenario):
         "currency": "USD",
     }
     action_pages = [{"corporate_actions": {"cash_dividends": [action]}, "next_page_token": None}]
+    capital_gains_action = {
+        "id": "ab000000-0000-0000-0000-000000000052",
+        "symbol": "SPY",
+        "cusip": "123456789",
+        "currency": "USD",
+        "ex_date": session.isoformat(),
+        "process_date": date.today().isoformat(),
+        "long_term_rate": "0.12",
+        "short_term_rate": "0.03",
+    }
     if scenario == "undated":
         del action["ex_date"]
     elif scenario == "unsupported-undated":
@@ -287,6 +300,33 @@ def test_invalid_alpaca_actions_preserve_existing_snapshot(tmp_path, scenario):
         }]
     elif scenario == "non-usd":
         action["currency"] = "EUR"
+    elif scenario == "capital-gains-non-usd":
+        action_pages = [{
+            "corporate_actions": {
+                "capital_gains_distributions": [{**capital_gains_action, "currency": "EUR"}]
+            },
+            "next_page_token": None,
+        }]
+    elif scenario == "capital-gains-missing-rates":
+        action_pages = [{
+            "corporate_actions": {
+                "capital_gains_distributions": [{
+                    key: value for key, value in capital_gains_action.items()
+                    if key not in {"long_term_rate", "short_term_rate"}
+                }]
+            },
+            "next_page_token": None,
+        }]
+    elif scenario == "capital-gains-negative-rate":
+        action_pages = [{
+            "corporate_actions": {
+                "capital_gains_distributions": [{
+                    **capital_gains_action,
+                    "long_term_rate": "-0.01",
+                }]
+            },
+            "next_page_token": None,
+        }]
     elif scenario == "unit-split":
         action_pages = [{
             "corporate_actions": {

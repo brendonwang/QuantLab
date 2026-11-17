@@ -233,7 +233,26 @@ def _local_base_url(value: str) -> str:
     return value.rstrip("/")
 
 
-def _read_receipt(path: Path, bundle_sha: str) -> tuple[str, float, dict]:
+def _check_training_result_linkage(
+    result: object, bundle_sha: str, manifest_sha: str, source_revision: str
+) -> None:
+    if (
+        not isinstance(result, dict)
+        or result.get("artifact_id") != bundle_sha
+        or result.get("dataset_manifest_sha256") != manifest_sha
+        or result.get("source_revision") != source_revision
+        or result.get("data_provider") != "synthetic"
+        or result.get("rights_status") != "synthetic_only_not_market_evidence"
+        or result.get("verification_status") != "unverified"
+        or not isinstance(result.get("result_sha256"), str)
+        or not re.fullmatch(r"[0-9a-f]{64}", result["result_sha256"])
+    ):
+        raise ValueError("training result does not match the model bundle")
+
+
+def _read_receipt(
+    path: Path, bundle_sha: str, manifest_sha: str, source_revision: str
+) -> tuple[str, float, dict]:
     if path.is_symlink() or not path.is_file():
         raise ValueError("model acceptance receipt must be a regular file")
     try:
@@ -249,17 +268,7 @@ def _read_receipt(path: Path, bundle_sha: str) -> tuple[str, float, dict]:
     ):
         raise ValueError("model acceptance receipt does not match this bundle")
     training_result = receipt.get("training_result")
-    if (
-        not isinstance(training_result, dict)
-        or training_result.get("artifact_id") != bundle_sha
-        or training_result.get("data_provider") != "synthetic"
-        or training_result.get("verification_status") != "unverified"
-        or not isinstance(training_result.get("dataset_manifest_sha256"), str)
-        or not re.fullmatch(r"[0-9a-f]{64}", training_result["dataset_manifest_sha256"])
-        or not isinstance(training_result.get("result_sha256"), str)
-        or not re.fullmatch(r"[0-9a-f]{64}", training_result["result_sha256"])
-    ):
-        raise ValueError("model acceptance receipt has no matching synthetic training result")
+    _check_training_result_linkage(training_result, bundle_sha, manifest_sha, source_revision)
     return bundle_sha, float(receipt["forecast"]), training_result
 
 
@@ -374,6 +383,7 @@ def _import_training_result(
     training_result: bytes,
     bundle_sha: str,
     manifest_sha: str,
+    source_revision: str,
 ) -> dict:
     registered = _request(
         base_url, "/api/training-dataset-manifests", body=dataset_manifest
@@ -383,10 +393,7 @@ def _import_training_result(
     imported = _request(
         base_url, "/api/training-results/import", body=training_result
     )
-    assert imported["artifact_id"] == bundle_sha
-    assert imported["dataset_manifest_sha256"] == manifest_sha
-    assert imported["data_provider"] == "synthetic"
-    assert imported["verification_status"] == "unverified"
+    _check_training_result_linkage(imported, bundle_sha, manifest_sha, source_revision)
     return imported
 
 
@@ -490,7 +497,7 @@ def main() -> None:
     market_symbol = job["strategy"]["market_symbol"]
     bundle_sha = hashlib.sha256(bundle).hexdigest()
     training_result_bytes = dataset_manifest_bytes = None
-    manifest_sha = None
+    manifest_sha = job["dataset"]["manifest_sha256"]
     if args.training_result is not None:
         training_result_bytes, dataset_manifest_bytes, manifest_sha = (
             _read_matching_training_artifacts(
@@ -521,10 +528,11 @@ def main() -> None:
                 training_result_bytes,
                 bundle_sha,
                 manifest_sha,
+                bundle_source_sha,
             )
         else:
             artifact_id, prior_value, imported_training_result = _read_receipt(
-                args.receipt_file, bundle_sha
+                args.receipt_file, bundle_sha, manifest_sha, bundle_source_sha
             )
             _check_registered_model(base_url, artifact_id)
             _check_training_result_persisted(base_url, imported_training_result)
@@ -586,6 +594,7 @@ def main() -> None:
                     training_result_bytes,
                     bundle_sha,
                     manifest_sha,
+                    bundle_source_sha,
                 )
             first_value = _check_forecast(
                 _forecast(base_url, bundle_sha), bundle_sha, reference_value

@@ -308,15 +308,23 @@ def test_full_model_verification_requires_matching_training_artifacts(
 def test_restart_receipt_must_match_the_bundle_and_hold_a_finite_forecast(tmp_path: Path) -> None:
     receipt = tmp_path / "model.json"
     bundle_sha = "c" * 64
+    manifest_sha = "d" * 64
+    source_revision = "f" * 40
     training_result = {
         "artifact_id": bundle_sha,
         "data_provider": "synthetic",
-        "dataset_manifest_sha256": "d" * 64,
+        "dataset_manifest_sha256": manifest_sha,
         "result_sha256": "e" * 64,
         "verification_status": "unverified",
+        "source_revision": source_revision,
+        "rights_status": "synthetic_only_not_market_evidence",
     }
     MODULE._write_receipt(receipt, bundle_sha, 0.05, training_result)
-    assert MODULE._read_receipt(receipt, bundle_sha) == (bundle_sha, 0.05, training_result)
+    assert MODULE._read_receipt(receipt, bundle_sha, manifest_sha, source_revision) == (
+        bundle_sha,
+        0.05,
+        training_result,
+    )
     receipt.write_text(
         json.dumps(
             {"artifact_id": bundle_sha, "forecast": True, "training_result": training_result}
@@ -324,11 +332,12 @@ def test_restart_receipt_must_match_the_bundle_and_hold_a_finite_forecast(tmp_pa
         encoding="utf-8",
     )
     with pytest.raises(ValueError, match="does not match this bundle"):
-        MODULE._read_receipt(receipt, bundle_sha)
+        MODULE._read_receipt(receipt, bundle_sha, manifest_sha, source_revision)
 
 
+@pytest.mark.parametrize("mismatch", [None, "import_revision", "restart_manifest"])
 def test_packaged_import_and_restart_import_and_verify_receipted_training_result(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mismatch: str | None
 ) -> None:
     app_sha = "a" * 40
     bundle = tmp_path / "model.qmodel"
@@ -377,6 +386,8 @@ def test_packaged_import_and_restart_import_and_verify_receipted_training_result
         "dataset_manifest_sha256": manifest_sha,
         "result_sha256": "d" * 64,
         "verification_status": "unverified",
+        "source_revision": app_sha,
+        "rights_status": "synthetic_only_not_market_evidence",
     }
     forecast = {
         "artifact_id": bundle_sha,
@@ -443,10 +454,28 @@ def test_packaged_import_and_restart_import_and_verify_receipted_training_result
             str(manifest_path),
         ],
     )
+    if mismatch == "import_revision":
+        imported["source_revision"] = "b" * 40
+        with pytest.raises(ValueError, match="training result does not match the model bundle"):
+            MODULE.main()
+        assert not receipt_path.exists()
+        return
     MODULE.main()
-    assert MODULE._read_receipt(receipt_path, bundle_sha) == (bundle_sha, 0.05, imported)
+    assert MODULE._read_receipt(receipt_path, bundle_sha, manifest_sha, app_sha) == (
+        bundle_sha,
+        0.05,
+        imported,
+    )
 
     monkeypatch.setattr(sys, "argv", [str(SCRIPT), *common, "--mode", "restart"])
+    if mismatch == "restart_manifest":
+        imported["dataset_manifest_sha256"] = "e" * 64
+        receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+        receipt["training_result"] = imported
+        receipt_path.write_text(json.dumps(receipt), encoding="utf-8")
+        with pytest.raises(ValueError, match="training result does not match the model bundle"):
+            MODULE.main()
+        return
     MODULE.main()
     assert calls == [
         ("/api/training-dataset-manifests", manifest_bytes, "application/json"),
@@ -522,11 +551,15 @@ def test_matching_training_artifacts_import_and_persist_after_restart(
         manifest_sha,
     )
 
+    source_revision = "d" * 40
     expected = {
         "artifact_id": bundle_sha,
         "dataset_manifest_sha256": manifest_sha,
         "data_provider": "synthetic",
         "verification_status": "unverified",
+        "result_sha256": "e" * 64,
+        "source_revision": source_revision,
+        "rights_status": "synthetic_only_not_market_evidence",
         "imported_at": "2026-11-03T12:00:00Z",
     }
     calls = []
@@ -543,7 +576,12 @@ def test_matching_training_artifacts_import_and_persist_after_restart(
 
     monkeypatch.setattr(MODULE, "_request", request)
     imported = MODULE._import_training_result(
-        "http://127.0.0.1:8765", loaded_manifest, loaded_result, bundle_sha, manifest_sha
+        "http://127.0.0.1:8765",
+        loaded_manifest,
+        loaded_result,
+        bundle_sha,
+        manifest_sha,
+        source_revision,
     )
     MODULE._check_training_result_persisted("http://127.0.0.1:8765", imported)
     assert calls == [
