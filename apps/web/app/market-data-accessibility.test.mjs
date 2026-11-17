@@ -93,7 +93,7 @@ test("stored daily bars render raw and adjusted OHLCV with scoped headers", () =
 test("stored-symbol and corporate-action tables have identifying captions", () => {
   assert.match(source, /<caption>Locally stored symbols matching the search<\/caption>/);
   assert.match(source, /<caption>Corporate actions reported in persisted daily bars<\/caption>/);
-  assert.match(source, /<th scope="col">DIVIDEND CASH \/ POST-SPLIT SHARE · CURRENCY UNSPECIFIED<\/th>/);
+  assert.match(source, /<th scope="col">CASH DISTRIBUTION \/ POST-SPLIT SHARE · CURRENCY UNSPECIFIED<\/th>/);
 });
 
 test("provider action provenance is typed and rendered as escaped event fields", () => {

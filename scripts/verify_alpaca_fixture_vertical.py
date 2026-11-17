@@ -1069,6 +1069,91 @@ def main() -> None:
                                     "The browser's synthetic raw/adjusted values or action "
                                     "table differ from persisted data."
                                 )
+
+                            section.get_by_role(
+                                "textbox", name="Search stored symbols"
+                            ).fill("SPY")
+                            with page.expect_response(
+                                lambda response: urlsplit(response.url).path
+                                == "/api/market-data/search"
+                                and response.request.method == "GET"
+                            ) as stored_search_response:
+                                section.get_by_role(
+                                    "button", name="Search locally stored"
+                                ).click()
+                            stored_matches = stored_search_response.value.json()
+                            if (
+                                stored_search_response.value.status != 200
+                                or not any(
+                                    match.get("symbol") == "SPY"
+                                    and match.get("bar_count", 0) >= len(api_bars)
+                                    for match in stored_matches
+                                )
+                            ):
+                                raise AssertionError(
+                                    "The generated synthetic symbol was missing from stored search."
+                                )
+                            stored_symbol = section.get_by_role(
+                                "region", name="Stored symbols matching search"
+                            ).get_by_role("row").filter(has_text="SPY")
+                            stored_symbol.get_by_role(
+                                "button", name="Use symbol"
+                            ).click()
+                            if (
+                                section.get_by_label("Instrument symbol").input_value() != "SPY"
+                                or section.locator(".chart-wrap").count()
+                                or section.locator(".market-facts strong").all_text_contents()
+                                != ["Not loaded"] * 3
+                            ):
+                                raise AssertionError(
+                                    "Selecting the stored synthetic symbol did not "
+                                    "clear stale results."
+                                )
+
+                            with page.expect_response(
+                                lambda response: urlsplit(response.url).path
+                                == "/api/market-data/SPY/quality"
+                                and response.request.method == "GET",
+                                timeout=15000,
+                            ) as ui_quality_response:
+                                with page.expect_response(
+                                    lambda response: urlsplit(response.url).path
+                                    == "/api/market-data/SPY"
+                                    and response.request.method == "GET",
+                                    timeout=15000,
+                                ) as ui_bars_response:
+                                    section.get_by_role(
+                                        "button", name="Retrieve history"
+                                    ).click()
+                            if (
+                                ui_bars_response.value.status != 200
+                                or ui_bars_response.value.json() != api_bars
+                                or ui_quality_response.value.status != 200
+                                or ui_quality_response.value.json() != quality
+                            ):
+                                raise AssertionError(
+                                    "Stored-symbol retrieval differed from the persisted "
+                                    "synthetic API response."
+                                )
+                            section.get_by_role(
+                                "img", name="Daily OHLC and volume for SPY"
+                            ).wait_for(timeout=15000)
+                            section.get_by_text(
+                                "SHA-256 fingerprint of bars currently stored in the "
+                                f"requested range: {fingerprint}",
+                                exact=False,
+                            ).wait_for(timeout=15000)
+                            retrieved_ui_rows, retrieved_ui_events = read_ui_snapshot_rows(
+                                section
+                            )
+                            if (
+                                retrieved_ui_rows
+                                != expected_ui_daily_rows(bar_rows(persisted))
+                                or retrieved_ui_events
+                            ):
+                                raise AssertionError(
+                                    "Stored-symbol retrieval rendered different synthetic bars."
+                                )
                             observations["synthetic_demo_api_status"] = api_response.status
                             observations["synthetic_demo_quality_status"] = (
                                 quality_response.status

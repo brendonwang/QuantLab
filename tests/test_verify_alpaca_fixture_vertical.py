@@ -87,6 +87,32 @@ class AlpacaFixtureVerticalTests(unittest.TestCase):
                 with self.assertRaisesRegex(SystemExit, "Colab/Linux or macOS ARM64"):
                     RUNNER.require_supported_browser_platform(system, machine)
 
+    def test_synthetic_demo_search_select_and_retrieve_matches_persisted_responses(self):
+        source = RUNNER_PATH.read_text(encoding="utf-8")
+        flow = source.split("as stored_search_response:", 1)[1].split(
+            'observations["synthetic_demo_api_status"]', 1
+        )[0]
+
+        self.assertIn('== "/api/market-data/search"', flow)
+        for expected in (
+            'name="Search locally stored"',
+            'name="Use symbol"',
+            'name="Retrieve history"',
+            'ui_bars_response.value.json() != api_bars',
+            'ui_quality_response.value.json() != quality',
+            'expected_ui_daily_rows(bar_rows(persisted))',
+            'requested range: {fingerprint}',
+        ):
+            self.assertIn(expected, flow)
+
+        search_position = flow.index('name="Search locally stored"')
+        select_position = flow.index('name="Use symbol"')
+        retrieve_position = flow.index('name="Retrieve history"')
+        compare_position = flow.index('ui_bars_response.value.json() != api_bars')
+        self.assertLess(search_position, select_position)
+        self.assertLess(select_position, retrieve_position)
+        self.assertLess(retrieve_position, compare_position)
+
     def test_quality_report_expects_a_complete_verified_synthetic_interval(self):
         fingerprint = "a" * 64
         quality = {

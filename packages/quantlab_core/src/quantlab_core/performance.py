@@ -136,7 +136,7 @@ def _ledger_stats(
         if entry.fill.filled_quantity
     )
     turnover = notional / mean_equity
-    # FIFO lots carry purchase basis and dividends until shares are sold.
+    # FIFO lots carry purchase basis and cash distributions until shares are sold.
     lots: dict[str, list[list[float]]] = {}
     positions: dict[str, float] = {}
     events = [(entry.fill.session, 1, entry) for entry in ledger.entries]
