@@ -90,6 +90,20 @@ test("empty and oversized model bundles are rejected before import", () => {
   assert.match(panel.slice(validation, importCall), /Model bundles must be nonempty and no larger than 20 MiB\.[\s\S]*?return;/);
 });
 
+test("model import announces success without live-annotating its metadata and action", () => {
+  const panel = readFileSync(new URL("./research-models-panel.tsx", import.meta.url), "utf8");
+  const imported = panel.indexOf("{imported && <>");
+  const announcement = panel.indexOf(
+    '<p role="status" aria-live="polite">Model bundle imported. Content integrity validated; provenance unverified.</p>',
+    imported,
+  );
+  const metadata = panel.indexOf('<div className="bt-status"><strong>Model metadata</strong>', announcement);
+  const register = panel.indexOf(">Register this artifact</button></div></>}", metadata);
+
+  assert.ok(imported >= 0 && announcement > imported && metadata > announcement && register > metadata);
+  assert.doesNotMatch(panel.slice(metadata, register), /role="status"|aria-live=/);
+});
+
 test("Research / Models data tables expose explicit column headers", () => {
   const panel = readFileSync(new URL("./research-models-panel.tsx", import.meta.url), "utf8");
   const headers = [...panel.matchAll(/<th\b([^>]*)>/g)];
