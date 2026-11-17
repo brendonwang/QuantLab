@@ -1,0 +1,9 @@
+Source SHA: 8f9c969f9c2dfde75939e76d388ed41049ab7004
+Platform: Darwin arm64, macOS 26.5.1, Python 3.12.10
+Provider environment: TIINGO_API_TOKEN, TIINGO_RIGHTS_REVIEW_JSON, ALPACA_PAPER_API_KEY, ALPACA_PAPER_SECRET_KEY, and ALPACA_MARKET_DATA_RIGHTS_REVIEW_JSON unset
+Command: env -u TIINGO_API_TOKEN -u TIINGO_RIGHTS_REVIEW_JSON -u ALPACA_PAPER_API_KEY -u ALPACA_PAPER_SECRET_KEY -u ALPACA_MARKET_DATA_RIGHTS_REVIEW_JSON ./.venv/bin/python scripts/verify_macos_arm64.py --source-sha 8f9c969f9c2dfde75939e76d388ed41049ab7004
+
+PASS: local paper lifecycle fixture=QLARM64 account=31775d4f-1b5d-4baa-8dfa-21857a003f5c rejected=arm64-stop-before-restart,arm64-stop-after-restart accepted=arm64-accepted-next-session signal=2024-01-02 eligible=2024-01-03 data=2024-01-03 raw_open_fill=229.040000 position_mark=227.310000 cash=9770.960000 equity=9998.270000
+PASS: optimizer, model load/inference, shared core, SQLite, DuckDB/Parquet, stored-market search, API startup, persistence, and shutdown APP_SOURCE_SHA=8f9c969f9c2dfde75939e76d388ed41049ab7004 BUNDLE_SOURCE_SHA=8f9c969f9c2dfde75939e76d388ed41049ab7004
+
+No provider data or external broker orders were used.

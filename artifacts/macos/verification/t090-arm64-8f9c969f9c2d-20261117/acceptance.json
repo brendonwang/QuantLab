@@ -1,0 +1,19 @@
+{
+  "source_sha": "8f9c969f9c2dfde75939e76d388ed41049ab7004",
+  "bundle_source_sha": "8f9c969f9c2dfde75939e76d388ed41049ab7004",
+  "platform": "macOS 26.5.1 ARM64",
+  "python": "3.12.10",
+  "status": "passed",
+  "run_log": "run-host.txt",
+  "run_log_sha256": "9c67b679446d0d00b75dd5e19b4df37c88f4945fb904184eebbf06d15ce72dbc",
+  "coverage": [
+    "synthetic local paper lifecycle",
+    "optimizer and model load/inference",
+    "shared quantlab_core imports",
+    "SQLite compatibility",
+    "DuckDB and Parquet persistence",
+    "stored-market search",
+    "API startup, persistence, and shutdown"
+  ],
+  "provider_or_broker_calls": false
+}
