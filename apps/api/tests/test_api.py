@@ -6102,22 +6102,27 @@ class ApiTest(unittest.TestCase):
     def test_queued_alpaca_invalid_action_preserves_existing_snapshot(self):
         api_key, secret_key = "alpaca-atomic-key", "alpaca-atomic-secret"
         start, end = date(2024, 1, 2), date(2024, 1, 3)
+        review_json = json.dumps(
+            json.loads(ALPACA_REVIEW_V2), sort_keys=True, separators=(",", ":")
+        )
         original = (
             DailyOHLCV(
                 "SPY", start, 90, 92, 89, 91, 10, "Alpaca",
-                "Alpaca historical bars feed=iex; rights unverified",
+                "Alpaca historical bars feed=iex; adjustment=all; rights unverified",
                 dividend_cash=0.25,
                 split_factor=0.5,
                 data_origin="provider_api",
                 corporate_actions_status="snapshot",
+                rights_review_json=review_json,
             ),
             DailyOHLCV(
                 "SPY", end, 95, 97, 94, 96, 12, "Alpaca",
-                "Alpaca historical bars feed=iex; rights unverified",
+                "Alpaca historical bars feed=iex; adjustment=all; rights unverified",
                 dividend_cash=0.1,
                 split_factor=1,
                 data_origin="provider_api",
                 corporate_actions_status="snapshot",
+                rights_review_json=review_json,
             ),
         )
         database = Settings(Path(self.temp_dir.name)).market_data_dir / "market.duckdb"
