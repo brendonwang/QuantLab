@@ -23,6 +23,12 @@ test("completed backtests explain while persisted results are loading", () => {
   assert.match(source, /job\.status === "completed" && !currentArtifact && artifactError\?\.jobId !== job\.id[\s\S]*?role="status" aria-live="polite">Loading saved backtest results/);
 });
 
+test("backtest results expose history and comparison refresh state", () => {
+  const source = readFileSync(new URL("./backtesting-panel.tsx", import.meta.url), "utf8");
+
+  assert.match(source, /<section className="bt-results" aria-label="Backtest jobs and results" aria-busy=\{loading \|\| comparing\}>/);
+});
+
 test("completed results expose persisted provenance and costs with a historical-simulation caveat", () => {
   const source = readFileSync(new URL("./backtesting-panel.tsx", import.meta.url), "utf8");
 
