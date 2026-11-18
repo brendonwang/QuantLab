@@ -1,8 +1,11 @@
+import hashlib
 import importlib.util
+import json
 import tempfile
 import unittest
 from datetime import date
 from pathlib import Path
+from unittest.mock import patch
 
 RUNNER_PATH = Path(__file__).resolve().parents[1] / "scripts" / "verify_alpaca_fixture_vertical.py"
 SPEC = importlib.util.spec_from_file_location("alpaca_fixture_vertical", RUNNER_PATH)
@@ -69,6 +72,61 @@ class AlpacaFixtureVerticalTests(unittest.TestCase):
             [["2024-01-03", "99", "101", "98", "100", "10", "89", "91", "88", "90", "20"]],
         )
         self.assertEqual(len(rendered[0]), 11)
+
+    def test_fixture_capital_gains_distribution_persists_gross_cash_and_provenance(self):
+        import polars as pl
+        from quantlab_core import AlpacaMarketDataProvider, ParquetMarketDataStore, ingest_daily
+
+        responses = RUNNER.provider_fixtures()
+        dividend = responses[4].payload["corporate_actions"]["cash_dividends"][0]
+        distribution = responses[5].payload["corporate_actions"]["capital_gains_distributions"][0]
+        self.assertEqual(dividend["rate"], 0.1)
+        self.assertEqual(distribution["currency"], "USD")
+
+        with tempfile.TemporaryDirectory() as data_dir:
+            database = Path(data_dir) / "market.duckdb"
+            with ParquetMarketDataStore(database) as store:
+                with patch("quantlab_core.market_data.urlopen", side_effect=responses) as mocked:
+                    bars = ingest_daily(
+                        AlpacaMarketDataProvider("fixture-only-api-key", "fixture-only-secret"),
+                        store, "SPY", RUNNER.START, RUNNER.END,
+                        rights_review_json=RUNNER.NONAFFIRMATIVE_TEST_REVIEW_JSON,
+                    )
+                self.assertEqual(mocked.call_count, 6)
+                persisted = store.get_daily("SPY", RUNNER.START, RUNNER.END)
+            self.assertEqual(bars, persisted)
+            self.assertEqual(persisted[0].dividend_cash, 0.3)
+            self.assertAlmostEqual(persisted[0].dividend_cash - dividend["rate"], 0.2)
+            self.assertTrue(all(bar.corporate_actions_status == "snapshot" for bar in persisted))
+            self.assertTrue(all(
+                bar.rights_review_json == RUNNER.NONAFFIRMATIVE_TEST_REVIEW_JSON
+                for bar in persisted
+            ))
+
+            event = next(
+                event for event in persisted[0].corporate_action_events
+                if event.action_type == "capital_gains_distributions"
+            )
+            expected_event = {
+                "event_id": distribution["id"],
+                "action_type": "capital_gains_distributions",
+                "process_date": distribution["process_date"],
+                "effective_date": RUNNER.SESSION.isoformat(),
+                "record_sha256": hashlib.sha256(json.dumps(
+                    distribution, sort_keys=True, separators=(",", ":"), allow_nan=False,
+                ).encode("utf-8")).hexdigest(),
+            }
+            self.assertEqual(
+                (event.event_id, event.process_date.isoformat(), event.effective_date.isoformat(),
+                 event.record_sha256),
+                (expected_event["event_id"], expected_event["process_date"],
+                 expected_event["effective_date"], expected_event["record_sha256"]),
+            )
+            parquet = pl.read_parquet(database.with_suffix(".parquet")).sort("session")
+            self.assertEqual(parquet.get_column("dividend_cash").to_list(), [0.3, 0.0])
+            self.assertEqual(parquet.get_column("corporate_actions_status").to_list(),
+                             ["snapshot", "snapshot"])
+            self.assertIn(expected_event, json.loads(parquet[0, "corporate_action_events"]))
 
     def test_daily_table_expectations_show_missing_adjusted_ohlcv(self):
         rendered = RUNNER.expected_ui_daily_rows(

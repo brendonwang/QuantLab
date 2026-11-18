@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
+import { runInNewContext } from "node:vm";
+import { marketDataErrorMessage } from "./market-data-errors.mjs";
 import { operatorRightsReviewCoverage } from "./market-data-provenance.mjs";
 
 const source = await readFile(new URL("./market-data-panel.tsx", import.meta.url), "utf8");
@@ -53,6 +55,44 @@ test("pending-job notice only promises refresh when the selected history matches
   assert.match(source, /Use Check status to follow this job\. When a status check confirms completion, the persisted history and quality report refresh automatically if the selected symbol and date range match the job\./);
   assert.doesNotMatch(source, /Its results will be reported when it finishes\./);
   assert.doesNotMatch(source, /The persisted history and quality report will refresh when it finishes\./);
+});
+
+test("pending-ingestion rights and 503 failures do not retain loaded fixture rows", async () => {
+  const clearStart = source.indexOf("  function clearLoadedData()");
+  const clearEnd = source.indexOf("  async function searchStored(", clearStart);
+  const checkStart = source.indexOf("  async function checkPendingIngestion()");
+  const checkEnd = source.indexOf("  function submit(", checkStart);
+  assert.ok(clearStart >= 0 && clearEnd > clearStart && checkStart >= 0 && checkEnd > checkStart);
+  const handlers = `${source.slice(clearStart, clearEnd)}\n${source.slice(checkStart, checkEnd)}`;
+  for (const detail of [
+    "Alpaca rights review is not configured.",
+    "provider review must permit persistent market-data retention",
+    "Alpaca service unavailable (503).",
+  ]) {
+    const state = { bars: [{ symbol: "D077_FIXTURE" }], quality: { valid: true }, error: "", qualityError: "old report error", ingestionStatus: "", busy: "" };
+    let refreshes = 0;
+    await runInNewContext(`${handlers}\ncheckPendingIngestion();`, {
+      pendingIngestion: { id: 77, symbol: "QQQ", start: "2026-01-01", end: "2026-01-02" },
+      pendingRecoverySaved: true,
+      pollIngestion: async () => { throw new Error(JSON.stringify({ detail })); },
+      marketDataErrorMessage,
+      setBars: (value) => { state.bars = value; },
+      setQuality: (value) => { state.quality = value; },
+      setError: (value) => { state.error = value; },
+      setQualityError: (value) => { state.qualityError = value; },
+      setIngestionStatus: (value) => { state.ingestionStatus = value; },
+      setBusy: (value) => { state.busy = value; },
+      loadStoredData: async () => { refreshes += 1; },
+    });
+    assert.equal(state.bars, null, detail);
+    assert.equal(state.quality, null, detail);
+    assert.equal(state.qualityError, "");
+    assert.equal(state.error, detail);
+    assert.match(state.ingestionStatus, /Could not confirm the status of market data job #77/);
+    assert.doesNotMatch(state.ingestionStatus, /completed|imported|generated/i);
+    assert.equal(refreshes, 0);
+    assert.equal(state.busy, "");
+  }
 });
 
 test("Market Data table headers declare their column scope", () => {

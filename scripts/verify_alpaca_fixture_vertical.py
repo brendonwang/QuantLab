@@ -102,7 +102,7 @@ def provider_fixtures() -> list[FixtureResponse]:
     dividend = {
         "id": "00000000-0000-0000-0000-000000000021",
         "process_date": "2023-12-29", "symbol": "SPY",
-        "cusip": "123456789", "rate": 0.3, "currency": "USD",
+        "cusip": "123456789", "rate": 0.1, "currency": "USD",
         "special": False, "foreign": False, "ex_date": session,
     }
     out_of_range_dividend = {
@@ -122,6 +122,12 @@ def provider_fixtures() -> list[FixtureResponse]:
         "process_date": "2024-01-04", "symbol": "SPY",
         "cusip": "123456789", "new_rate": 2, "old_rate": 1,
         "ex_date": END.isoformat(),
+    }
+    capital_gains_distribution = {
+        "id": "00000000-0000-0000-0000-000000000026",
+        "process_date": "2024-01-04", "symbol": "SPY",
+        "cusip": "123456789", "currency": "USD", "ex_date": session,
+        "long_term_rate": "0.12", "short_term_rate": "0.08",
     }
     return [
         FixtureResponse({
@@ -146,6 +152,7 @@ def provider_fixtures() -> list[FixtureResponse]:
             "corporate_actions": {
                 "reverse_splits": [reverse_split],
                 "forward_splits": [forward_split],
+                "capital_gains_distributions": [capital_gains_distribution],
             },
             "next_page_token": None,
         }),

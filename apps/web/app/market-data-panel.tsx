@@ -262,8 +262,7 @@ export default function MarketDataPanel({ onDemoCreated }: { onDemoCreated: (str
     const recoverySaved = pendingRecoverySaved;
     let ingestionResolved = false;
     setBusy("ingest");
-    setError("");
-    setQualityError("");
+    clearLoadedData();
     try {
       const job = await pollIngestion(pending, recoverySaved);
       if (!job) return;

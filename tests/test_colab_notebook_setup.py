@@ -1752,9 +1752,23 @@ class ColabNotebookSetupTests(unittest.TestCase):
             "Do not count an incompatibility failure as a passed browser check.",
             targeted_browser_instructions,
         )
-        self.assertIn("uploads two synthetic bars through the UI", targeted_browser_instructions)
-        self.assertIn("provider/license labels remain unverified", targeted_browser_instructions)
-        self.assertIn("does not contact an external data provider", targeted_browser_instructions)
+        self.assertIn(
+            "seeds one verified synthetic bar for API/UI persistence and quality/fingerprint checks",
+            targeted_browser_instructions,
+        )
+        self.assertIn(
+            "render-only mocked queue/poll/result responses with nonaffirmative fixture rights",
+            targeted_browser_instructions,
+        )
+        self.assertIn(
+            "those responses do not verify a real Alpaca worker",
+            targeted_browser_instructions,
+        )
+        self.assertIn(
+            "synthetic CSV import is expected to return HTTP 503 under the missing provider-rights review and must persist no bars",
+            targeted_browser_instructions,
+        )
+        self.assertIn("makes no external provider call", targeted_browser_instructions)
         self.assertIn("scripts/colab_browser_smoke.py", release_browser)
         self.assertIn("release-synthetic-historical-backtest", synthetic_backtest)
         preflight = next(
