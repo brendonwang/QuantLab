@@ -4234,6 +4234,9 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         seed = source.split("def seed_targeted_market_data(", 1)[1].split(
             "\ndef seed_targeted_model_data", 1
         )[0]
+        readback = source.split("def check_market_data_persisted_readback(", 1)[1].split(
+            "\ndef check_market_data_table_scrolling", 1
+        )[0]
 
         self.assertIn("def check_market_data_ingestion(", source)
         self.assertIn("waitForIngestion", panel.read_text(encoding="utf-8"))
@@ -4242,14 +4245,24 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         self.assertIn("def seed_targeted_market_data(data_dir: Path)", source)
         self.assertIn("verifiable_synthetic_daily_bars(", seed)
         self.assertNotIn('provider="Synthetic fixture"', seed)
-        self.assertIn('bars[0]["corporate_actions_status"] != "verified"', source)
-        self.assertIn('bars[0].get("synthetic_provenance_json")', source)
-        self.assertIn('/api/market-data/QLPOLL?start=2024-01-02&end=2024-01-02', source)
-        self.assertIn('/api/market-data/QLPOLL/quality?start=2024-01-02&end=2024-01-02', source)
-        self.assertIn('or bars[0]["operator_rights_attestation"] is not None', source)
-        self.assertIn('or bars[0]["corporate_actions_status"] != "verified"', source)
-        self.assertIn('or quality["corporate_actions_status_counts"]', source)
-        self.assertIn('"snapshot": 0', source)
+        self.assertIn('persisted_bars[0]["corporate_actions_status"] != "verified"', readback)
+        self.assertIn('persisted_bars[0].get("synthetic_provenance_json")', readback)
+        self.assertIn(
+            'f"{base_url}/api/market-data/{expected_bar.symbol}?start={start}&end={end}"',
+            source,
+        )
+        self.assertIn(
+            'f"{base_url}/api/market-data/{expected_bar.symbol}/quality?start={start}&end={end}"',
+            source,
+        )
+        self.assertIn(
+            'persisted_bars[0]["operator_rights_attestation"] is not None', readback
+        )
+        self.assertIn(
+            'persisted_bars[0]["corporate_actions_status"] != "verified"', readback
+        )
+        self.assertIn('or quality["corporate_actions_status_counts"]', readback)
+        self.assertIn('"snapshot": 0', readback)
         self.assertIn(
             'section.get_by_role("textbox", name="Search stored symbols").fill("QL")',
             source,
