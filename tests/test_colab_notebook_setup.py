@@ -2160,6 +2160,16 @@ class ColabNotebookSetupTests(unittest.TestCase):
         self.assertIn('"https://github.com/{REPO}.git"', sync)
         self.assertNotIn("token", git_runner)
 
+    def test_private_source_sync_refuses_an_unscoped_repository_override(self):
+        sync = notebook_cell_source("acae54e37e7d407bbb7b55eff062a284")
+
+        self.assertIn('REPO = "brendonwang/QuantLab"', sync)
+        self.assertIn('os.environ.get("QUANTLAB_REPO", REPO) != REPO', sync)
+        self.assertIn(
+            'raise ValueError("QUANTLAB_REPO must be brendonwang/QuantLab.")',
+            sync,
+        )
+
     def test_authenticated_git_environments_disable_inherited_tracing(self):
         for cell_id, env_name in (
             ("acae54e37e7d407bbb7b55eff062a284", "env"),

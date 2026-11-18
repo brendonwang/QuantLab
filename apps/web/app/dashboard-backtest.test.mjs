@@ -58,7 +58,7 @@ test("dashboard regions expose loading state to assistive technology", () => {
   const overview = readFileSync(new URL("./backtest-overview.tsx", import.meta.url), "utf8");
 
   assert.match(overview, /<section className="dashboard-panel" aria-label="Latest persisted backtest performance" aria-busy=\{loading\}>/);
-  assert.match(overview, /<section className="activity-grid" aria-label="Recent research and paper-trading activity" aria-busy=\{loading\}>/);
+  assert.match(overview, /<section className="activity-grid" aria-label="Recent research and paper-trading activity" aria-busy=\{loading \|\| paperAccountLoading\}>/);
 });
 
 test("dashboard activity items are navigable headings", () => {

@@ -52,6 +52,7 @@ test("Research / Models announces refresh outcomes and marks its region busy", (
   assert.match(panel, /<p style=\{\{ position: "absolute", width: 1, height: 1, padding: 0, margin: -1, overflow: "hidden", clip: "rect\(0, 0, 0, 0\)", whiteSpace: "nowrap", border: 0 \}\} role="status" aria-live="polite" aria-atomic="true">\{loading \? "Refreshing Research \/ Models data\." : loadError \? "Research \/ Models refresh failed\." : hasLoadedData \? "Research \/ Models data refreshed\." : ""\}<\/p>/);
   assert.ok(status >= 0 && status < region);
   assert.match(panel, /aria-labelledby="research-models-title" aria-busy=\{loading\}/);
+  assert.match(panel, /className="bt-refresh" disabled=\{loading\} onClick=\{\(\) => void refresh\(\)\}/);
 });
 
 test("failed Research refreshes are distinguished from empty data", () => {

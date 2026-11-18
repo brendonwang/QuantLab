@@ -250,6 +250,15 @@ def assert_action_rejections_preserve_snapshot(database: Path) -> tuple[str, ...
     return tuple(scenarios)
 
 
+def assert_no_order_or_portfolio_target_rows(api: object, database_key: str) -> None:
+    """Ensure the fixture flow did not create execution state outside browser traffic."""
+    with api.Session(api._engines[database_key]) as session:
+        if session.scalars(api.select(api.BrokerOrderIntent)).all():
+            raise AssertionError("Fixture vertical created a broker order intent.")
+        if session.scalars(api.select(api.SupervisedPaperTargetSnapshot)).all():
+            raise AssertionError("Fixture vertical created a portfolio target.")
+
+
 def assert_synthetic_quality_report(quality: object, persisted_fingerprint: str) -> str:
     if not isinstance(quality, dict):
         raise AssertionError(f"Market-data quality report is not an object: {quality!r}")
@@ -1216,6 +1225,7 @@ def main() -> None:
                                     "Fixture vertical issued an order or portfolio write: "
                                     f"{target_writes}"
                                 )
+                            assert_no_order_or_portfolio_target_rows(api, database_key)
                             if any(name in os.environ for name in FORBIDDEN_ENV):
                                 raise AssertionError(
                                     "Alpaca credential or rights-review env was present."

@@ -342,7 +342,7 @@ export default function ResearchModelsPanel() {
   return <>
     <p style={{ position: "absolute", width: 1, height: 1, padding: 0, margin: -1, overflow: "hidden", clip: "rect(0, 0, 0, 0)", whiteSpace: "nowrap", border: 0 }} role="status" aria-live="polite" aria-atomic="true">{loading ? "Refreshing Research / Models data." : loadError ? "Research / Models refresh failed." : hasLoadedData ? "Research / Models data refreshed." : ""}</p>
     <section id="research-models" className="research-models-section" aria-labelledby="research-models-title" aria-busy={loading}>
-    <SectionHeading index="08" title="Research / Models" titleId="research-models-title" aside={<button type="button" className="bt-refresh" onClick={() => void refresh()}>Refresh</button>} />
+    <SectionHeading index="08" title="Research / Models" titleId="research-models-title" aside={<button type="button" className="bt-refresh" disabled={loading} onClick={() => void refresh()}>Refresh</button>} />
     <p className="market-help">Experiments and imported model artifacts are unverified for provenance. Bundle integrity validation confirms file contents match the bundle digest; it does not verify who produced them or how.</p>
     {loadError && <p className="bt-error" role="alert">{loadError} {hasLoadedData ? "Showing the last successful snapshot; it may be stale." : "No research data has been loaded yet."}</p>}
     {error && <p className="bt-error" role="alert">{error}</p>}

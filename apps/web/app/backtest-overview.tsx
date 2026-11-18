@@ -155,7 +155,7 @@ export default function BacktestOverview({ refreshKey }: { refreshKey: number })
     </section>
 
     <SectionHeading index="02" title="Activity" aside={<span className="count">PERSISTED RECORDS</span>} />
-    <section className="activity-grid" aria-label="Recent research and paper-trading activity" aria-busy={loading}>
+    <section className="activity-grid" aria-label="Recent research and paper-trading activity" aria-busy={loading || paperAccountLoading}>
       <div className="activity-item"><h3>Recent backtests</h3>{loading ? <span>Loading saved jobs…</span> : jobs.length ? <ul className="overview-job-list">{jobs.slice(0, 5).map(job => <li key={job.id}><a href="#backtesting">Run #{job.id}</a><span className={`job-status status-${job.status}`}>{job.status}</span></li>)}</ul> : <span>{error || "No saved backtests yet."}</span>}</div>
       <div className="activity-item">
         <h3>Model-training history</h3>

@@ -250,6 +250,14 @@ class AlpacaFixtureVerticalTests(unittest.TestCase):
                 expected_scenarios,
             )
 
+    def test_browser_fixture_runner_checks_database_execution_state(self):
+        source = RUNNER_PATH.read_text(encoding="utf-8")
+
+        self.assertIn("def assert_no_order_or_portfolio_target_rows", source)
+        self.assertIn("api.BrokerOrderIntent", source)
+        self.assertIn("api.SupervisedPaperTargetSnapshot", source)
+        self.assertIn("assert_no_order_or_portfolio_target_rows(api, database_key)", source)
+
 
 if __name__ == "__main__":
     unittest.main()
