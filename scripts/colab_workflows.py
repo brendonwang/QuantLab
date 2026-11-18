@@ -335,11 +335,25 @@ def _publish_directory(stage: Path, destination: Path) -> None:
     stage.rename(destination)
 
 
+def _training_output_root(output_root: Path) -> Path:
+    if not output_root.is_absolute():
+        raise ValueError("training output root must be an absolute path")
+    output_root.mkdir(parents=True, exist_ok=True)
+    if not output_root.is_dir() or output_root.is_symlink():
+        raise ValueError("training output root must be a non-symlink directory")
+    resolved = output_root.resolve()
+    try:
+        resolved.relative_to(ROOT.resolve())
+    except ValueError:
+        return resolved
+    raise ValueError("training outputs must be written outside the source checkout")
+
+
 def train(args: argparse.Namespace) -> dict[str, Any]:
     source_revision = _require_clean_source_revision(args.source_revision)
     job_bundle, dataset_manifest, job = _inputs(args)
     _require_colab_rights_review(job, dataset_manifest, "training")
-    output_root = args.output_root
+    output_root = _training_output_root(args.output_root)
     output_directory = output_root / job["job_id"]
     if output_directory.exists():
         raise FileExistsError(output_directory)
@@ -359,7 +373,6 @@ def train(args: argparse.Namespace) -> dict[str, Any]:
         comparison_json,
         source_revision,
     )
-    output_root.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=output_root, prefix=job["job_id"] + "-") as temporary:
         staged = Path(temporary)
         (staged / "model.qmodel").write_bytes(model_bundle)

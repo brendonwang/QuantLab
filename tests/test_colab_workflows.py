@@ -1008,6 +1008,27 @@ class ColabWorkflowValidationTests(unittest.TestCase):
             self.assertEqual((destination / "old.txt").read_text(), "old")
             self.assertFalse((destination / "new.txt").exists())
 
+    def test_training_output_root_stays_outside_the_source_checkout(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            temporary_path = Path(temporary)
+            output_root = temporary_path / "training-output"
+            self.assertEqual(
+                WORKFLOWS._training_output_root(output_root), output_root.resolve()
+            )
+            self.assertTrue(output_root.is_dir())
+
+            with self.assertRaisesRegex(ValueError, "absolute path"):
+                WORKFLOWS._training_output_root(Path("relative-output"))
+            with self.assertRaisesRegex(ValueError, "outside the source checkout"):
+                WORKFLOWS._training_output_root(WORKFLOWS.ROOT / "artifacts")
+
+            target = temporary_path / "target"
+            target.mkdir()
+            symlink = temporary_path / "linked-output"
+            symlink.symlink_to(target, target_is_directory=True)
+            with self.assertRaisesRegex(ValueError, "non-symlink directory"):
+                WORKFLOWS._training_output_root(symlink)
+
 
 if __name__ == "__main__":
     unittest.main()

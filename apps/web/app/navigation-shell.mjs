@@ -20,7 +20,7 @@ export function focusNavigationTarget(target) {
 }
 
 export function mobileNavigationScrollBehavior(prefersReducedMotion) {
-  return prefersReducedMotion ? "instant" : "smooth";
+  return prefersReducedMotion ? "auto" : "smooth";
 }
 
 export function documentNavigationScrollBehavior(prefersReducedMotion, previousBehavior) {

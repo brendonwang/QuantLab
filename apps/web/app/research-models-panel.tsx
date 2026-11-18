@@ -187,6 +187,7 @@ export default function ResearchModelsPanel() {
     setError("");
     try {
       if (!datasetManifest) throw new Error("Select a dataset manifest JSON file.");
+      setBusy(true);
       const json = await makeTrainingJob(datasetManifest, jobFields);
       await api.validateTrainingJob(json);
       const manifest = parseDatasetManifestBytes(await datasetManifest.arrayBuffer()) as TrainingDatasetManifest;
@@ -195,6 +196,7 @@ export default function ResearchModelsPanel() {
       const url = URL.createObjectURL(new Blob([json], { type: "application/json" }));
       const anchor = document.createElement("a"); anchor.href = url; anchor.download = "training-job.json"; anchor.click(); setTimeout(() => URL.revokeObjectURL(url), 0);
     } catch (err) { setError(err instanceof Error ? err.message : "Could not create training job."); }
+    finally { setBusy(false); }
   }
 
   function field(label: string, name: keyof typeof jobFields, type = "text") {
@@ -402,7 +404,7 @@ export default function ResearchModelsPanel() {
       {field("Random seed (uint32)", "seed", "number")}
       <label>Model<select value={jobFields.model} onChange={event => setJobFields(current => ({ ...current, model: event.target.value }))}><option value="ridge">Ridge regression</option><option value="lightgbm">LightGBM</option></select></label>
       {jobFields.model === "ridge" ? field("Ridge alpha", "alpha", "number") : <>{field("Learning rate", "learningRate", "number")}{field("Number of leaves", "numLeaves", "number")}{field("Boosting rounds", "rounds", "number")}</>}
-      <button type="button" className="market-button" onClick={() => void exportTrainingJob()}>Download training job JSON</button>
+      <button type="button" className="market-button" disabled={busy || !datasetManifest} onClick={() => void exportTrainingJob()}>Download training job JSON</button>
       <p className="market-help"><a href="https://colab.research.google.com/drive/1uuvooi6l0jEm1BcWuCzEKaiFlkFiM6-c" target="_blank" rel="noopener noreferrer">Open the QuantLab notebook in Colab</a></p>
     </section>
     <section className="bt-results" aria-label="Registered models"><h3>Registry</h3>{loading ? <p className="state">Loading models…</p> : models.length ? models.map(model => {

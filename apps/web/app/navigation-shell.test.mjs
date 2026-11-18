@@ -38,7 +38,7 @@ test("mobile navigation keeps the active tab visible when the viewport becomes n
 });
 
 test("mobile navigation respects reduced-motion preferences", () => {
-  assert.equal(mobileNavigationScrollBehavior(true), "instant");
+  assert.equal(mobileNavigationScrollBehavior(true), "auto");
   assert.equal(mobileNavigationScrollBehavior(false), "smooth");
 });
 

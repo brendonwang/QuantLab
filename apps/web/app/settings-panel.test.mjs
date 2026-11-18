@@ -10,6 +10,10 @@ test("risk limit input is disabled while its save is pending", () => {
   assert.match(input, /disabled=\{riskBusy \|\| maxSymbolWeight === null\}/);
 });
 
+test("editing the risk limit clears a stale validation error", () => {
+  assert.match(source, /onChange=\{event => \{ setRiskWeight\(event\.target\.value\); setRiskError\(""\); setRiskSaved\(false\); \}\}/);
+});
+
 test("settings diagnostics loading state is announced to assistive technology", () => {
   assert.match(source, /<div className="settings-state" role="status" aria-live="polite">Loading local diagnostics/);
 });

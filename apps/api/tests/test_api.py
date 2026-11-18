@@ -8729,6 +8729,24 @@ class ApiTest(unittest.TestCase):
         for change in (
             {"validation_end": "2024-12-19"},
             {"seed": 43},
+            {
+                "model": "lightgbm",
+                "model_settings": {
+                    "learning_rate": 0.1,
+                    "num_leaves": 8,
+                    "num_boost_round": 20,
+                },
+                "trials": [
+                    {
+                        "settings": {
+                            "learning_rate": 0.1,
+                            "num_leaves": 8,
+                            "num_boost_round": 20,
+                        },
+                        "validation_mse": 0.01,
+                    }
+                ],
+            },
         ):
             response = self.client.post("/api/experiments", json={**payload, **change})
             self.assertEqual(response.status_code, 422, response.text)

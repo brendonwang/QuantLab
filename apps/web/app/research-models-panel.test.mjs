@@ -99,6 +99,16 @@ test("empty and oversized model bundles are rejected before import", () => {
   assert.match(panel.slice(validation, importCall), /Model bundles must be nonempty and no larger than 20 MiB\.[\s\S]*?return;/);
 });
 
+test("training-job export is serialized with other model actions", () => {
+  const panel = readFileSync(new URL("./research-models-panel.tsx", import.meta.url), "utf8");
+  const exportStart = panel.indexOf("async function exportTrainingJob()");
+  const exportEnd = panel.indexOf("function field(", exportStart);
+
+  assert.match(panel.slice(exportStart, exportEnd), /if \(!datasetManifest\) throw new Error\("Select a dataset manifest JSON file\."\);\s*setBusy\(true\);/);
+  assert.match(panel.slice(exportStart, exportEnd), /finally \{ setBusy\(false\); \}/);
+  assert.match(panel, /disabled=\{busy \|\| !datasetManifest\} onClick=\{\(\) => void exportTrainingJob\(\)\}/);
+});
+
 test("model import announces success without live-annotating its metadata and action", () => {
   const panel = readFileSync(new URL("./research-models-panel.tsx", import.meta.url), "utf8");
   const section = panel.indexOf('<section className="bt-results bt-form" aria-label="Model bundle import">');

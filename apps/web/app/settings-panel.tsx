@@ -296,7 +296,7 @@ export default function SettingsPanel() {
           <label htmlFor="local-paper-symbol-weight">Maximum symbol weight (%)</label>
           <input id="local-paper-symbol-weight" type="number" min="0" max="20" step="0.1" required disabled={riskBusy || maxSymbolWeight === null}
             value={maxSymbolWeight === null ? "" : riskWeight ?? (maxSymbolWeight * 100).toFixed(1)}
-            onChange={event => { setRiskWeight(event.target.value); setRiskSaved(false); }} />
+            onChange={event => { setRiskWeight(event.target.value); setRiskError(""); setRiskSaved(false); }} />
           <p className="settings-state">The service enforces a hard 20% ceiling. A 0% limit blocks new buys. Lowering this limit does not liquidate holdings or cancel accepted orders.</p>
           <button type="submit" className="market-button secondary" disabled={riskBusy || maxSymbolWeight === null || credentialBusy || logRefreshBusy || logClearBusy}>{riskBusy ? "Saving…" : "Save risk limit"}</button>
           {riskError && <p className="error-banner" role="alert">{riskError}</p>}

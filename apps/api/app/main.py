@@ -6377,7 +6377,8 @@ def create_experiment(payload: ExperimentCreate, session: Session = Depends(get_
             detail="provider experiments require affirmative v2 training rights",
         )
     if (
-        payload.target != job["target"]["name"]
+        payload.model != job["model"]["type"]
+        or payload.target != job["target"]["name"]
         or payload.seed != job["seed"]
         or payload.train_start.isoformat() != job["split"]["train_start"]
         or payload.train_end.isoformat() != job["split"]["train_end"]
