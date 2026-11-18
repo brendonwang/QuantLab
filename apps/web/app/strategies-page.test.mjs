@@ -20,6 +20,16 @@ test("strategy editor is a named region for landmark navigation", () => {
   assert.match(editor, /<h2 id="strategy-form-heading">\{editingId === null \? "New strategy" : "Edit strategy"\}<\/h2>/);
 });
 
+test("invalid configuration identifies its textarea and describes the error", () => {
+  const page = readFileSync(new URL("./page.tsx", import.meta.url), "utf8");
+  const configInput = page.match(/<textarea id="strategy-config"[\s\S]*?\/>/)?.[0];
+
+  assert.ok(configInput);
+  assert.match(configInput, /aria-invalid=\{Boolean\(formError\)\}/);
+  assert.match(configInput, /aria-describedby=\{formError \? "strategy-config-help strategy-config-error" : "strategy-config-help"\}/);
+  assert.match(page, /formError && <div id="strategy-config-error" className="form-error" role="alert">\{formError\}<\/div>/);
+});
+
 test("successful strategy creation reports a failed refresh and keeps loaded rows", () => {
   const page = readFileSync(new URL("./page.tsx", import.meta.url), "utf8");
   const saveStrategy = page.match(/async function saveStrategy\(event: FormEvent<HTMLFormElement>\) \{([\s\S]*?)\n  \}/)?.[1];

@@ -14,6 +14,10 @@ test("settings diagnostics loading state is announced to assistive technology", 
   assert.match(source, /<div className="settings-state" role="status" aria-live="polite">Loading local diagnostics/);
 });
 
+test("calculated storage totals update a persistent status region", () => {
+  assert.match(source, /<div role="status">\{storageUsage && <p className="settings-state">Managed storage total:/);
+});
+
 test("failed diagnostics refresh labels the retained snapshot as stale", () => {
   assert.match(source, /\{logRefreshError && <p className="error-banner" role="alert">\{logRefreshError\} Showing the last successful diagnostics and service log; they may be stale\.<\/p>\}/);
 });

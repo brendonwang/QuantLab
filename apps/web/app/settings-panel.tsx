@@ -307,7 +307,7 @@ export default function SettingsPanel() {
         <p className="settings-state">Storage use scans managed files and may take time for large datasets. It runs only when requested.</p>
         <button type="button" className="market-button secondary" onClick={() => void calculateStorageUsage()} disabled={storageBusy || logClearBusy}>{storageBusy ? "Calculating…" : "Calculate storage use"}</button>
         {storageError && <p className="error-banner" role="alert">{storageError}</p>}
-        {storageUsage && <p className="settings-state">Managed storage total: {bytes(storageUsage.total_bytes)}</p>}
+        <div role="status">{storageUsage && <p className="settings-state">Managed storage total: {bytes(storageUsage.total_bytes)}</p>}</div>
         <div className="table-scroll" role="region" aria-label="Managed storage locations and usage table" tabIndex={0}><table><caption>Managed storage locations and usage</caption><thead><tr><th scope="col">AREA</th><th scope="col">PATH</th><th scope="col">STATUS</th><th scope="col">SIZE</th></tr></thead><tbody>
           {Object.entries(diagnostics.storage_paths).map(([name, item]) => <tr key={name}><td>{name.replaceAll("_", " ")}</td><td>{item.path}</td><td>{item.exists ? "Available" : "Not created"}</td><td>{storageUsage ? bytes(storageUsage.areas[name] ?? 0) : "Not calculated"}</td></tr>)}
         </tbody></table></div>

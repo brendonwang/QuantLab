@@ -91,6 +91,8 @@ export default function PaperTradingPanel({ strategies }: { strategies: Strategy
 
   const refreshAlpaca = useCallback(async () => {
     const requestId = ++alpacaRequestId.current;
+    setAlpacaError("");
+    setAlpacaNotice("");
     setAlpacaBusy(true);
     setAlpacaStatus("loading");
     setAlpacaStateKnown(false);
@@ -128,7 +130,11 @@ export default function PaperTradingPanel({ strategies }: { strategies: Strategy
       const success = typeof message === "function" ? message(result) : message;
       setAlpacaNotice(refreshed ? success : `${success} The snapshot refresh failed; the latest order state could not be verified.`);
     }
-    catch (e) { setAlpacaError(e instanceof Error ? e.message : "Alpaca paper request failed."); await refreshAlpaca(); }
+    catch (e) {
+      const message = e instanceof Error ? e.message : "Alpaca paper request failed.";
+      const refreshed = await refreshAlpaca();
+      setAlpacaError(refreshed ? message : `${message} The latest account/order state could not be verified.`);
+    }
     finally { setAlpacaBusy(false); }
   }
 
@@ -141,7 +147,11 @@ export default function PaperTradingPanel({ strategies }: { strategies: Strategy
       const success = `Alpaca paper account ${accountId} · ${emergencyStopMessage(result)}`;
       setAlpacaNotice(refreshed ? success : `${success} The snapshot refresh failed; use Refresh account to verify the latest state.`);
     }
-    catch (e) { setAlpacaError(e instanceof Error ? e.message : "Alpaca emergency stop failed."); await refreshAlpaca(); }
+    catch (e) {
+      const message = e instanceof Error ? e.message : "Alpaca emergency stop failed.";
+      const refreshed = await refreshAlpaca();
+      setAlpacaError(refreshed ? message : `${message} The latest account/order state could not be verified.`);
+    }
     finally { setAlpacaBusy(false); }
   }
 

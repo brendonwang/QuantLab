@@ -51,6 +51,15 @@ test("an unavailable Alpaca snapshot does not report emergency stops as inactive
   assert.doesNotMatch(smoke, /Emergency stop · not active for any Alpaca paper account/);
 });
 
+test("refreshing Alpaca clears old feedback but preserves a new action failure", () => {
+  const source = readFileSync(new URL("./paper-trading-panel.tsx", import.meta.url), "utf8");
+  const refresh = source.slice(source.indexOf("const refreshAlpaca"), source.indexOf("async function runAlpaca"));
+  const actions = source.slice(source.indexOf("async function runAlpaca"), source.indexOf("async function submitAlpacaOrder"));
+
+  assert.match(refresh, /setAlpacaError\(""\);\s*setAlpacaNotice\(""\);\s*setAlpacaBusy\(true\)/);
+  assert.equal((actions.match(/setAlpacaError\(refreshed \? message : `\$\{message\} The latest account\/order state could not be verified\.`\)/g) ?? []).length, 2);
+});
+
 test("Alpaca emergency stop reports when its follow-up snapshot cannot be verified", () => {
   const source = readFileSync(new URL("./paper-trading-panel.tsx", import.meta.url), "utf8");
   const stop = source.slice(source.indexOf("async function stopAlpacaAccount"), source.indexOf("async function submitAlpacaOrder"));
