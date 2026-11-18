@@ -4,7 +4,7 @@ import csv
 import hashlib
 import json
 from dataclasses import dataclass, replace
-from datetime import date, datetime
+from datetime import date, datetime, timedelta, timezone
 from datetime import time as datetime_time
 from decimal import Decimal, InvalidOperation
 from math import isfinite
@@ -550,6 +550,28 @@ class AlpacaMarketDataProvider:
         self._secret_key = secret_key.strip()
         self._feed = feed
 
+    @classmethod
+    def validate_request_window(
+        cls, end: date, feed: str, *, now: datetime | None = None
+    ) -> None:
+        if not isinstance(end, date) or isinstance(end, datetime):
+            raise ValueError("end must be a date")
+        if not isinstance(feed, str) or feed not in cls._FEEDS:
+            raise ValueError("unsupported Alpaca market-data feed")
+        if now is not None and not isinstance(now, datetime):
+            raise ValueError("current time must be a datetime")
+        current = datetime.now(timezone.utc) if now is None else now
+        if current.tzinfo is None or current.utcoffset() is None:
+            raise ValueError("current time must be timezone-aware")
+        current_utc = current.astimezone(timezone.utc)
+        requested_end = datetime.combine(
+            end, datetime_time(23, 59, 59), tzinfo=timezone.utc
+        )
+        if requested_end > current_utc:
+            raise ValueError("Alpaca daily range end must be in the past")
+        if feed == "sip" and requested_end > current_utc - timedelta(minutes=15):
+            raise ValueError("Alpaca historical SIP range end must be at least 15 minutes old")
+
     def get_daily(self, symbol: str, start: date, end: date) -> tuple[DailyOHLCV, ...]:
         ticker = _symbol(symbol)
         if (
@@ -560,6 +582,7 @@ class AlpacaMarketDataProvider:
             or start > end
         ):
             raise ValueError("start and end must be dates with start <= end")
+        self.validate_request_window(end, self._feed)
 
         raw_bars = self._get_daily_bars(ticker, start, end, "raw")
         adjusted_bars = self._get_daily_bars(ticker, start, end, "all")

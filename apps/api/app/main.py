@@ -3294,6 +3294,11 @@ def ingest_market_data(
             status_code=503,
             detail="provider review must permit persistent market-data retention",
         )
+    if provider == "alpaca":
+        try:
+            AlpacaMarketDataProvider.validate_request_window(end, review["feed"])
+        except ValueError as error:
+            raise HTTPException(status_code=422, detail=str(error)) from None
     credentials = tuple(get_credential(name) for name in credential_names)
     if any(not credential or not credential.strip() for credential in credentials):
         raise HTTPException(status_code=503, detail="market-data provider is not configured")

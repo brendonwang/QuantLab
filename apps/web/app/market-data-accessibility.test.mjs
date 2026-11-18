@@ -37,6 +37,11 @@ test("Market Data help text wraps long tokens", () => {
   assert.match(source, /<div className="market-help" role="status">Quality report unavailable:/);
 });
 
+test("default ingestion end date is the previous UTC calendar day", () => {
+  assert.match(source, /const yesterday = new Date\(today\);\s*yesterday\.setUTCDate\(yesterday\.getUTCDate\(\) - 1\);/);
+  assert.match(source, /const \[end, setEnd\] = useState\(yesterday\.toISOString\(\)\.slice\(0, 10\)\);/);
+});
+
 test("a refreshed bar set does not retain its previous quality report", () => {
   const start = source.indexOf("async function loadStoredData(");
   const end = source.indexOf("async function pollIngestion(", start);

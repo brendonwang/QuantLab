@@ -5752,6 +5752,36 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(missing_keys.status_code, 503)
         self.assertIn("provider is not configured", missing_keys.text)
 
+    def test_alpaca_recent_sip_range_is_rejected_before_credentials_or_queue(self):
+        review = json.loads(ALPACA_REVIEW_V2)
+        review["feed"] = "sip"
+        review_json = json.dumps(review, sort_keys=True, separators=(",", ":"))
+        with (
+            patch.dict(
+                os.environ,
+                {
+                    "QUANTLAB_DATA_DIR": self.temp_dir.name,
+                    "ALPACA_MARKET_DATA_RIGHTS_REVIEW_JSON": review_json,
+                },
+                clear=True,
+            ),
+            patch(
+                "app.main.AlpacaMarketDataProvider.validate_request_window",
+                side_effect=ValueError(
+                    "Alpaca historical SIP range end must be at least 15 minutes old"
+                ),
+            ) as validate_window,
+            patch("app.main.get_credential") as get_credential,
+        ):
+            response = self.client.post(
+                "/api/market-data/SPY/ingest?start=2024-01-02&end=2024-01-03&provider=alpaca"
+            )
+        self.assertEqual(response.status_code, 422, response.text)
+        self.assertIn("at least 15 minutes old", response.text)
+        validate_window.assert_called_once_with(date(2024, 1, 3), "sip")
+        get_credential.assert_not_called()
+        self.assertEqual(self.client.get("/api/market-data/ingestions/1").status_code, 404)
+
     def test_alpaca_ingestion_pins_feed_and_persists_raw_and_adjusted_bars(self):
         api_key, secret_key = "alpaca-data-test-key", "alpaca-data-test-secret"
         review = json.loads(ALPACA_REVIEW_V2)

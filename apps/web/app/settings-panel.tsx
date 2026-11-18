@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { ActiveModel, api, Diagnostics, RegisteredModel, StorageUsage } from "./api-client";
+import { ActiveModel, api, Diagnostics, RegisteredModel, RightsReview, StorageUsage } from "./api-client";
 import SectionHeading from "./section-heading";
 import { settingsCommands } from "./settings-command";
 
@@ -15,6 +15,30 @@ function bytes(value: number) {
     unit += 1;
   }
   return `${size.toFixed(1)} ${units[unit]}`;
+}
+
+function rightsReviewValue(value: boolean | undefined) {
+  if (value === true) return "yes in operator review (unverified)";
+  if (value === false) return "no in operator review (unverified)";
+  return "unknown (not recorded)";
+}
+
+function rightsReviewSummary(review: RightsReview) {
+  const scopes: [string, boolean | undefined][] = [
+    ["Local retention", review.local_retention_allowed],
+    ["Derived artifacts", review.derived_artifacts_allowed],
+    ["Cloud processing", review.cloud_processing_allowed],
+    ["Personal research", review.personal_research_allowed],
+    ["Local visualization", review.local_visualization_allowed],
+    ["Redistribution", review.redistribution_allowed],
+  ];
+  return scopes.map(([scope, value]) => `${scope}: ${rightsReviewValue(value)}`).join(" · ");
+}
+
+function rightsReviewCompleteness(review: RightsReview) {
+  return review.rights_review_version === 2
+    ? "v2 complete schema"
+    : "v1 incomplete: personal research, local visualization, and redistribution are unknown";
 }
 
 export default function SettingsPanel() {
@@ -217,8 +241,9 @@ export default function SettingsPanel() {
           <div><dt>API TOKEN</dt><dd>{diagnostics.market_data_provider.token_configured ? "Configured" : "Not configured"}</dd></div>
           <div><dt>RIGHTS REVIEW</dt><dd>{diagnostics.market_data_provider.rights_review_configured ? "Configured" : "Not configured"}</dd></div>
           {diagnostics.market_data_provider.rights_review && <div><dt>PLAN / REVIEWED</dt><dd>{diagnostics.market_data_provider.rights_review.plan_tier} / {diagnostics.market_data_provider.rights_review.reviewed_on}</dd></div>}
+          {diagnostics.market_data_provider.rights_review && <div><dt>REVIEW VERSION</dt><dd>{rightsReviewCompleteness(diagnostics.market_data_provider.rights_review)}</dd></div>}
         </dl>
-        <p className="settings-state">{diagnostics.market_data_provider.token_environment_override ? "The service environment overrides any saved Keychain token." : "Credentials are stored in macOS Keychain and are never returned to the browser."} The configured review is an operator attestation; it does not verify terms or establish legal clearance.</p>
+        <p className="settings-state">{diagnostics.market_data_provider.token_environment_override ? "The service environment overrides any saved Keychain token." : "Credentials are stored in macOS Keychain and are never returned to the browser."} {diagnostics.market_data_provider.rights_review && rightsReviewSummary(diagnostics.market_data_provider.rights_review)}. The configured review is an operator attestation; it does not verify terms or establish legal clearance.</p>
         <form onSubmit={event => { event.preventDefault(); void saveCredentials({ provider: "tiingo", token: tiingoToken }); }}>
           <label htmlFor="tiingo-token">Tiingo API token</label>
           <input id="tiingo-token" type="password" autoComplete="new-password" value={tiingoToken} onChange={event => setTiingoToken(event.target.value)} required />
@@ -232,8 +257,9 @@ export default function SettingsPanel() {
           <div><dt>ACCOUNT KEYS</dt><dd>{diagnostics.alpaca_market_data.api_key_configured && diagnostics.alpaca_market_data.secret_key_configured ? "Configured" : "Not configured"}</dd></div>
           <div><dt>RIGHTS REVIEW</dt><dd>{diagnostics.alpaca_market_data.rights_review_configured ? "Configured" : "Not configured"}</dd></div>
           {diagnostics.alpaca_market_data.rights_review && <div><dt>FEED / PLAN / REVIEWED</dt><dd>{diagnostics.alpaca_market_data.rights_review.feed} / {diagnostics.alpaca_market_data.rights_review.plan_tier} / {diagnostics.alpaca_market_data.rights_review.reviewed_on}</dd></div>}
+          {diagnostics.alpaca_market_data.rights_review && <div><dt>REVIEW VERSION</dt><dd>{rightsReviewCompleteness(diagnostics.alpaca_market_data.rights_review)}</dd></div>}
         </dl>
-        <p className="settings-state">Historical Alpaca ingestion reuses the saved Alpaca account keys and requires an `ALPACA_MARKET_DATA_RIGHTS_REVIEW_JSON` environment review with local retention affirmatively attested. The API pins the reviewed feed to queued work and stores raw and all-adjusted bars plus a corporate-action snapshot locally. Provider rights and action completeness remain unverified; this flow does not upload market data to Colab. The review is an operator attestation, not proof of provider permissions.</p>
+        <p className="settings-state">Historical Alpaca ingestion reuses the saved Alpaca account keys and requires an `ALPACA_MARKET_DATA_RIGHTS_REVIEW_JSON` environment review with local retention affirmatively attested. The API pins the reviewed feed to queued work and stores raw and all-adjusted bars plus a corporate-action snapshot locally. {diagnostics.alpaca_market_data.rights_review && rightsReviewSummary(diagnostics.alpaca_market_data.rights_review)}. Provider rights and action completeness remain unverified; this flow does not upload market data to Colab. The review is an operator attestation, not proof of provider permissions.</p>
       </section>
       <section className="settings-box" aria-label="Local paper trading risk limits">
         <h3>Risk limits</h3>

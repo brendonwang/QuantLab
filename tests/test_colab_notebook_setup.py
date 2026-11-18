@@ -2451,11 +2451,10 @@ class ColabNotebookSetupTests(unittest.TestCase):
             "and JSON integrity receipt",
             instructions,
         )
-        self.assertIn(
-            "commit them from the local private-repository checkout before ending the runtime",
-            instructions,
-        )
-        self.assertIn("the Colab GitHub token is read-only", instructions)
+        self.assertIn("Keep the handoff outside the local source checkout", instructions)
+        self.assertIn("Committing those artifacts before packaging changes `HEAD`", instructions)
+        self.assertNotIn("commit them from the local private-repository checkout", instructions)
+        self.assertIn("The Colab GitHub token is read-only", instructions)
         self.assertIn("To opt into Drive persistence", instructions)
         self.assertIn("default download path does not require the helper", instructions)
 

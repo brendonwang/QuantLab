@@ -61,3 +61,13 @@ test("Alpaca settings describe local raw, adjusted, and action snapshots without
   assert.match(alpaca, /does not upload market data to Colab/);
   assert.doesNotMatch(alpaca, /does not import corporate actions, adjusted history/);
 });
+
+test("Settings distinguishes complete v2 reviews from v1 reviews with unknown scopes", () => {
+  assert.match(source, /function rightsReviewCompleteness\(review: RightsReview\)/);
+  assert.match(source, /review\.rights_review_version === 2[\s\S]*"v2 complete schema"/);
+  assert.match(source, /"v1 incomplete: personal research, local visualization, and redistribution are unknown"/);
+  assert.match(source, /\["Personal research", review\.personal_research_allowed\]/);
+  assert.match(source, /\["Local visualization", review\.local_visualization_allowed\]/);
+  assert.match(source, /\["Redistribution", review\.redistribution_allowed\]/);
+  assert.match(source, /<dt>REVIEW VERSION<\/dt><dd>\{rightsReviewCompleteness\(diagnostics\.alpaca_market_data\.rights_review\)\}<\/dd>/);
+});

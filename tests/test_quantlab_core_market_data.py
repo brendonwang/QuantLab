@@ -2,7 +2,7 @@ import hashlib
 import json
 import tempfile
 import unittest
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from pathlib import Path
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlparse
@@ -266,6 +266,31 @@ class MarketDataTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "request failed") as error:
                 provider.get_daily("SPY", date(2024, 1, 2), date(2024, 1, 3))
         self.assertNotIn("secret-token", str(error.exception))
+
+    def test_alpaca_rejects_future_and_recent_sip_daily_ranges(self):
+        end = date(2026, 11, 17)
+        with self.assertRaisesRegex(ValueError, "end must be in the past"):
+            AlpacaMarketDataProvider.validate_request_window(
+                date(2026, 11, 18), "iex",
+                now=datetime(2026, 11, 18, 0, 15, tzinfo=timezone.utc),
+            )
+        with self.assertRaisesRegex(ValueError, "at least 15 minutes old"):
+            AlpacaMarketDataProvider.validate_request_window(
+                end, "sip",
+                now=datetime(2026, 11, 18, 0, 14, 58, tzinfo=timezone.utc),
+            )
+        self.assertIsNone(
+            AlpacaMarketDataProvider.validate_request_window(
+                end, "sip",
+                now=datetime(2026, 11, 18, 0, 15, tzinfo=timezone.utc),
+            )
+        )
+        self.assertIsNone(
+            AlpacaMarketDataProvider.validate_request_window(
+                end, "iex",
+                now=datetime(2026, 11, 18, 0, 0, 1, tzinfo=timezone.utc),
+            )
+        )
 
     def test_alpaca_uses_trading_headers_explicit_feed_and_validates_pagination(self):
         class Response:

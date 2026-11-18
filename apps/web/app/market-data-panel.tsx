@@ -99,9 +99,11 @@ export default function MarketDataPanel({ onDemoCreated }: { onDemoCreated: (str
   const today = new Date();
   const yearAgo = new Date(today);
   yearAgo.setFullYear(yearAgo.getFullYear() - 1);
+  const yesterday = new Date(today);
+  yesterday.setUTCDate(yesterday.getUTCDate() - 1);
   const [symbol, setSymbol] = useState("QQQ");
   const [start, setStart] = useState(localDate(yearAgo));
-  const [end, setEnd] = useState(localDate(today));
+  const [end, setEnd] = useState(yesterday.toISOString().slice(0, 10));
   const [provider, setProvider] = useState<HistoricalDataProvider>("alpaca");
   const [bars, setBars] = useState<DailyBar[] | null>(null);
   const [quality, setQuality] = useState<MarketDataQuality | null>(null);
