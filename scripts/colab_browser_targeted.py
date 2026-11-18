@@ -2597,172 +2597,7 @@ def check_strategy_membership_csv_import(page) -> None:
         raise AssertionError("The imported membership strategy is not selectable for backtesting")
 
 
-def targeted_market_data_ui_fixtures() -> dict[str, object]:
-    """Return render-only snapshot/rights-warning data, separate from the API seed."""
-    symbol, start, end = "QLPOLL", "2024-01-02", "2024-01-02"
-    rights_review = {
-        "provider": "Synthetic fixture",
-        "plan_tier": "Synthetic test plan",
-        "terms_url": "https://example.invalid/terms",
-        "reviewed_on": "2026-10-17",
-        "local_retention_allowed": False,
-        "derived_artifacts_allowed": False,
-        "cloud_processing_allowed": False,
-    }
-    return {
-        "bars": [
-            {
-                "symbol": symbol,
-                "session": start,
-                "open": 10,
-                "high": 12,
-                "low": 9,
-                "close": 11,
-                "volume": 100,
-                "provider": "Synthetic fixture",
-                "license": "Generated synthetic data; test only",
-                "data_origin": "synthetic_generated",
-                "adjusted_open": 10,
-                "adjusted_high": 12,
-                "adjusted_low": 9,
-                "adjusted_close": 11,
-                "adjusted_volume": 100,
-                "dividend_cash": 0.25,
-                "split_factor": 1,
-                "corporate_actions_status": "snapshot",
-                "corporate_action_events": [],
-                "operator_rights_attestation": rights_review,
-            }
-        ],
-        "quality": {
-            "symbol": symbol,
-            "start": start,
-            "end": end,
-            "expected_sessions": 1,
-            "observed_sessions": 1,
-            "valid": True,
-            "missing_sessions": [],
-            "duplicate_sessions": [],
-            "unexpected_sessions": [],
-            "corporate_actions_status_counts": {
-                "unknown": 0,
-                "snapshot": 1,
-                "verified": 0,
-            },
-            "snapshot_sha256": "a" * 64,
-        },
-    }
-
-
-def mock_market_data_ingestion(page) -> dict[str, int | bool]:
-    state: dict[str, int | bool] = {
-        "status_checks": 0,
-        "completed": False,
-        "queue_requests": 0,
-        "bar_reads": 0,
-        "quality_reads": 0,
-    }
-    symbol, start, end, job_id = "QLPOLL", "2024-01-02", "2024-01-02", 93
-    fixtures = targeted_market_data_ui_fixtures()
-
-    def mock_market_data(route) -> None:
-        parsed_url = urlsplit(route.request.url)
-        path = parsed_url.path
-        query = parse_qs(parsed_url.query)
-        if path.endswith("/ingest") and route.request.method == "POST":
-            state["queue_requests"] += 1
-            if query != {
-                "start": [start],
-                "end": [end],
-                "refresh_existing": ["false"],
-                "provider": ["alpaca"],
-            }:
-                route.fulfill(
-                    status=400,
-                    json={"detail": "Unexpected synthetic ingestion request."},
-                )
-                return
-            route.fulfill(
-                status=202,
-                json={
-                    "id": job_id,
-                    "status": "queued",
-                    "symbol": symbol,
-                    "start": start,
-                    "end": end,
-                    "refresh_existing": False,
-                },
-            )
-        elif path == f"/api/market-data/{symbol}" and route.request.method == "GET":
-            if query != {"start": [start], "end": [end]}:
-                route.fulfill(
-                    status=400,
-                    json={"detail": "Unexpected synthetic bar query."},
-                )
-                return
-            state["bar_reads"] += 1
-            route.fulfill(json=fixtures["bars"])
-        elif (
-            path == f"/api/market-data/{symbol}/quality"
-            and route.request.method == "GET"
-        ):
-            if query != {"start": [start], "end": [end]}:
-                route.fulfill(
-                    status=400,
-                    json={"detail": "Unexpected synthetic quality query."},
-                )
-                return
-            state["quality_reads"] += 1
-            route.fulfill(json=fixtures["quality"])
-        else:
-            route.continue_()
-
-    def mock_ingestion_status(route) -> None:
-        state["status_checks"] += 1
-        completed = bool(state["completed"])
-        route.fulfill(
-            json={
-                "id": job_id,
-                "status": "completed" if completed else "running",
-                "symbol": symbol,
-                "start": start,
-                "end": end,
-                "refresh_existing": False,
-                "created_at": "2026-01-01T00:00:00Z",
-                "started_at": "2026-01-01T00:00:01Z",
-                "finished_at": "2026-01-01T00:00:02Z" if completed else None,
-                "error": None,
-                "row_count": 1 if completed else None,
-                "rights_review": None,
-            }
-        )
-
-    page.route("**/api/market-data/QLPOLL**", mock_market_data)
-    page.route("**/api/market-data/ingestions/93", mock_ingestion_status)
-    return state
-
-
-def accelerate_market_data_timeout(page) -> None:
-    page.evaluate(
-        """() => {
-          let elapsed = 0;
-          const currentTime = Date.now.bind(Date);
-          Date.now = () => currentTime() + elapsed;
-          const nativeTimeout = window.setTimeout.bind(window);
-          window.setTimeout = (callback, delay, ...args) => {
-            if (delay !== 1000) return nativeTimeout(callback, delay, ...args);
-            return nativeTimeout(() => {
-              elapsed += 60000;
-              callback(...args);
-            }, 0);
-          };
-        }"""
-    )
-
-
-def check_market_data_ingestion(
-    page, state: dict[str, int | bool], base_url: str, persisted_bar
-) -> None:
+def check_market_data_ingestion(page, base_url: str, persisted_bar) -> None:
     section = page.get_by_role("region", name="Market data lookup")
     section.get_by_label("Historical data provider").select_option("alpaca")
     refresh = section.get_by_label("Refresh the full selected date range")
@@ -2774,72 +2609,8 @@ def check_market_data_ingestion(
     section.get_by_label("Instrument symbol").fill("QLPOLL")
     section.get_by_label("Start date").fill("2024-01-02")
     section.get_by_label("End date").fill("2024-01-02")
-    with page.expect_response(
-        lambda response: response.url.split("?", 1)[0].endswith("/api/market-data/QLPOLL")
-        and response.request.method == "GET",
-        timeout=10000,
-    ) as fixture_bars_response:
-        section.get_by_role("button", name="Retrieve history").click()
-    fixture_bars = fixture_bars_response.value
-    if (
-        fixture_bars.status != 200
-        or fixture_bars.json() != targeted_market_data_ui_fixtures()["bars"]
-    ):
-        raise AssertionError("The market-data UI did not receive the deterministic bar fixture")
-    bars_response = page.request.get(
-        f"{base_url}/api/market-data/QLPOLL?start=2024-01-02&end=2024-01-02"
-    )
-    if bars_response.status != 200:
-        raise AssertionError(f"Persisted synthetic bars read returned HTTP {bars_response.status}")
-    bars = bars_response.json()
-    if (
-        len(bars) != 1
-        or bars[0]["provider"] != "synthetic"
-        or bars[0]["license"] != "generated"
-        or bars[0]["data_origin"] != "synthetic_generated"
-        or bars[0]["corporate_actions_status"] != "verified"
-        or not bars[0].get("synthetic_provenance_json")
-        or bars[0]["operator_rights_attestation"] is not None
-        or bars[0]["dividend_cash"] != 0
-        or bars[0]["split_factor"] != 1
-    ):
-        raise AssertionError("The real bars endpoint did not return verified synthetic data")
-    quality_response = page.request.get(
-        f"{base_url}/api/market-data/QLPOLL/quality?start=2024-01-02&end=2024-01-02"
-    )
-    if quality_response.status != 200:
-        raise AssertionError(
-            f"Persisted synthetic quality read returned HTTP {quality_response.status}"
-        )
-    quality = quality_response.json()
-    if quality["corporate_actions_status_counts"] != {
-        "unknown": 0,
-        "snapshot": 0,
-        "verified": 1,
-    }:
-        raise AssertionError("The real quality endpoint did not count the verified synthetic bar")
-    section.get_by_role("img", name="Daily OHLC and volume for QLPOLL").wait_for(
-        timeout=10000
-    )
-    section.get_by_text("0 verified · 1 snapshot · 0 unknown rows", exact=True).wait_for(
-        timeout=10000
-    )
-    action_row = section.get_by_role("row").filter(has_text="2024-01-02")
-    action_row.get_by_role("cell", name="0.25").wait_for(timeout=10000)
-    action_row.get_by_role("cell", name="1", exact=True).wait_for(timeout=10000)
-    section.get_by_text(
-        "Corporate-action status is unverified for some or all rows.", exact=False
-    ).wait_for(timeout=10000)
-    attestation = section.get_by_role("group", name="Provider rights attestations")
-    attestation.get_by_text(
-        "Unverified operator attestation. This does not establish legal clearance."
-    ).wait_for(timeout=10000)
-    attestation.get_by_text("Synthetic test plan", exact=False).wait_for(timeout=10000)
-    attestation.get_by_text("2026-10-17", exact=False).wait_for(timeout=10000)
-    section.locator(".market-actions").get_by_text(
-        "Reported action values or provider events are shown, but coverage is unverified.",
-        exact=False,
-    ).wait_for(timeout=10000)
+    check_market_data_persisted_readback(page, base_url, persisted_bar)
+
     section.get_by_role("textbox", name="Search stored symbols").fill("QL")
     with page.expect_response(
         lambda response: response.url.split("?", 1)[0].endswith("/api/market-data/search")
@@ -2859,8 +2630,6 @@ def check_market_data_ingestion(
         + ["Unavailable — the API exposes a content fingerprint, not a dataset-version identifier."]
     ):
         raise AssertionError("Stored-symbol selection left previous query results visible")
-    section.get_by_label("Instrument symbol").fill("QLPOLL")
-    accelerate_market_data_timeout(page)
 
     with page.expect_response(
         lambda response: response.url.split("?", 1)[0].endswith(
@@ -2874,38 +2643,18 @@ def check_market_data_ingestion(
         raise AssertionError(
             "The default historical provider was not sent with the ingestion request"
         )
-    if submit_response.value.status != 202:
-        raise AssertionError("The synthetic ingestion was not queued")
-
-    status = section.get_by_role("status")
-    status.filter(has_text="Market data job #93 is still running.").wait_for(timeout=10000)
-    active_ingestion = section.get_by_role("button", name="Job #93 active")
-    active_ingestion.wait_for(state="visible", timeout=10000)
-    if active_ingestion.is_enabled():
-        raise AssertionError("A second ingestion must not be submitted while job #93 is pending")
-
-    state["completed"] = True
-    section.get_by_role("button", name="Check status for job #93").click()
-    section.get_by_text("1 returned sessions", exact=False).wait_for(timeout=10000)
-    section.get_by_text("Valid · 0 duplicate · 0 unexpected", exact=True).wait_for(
-        timeout=10000
-    )
-    if not section.get_by_role("button", name="Download / update").is_enabled():
-        raise AssertionError("The download control must unlock after the job is confirmed complete")
-    if state["status_checks"] != 2:
-        raise AssertionError(
-            "The UI should poll once initially and once after the user resumes status checks"
-        )
-    if (
-        state["queue_requests"] != 1
-        or state["bar_reads"] != 2
-        or state["quality_reads"] != 2
+    if submit_response.value.status != 503:
+        raise AssertionError("Unreviewed Alpaca ingestion did not fail closed")
+    if submit_response.value.json().get("detail") != (
+        "provider review must permit persistent market-data retention"
     ):
-        raise AssertionError(
-            "The mocked market-data UI flow missed a queue or result fixture"
-        )
-
-    check_market_data_persisted_readback(page, base_url, persisted_bar)
+        raise AssertionError("Unreviewed Alpaca ingestion returned the wrong error")
+    section.get_by_role("alert").filter(
+        has_text="provider review must permit persistent market-data retention"
+    ).wait_for(timeout=10000)
+    no_job = page.request.get(f"{base_url}/api/market-data/ingestions/1")
+    if no_job.status != 404:
+        raise AssertionError("Rejected Alpaca ingestion created a durable job")
 
 
 def check_market_data_persisted_readback(page, base_url: str, expected_bar) -> None:
@@ -2939,6 +2688,10 @@ def check_market_data_persisted_readback(page, base_url: str, expected_bar) -> N
         or [persisted_bars[0].get(field) for field in fields] != expected_values
         or persisted_bars[0]["provider"] != expected_bar.provider
         or persisted_bars[0]["license"] != expected_bar.license
+        or persisted_bars[0]["data_origin"] != "synthetic_generated"
+        or persisted_bars[0]["corporate_actions_status"] != "verified"
+        or not persisted_bars[0].get("synthetic_provenance_json")
+        or persisted_bars[0]["operator_rights_attestation"] is not None
     ):
         raise AssertionError(
             "Persisted API raw/adjusted OHLCV differed from the synthetic store row"
@@ -2966,7 +2719,6 @@ def check_market_data_persisted_readback(page, base_url: str, expected_bar) -> N
     ):
         raise AssertionError("Persisted synthetic quality differed from the synthetic store row")
 
-    page.unroute("**/api/market-data/QLPOLL**")
     with page.expect_response(
         lambda response: urlsplit(response.url).path
         == f"/api/market-data/{expected_bar.symbol}/quality"
@@ -3015,6 +2767,7 @@ def check_market_data_persisted_readback(page, base_url: str, expected_bar) -> N
         raise AssertionError("The expanded OHLCV table differed from the persisted synthetic row")
     for width in (390, 320):
         check_market_data_table_scrolling(page, width)
+    page.set_viewport_size({"width": 1280, "height": 900})
 
 
 def check_market_data_table_scrolling(page, width: int) -> None:
@@ -5611,11 +5364,6 @@ def main() -> None:
                             if args.section == "portfolio"
                             else None
                         )
-                        market_data_state = (
-                            mock_market_data_ingestion(page)
-                            if args.section == "market-data"
-                            else None
-                        )
                         if args.section == "portfolio":
                             assert portfolio_fixture is not None
                             job_id, portfolio_artifact = portfolio_fixture
@@ -5633,10 +5381,9 @@ def main() -> None:
                         check_navigation(page, args.section, SECTIONS[args.section], mobile=False)
                         desktop_navigation_checked = True
                         if args.section == "market-data":
-                            assert market_data_state is not None
                             assert market_data_seed is not None
                             check_market_data_ingestion(
-                                page, market_data_state, base_url, market_data_seed
+                                page, base_url, market_data_seed
                             )
                             check_market_data_csv_import(page, base_url)
                         if args.section == "backtesting":

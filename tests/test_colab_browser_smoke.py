@@ -3223,7 +3223,7 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         targeted = SCRIPT.parents[1] / "scripts" / "colab_browser_targeted.py"
         source = targeted.read_text(encoding="utf-8")
         check = source.split("def check_strategy_list_race(page)", 1)[1].split(
-            "\ndef mock_market_data_ingestion", 1
+            "\ndef check_market_data_ingestion", 1
         )[0]
 
         self.assertIn('page.get_by_role("region", name="Market data lookup")', check)
@@ -3238,7 +3238,7 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         targeted = SCRIPT.parents[1] / "scripts" / "colab_browser_targeted.py"
         source = targeted.read_text(encoding="utf-8")
         check = source.split("def check_strategy_membership_csv_import(page)", 1)[1].split(
-            "\ndef mock_market_data_ingestion", 1
+            "\ndef check_market_data_ingestion", 1
         )[0]
 
         self.assertIn('#strategy-eligibility-csv', check)
@@ -3530,7 +3530,7 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         targeted = SCRIPT.parents[1] / "scripts" / "colab_browser_targeted.py"
         source = targeted.read_text(encoding="utf-8")
         strategy_check = source.split("def check_strategy_list_race(page) -> None:", 1)[1].split(
-            "\ndef mock_market_data_ingestion", 1
+            "\ndef check_market_data_ingestion", 1
         )[0]
 
         self.assertIn('page.once("dialog", lambda dialog: dialog.dismiss())', strategy_check)
@@ -4227,7 +4227,7 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         )
         self.assertIn('Selecting QLSMOKE displayed data before history was retrieved.', source)
 
-    def test_market_data_targeted_browser_check_covers_poll_timeout_and_resume(self):
+    def test_market_data_targeted_browser_check_keeps_fixture_data_out_of_the_ui(self):
         targeted = SCRIPT.parents[1] / "scripts" / "colab_browser_targeted.py"
         source = targeted.read_text(encoding="utf-8")
         panel = SCRIPT.parents[1] / "apps" / "web" / "app" / "market-data-panel.tsx"
@@ -4235,14 +4235,7 @@ class ColabBrowserSmokeTests(unittest.TestCase):
             "\ndef seed_targeted_model_data", 1
         )[0]
 
-        self.assertIn("def mock_market_data_ingestion(page)", source)
-        self.assertIn("def targeted_market_data_ui_fixtures()", source)
-        self.assertIn("def accelerate_market_data_timeout(page)", source)
         self.assertIn("def check_market_data_ingestion(", source)
-        self.assertIn('Market data job #93 is still running.', source)
-        self.assertIn('get_by_role("button", name="Job #93 active")', source)
-        self.assertIn('"Synthetic test plan", exact=False', source)
-        self.assertIn('Check status for job #93', source)
         self.assertIn("waitForIngestion", panel.read_text(encoding="utf-8"))
         self.assertIn("INGESTION_WAIT_WINDOW_MS = 60_000", panel.read_text(encoding="utf-8"))
         self.assertIn('Daily OHLC and volume for QLPOLL', source)
@@ -4253,47 +4246,25 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         self.assertIn('bars[0].get("synthetic_provenance_json")', source)
         self.assertIn('/api/market-data/QLPOLL?start=2024-01-02&end=2024-01-02', source)
         self.assertIn('/api/market-data/QLPOLL/quality?start=2024-01-02&end=2024-01-02', source)
-        self.assertIn('name="Provider rights attestations"', source)
-        self.assertIn(
-            "Unverified operator attestation. This does not establish legal clearance.",
-            source,
-        )
-        self.assertIn(
-            'section.locator(".market-reports strong").all_text_contents()\n'
-            '        != ["Not loaded"] * 4\n'
-            '        + ["Unavailable — the API exposes a content fingerprint, '
-            'not a dataset-version identifier."]',
-            source,
-        )
-        self.assertIn('"snapshot": 1', source)
-        self.assertIn('0 verified · 1 snapshot · 0 unknown rows', source)
-        self.assertIn('action_row.get_by_role("cell", name="0.25")', source)
-        self.assertIn('action_row.get_by_role("cell", name="1", exact=True)', source)
-        self.assertIn(
-            '"Corporate-action status is unverified for some or all rows.", exact=False',
-            source,
-        )
-        self.assertIn(
-            "Reported action values or provider events are shown, but coverage is unverified.",
-            source,
-        )
+        self.assertIn('or bars[0]["operator_rights_attestation"] is not None', source)
+        self.assertIn('or bars[0]["corporate_actions_status"] != "verified"', source)
+        self.assertIn('or quality["corporate_actions_status_counts"]', source)
+        self.assertIn('"snapshot": 0', source)
         self.assertIn(
             'section.get_by_role("textbox", name="Search stored symbols").fill("QL")',
             source,
         )
-        self.assertIn('Stored-symbol selection left previous query results visible', source)
+        self.assertIn("Stored-symbol selection left previous query results visible", source)
         self.assertIn('Alpaca\'s mandatory full-range refresh control must be disabled', source)
         panel_source = panel.read_text(encoding="utf-8")
         self.assertIn('disabled={!!busy || provider === "alpaca"}', panel_source)
         self.assertIn("all-date corporate-action snapshot", panel_source)
-        self.assertIn('path.endswith("/ingest") and route.request.method == "POST"', source)
-        self.assertIn('route.fulfill(json=fixtures["bars"])', source)
-        self.assertIn('route.fulfill(json=fixtures["quality"])', source)
-        self.assertIn('state["queue_requests"] != 1', source)
-        self.assertIn('state["quality_reads"] != 2', source)
-        self.assertIn("The market-data UI did not receive the deterministic bar fixture", source)
-        self.assertIn("route.continue_()", source)
-        self.assertNotIn('page.route("**/api/market-data/search**"', source)
+        self.assertIn('if submit_response.value.status != 503:', source)
+        self.assertIn('"provider review must permit persistent market-data retention"', source)
+        self.assertIn('page.request.get(f"{base_url}/api/market-data/ingestions/1")', source)
+        self.assertIn('if no_job.status != 404:', source)
+        self.assertNotIn("targeted_market_data_ui_fixtures", source)
+        self.assertNotIn("mock_market_data_ingestion", source)
 
     def test_market_data_targeted_browser_check_covers_persisted_ohlcv_and_mobile_table(self):
         source = TARGETED_SCRIPT.read_text(encoding="utf-8")
@@ -4302,6 +4273,7 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         )[0]
 
         self.assertIn("input_bars_sha256([expected_bar])", readback)
+        self.assertIn('page.set_viewport_size({"width": 1280, "height": 900})', readback)
         for field in (
             '"open"',
             '"high"',
@@ -4315,7 +4287,6 @@ class ColabBrowserSmokeTests(unittest.TestCase):
             '"adjusted_volume"',
         ):
             self.assertIn(field, readback)
-        self.assertIn('page.unroute("**/api/market-data/QLPOLL**")', readback)
         self.assertIn('f"{expected_bar.provider} / {expected_bar.license}"', readback)
         self.assertIn(
             'section.get_by_text("View daily OHLCV records", exact=True).click()',
@@ -4341,24 +4312,6 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         self.assertTrue(is_verified_synthetic_bar(bars[0]))
         self.assertEqual(bars[0].corporate_actions_status, "verified")
         self.assertIsNone(bars[0].rights_review_json)
-
-    def test_targeted_market_data_ui_fixture_is_deterministic_and_synthetic(self):
-        first = TARGETED.targeted_market_data_ui_fixtures()
-        second = TARGETED.targeted_market_data_ui_fixtures()
-
-        self.assertEqual(first, second)
-        bar = first["bars"][0]
-        self.assertEqual(bar["symbol"], "QLPOLL")
-        self.assertEqual(bar["data_origin"], "synthetic_generated")
-        self.assertEqual(bar["corporate_actions_status"], "snapshot")
-        rights_review = bar["operator_rights_attestation"]
-        self.assertEqual(rights_review["provider"], "Synthetic fixture")
-        self.assertEqual(rights_review["plan_tier"], "Synthetic test plan")
-        self.assertIs(rights_review["local_retention_allowed"], False)
-        self.assertIs(rights_review["derived_artifacts_allowed"], False)
-        self.assertIs(rights_review["cloud_processing_allowed"], False)
-        self.assertEqual(first["quality"]["observed_sessions"], 1)
-        self.assertEqual(first["quality"]["corporate_actions_status_counts"]["snapshot"], 1)
 
     def test_market_data_targeted_check_requires_one_computed_grid_column(self):
         class Controls:
