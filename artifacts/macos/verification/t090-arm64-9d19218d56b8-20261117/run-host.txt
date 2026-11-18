@@ -1,0 +1,6 @@
+Recorded: 2026-11-17 UTC
+Source SHA: 9d19218d56b87329846abc9e9cf19f7b571d8103
+Platform: macOS 26.5.1, arm64, Python 3.12.10
+Command: ./.venv/bin/python scripts/verify_macos_arm64.py --source-sha 9d19218d56b87329846abc9e9cf19f7b571d8103
+The sandboxed attempt stopped before API startup because binding the verifier's ephemeral 127.0.0.1 port was denied. Retrying with scoped loopback permission passed.
+The verifier used generated synthetic data and stripped provider and broker credentials. No external orders or provider requests were made.
