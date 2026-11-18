@@ -5303,6 +5303,49 @@ class ApiTest(unittest.TestCase):
             {"detail": "market-data review does not affirm local visualization"},
         )
 
+    def test_fixture_only_alpaca_v1_bars_stay_out_of_read_and_search_routes(self):
+        review = json.loads(ALPACA_REVIEW)
+        for field in (
+            "local_retention_allowed",
+            "derived_artifacts_allowed",
+            "cloud_processing_allowed",
+        ):
+            review[field] = False
+        bar = DailyOHLCV(
+            "FIXTURE",
+            date(2024, 1, 2),
+            10,
+            12,
+            9,
+            11,
+            100,
+            "Alpaca",
+            _alpaca_provenance_label("iex", "all"),
+            rights_review_json=json.dumps(review, sort_keys=True, separators=(",", ":")),
+            data_origin="provider_api",
+        )
+        database = Path(self.temp_dir.name) / "market-data" / "market.duckdb"
+        with ParquetMarketDataStore(database) as store:
+            store.put((bar,))
+
+        history = self.client.get(
+            "/api/market-data/FIXTURE?start=2024-01-02&end=2024-01-02"
+        )
+        quality = self.client.get(
+            "/api/market-data/FIXTURE/quality?start=2024-01-02&end=2024-01-02"
+        )
+        self.assertEqual(history.status_code, 403, history.text)
+        self.assertEqual(quality.status_code, 403, quality.text)
+        self.assertEqual(self.client.get("/api/market-data/search?q=fixture").json(), [])
+        with ParquetMarketDataStore(database) as store:
+            self.assertEqual(
+                store.get_daily("FIXTURE", date(2024, 1, 2), date(2024, 1, 2)),
+                (bar,),
+            )
+        engine = main._ensure_database(Settings(Path(self.temp_dir.name)))
+        with Session(engine) as session:
+            self.assertEqual(session.scalars(select(MarketDataIngestionJob)).all(), [])
+
     def test_market_data_get_withholds_legacy_unreviewed_and_misprovenanced_bars(self):
         legacy = DailyOHLCV(
             "AAA",
