@@ -2739,6 +2739,9 @@ def check_market_data_persisted_readback(page, base_url: str, expected_bar) -> N
         or ui_quality_response.value.json() != quality
     ):
         raise AssertionError("The Market Data UI did not receive the persisted API records")
+    section.get_by_role(
+        "img", name=f"Daily OHLC and volume for {expected_bar.symbol}"
+    ).wait_for(timeout=10000)
 
     if section.locator(".market-facts strong").nth(1).inner_text().strip() != (
         f"{expected_bar.provider} / {expected_bar.license}"

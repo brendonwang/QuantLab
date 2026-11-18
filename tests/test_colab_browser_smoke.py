@@ -4238,7 +4238,7 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         self.assertIn("def check_market_data_ingestion(", source)
         self.assertIn("waitForIngestion", panel.read_text(encoding="utf-8"))
         self.assertIn("INGESTION_WAIT_WINDOW_MS = 60_000", panel.read_text(encoding="utf-8"))
-        self.assertIn('Daily OHLC and volume for QLPOLL', source)
+        self.assertIn('name=f"Daily OHLC and volume for {expected_bar.symbol}"', source)
         self.assertIn("def seed_targeted_market_data(data_dir: Path)", source)
         self.assertIn("verifiable_synthetic_daily_bars(", seed)
         self.assertNotIn('provider="Synthetic fixture"', seed)
