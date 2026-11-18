@@ -1,7 +1,28 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { documentNavigationScrollBehavior, horizontalNavigationScrollLeft, mobileNavigationScrollBehavior } from "./navigation-shell.mjs";
+import { documentNavigationScrollBehavior, focusNavigationTarget, horizontalNavigationScrollLeft, mobileNavigationScrollBehavior } from "./navigation-shell.mjs";
+
+test("navigation focuses its destination heading without changing the fragment scroll", () => {
+  const focusCalls = [];
+  const heading = { tabIndex: 0, focus: options => focusCalls.push(options) };
+  const target = {
+    matches: () => false,
+    querySelector: selector => selector === "h1, h2, h3, h4, h5, h6" ? heading : null,
+  };
+
+  focusNavigationTarget(target);
+
+  assert.equal(heading.tabIndex, -1);
+  assert.deepEqual(focusCalls, [{ preventScroll: true }]);
+});
+
+test("desktop and mobile navigation both move keyboard focus to the selected section", () => {
+  const page = readFileSync(new URL("./page.tsx", import.meta.url), "utf8");
+
+  assert.equal((page.match(/onClick=\{focusNavigationTargetFromLink\}/g) ?? []).length, 2);
+  assert.match(page, /focusNavigationTarget\(target\)/);
+});
 
 test("mobile navigation scrolls a hash-selected tab into view", () => {
   assert.equal(horizontalNavigationScrollLeft({ currentScrollLeft: 0, viewportLeft: 10, viewportRight: 110, itemLeft: 120, itemRight: 160 }), 50);
@@ -65,7 +86,7 @@ test("API connection changes are announced politely only in the top bar", () => 
 
 test("decorative shell and desktop navigation glyphs are hidden from assistive technology", () => {
   const page = readFileSync(new URL("./page.tsx", import.meta.url), "utf8");
-  const navigation = page.match(/<nav aria-label="Main navigation">([\s\S]*?)<\/nav>/)?.[1];
+  const navigation = page.match(/<nav aria-label="Main navigation"[^>]*>([\s\S]*?)<\/nav>/)?.[1];
   const icons = [...(navigation ?? "").matchAll(/<span([^>]*)>[▦⌁▤↗⚙]<\/span>/g)];
 
   assert.ok(navigation);

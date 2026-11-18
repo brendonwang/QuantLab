@@ -1,6 +1,6 @@
 "use client";
 
-import { ChangeEvent, FormEvent, useCallback, useEffect, useRef, useState } from "react";
+import { ChangeEvent, FormEvent, MouseEvent, useCallback, useEffect, useRef, useState } from "react";
 import { api, RegisteredModel, Strategy } from "./api-client";
 import { parseEligibilityCsv } from "./eligibility-csv.mjs";
 import MarketDataPanel from "./market-data-panel";
@@ -11,7 +11,7 @@ import PaperTradingPanel from "./paper-trading-panel";
 import SettingsPanel from "./settings-panel";
 import ResearchModelsPanel from "./research-models-panel";
 import SectionHeading from "./section-heading";
-import { documentNavigationScrollBehavior, horizontalNavigationScrollLeft, mobileNavigationScrollBehavior } from "./navigation-shell.mjs";
+import { documentNavigationScrollBehavior, focusNavigationTarget, horizontalNavigationScrollLeft, mobileNavigationScrollBehavior } from "./navigation-shell.mjs";
 
 export default function Home() {
   const [health, setHealth] = useState<"loading" | "online" | "offline">("loading");
@@ -42,6 +42,12 @@ export default function Home() {
   const strategyRequest = useRef(0);
   const modelRequest = useRef(0);
   const sectionLabels = { overview: "Overview", strategies: "Strategies", "market-data": "Market Data", backtesting: "Backtesting", portfolio: "Portfolio", "paper-trading": "Paper Trading", "research-models": "Research / Models", settings: "Settings" };
+  const focusNavigationTargetFromLink = (event: MouseEvent<HTMLElement>) => {
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    const link = (event.target as Element).closest<HTMLAnchorElement>("a[href^='#']");
+    const target = link && document.getElementById(link.hash.slice(1));
+    if (target) focusNavigationTarget(target);
+  };
 
   useEffect(() => {
     const syncSection = () => setActiveSection(location.hash === "#strategies" ? "strategies" : location.hash === "#market-data" ? "market-data" : location.hash === "#backtesting" ? "backtesting" : location.hash === "#portfolio" ? "portfolio" : location.hash === "#paper-trading" ? "paper-trading" : location.hash === "#research-models" ? "research-models" : location.hash === "#settings" ? "settings" : "overview");
@@ -264,7 +270,7 @@ export default function Home() {
       <aside className="sidebar">
         <a className="brand" href="#overview"><span className="brand-mark" aria-hidden="true">Q</span><span>QuantLab</span></a>
         <div className="nav-label">WORKSPACE</div>
-        <nav aria-label="Main navigation">
+        <nav aria-label="Main navigation" onClick={focusNavigationTargetFromLink}>
           <a className={`nav-item${activeSection === "overview" ? " active" : ""}`} aria-current={activeSection === "overview" ? "location" : undefined} href="#overview"><span aria-hidden="true">▦</span> Overview</a>
           <a className={`nav-item${activeSection === "strategies" ? " active" : ""}`} aria-current={activeSection === "strategies" ? "location" : undefined} href="#strategies"><span aria-hidden="true">⌁</span> Strategies</a>
           <a className={`nav-item${activeSection === "market-data" ? " active" : ""}`} aria-current={activeSection === "market-data" ? "location" : undefined} href="#market-data"><span aria-hidden="true">⌁</span> Market Data</a>
@@ -278,7 +284,7 @@ export default function Home() {
       </aside>
 
       <section className="main-pane" id="overview">
-        <header className="topbar"><div className="mobile-brand">QuantLab</div><nav className="mobile-nav" aria-label="Mobile navigation" ref={mobileNavigationRef}><a className={activeSection === "overview" ? "active" : ""} aria-current={activeSection === "overview" ? "location" : undefined} href="#overview">Overview</a><a className={activeSection === "strategies" ? "active" : ""} aria-current={activeSection === "strategies" ? "location" : undefined} href="#strategies">Strategies</a><a className={activeSection === "market-data" ? "active" : ""} aria-current={activeSection === "market-data" ? "location" : undefined} href="#market-data">Market</a><a className={activeSection === "backtesting" ? "active" : ""} aria-current={activeSection === "backtesting" ? "location" : undefined} href="#backtesting">Backtest</a><a className={activeSection === "portfolio" ? "active" : ""} aria-current={activeSection === "portfolio" ? "location" : undefined} href="#portfolio">Portfolio</a><a className={activeSection === "paper-trading" ? "active" : ""} aria-current={activeSection === "paper-trading" ? "location" : undefined} href="#paper-trading">Paper</a><a className={activeSection === "research-models" ? "active" : ""} aria-current={activeSection === "research-models" ? "location" : undefined} href="#research-models">Models</a><a className={activeSection === "settings" ? "active" : ""} aria-current={activeSection === "settings" ? "location" : undefined} href="#settings">Settings</a></nav><div className="breadcrumb">Workspace <b>/</b> {sectionLabels[activeSection]}</div><div className="top-status" role="status" aria-live="polite"><i className={health === "online" ? "dot good" : health === "offline" ? "dot bad" : "dot"} />{health === "online" ? "Connected" : health === "offline" ? "API unavailable" : "Connecting"}</div></header>
+        <header className="topbar"><div className="mobile-brand">QuantLab</div><nav className="mobile-nav" aria-label="Mobile navigation" ref={mobileNavigationRef} onClick={focusNavigationTargetFromLink}><a className={activeSection === "overview" ? "active" : ""} aria-current={activeSection === "overview" ? "location" : undefined} href="#overview">Overview</a><a className={activeSection === "strategies" ? "active" : ""} aria-current={activeSection === "strategies" ? "location" : undefined} href="#strategies">Strategies</a><a className={activeSection === "market-data" ? "active" : ""} aria-current={activeSection === "market-data" ? "location" : undefined} href="#market-data">Market</a><a className={activeSection === "backtesting" ? "active" : ""} aria-current={activeSection === "backtesting" ? "location" : undefined} href="#backtesting">Backtest</a><a className={activeSection === "portfolio" ? "active" : ""} aria-current={activeSection === "portfolio" ? "location" : undefined} href="#portfolio">Portfolio</a><a className={activeSection === "paper-trading" ? "active" : ""} aria-current={activeSection === "paper-trading" ? "location" : undefined} href="#paper-trading">Paper</a><a className={activeSection === "research-models" ? "active" : ""} aria-current={activeSection === "research-models" ? "location" : undefined} href="#research-models">Models</a><a className={activeSection === "settings" ? "active" : ""} aria-current={activeSection === "settings" ? "location" : undefined} href="#settings">Settings</a></nav><div className="breadcrumb">Workspace <b>/</b> {sectionLabels[activeSection]}</div><div className="top-status" role="status" aria-live="polite"><i className={health === "online" ? "dot good" : health === "offline" ? "dot bad" : "dot"} />{health === "online" ? "Connected" : health === "offline" ? "API unavailable" : "Connecting"}</div></header>
         <div className="content">
           <div className="heading-row"><div><div className="eyebrow">RESEARCH WORKSPACE</div><h1 id="main-content" tabIndex={-1}>{sectionLabels[activeSection]}</h1><p className="subtitle">Portfolio performance and research activity.</p></div><div className="date-chip">LOCAL <span>·</span> RESEARCH</div></div>
 

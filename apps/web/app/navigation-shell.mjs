@@ -10,6 +10,15 @@ export function horizontalNavigationScrollLeft({
   return currentScrollLeft;
 }
 
+export function focusNavigationTarget(target) {
+  const heading = target?.matches("h1, h2, h3, h4, h5, h6")
+    ? target
+    : target?.querySelector("h1, h2, h3, h4, h5, h6");
+  if (!heading) return;
+  heading.tabIndex = -1;
+  heading.focus({ preventScroll: true });
+}
+
 export function mobileNavigationScrollBehavior(prefersReducedMotion) {
   return prefersReducedMotion ? "instant" : "smooth";
 }
