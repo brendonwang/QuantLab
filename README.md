@@ -113,6 +113,18 @@ The GitHub token used during initial setup was exposed. The old token has since 
 
 Settings can save the Tiingo token and Alpaca paper API key/secret to the macOS Keychain. Environment variables (`TIINGO_API_TOKEN`, `ALPACA_PAPER_API_KEY`, and `ALPACA_PAPER_SECRET_KEY`) override saved values and remain the supported path for development, CI, and Colab. The saved Alpaca account keys also authenticate Alpaca market-data requests; values are never returned to the browser or written to QuantLab application data/logs. Keychain writes are available only on macOS; other platforms use environment variables. Tiingo ingestion separately requires a structured `TIINGO_RIGHTS_REVIEW_JSON` operator attestation. Alpaca ingestion requires `ALPACA_MARKET_DATA_RIGHTS_REVIEW_JSON`; both reviews are attestations and do not establish legal clearance.
 
+The installed Settings page reports these reviews but does not edit them. The local service reads the review from its start environment. Only use a review that reflects an independent check of the applicable provider terms and plan; API access alone is not evidence of these rights. Keep the JSON file outside the source checkout. To start with an already reviewed Alpaca v2 file, use Terminal on every start or restart:
+
+```sh
+APP="$HOME/Library/Application Support/QuantLab/app/scripts/quantlab"
+REVIEW="$HOME/Library/Application Support/QuantLab/alpaca-market-data-rights-v2.json"
+
+"$APP" stop
+ALPACA_MARKET_DATA_RIGHTS_REVIEW_JSON="$(cat "$REVIEW")" "$APP" start
+```
+
+Use the same pattern with `TIINGO_RIGHTS_REVIEW_JSON` for Tiingo. The selected review must remain available to the service when it processes queued ingestion; if no reviewed environment is supplied after restart, provider ingestion stays fail-closed. The Finder `.command` launcher does not inherit a review exported in a Terminal window.
+
 The Paper Trading page can display a point-in-time Alpaca paper account snapshot. The snapshot reads account, positions, and order history; paper order routes remain subject to the existing risk and execution rules. Local simulated trading remains separate.
 
 The API accepts browser requests only from the production origin `http://127.0.0.1:8765`. For local Next.js development, run the API and frontend in separate terminals from the repository root after installing workspace dependencies (`uv sync --all-packages` and `pnpm --dir apps/web install --frozen-lockfile`). Keep the API's allowed origin and the frontend's API URL aligned:

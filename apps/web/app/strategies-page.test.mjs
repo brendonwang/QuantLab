@@ -25,6 +25,7 @@ test("invalid configuration identifies its textarea and describes the error", ()
   const configInput = page.match(/<textarea id="strategy-config"[\s\S]*?\/>/)?.[0];
 
   assert.ok(configInput);
+  assert.match(configInput, /onChange=\{\(event\) => \{\s*setConfigText\(event\.target\.value\);\s*setFormError\(""\);/);
   assert.match(configInput, /aria-invalid=\{Boolean\(formError\)\}/);
   assert.match(configInput, /aria-describedby=\{formError \? "strategy-config-help strategy-config-error" : "strategy-config-help"\}/);
   assert.match(page, /formError && <div id="strategy-config-error" className="form-error" role="alert">\{formError\}<\/div>/);
@@ -51,11 +52,16 @@ test("strategy creation and updates announce accurate success and clear stale st
   const saveStrategy = page.match(/async function saveStrategy\(event: FormEvent<HTMLFormElement>\) \{([\s\S]*?)\n  \}/)?.[1];
   const editStrategy = page.match(/function editStrategy\(strategy: Strategy\) \{([\s\S]*?)\n  \}/)?.[1];
   const resetStrategyForm = page.match(/function resetStrategyForm\(\) \{([\s\S]*?)\n  \}/)?.[1];
+  const draftChange = page.match(/<form onSubmit=\{saveStrategy\} onChange=\{\(\) => \{([^}]+)\}\}>/)?.[1];
 
   assert.ok(saveStrategy);
   assert.ok(editStrategy);
   assert.ok(resetStrategyForm);
+  assert.ok(draftChange);
+  assert.match(draftChange, /setStrategySaveStatus\(""\)/);
+  assert.match(draftChange, /setOperationError\(""\)/);
   assert.match(saveStrategy, /setStrategySaveStatus\(""\)/);
+  assert.match(saveStrategy, /setOperationError\(""\);[\s\S]*?JSON\.parse\(configText\)/);
   assert.match(saveStrategy, /const successStatus = editingId === null \? "Strategy created\." : "Strategy updated\."/);
   assert.match(saveStrategy, /await loadStrategies\(\);\s*setStrategySaveStatus\(successStatus\)/);
   assert.match(editStrategy, /setStrategySaveStatus\(""\)/);
@@ -93,7 +99,7 @@ test("only strategy-list failures show the list retry action", () => {
 
 test("strategy draft controls stay locked while a save or list action is pending", () => {
   const page = readFileSync(new URL("./page.tsx", import.meta.url), "utf8");
-  const form = page.match(/<form onSubmit=\{saveStrategy\}>([\s\S]*?)<\/form>/)?.[1];
+  const form = page.match(/<form onSubmit=\{saveStrategy\}([\s\S]*?)<\/form>/)?.[1];
 
   assert.ok(form);
   for (const id of ["strategy-name", "strategy-description", "strategy-eligibility-csv", "strategy-config"]) {

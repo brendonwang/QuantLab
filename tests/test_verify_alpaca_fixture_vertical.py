@@ -3,7 +3,7 @@ import importlib.util
 import json
 import tempfile
 import unittest
-from datetime import date
+from datetime import date, datetime, timezone
 from pathlib import Path
 from unittest.mock import patch
 
@@ -254,9 +254,32 @@ class AlpacaFixtureVerticalTests(unittest.TestCase):
         source = RUNNER_PATH.read_text(encoding="utf-8")
 
         self.assertIn("def assert_no_order_or_portfolio_target_rows", source)
+        self.assertIn("api.MarketDataIngestionJob", source)
         self.assertIn("api.BrokerOrderIntent", source)
         self.assertIn("api.SupervisedPaperTargetSnapshot", source)
         self.assertIn("assert_no_order_or_portfolio_target_rows(api, database_key)", source)
+
+    def test_database_guard_rejects_ingestion_job_with_nonfirst_id(self):
+        with patch.dict("os.environ", {"QUANTLAB_DISABLE_CREDENTIAL_LOOKUPS": "1"}):
+            import app.main as api
+
+        engine = api.create_engine("sqlite://")
+        self.addCleanup(engine.dispose)
+        api.Base.metadata.create_all(engine, tables=[
+            api.MarketDataIngestionJob.__table__,
+            api.BrokerOrderIntent.__table__,
+            api.SupervisedPaperTargetSnapshot.__table__,
+        ])
+        with patch.dict(api._engines, {"fixture": engine}):
+            RUNNER.assert_no_order_or_portfolio_target_rows(api, "fixture")
+            with api.Session(engine) as session:
+                session.add(api.MarketDataIngestionJob(
+                    id=7, status="queued", symbol="SPY", start=RUNNER.START, end=RUNNER.END,
+                    created_at=datetime.now(timezone.utc),
+                ))
+                session.commit()
+            with self.assertRaisesRegex(AssertionError, "market-data ingestion job"):
+                RUNNER.assert_no_order_or_portfolio_target_rows(api, "fixture")
 
 
 if __name__ == "__main__":

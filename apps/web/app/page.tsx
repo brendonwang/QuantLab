@@ -173,7 +173,6 @@ export default function Home() {
     const file = input.files?.[0];
     input.value = "";
     if (!file || eligibilityImportBusy.current) return;
-    setStrategySaveStatus("");
     eligibilityImportBusy.current = true;
     setEligibilityImporting(true);
     setEligibilityError("");
@@ -201,6 +200,7 @@ export default function Home() {
     event.preventDefault();
     if (saving || eligibilityImportBusy.current || actionBusy || !name.trim()) return;
     setStrategySaveStatus("");
+    setOperationError("");
     let config: Record<string, unknown>;
     try {
       const parsed: unknown = JSON.parse(configText);
@@ -214,7 +214,6 @@ export default function Home() {
     if (modelArtifactId) config.model_artifact_id = modelArtifactId;
     else delete config.model_artifact_id;
     setSaving(true);
-    setOperationError("");
     setFormError("");
     try {
       const payload = {
@@ -304,7 +303,10 @@ export default function Home() {
 
             <section className="form-panel" aria-labelledby="strategy-form-heading">
               <div className="form-heading"><span className="plus" aria-hidden="true">{editingId === null ? "+" : "✎"}</span><div><h2 id="strategy-form-heading">{editingId === null ? "New strategy" : "Edit strategy"}</h2><p>Save research metadata and versioned configuration.</p></div></div>
-              <form onSubmit={saveStrategy}>
+              <form onSubmit={saveStrategy} onChange={() => {
+                setStrategySaveStatus("");
+                setOperationError("");
+              }}>
                 <label htmlFor="strategy-name">NAME <span>REQUIRED</span></label>
                 <input id="strategy-name" value={name} onChange={(event) => setName(event.target.value)} maxLength={200} placeholder="e.g. Momentum rotation" required disabled={saving || actionBusy || eligibilityImporting} />
                 <label htmlFor="strategy-description">DESCRIPTION <span>OPTIONAL</span></label>
@@ -327,7 +329,12 @@ export default function Home() {
                   <details><summary>Review imported membership map</summary><pre>{JSON.stringify(eligibilityPreview, null, 2)}</pre></details>
                 </div>}
                 <label htmlFor="strategy-config">CONFIGURATION JSON <span>OBJECT</span></label>
-                <textarea id="strategy-config" className="config-editor" value={configText} onChange={(event) => { setConfigText(event.target.value); setEligibilityPreview(null); setEligibilityError(""); }} rows={7} spellCheck={false} aria-invalid={Boolean(formError)} aria-describedby={formError ? "strategy-config-help strategy-config-error" : "strategy-config-help"} disabled={saving || actionBusy || eligibilityImporting} />
+                <textarea id="strategy-config" className="config-editor" value={configText} onChange={(event) => {
+                  setConfigText(event.target.value);
+                  setFormError("");
+                  setEligibilityPreview(null);
+                  setEligibilityError("");
+                }} rows={7} spellCheck={false} aria-invalid={Boolean(formError)} aria-describedby={formError ? "strategy-config-help strategy-config-error" : "strategy-config-help"} disabled={saving || actionBusy || eligibilityImporting} />
               <p className="config-help" id="strategy-config-help">Backtests snapshot this version and require `eligibility_source` plus `eligible_symbols_by_session` for each requested and warm-up session. For mean-variance allocation, set `allocation_method`, positive `risk_aversion`, and nonnegative `turnover_penalty`; optional cash, symbol, and point-in-time sector limits are supported. <a href="#backtesting">Configure a backtest</a>.</p>
                 {formError && <div id="strategy-config-error" className="form-error" role="alert">{formError}</div>}
                 <div className="config-help" role="status" aria-live="polite">{strategySaveStatus}</div>

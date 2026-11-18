@@ -57,7 +57,7 @@ test("dashboard backtest summary announces each asynchronously loaded state", ()
 test("dashboard regions expose loading state to assistive technology", () => {
   const overview = readFileSync(new URL("./backtest-overview.tsx", import.meta.url), "utf8");
 
-  assert.match(overview, /<section className="dashboard-panel" aria-label="Latest persisted backtest performance" aria-busy=\{loading\}>/);
+  assert.match(overview, /<section className="dashboard-panel" aria-label="Latest persisted backtest performance" aria-busy=\{loading \|\| Boolean\(latestCompletedJob && !result && !error\)\}>/);
   assert.match(overview, /<section className="activity-grid" aria-label="Recent research and paper-trading activity" aria-busy=\{loading \|\| paperAccountLoading\}>/);
 });
 

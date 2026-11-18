@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import { runInNewContext } from "node:vm";
 
 test("backtest progress distinguishes preparation and measurable simulation sessions", () => {
   const preparingJob = { status: "running", phase: "preparing" };
@@ -124,8 +125,49 @@ test("a submitted job keeps history polling through a transient refresh failure"
 
   assert.match(source, /const \[submittedJobId, setSubmittedJobId\] = useState<number \| null>\(null\)/);
   assert.match(source, /const active = submittedJobId !== null \|\| jobs\.some/);
-  assert.match(source, /setSubmittedJobId\(created\.id\); selectedJobIdRef\.current = created\.id; selectedJobRevision\.current \+= 1; setSelected\(created\.id\); await refresh\(\)/);
+  assert.match(source, /setSubmittedJobId\(created\.id\)/);
   assert.match(source, /jobs\.find\(item => item\.id === submittedJobId\)[\s\S]*?\["completed", "failed"\][\s\S]*?setSubmittedJobId\(null\)/);
+});
+
+test("a history response from before submission cannot replace the newly selected run", async () => {
+  const source = readFileSync(new URL("./backtesting-panel.tsx", import.meta.url), "utf8");
+  const refreshSource = source.slice(source.indexOf("  const refresh = useCallback"), source.indexOf("  useEffect(() => () => {"));
+  const submitSource = source.slice(source.indexOf("  async function submit("), source.indexOf("  async function compareRuns(")).replace("event: FormEvent", "event");
+  const oldHistory = [{ id: 1, status: "completed" }];
+  const newHistory = [{ id: 2, status: "queued" }, ...oldHistory];
+  const signals = [], displayed = [];
+  const selectedJobIdRef = { current: 1 }, selectedJobRevision = { current: 0 };
+  let finishOldPoll;
+  let selected = selectedJobIdRef.current;
+  const noop = () => {};
+  const [refresh, submit] = runInNewContext(`${refreshSource}\n${submitSource}\n[refresh, submit]`, {
+    api: {
+      submitBacktest: async () => newHistory[0],
+      listBacktests: (_status, signal) => {
+        signals.push(signal);
+        if (signals.length === 1) return new Promise(resolve => { finishOldPoll = resolve; });
+        return Promise.resolve(newHistory);
+      },
+    },
+    AbortController, window: { setTimeout: noop, clearTimeout: noop }, useCallback: callback => callback,
+    refreshInProgress: { current: false }, refreshRequest: { current: 0 }, refreshController: { current: null },
+    selectedJobIdRef, selectedJobRevision, artifactErrorRef: { current: null },
+    strategyId: "1", start: "2024-01-02", end: "2024-01-03", cash: "1000", participation: "0.01", commission: "1", slippage: "5",
+    setSelected: id => { selected = id; }, setJobs: rows => displayed.push(rows),
+    setSubmittedJobId: noop, setOperationError: noop, setBusy: noop, setRefreshError: noop, setLoading: noop, updateArtifactError: noop,
+  });
+
+  const pending = refresh();
+  await submit({ preventDefault: noop });
+  finishOldPoll(oldHistory);
+  await pending;
+
+  assert.equal(signals.length, 2);
+  assert.equal(signals[0].aborted, true);
+  assert.deepEqual(displayed, [newHistory]);
+  assert.equal(selected, 2);
+  assert.equal(selectedJobIdRef.current, 2);
+  assert.equal(selectedJobRevision.current, 1);
 });
 
 test("a successful history poll retries a failed result read once for the unchanged completed selection", () => {
@@ -140,7 +182,6 @@ test("a successful history poll retries a failed result read once for the unchan
   assert.match(source, /onClick=\{\(\) => \{ updateArtifactError\(null\); setArtifactRetry\(current => current \+ 1\); \}\}>Retry result<\/button>/);
   assert.match(source, /job\.status === "completed" && !currentArtifact && artifactError\?\.jobId !== job\.id[\s\S]*?role="status" aria-live="polite">Loading saved backtest results/);
   assert.match(source, /setInterval\(\(\) => \{ void refresh\(\); \}, 1500\)/);
-  assert.match(source, /setSubmittedJobId\(created\.id\); selectedJobIdRef\.current = created\.id; selectedJobRevision\.current \+= 1; setSelected\(created\.id\); await refresh\(\)/);
   const refreshCatch = source.slice(source.indexOf("} catch (e) {", source.indexOf("const refresh = useCallback")), source.indexOf("} finally {", source.indexOf("const refresh = useCallback")));
   assert.doesNotMatch(refreshCatch, /setArtifactRetry/);
 });

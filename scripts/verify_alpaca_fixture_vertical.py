@@ -251,8 +251,10 @@ def assert_action_rejections_preserve_snapshot(database: Path) -> tuple[str, ...
 
 
 def assert_no_order_or_portfolio_target_rows(api: object, database_key: str) -> None:
-    """Ensure the fixture flow did not create execution state outside browser traffic."""
+    """Ensure the fixture flow did not persist ingestion or execution state."""
     with api.Session(api._engines[database_key]) as session:
+        if session.scalars(api.select(api.MarketDataIngestionJob)).all():
+            raise AssertionError("Fixture vertical created a market-data ingestion job.")
         if session.scalars(api.select(api.BrokerOrderIntent)).all():
             raise AssertionError("Fixture vertical created a broker order intent.")
         if session.scalars(api.select(api.SupervisedPaperTargetSnapshot)).all():

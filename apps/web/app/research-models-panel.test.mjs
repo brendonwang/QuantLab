@@ -36,12 +36,15 @@ test("historical models with incomplete rights stay out of new local-use actions
   assert.match(panel, /disabled=\{model\.rights_status !== "affirmative" && model\.rights_status !== "synthetic_only_not_market_evidence"\}/);
 });
 
-test("registered-model activation buttons identify the artifact", () => {
+test("registered-model activation buttons retain their visible action and identify the artifact", () => {
   const panel = readFileSync(new URL("./research-models-panel.tsx", import.meta.url), "utf8");
-  const label = "Activate explicitly";
-  const button = panel.slice(panel.lastIndexOf("<button", panel.indexOf(label)), panel.indexOf(label) + label.length);
+  const button = panel.match(/<button\b[^<]*>(Activate explicitly)<\/button>/);
 
-  assert.match(button, /aria-label=\{`Activate \$\{model\.model_type\} model artifact \$\{model\.artifact_id\}`\}/);
+  assert.ok(button);
+  const name = button[0].match(/aria-label=\{`([^`]+)`\}/)?.[1] ?? "";
+  assert.ok(name.includes(button[1]), "The accessible name must include the visible action");
+  assert.match(name, /\$\{model\.model_type\}/);
+  assert.match(name, /\$\{model\.artifact_id\}/);
 });
 
 test("Research / Models announces refresh outcomes and marks its region busy", () => {

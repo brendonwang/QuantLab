@@ -274,6 +274,10 @@ def _validate_training_outputs(
     required = set(job["output_schema"]["required"])
     if set(result) != required or result["job_id"] != job["job_id"]:
         raise ValueError("training result does not match the declared output schema/job")
+    for field in ("train_rows", "validation_rows"):
+        count = result.get(field)
+        if type(count) is not int or not 1 <= count <= 2**31 - 1:
+            raise ValueError(f"training result {field} must be a positive signed 32-bit integer")
     if (
         result["model_type"] != job["model"]["type"]
         or result["settings"] != job["model"]

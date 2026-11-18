@@ -353,13 +353,13 @@ export default function MarketDataPanel({ onDemoCreated }: { onDemoCreated: (str
       onDemoCreated(demo.strategy, start, end);
       try {
         setBars(await api.getMarketData(symbol.trim(), start, end));
+        try {
+          setQuality(await api.getMarketDataQuality(symbol.trim(), start, end));
+        } catch (err) {
+          setQualityError(marketDataErrorMessage(err, "Could not load the data quality report."));
+        }
       } catch (err) {
         setError(`Demo and strategy were saved, but market data could not be refreshed: ${marketDataErrorMessage(err, "request failed")}`);
-      }
-      try {
-        setQuality(await api.getMarketDataQuality(symbol.trim(), start, end));
-      } catch (err) {
-        setQualityError(marketDataErrorMessage(err, "Could not load the data quality report."));
       }
     } catch (err) {
       setError(marketDataErrorMessage(err, "Could not create the synthetic demo."));

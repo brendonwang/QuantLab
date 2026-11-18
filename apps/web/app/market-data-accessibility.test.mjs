@@ -49,6 +49,17 @@ test("a refreshed bar set does not retain its previous quality report", () => {
   assert.match(source.slice(start, end), /setBars\(retrieved\);\s*setQuality\(null\);[\s\S]*?api\.getMarketDataQuality/);
 });
 
+test("synthetic demo quality only loads after its persisted bars load", () => {
+  const start = source.indexOf("  async function loadDemo()");
+  const end = source.indexOf("\n  const providers", start);
+  assert.ok(start >= 0 && end > start);
+  const loadDemo = source.slice(start, end);
+  const barsTry = loadDemo.indexOf("try {\n        setBars(await api.getMarketData");
+  const qualityRequest = loadDemo.indexOf("setQuality(await api.getMarketDataQuality");
+  const barsCatch = loadDemo.indexOf("} catch (err) {\n        setError(`Demo and strategy were saved");
+  assert.ok(barsTry >= 0 && qualityRequest > barsTry && barsCatch > qualityRequest);
+});
+
 test("ingestion warns when browser storage cannot preserve recovery state", () => {
   assert.match(source, /recoverySaved = savePendingIngestion\(activeIngestion\)/);
   assert.match(source, /Browser storage could not save this job's recovery state; keep this page open to check status\./);

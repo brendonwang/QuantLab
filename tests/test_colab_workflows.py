@@ -361,12 +361,14 @@ class ColabWorkflowValidationTests(unittest.TestCase):
             },
             "model": {"type": "ridge", "alpha": 1.0},
             "output_schema": {"required": [
-                "job_id", "model_type", "settings", "validation_mse", "model_bundle_sha256",
-                "dataset_manifest_sha256", "input_files_sha256",
+                "job_id", "model_type", "settings", "train_rows", "validation_rows",
+                "validation_mse", "model_bundle_sha256", "dataset_manifest_sha256",
+                "input_files_sha256",
             ]},
         }
         result = {
             "job_id": "run-1", "model_type": "ridge", "settings": job["model"],
+            "train_rows": 10, "validation_rows": 5,
             "validation_mse": 0.25, "model_bundle_sha256": hashlib.sha256(bundle).hexdigest(),
             "dataset_manifest_sha256": hashlib.sha256(manifest_bytes).hexdigest(),
             "input_files_sha256": manifest["files"],
@@ -574,6 +576,8 @@ class ColabWorkflowValidationTests(unittest.TestCase):
                     "job_id",
                     "model_type",
                     "settings",
+                    "train_rows",
+                    "validation_rows",
                     "validation_mse",
                     "model_bundle_sha256",
                     "dataset_manifest_sha256",
@@ -585,6 +589,8 @@ class ColabWorkflowValidationTests(unittest.TestCase):
             "job_id": "run-1",
             "model_type": "ridge",
             "settings": job["model"],
+            "train_rows": 1,
+            "validation_rows": 2**31 - 1,
             "validation_mse": mse,
             "model_bundle_sha256": hashlib.sha256(bundle).hexdigest(),
             "dataset_manifest_sha256": hashlib.sha256(manifest_bytes).hexdigest(),
@@ -614,6 +620,20 @@ class ColabWorkflowValidationTests(unittest.TestCase):
             )
             self.assertEqual(validated_result, result)
             self.assertEqual(validated_comparison, comparison)
+            for field in ("train_rows", "validation_rows"):
+                for invalid_count in (0, True, 1.5, "1", 2**31):
+                    with (
+                        self.subTest(field=field, count=invalid_count),
+                        self.assertRaisesRegex(ValueError, field),
+                    ):
+                        WORKFLOWS._validate_training_outputs(
+                            manifest_bytes,
+                            job,
+                            bundle,
+                            json.dumps({**result, field: invalid_count}).encode(),
+                            json.dumps(comparison).encode(),
+                            revision,
+                        )
             malformed_comparison = {
                 **comparison,
                 "license_review": _v2_provider_rights_review(derived_artifacts_allowed=1),
@@ -738,8 +758,9 @@ class ColabWorkflowValidationTests(unittest.TestCase):
             "model": {"type": "ridge", "alpha": 1.0},
             "output_schema": {
                 "required": [
-                    "job_id", "model_type", "settings", "validation_mse",
-                    "model_bundle_sha256", "dataset_manifest_sha256", "input_files_sha256",
+                    "job_id", "model_type", "settings", "train_rows", "validation_rows",
+                    "validation_mse", "model_bundle_sha256", "dataset_manifest_sha256",
+                    "input_files_sha256",
                 ]
             },
         }
@@ -747,6 +768,8 @@ class ColabWorkflowValidationTests(unittest.TestCase):
             "job_id": job["job_id"],
             "model_type": "ridge",
             "settings": job["model"],
+            "train_rows": 10,
+            "validation_rows": 5,
             "validation_mse": 0.25,
             "model_bundle_sha256": hashlib.sha256(bundle).hexdigest(),
             "dataset_manifest_sha256": manifest_hash,

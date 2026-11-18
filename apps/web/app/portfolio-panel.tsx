@@ -139,7 +139,6 @@ export default function PortfolioPanel({ refreshKey }: { refreshKey: number }) {
         accounts = await api.listPaperAccountReferences();
       } catch {
         if (!cancelled && requestId === paperListRequestId.current) {
-          paperAccountIdRef.current = "";
           setPaperAccounts([]);
           setPaperAccountId("");
           setPaperError(true);
@@ -291,7 +290,7 @@ export default function PortfolioPanel({ refreshKey }: { refreshKey: number }) {
           </>}
         </section>}
         <div className="table-scroll" role="region" aria-label="Actual and target allocation table" tabIndex={0}>
-          <table><caption>Actual marks use the account data session; target weights use the separate signal session and do not show execution outcomes.</caption><thead><tr><th scope="col">Ticker</th><th scope="col">Actual shares</th><th scope="col">Actual value (USD)</th><th scope="col">Actual weight</th><th scope="col">Target weight</th></tr></thead><tbody>{paperRows.map(row => <tr key={row.symbol}><td>{row.symbol}</td><td>{row.shares == null ? "—" : quantity(row.shares)}</td><td>{money(row.actualValueUsd)}</td><td>{percent(row.actualWeight)}</td><td>{percent(row.targetWeight)}</td></tr>)}</tbody></table>
+          <table><caption>Actual marks use the account data session; target weights use the separate signal session and do not show execution outcomes.</caption><thead><tr><th scope="col">Ticker</th><th scope="col">Actual shares</th><th scope="col">Actual value (USD)</th><th scope="col">Actual weight</th><th scope="col">Target weight</th></tr></thead><tbody>{paperRows.map(row => <tr key={row.symbol}><td>{row.symbol}</td><td>{row.shares == null ? "—" : quantity(row.shares)}</td><td>{money(row.actualValueUsd)}</td><td>{percent(row.actualWeight)}</td><td>{paperTargetLoading ? "Loading…" : percent(row.targetWeight)}</td></tr>)}</tbody></table>
         </div>
       </> : <div className="state empty" role="alert">Selected local simulated account data is unavailable.</div>}
     </section>

@@ -202,8 +202,24 @@ export default function BacktestingPanel({ strategies, strategiesLoaded, demoBac
   }, [job?.id, job?.status, artifactRetry, updateArtifactError]);
   async function submit(event: FormEvent) {
     event.preventDefault(); setOperationError(""); setBusy(true);
-    try { const created = await api.submitBacktest({ strategy_id: Number(strategyId), start, end, initial_cash: Number(cash), participation_rate: Number(participation), commission_bps: Number(commission), slippage_bps: Number(slippage) }); setSubmittedJobId(created.id); selectedJobIdRef.current = created.id; selectedJobRevision.current += 1; setSelected(created.id); await refresh(); }
-    catch (e) { setOperationError(safeMessage(e instanceof Error ? e.message : "")); } finally { setBusy(false); }
+    try {
+      const created = await api.submitBacktest({
+        strategy_id: Number(strategyId), start, end, initial_cash: Number(cash),
+        participation_rate: Number(participation), commission_bps: Number(commission), slippage_bps: Number(slippage),
+      });
+      // A history request started before submission can omit the newly selected run.
+      refreshController.current?.abort();
+      refreshInProgress.current = false;
+      setSubmittedJobId(created.id);
+      selectedJobIdRef.current = created.id;
+      selectedJobRevision.current += 1;
+      setSelected(created.id);
+      await refresh();
+    } catch (e) {
+      setOperationError(safeMessage(e instanceof Error ? e.message : ""));
+    } finally {
+      setBusy(false);
+    }
   }
   async function compareRuns() {
     const requestId = ++compareRequest.current;
