@@ -54,6 +54,13 @@ test("dashboard backtest summary announces each asynchronously loaded state", ()
   assert.match(overview, /completedBacktestsLoaded \? <><strong role="status" aria-live="polite">No completed backtest results yet/);
 });
 
+test("dashboard regions expose loading state to assistive technology", () => {
+  const overview = readFileSync(new URL("./backtest-overview.tsx", import.meta.url), "utf8");
+
+  assert.match(overview, /<section className="dashboard-panel" aria-label="Latest persisted backtest performance" aria-busy=\{loading\}>/);
+  assert.match(overview, /<section className="activity-grid" aria-label="Recent research and paper-trading activity" aria-busy=\{loading\}>/);
+});
+
 test("dashboard activity items are navigable headings", () => {
   const overview = readFileSync(new URL("./backtest-overview.tsx", import.meta.url), "utf8");
   const activity = overview.match(/<section className="activity-grid"[\s\S]*?<\/section>/)?.[0];

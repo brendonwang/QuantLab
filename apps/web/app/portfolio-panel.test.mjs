@@ -9,6 +9,13 @@ test("portfolio loading state is announced to assistive technology", () => {
   assert.match(source, /loading \? <div className="state" role="status" aria-live="polite">Loading persisted backtest/);
 });
 
+test("portfolio account and target regions expose their refresh state", () => {
+  const source = readFileSync(new URL("./portfolio-panel.tsx", import.meta.url), "utf8");
+
+  assert.match(source, /className="portfolio-detail portfolio-current" aria-labelledby="portfolio-paper-title" aria-busy=\{paperLoading\}/);
+  assert.match(source, /className="portfolio-target" aria-labelledby="portfolio-target-title" aria-busy=\{paperTargetLoading\}/);
+});
+
 test("portfolio empty state is announced to assistive technology", () => {
   const source = readFileSync(new URL("./portfolio-panel.tsx", import.meta.url), "utf8");
 

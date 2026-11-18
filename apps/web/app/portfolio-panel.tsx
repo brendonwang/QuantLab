@@ -241,7 +241,7 @@ export default function PortfolioPanel({ refreshKey }: { refreshKey: number }) {
 
   return <section className="portfolio-section" id="portfolio" aria-labelledby="portfolio-title">
     <SectionHeading index="06" title="Portfolio" titleId="portfolio-title" aside={<span className="count">LOCAL PAPER + HISTORY</span>} />
-    <section className="portfolio-detail portfolio-current" aria-labelledby="portfolio-paper-title">
+    <section className="portfolio-detail portfolio-current" aria-labelledby="portfolio-paper-title" aria-busy={paperLoading}>
       <h3 id="portfolio-paper-title">Local paper account <span>LOCAL SIMULATED</span></h3>
       <p className="portfolio-muted">Use Refresh account after changes in Paper Trading to fetch a new snapshot. Position marks use the latest common stored close and may be stale. This is local simulated data, not broker or live account data.</p>
       <div className="portfolio-current-toolbar">
@@ -262,7 +262,7 @@ export default function PortfolioPanel({ refreshKey }: { refreshKey: number }) {
           <div><span>CASH</span><strong>{money(paperDetail.account.cash_usd)}</strong></div>
           <div><span>CASH ALLOCATION</span><strong>{percent(equityWeight(paperDetail.account.cash_usd, paperDetail.account.equity_usd))}</strong></div>
         </div>
-        {paperAccounts.length > 0 && paperAccountId && <section className="portfolio-target" aria-labelledby="portfolio-target-title">
+        {paperAccounts.length > 0 && paperAccountId && <section className="portfolio-target" aria-labelledby="portfolio-target-title" aria-busy={paperTargetLoading}>
           <h4 id="portfolio-target-title">Supervised target allocation</h4>
           <p className="portfolio-muted">Target weights and optimizer diagnostics are signal-time estimates from a local simulated signal. They do not confirm that orders were accepted or filled.</p>
           {paperTargetLoading ? <p className="portfolio-muted" role="status" aria-live="polite">Loading target snapshot…</p> : paperTargetError ? <p className="portfolio-muted" role="alert">Target snapshot is unavailable. Refresh account to try again.</p> : !paperTarget ? <p className="portfolio-muted" role="status">No supervised target snapshot for this account yet.</p> : <>

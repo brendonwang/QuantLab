@@ -133,7 +133,7 @@ export default function BacktestOverview({ refreshKey }: { refreshKey: number })
   const recentFills = paperAccount?.orders.filter(order => order.filled_quantity > 0).slice(-3).reverse() ?? [];
   return <>
     <SectionHeading index="01" title="Latest backtest" aside={<span className="count">PERSISTED RESULTS</span>} />
-    <section className="dashboard-panel" aria-label="Latest persisted backtest performance">
+    <section className="dashboard-panel" aria-label="Latest persisted backtest performance" aria-busy={loading}>
       <div className="equity-empty">
         {loading || (latestCompletedJob && !result && !error) ? <><strong role="status" aria-live="polite">Loading saved backtests…</strong><span>Reading persisted job and result records.</span></> : result ? <><strong role="status" aria-live="polite">Latest completed backtest · run {result.run_id.slice(0, 10)}</strong><span>Persisted sessions: {persistedPeriod}. Final persisted equity ${lastEquity?.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) ?? "Unavailable"}. This is a historical simulation, not a live portfolio.</span>{usesSyntheticData && <span>Synthetic / test input data; this run is not market-performance evidence.</span>}<a href="#backtesting">Open backtest workspace</a></> : error ? <><strong role="status" aria-live="polite">Backtest summary unavailable</strong><span role="alert">{error}</span></> : completedBacktestsLoaded ? <><strong role="status" aria-live="polite">No completed backtest results yet</strong><span>Saved completed runs will appear here. This view does not represent a live portfolio.</span><a href="#backtesting">Run a backtest</a></> : <><strong role="status" aria-live="polite">Loading saved backtests…</strong><span>Reading persisted job and result records.</span></>}
         <button className="overview-refresh" type="button" disabled={loading} onClick={() => setManualRefreshKey(value => value + 1)}>{loading ? "Refreshing…" : "Refresh"}</button>
@@ -155,7 +155,7 @@ export default function BacktestOverview({ refreshKey }: { refreshKey: number })
     </section>
 
     <SectionHeading index="02" title="Activity" aside={<span className="count">PERSISTED RECORDS</span>} />
-    <section className="activity-grid" aria-label="Recent research and paper-trading activity">
+    <section className="activity-grid" aria-label="Recent research and paper-trading activity" aria-busy={loading}>
       <div className="activity-item"><h3>Recent backtests</h3>{loading ? <span>Loading saved jobs…</span> : jobs.length ? <ul className="overview-job-list">{jobs.slice(0, 5).map(job => <li key={job.id}><a href="#backtesting">Run #{job.id}</a><span className={`job-status status-${job.status}`}>{job.status}</span></li>)}</ul> : <span>{error || "No saved backtests yet."}</span>}</div>
       <div className="activity-item">
         <h3>Model-training history</h3>

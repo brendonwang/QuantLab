@@ -96,6 +96,10 @@ test("stored-symbol and corporate-action tables have identifying captions", () =
   assert.match(source, /<th scope="col">CASH DISTRIBUTION \/ POST-SPLIT SHARE · CURRENCY UNSPECIFIED<\/th>/);
 });
 
+test("stored-symbol actions identify the selected instrument", () => {
+  assert.match(source, /aria-label=\{`Use \$\{instrument\.symbol\} as instrument symbol`\}/);
+});
+
 test("provider action provenance is typed and rendered as escaped event fields", () => {
   assert.match(apiClient, /corporate_action_events: CorporateActionEvent\[\]/);
   assert.match(apiClient, /record_sha256: string/);
