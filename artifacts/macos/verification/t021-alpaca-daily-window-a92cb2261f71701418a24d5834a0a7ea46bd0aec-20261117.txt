@@ -1,0 +1,9 @@
+QuantLab T021 local focused macOS ARM64 source verification
+
+Date: 2026-11-17
+Source SHA: a92cb2261f71701418a24d5834a0a7ea46bd0aec
+Command: .venv/bin/python scripts/verify_macos_arm64.py --source-sha a92cb2261f71701418a24d5834a0a7ea46bd0aec
+Outcome: PASS in 12.7 seconds.
+Scope: optimizer, model load and inference, shared core, SQLite, DuckDB/Parquet, stored-market search, local API startup, persistence, and shutdown. Synthetic local fixture only; no provider or broker calls.
+
+The initial sandboxed attempt stopped at the ephemeral 127.0.0.1 bind. The identical command passed with scoped localhost socket permission.

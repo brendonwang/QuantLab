@@ -648,3 +648,13 @@ The latest [Customer Agreement linked by Alpaca](https://files.alpaca.markets/di
 **Reason:** Provider metadata and an operator attestation describe a review but do not verify the provider's plan, entitlement, or legal permissions. Independent fields prevent one reviewed use from silently authorizing another.
 
 **Validation:** The earlier regression covered only an explicit-false derived-artifact review; a later audit found missing/legacy-review fail-open behavior in raw/CSV backtests. Commit `072d230` added strict shared-core sink checks. At exact source SHA `76916b6aa6103b2b19b7d6885bd8f671a1c86fcd` on macOS ARM64, two focused missing/legacy/false-review and operator-CSV regressions passed; this confirms technical enforcement only. Actual provider-rights and corporate-action completeness evidence remain pending. T026 stays open; this decision is not provider approval or a legal-rights conclusion and does not clear any release gate.
+
+## D-081 — Bound Alpaca daily ingestion to completed request windows
+
+**Status:** Accepted
+
+**Decision:** For Alpaca daily ingestion, validate the requested end timestamp (`date` at `23:59:59 UTC`) before reading credentials or queuing work, and repeat the same guard in the shared provider before any outbound request. Reject a future end timestamp; for the SIP feed, also reject an end timestamp less than 15 minutes old. Do not silently shorten the requested range. The Market Data form defaults to the previous UTC calendar day so its ordinary submission respects this contract.
+
+**Reason:** Daily histories should not persist a partial current-day bar. The additional SIP freshness rule matches Alpaca's documented restriction for historical SIP queries without a subscription. These checks constrain request timing only; they do not establish provider entitlement, data-use rights, action completeness, or authorization for cloud processing.
+
+**Evidence:** Alpaca's [Market Data FAQ](https://docs.alpaca.markets/us/v1.4.2/docs/market-data-faq) states that historical SIP requests without a subscription require an `end` parameter at least 15 minutes old. At exact source SHA `a92cb2261f71701418a24d5834a0a7ea46bd0aec`, the focused core window tests, API pre-queue rejection test, UI default-date regression, and macOS ARM64 source verifier passed; Colab/Linux integration and browser checks remain pending under T021.
