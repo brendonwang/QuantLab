@@ -6,6 +6,7 @@ from datetime import date, datetime
 from pathlib import Path
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlparse
+from urllib.request import HTTPRedirectHandler
 
 from quantlab_core import (
     AlpacaMarketDataProvider,
@@ -492,6 +493,30 @@ class MarketDataTests(unittest.TestCase):
         ):
             with self.assertRaisesRegex(ValueError, "pagination token"):
                 provider.get_daily("SPY", date(2024, 1, 2), date(2024, 1, 2))
+
+    def test_alpaca_auth_headers_are_not_forwarded_by_redirects(self):
+        api_key, secret_key = "sentinel-api-key", "sentinel-secret-key"
+        with patch("quantlab_core.market_data.urlopen") as fetch:
+            fetch.return_value.__enter__.return_value.read.side_effect = [
+                b'{"bars": [], "next_page_token": null}',
+                b'{"bars": [], "next_page_token": null}',
+                b'{"corporate_actions": {}, "next_page_token": null}',
+            ]
+            AlpacaMarketDataProvider(api_key, secret_key).get_daily(
+                "SPY", date(2024, 1, 2), date(2024, 1, 2)
+            )
+        self.assertEqual(fetch.call_count, 3)
+        for call in fetch.call_args_list:
+            request = call.args[0]
+            self.assertEqual(request.get_header("Apca-api-key-id"), api_key)
+            self.assertEqual(request.get_header("Apca-api-secret-key"), secret_key)
+            for status in (301, 302, 303, 307, 308):
+                with self.subTest(url=request.full_url, status=status):
+                    redirected = HTTPRedirectHandler().redirect_request(
+                        request, None, status, "Moved", {}, "https://redirect.example.invalid/"
+                    )
+                    self.assertIsNone(redirected.get_header("Apca-api-key-id"))
+                    self.assertIsNone(redirected.get_header("Apca-api-secret-key"))
 
     def test_alpaca_rejects_unknown_feed_and_sanitizes_request_errors(self):
         with self.assertRaisesRegex(ValueError, "unsupported Alpaca"):

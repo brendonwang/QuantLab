@@ -607,11 +607,9 @@ class AlpacaMarketDataProvider:
                 query["page_token"] = page_token
             request = Request(
                 self._ENDPOINT.format(symbol=ticker) + "?" + urlencode(query),
-                headers={
-                    "APCA-API-KEY-ID": self._api_key,
-                    "APCA-API-SECRET-KEY": self._secret_key,
-                },
             )
+            request.add_unredirected_header("APCA-API-KEY-ID", self._api_key)
+            request.add_unredirected_header("APCA-API-SECRET-KEY", self._secret_key)
             try:
                 with urlopen(request, timeout=30) as response:
                     payload = json.loads(response.read())
@@ -703,11 +701,9 @@ class AlpacaMarketDataProvider:
                 page_query["page_token"] = page_token
             request = Request(
                 actions_endpoint + "?" + urlencode(page_query),
-                headers={
-                    "APCA-API-KEY-ID": self._api_key,
-                    "APCA-API-SECRET-KEY": self._secret_key,
-                },
             )
+            request.add_unredirected_header("APCA-API-KEY-ID", self._api_key)
+            request.add_unredirected_header("APCA-API-SECRET-KEY", self._secret_key)
             try:
                 with urlopen(request, timeout=30) as response:
                     payload = json.loads(response.read())
