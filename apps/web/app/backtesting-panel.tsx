@@ -126,10 +126,13 @@ export default function BacktestingPanel({ strategies, strategiesLoaded, demoBac
       const rows = await api.listBacktests(undefined, controller.signal);
       if (requestId !== refreshRequest.current || controller.signal.aborted || refreshController.current !== controller) return;
       setJobs(rows);
-      if (selectedJobIdRef.current === null && rows[0]) {
-        selectedJobIdRef.current = rows[0].id;
-        selectedJobRevision.current += 1;
-        setSelected(rows[0].id);
+      if (!rows.some(item => item.id === selectedJobIdRef.current)) {
+        const nextSelected = rows[0]?.id ?? null;
+        if (selectedJobIdRef.current !== nextSelected) {
+          selectedJobIdRef.current = nextSelected;
+          selectedJobRevision.current += 1;
+          setSelected(nextSelected);
+        }
       }
       setRefreshError("");
       const selectedJobId = selectedJobIdRef.current;

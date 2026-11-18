@@ -83,6 +83,12 @@ test("failed run-history loads do not appear as an empty history", () => {
   assert.match(source, /jobs\.length \? <label className="bt-job-select"[\s\S]*?: refreshError \? null : <p className="state empty">No saved backtests yet\./);
 });
 
+test("a refreshed history replaces a stale selection without revising an already empty selection", () => {
+  const source = readFileSync(new URL("./backtesting-panel.tsx", import.meta.url), "utf8");
+
+  assert.match(source, /if \(!rows\.some\(item => item\.id === selectedJobIdRef\.current\)\) \{\s*const nextSelected = rows\[0\]\?\.id \?\? null;\s*if \(selectedJobIdRef\.current !== nextSelected\) \{\s*selectedJobIdRef\.current = nextSelected;\s*selectedJobRevision\.current \+= 1;\s*setSelected\(nextSelected\);/);
+});
+
 test("slow history requests do not overlap and invalidate every polling response", () => {
   const source = readFileSync(new URL("./backtesting-panel.tsx", import.meta.url), "utf8");
 

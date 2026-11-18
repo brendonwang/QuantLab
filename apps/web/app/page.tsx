@@ -143,6 +143,7 @@ export default function Home() {
 
   function editStrategy(strategy: Strategy) {
     setStrategySaveStatus("");
+    setOperationError("");
     setEditingId(strategy.id);
     setName(strategy.name);
     setDescription(strategy.description ?? "");
@@ -156,6 +157,7 @@ export default function Home() {
 
   function resetStrategyForm() {
     setStrategySaveStatus("");
+    setOperationError("");
     setEditingId(null);
     setName("");
     setDescription("");

@@ -59,7 +59,9 @@ test("strategy creation and updates announce accurate success and clear stale st
   assert.match(saveStrategy, /const successStatus = editingId === null \? "Strategy created\." : "Strategy updated\."/);
   assert.match(saveStrategy, /await loadStrategies\(\);\s*setStrategySaveStatus\(successStatus\)/);
   assert.match(editStrategy, /setStrategySaveStatus\(""\)/);
+  assert.match(editStrategy, /setOperationError\(""\)/);
   assert.match(resetStrategyForm, /setStrategySaveStatus\(""\)/);
+  assert.match(resetStrategyForm, /setOperationError\(""\)/);
   assert.match(page, /const \[strategySaveStatus, setStrategySaveStatus\] = useState\(""\)/);
   assert.match(page, /<div className="config-help" role="status" aria-live="polite">\{strategySaveStatus\}<\/div>/);
   assert.doesNotMatch(page, /strategySaveStatus &&/);
