@@ -1753,7 +1753,8 @@ class ColabNotebookSetupTests(unittest.TestCase):
             targeted_browser_instructions,
         )
         self.assertIn(
-            "seeds one verified synthetic bar for API/UI persistence and quality/fingerprint checks",
+            "seeds one verified synthetic bar for API/UI persistence and "
+            "quality/fingerprint checks",
             targeted_browser_instructions,
         )
         self.assertIn(
@@ -1765,7 +1766,8 @@ class ColabNotebookSetupTests(unittest.TestCase):
             targeted_browser_instructions,
         )
         self.assertIn(
-            "synthetic CSV import is expected to return HTTP 503 under the missing provider-rights review and must persist no bars",
+            "synthetic CSV import is expected to return HTTP 503 under the "
+            "missing provider-rights review and must persist no bars",
             targeted_browser_instructions,
         )
         self.assertIn("makes no external provider call", targeted_browser_instructions)
