@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import hashlib
-from html.parser import HTMLParser
 import json
 import os
 import platform
@@ -15,6 +14,7 @@ import tempfile
 import threading
 import time
 from datetime import date
+from html.parser import HTMLParser
 from pathlib import Path
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
