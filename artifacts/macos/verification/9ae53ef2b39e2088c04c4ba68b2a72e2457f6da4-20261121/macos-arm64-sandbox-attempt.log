@@ -1,0 +1,6 @@
+Traceback (most recent call last):
+  File "/Users/paul.wang/workspace/brendon/trading/scripts/verify_macos_arm64.py", line 527, in <module>
+    main()
+  File "/Users/paul.wang/workspace/brendon/trading/scripts/verify_macos_arm64.py", line 275, in main
+    sock.bind(("127.0.0.1", 0))
+PermissionError: [Errno 1] Operation not permitted

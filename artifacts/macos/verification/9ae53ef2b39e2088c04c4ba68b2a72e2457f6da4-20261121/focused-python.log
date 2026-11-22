@@ -1,0 +1,20 @@
+.............                                                            [100%]
+=============================== warnings summary ===============================
+.venv/lib/python3.12/site-packages/exchange_calendars/exchange_calendar.py:65
+  /Users/paul.wang/workspace/brendon/trading/.venv/lib/python3.12/site-packages/exchange_calendars/exchange_calendar.py:65: DeprecationWarning: The 'generic' unit for NumPy timedelta is deprecated, and will raise an error in the future. This includes implicit conversion of bare integers (e.g. `+ 1`). Please use a specific unit instead.
+    ONE_HOUR = pd.Timedelta("1h")
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+============================= slowest 20 durations =============================
+1.58s call     tests/test_macos_entrypoints.py::MacOSEntrypointTests::test_entrypoints_forward_arguments_and_exit_status_from_paths_with_spaces
+0.52s call     tests/test_macos_entrypoints.py::MacOSEntrypointTests::test_quantlab_launcher_opens_the_selected_test_port
+0.35s call     apps/api/tests/test_api.py::ApiTest::test_market_data_ingestion_failure_is_generic_and_status_route_is_safe
+0.30s call     tests/test_macos_entrypoints.py::MacOSEntrypointTests::test_private_python_ignores_external_pythonhome
+0.29s call     apps/api/tests/test_api.py::ApiTest::test_market_data_full_refresh_flag_is_persisted_and_passed_to_core
+0.08s call     apps/api/tests/test_api.py::ApiTest::test_legacy_provider_reviews_cannot_authorize_new_ingestion
+0.07s call     apps/api/tests/test_api.py::ApiTest::test_alpaca_market_data_requires_review_credentials_and_has_no_tiingo_fallback
+0.07s call     apps/api/tests/test_api.py::ApiTest::test_market_data_worker_rejects_stale_reviews_before_credential_lookup
+0.05s call     apps/api/tests/test_api.py::ApiTest::test_queued_tiingo_ingestion_requires_unchanged_rights_review
+
+(11 durations < 0.005s hidden.  Use -vv to show these durations.)
+13 passed, 1 warning in 5.50s

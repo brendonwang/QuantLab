@@ -1,0 +1,2 @@
+$ pnpm --filter @quantlab/web typecheck
+$ tsc --noEmit

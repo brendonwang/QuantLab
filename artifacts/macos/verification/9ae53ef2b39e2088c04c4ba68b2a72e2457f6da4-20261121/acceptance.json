@@ -1,0 +1,109 @@
+{
+  "record_type": "quantlab-local-verification",
+  "recorded_on": "2026-11-21",
+  "source_sha": "9ae53ef2b39e2088c04c4ba68b2a72e2457f6da4",
+  "base_sha": "75fdcb518029b75347233360fdafd9c02504701f",
+  "runtime": {
+    "platform": "macOS ARM64",
+    "python": "3.12.10",
+    "pytest": "8.4.2",
+    "ruff": "0.17.0",
+    "node": "24.6.0",
+    "pnpm": "11.1.2"
+  },
+  "verification_plan": {
+    "command": "rtk .venv/bin/python scripts/colab_verification_plan.py --base-sha 75fdcb518029b75347233360fdafd9c02504701f --source-sha 9ae53ef2b39e2088c04c4ba68b2a72e2457f6da4",
+    "exit_code": 0,
+    "selected_tiers": ["frontend", "backend"],
+    "log": "change-plan.log",
+    "log_sha256": "6750b9d480241b859cec6adc8d50647732ca625a9f0c4138d37b703c5eae9591"
+  },
+  "runs": [
+    {
+      "source_sha": "9ae53ef2b39e2088c04c4ba68b2a72e2457f6da4",
+      "check": "focused serial Python regressions",
+      "command": "rtk .venv/bin/python -m pytest -q --durations=20 apps/api/tests/test_api.py::ApiTest::test_legacy_provider_reviews_cannot_authorize_new_ingestion apps/api/tests/test_api.py::ApiTest::test_queued_tiingo_ingestion_requires_unchanged_rights_review apps/api/tests/test_api.py::ApiTest::test_market_data_full_refresh_flag_is_persisted_and_passed_to_core apps/api/tests/test_api.py::ApiTest::test_market_data_ingestion_failure_is_generic_and_status_route_is_safe apps/api/tests/test_api.py::ApiTest::test_alpaca_market_data_requires_review_credentials_and_has_no_tiingo_fallback apps/api/tests/test_api.py::ApiTest::test_market_data_worker_rejects_stale_reviews_before_credential_lookup tests/test_colab_workflows.py::ColabWorkflowValidationTests::test_output_directory_publish_does_not_replace_existing_results tests/test_colab_workflows.py::ColabWorkflowValidationTests::test_training_output_root_stays_outside_the_source_checkout tests/test_colab_workflows.py::ColabWorkflowValidationTests::test_rejected_training_output_root_does_not_create_source_directories tests/test_colab_workflows.py::ColabWorkflowValidationTests::test_training_output_root_rejects_dangling_symlink_without_creating_target tests/test_macos_entrypoints.py",
+      "exit_code": 0,
+      "result": "13 passed in 5.50 seconds; one existing exchange_calendars/NumPy deprecation warning",
+      "parallel": false,
+      "log": "focused-python.log",
+      "log_sha256": "5dda2d2a8789d69dbf75b531ee0e5dedc57a6d07f9da0bec4405514519d5cd65"
+    },
+    {
+      "source_sha": "9ae53ef2b39e2088c04c4ba68b2a72e2457f6da4",
+      "check": "focused frontend Node regressions",
+      "command": "rtk node --experimental-strip-types --test --test-concurrency=1 apps/web/app/backtesting-progress.test.mjs apps/web/app/research-models-panel.test.mjs apps/web/app/strategies-page.test.mjs",
+      "exit_code": 0,
+      "result": "71 passed, 0 failed",
+      "parallel": false,
+      "log": "frontend-node.log",
+      "log_sha256": "61547d63ec7555f8f8139572f65bc703c30df9b57c5a260545d63d0d45a1143e"
+    },
+    {
+      "source_sha": "9ae53ef2b39e2088c04c4ba68b2a72e2457f6da4",
+      "check": "web typecheck",
+      "command": "rtk pnpm web:typecheck",
+      "exit_code": 0,
+      "result": "TypeScript completed with no diagnostics",
+      "log": "web-typecheck.log",
+      "log_sha256": "c4f091f067fe7ababf8165d61a0bc00567352681fbbe91c5f04154d5052327ad"
+    },
+    {
+      "source_sha": "9ae53ef2b39e2088c04c4ba68b2a72e2457f6da4",
+      "check": "scoped Ruff",
+      "command": "rtk .venv/bin/ruff check apps/api/app/main.py apps/api/tests/test_api.py scripts/colab_workflows.py tests/test_colab_workflows.py tests/test_macos_entrypoints.py",
+      "exit_code": 0,
+      "result": "All checks passed",
+      "log": "scoped-ruff.log",
+      "log_sha256": "82b3e6a6c090a57601d22943bd23fca9218d1031dbe5a7b754092f9a156b4f18"
+    },
+    {
+      "source_sha": "9ae53ef2b39e2088c04c4ba68b2a72e2457f6da4",
+      "check": "Mac launcher shell syntax",
+      "command": "rtk sh -n scripts/quantlab",
+      "exit_code": 0,
+      "result": "Passed"
+    },
+    {
+      "source_sha": "9ae53ef2b39e2088c04c4ba68b2a72e2457f6da4",
+      "check": "commit whitespace check",
+      "command": "rtk git show --check --format=oneline HEAD",
+      "exit_code": 0,
+      "result": "Passed",
+      "log": "commit-check.log",
+      "log_sha256": "d653d22cf4bd6780ce0aadb94f98b09258c339d3d15acd3c11f6bf01646a1f21"
+    },
+    {
+      "source_sha": "9ae53ef2b39e2088c04c4ba68b2a72e2457f6da4",
+      "check": "Mac ARM64 acceptance sandbox attempt",
+      "command": "rtk .venv/bin/python scripts/verify_macos_arm64.py --source-sha 9ae53ef2b39e2088c04c4ba68b2a72e2457f6da4",
+      "exit_code": 1,
+      "result": "Sandbox denied loopback binding before application assertions; rerun with approved loopback access",
+      "log": "macos-arm64-sandbox-attempt.log",
+      "log_sha256": "c530a73fa762ab2fcfddf77d06a4ac01914d2b3e30878fcf2b42142cae3bf468"
+    },
+    {
+      "source_sha": "9ae53ef2b39e2088c04c4ba68b2a72e2457f6da4",
+      "check": "Mac ARM64 runtime acceptance",
+      "command": "rtk .venv/bin/python scripts/verify_macos_arm64.py --source-sha 9ae53ef2b39e2088c04c4ba68b2a72e2457f6da4",
+      "exit_code": 0,
+      "result": "Passed synthetic model save/load/inference, optimizer, shared core, SQLite, DuckDB/Parquet, API startup/restart/shutdown, and persisted local simulated-paper order lifecycle. APP_SOURCE_SHA and BUNDLE_SOURCE_SHA both matched the recorded SHA.",
+      "log": "macos-arm64-acceptance.log",
+      "log_sha256": "5423ba5817e2568399c40a5e4c776a35c0db752d70d16dc91a3c3fe8592880dd"
+    }
+  ],
+  "pending": [
+    "Colab/Linux Node tests using the locked notebook Node 22.14 environment",
+    "Colab web typecheck, static build, and static-export validation",
+    "Targeted Colab browser checks for Backtesting, Research / Models, and Strategies",
+    "Colab backend integration and notebook/planner regressions",
+    "Full Python suite with pytest --durations=20 and full Ruff release gates",
+    "Full browser smoke, deterministic synthetic historical backtest, separate clean-runtime setup, and packaged Mac browser walkthrough",
+    "Independent provider plan/feed entitlement, retention, derived-artifact, cloud-processing, and corporate-action completeness review"
+  ],
+  "notes": [
+    "Python regressions ran serially; test isolation is not assumed.",
+    "No provider credentials or live provider request were used.",
+    "Synthetic and local checks establish implementation behavior only, not provider rights or market performance."
+  ]
+}

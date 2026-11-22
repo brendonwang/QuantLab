@@ -1,0 +1,32 @@
+VERIFICATION_BASE_SHA=75fdcb518029b75347233360fdafd9c02504701f
+VERIFICATION_SOURCE_SHA=9ae53ef2b39e2088c04c4ba68b2a72e2457f6da4
+VERIFICATION_TIERS=frontend, backend
+CHANGED_PATHS:
+  apps/api/app/main.py
+  apps/api/tests/test_api.py
+  apps/web/app/backtesting-panel.tsx
+  apps/web/app/backtesting-progress.test.mjs
+  apps/web/app/page.tsx
+  apps/web/app/research-models-panel.test.mjs
+  apps/web/app/research-models-panel.tsx
+  apps/web/app/strategies-page.test.mjs
+  scripts/colab_workflows.py
+  scripts/quantlab
+  tests/test_colab_workflows.py
+  tests/test_macos_entrypoints.py
+CHANGE_BASED_CHECKS:
+  Colab: applicable .mjs unit tests via Node 22.14 --experimental-strip-types
+  Colab: pnpm web:typecheck
+  Colab: pnpm web:build and scripts/validate_static_export.py
+  Colab: targeted browser check for each changed section
+  Colab: focused backend pytest files or node IDs
+  Colab: notebook regressions (tests/test_colab_notebook_setup.py) and plan regressions (tests/test_colab_verification_plan_git.py)
+  Colab: relevant integration test or browser flow for the changed boundary
+RELEASE_GATES (not replaced by focused checks):
+  serial full Python suite with pytest --durations=20
+  Ruff
+  full browser smoke
+  deterministic synthetic historical backtest
+  setup in a separate clean Colab runtime
+  macOS ARM64 acceptance
+SKIPPED_CHECKS_STATUS=pending
