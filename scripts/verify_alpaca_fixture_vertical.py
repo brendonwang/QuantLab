@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import hashlib
+from html.parser import HTMLParser
 import json
 import os
 import platform
@@ -366,6 +367,19 @@ def require_clean_tracked_worktree() -> None:
         )
 
 
+class _StaticSourceRevisionParser(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__()
+        self.revisions: list[str | None] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag != "meta":
+            return
+        attributes = dict(attrs)
+        if attributes.get("name") == "quantlab-source-revision":
+            self.revisions.append(attributes.get("content"))
+
+
 def require_static_export_for_revision(static_dir: Path, source_sha: str) -> None:
     if not FULL_GIT_SHA.fullmatch(source_sha):
         raise ValueError("Static export requires a full lowercase source SHA.")
@@ -383,6 +397,17 @@ def require_static_export_for_revision(static_dir: Path, source_sha: str) -> Non
         raise RuntimeError("Static export source revision marker is invalid.") from error
     if marker_revision != f"{source_sha}\n":
         raise RuntimeError("Static export source revision does not match checkout HEAD.")
+    try:
+        index_html = index.read_text(encoding="utf-8")
+    except UnicodeDecodeError as error:
+        raise RuntimeError("Static export HTML is invalid.") from error
+    parser = _StaticSourceRevisionParser()
+    parser.feed(index_html)
+    parser.close()
+    if parser.revisions != [source_sha]:
+        raise RuntimeError(
+            "Static export HTML source revision does not match checkout HEAD."
+        )
 
 
 def main() -> None:

@@ -7,5 +7,5 @@ export const metadata: Metadata = {
 };
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
-  return <html lang="en"><body>{children}</body></html>;
+  return <html lang="en"><head><meta name="quantlab-source-revision" content={process.env.NEXT_PUBLIC_QUANTLAB_SOURCE_SHA} /></head><body>{children}</body></html>;
 }

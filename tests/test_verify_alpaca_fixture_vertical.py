@@ -16,6 +16,22 @@ SPEC.loader.exec_module(RUNNER)
 
 
 class AlpacaFixtureVerticalTests(unittest.TestCase):
+    def test_static_export_build_configuration_embeds_source_revision_meta(self):
+        config = (RUNNER_PATH.parents[1] / "apps/web/next.config.ts").read_text(
+            encoding="utf-8"
+        )
+        layout = (RUNNER_PATH.parents[1] / "apps/web/app/layout.tsx").read_text(
+            encoding="utf-8"
+        )
+
+        self.assertIn("QUANTLAB_SOURCE_REVISION", config)
+        self.assertIn('"git",', config)
+        self.assertIn('"rev-parse", "HEAD"', config)
+        self.assertIn("NEXT_PUBLIC_QUANTLAB_SOURCE_SHA", config)
+        self.assertIn("sourceRevision !== checkoutSourceRevision", config)
+        self.assertIn('name="quantlab-source-revision"', layout)
+        self.assertIn("NEXT_PUBLIC_QUANTLAB_SOURCE_SHA", layout)
+
     def test_fixture_runner_requires_clean_tracked_worktree(self):
         with patch.object(
             RUNNER.subprocess,
@@ -49,7 +65,11 @@ class AlpacaFixtureVerticalTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "index is missing"):
                 RUNNER.require_static_export_for_revision(static_dir, source_sha)
 
-            index.write_text("<html></html>", encoding="utf-8")
+            index.write_text(
+                '<html><head><meta name="quantlab-source-revision" '
+                f'content="{source_sha}"></head></html>',
+                encoding="utf-8",
+            )
             with self.assertRaisesRegex(RuntimeError, "marker is missing"):
                 RUNNER.require_static_export_for_revision(static_dir, source_sha)
 
@@ -63,6 +83,20 @@ class AlpacaFixtureVerticalTests(unittest.TestCase):
 
             marker.write_text(source_sha + "\n", encoding="ascii")
             RUNNER.require_static_export_for_revision(static_dir, source_sha)
+
+            index.write_text(
+                '<html><head><meta name="quantlab-source-revision" content="'
+                + "b" * 40
+                + '"></head></html>',
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(RuntimeError, "HTML source revision"):
+                RUNNER.require_static_export_for_revision(static_dir, source_sha)
+            index.write_text(
+                '<html><head><meta name="quantlab-source-revision" '
+                f'content="{source_sha}"></head></html>',
+                encoding="utf-8",
+            )
 
             marker.unlink()
             marker.symlink_to(root / "marker-target")
