@@ -513,7 +513,7 @@ class ParquetMarketDataStore:
                     _sync_path(journal)
                     os.replace(journal, self._journal_path)
                     _sync_path(self._parquet_path.parent)
-                # shortcut: external readers can see uncommitted Parquet; the journal handles crashes.
+                # shortcut: direct Parquet readers can see uncommitted data until journal recovery.
                 os.replace(snapshot, self._parquet_path)
                 _sync_path(self._parquet_path.parent)
             except Exception as error:
