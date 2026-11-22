@@ -1,0 +1,94 @@
+{
+  "record_type": "quantlab-local-verification",
+  "recorded_on": "2026-11-21",
+  "current_source_sha": "6e440930b435c8434447d8015442afbc8f287516",
+  "runtime": {
+    "platform": "macOS ARM64",
+    "python": "3.12.10",
+    "pytest": "8.4.2",
+    "node": "24.6.0",
+    "pnpm": "11.1.2"
+  },
+  "verification_plan": {
+    "base_sha": "d44edbedd00eef7d40676f287e7dce232fd7be74",
+    "source_sha": "6e440930b435c8434447d8015442afbc8f287516",
+    "exit_code": 0,
+    "selected_tiers": ["frontend", "backend"],
+    "colab_checks": [
+      "Node unit tests",
+      "web typecheck",
+      "static build and static-export validation",
+      "targeted browser checks for changed sections",
+      "focused backend pytest and relevant integration"
+    ],
+    "colab_checks_status": "pending"
+  },
+  "runs": [
+    {
+      "source_sha": "59046259823c8079cd88e5b44b62354e451d9b87",
+      "check": "focused frontend Node suite",
+      "command": "rtk node --experimental-strip-types --test apps/web/app/backtesting-progress.test.mjs apps/web/app/backtesting-accessibility.test.mjs",
+      "exit_code": 1,
+      "result": "23 passed, 1 failed; the pre-existing submission-flow harness lacked a safeMessage stub. Fixed in the next commit and rerun below."
+    },
+    {
+      "source_sha": "6e440930b435c8434447d8015442afbc8f287516",
+      "check": "focused frontend Node suite",
+      "command": "rtk node --experimental-strip-types --test apps/web/app/backtesting-progress.test.mjs apps/web/app/backtesting-accessibility.test.mjs",
+      "exit_code": 0,
+      "result": "24 passed in 54.2 ms"
+    },
+    {
+      "source_sha": "6e440930b435c8434447d8015442afbc8f287516",
+      "check": "focused training-result history API regressions",
+      "command": "rtk .venv/bin/python -m pytest --durations=20 apps/api/tests/test_api.py::ApiTest::test_training_result_list_skips_damaged_persisted_record apps/api/tests/test_api.py::ApiTest::test_training_result_list_skips_overflowing_persisted_float apps/api/tests/test_api.py::ApiTest::test_training_result_list_skips_record_manifest_row_mismatch apps/api/tests/test_api.py::ApiTest::test_training_result_list_degrades_for_malformed_persisted_manifest",
+      "exit_code": 0,
+      "result": "4 passed in 7.44 seconds; 298 third-party exchange_calendars/pandas NumPy timedelta deprecation warnings"
+    },
+    {
+      "source_sha": "6e440930b435c8434447d8015442afbc8f287516",
+      "check": "web typecheck",
+      "command": "rtk pnpm web:typecheck",
+      "exit_code": 0,
+      "result": "TypeScript completed with no diagnostics"
+    },
+    {
+      "source_sha": "6e440930b435c8434447d8015442afbc8f287516",
+      "check": "scoped Ruff",
+      "command": "rtk .venv/bin/ruff check apps/api/app/main.py apps/api/tests/test_api.py",
+      "exit_code": 0,
+      "result": "All checks passed"
+    },
+    {
+      "source_sha": "6e440930b435c8434447d8015442afbc8f287516",
+      "check": "exact-range diff check",
+      "command": "rtk git diff --check d44edbedd00eef7d40676f287e7dce232fd7be74...6e440930b435c8434447d8015442afbc8f287516",
+      "exit_code": 0,
+      "result": "Passed"
+    },
+    {
+      "source_sha": "6e440930b435c8434447d8015442afbc8f287516",
+      "check": "macOS ARM64 runtime acceptance initial attempt",
+      "command": "rtk .venv/bin/python scripts/verify_macos_arm64.py --source-sha 6e440930b435c8434447d8015442afbc8f287516",
+      "exit_code": 1,
+      "result": "Sandbox denied the temporary localhost socket bind before application assertions ran"
+    },
+    {
+      "source_sha": "6e440930b435c8434447d8015442afbc8f287516",
+      "check": "macOS ARM64 runtime acceptance",
+      "command": "rtk .venv/bin/python scripts/verify_macos_arm64.py --source-sha 6e440930b435c8434447d8015442afbc8f287516",
+      "exit_code": 0,
+      "result": "Passed after approved localhost access: optimizer, synthetic model save/load/inference, shared core, SQLite integrity, DuckDB/Parquet persistence, API startup/restart/shutdown, synthetic paper-trading lifecycle and persistence. Bundle source SHA matched checkout SHA."
+    }
+  ],
+  "pending": [
+    "Free Colab focused Linux integration at this exact SHA",
+    "Colab Node tests, frontend typecheck, static build and static-export validation",
+    "Colab targeted Backtesting and Research / Models browser checks",
+    "Serial full Python suite with pytest --durations=20 and full-repository Ruff release gates",
+    "Full browser smoke and deterministic synthetic historical backtest",
+    "Separate clean-runtime Colab setup",
+    "macOS ARM64 CI and packaged Mac browser walkthrough",
+    "Colab private-repository sync and evidence export until the user's credential update is complete"
+  ]
+}
