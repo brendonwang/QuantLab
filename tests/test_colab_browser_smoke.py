@@ -2522,7 +2522,7 @@ class ColabBrowserSmokeTests(unittest.TestCase):
             with self.assertRaisesRegex(SystemExit, "index.html is missing or invalid"):
                 TARGETED.require_static_export_bound_to_source(static_dir)
 
-            symlinked_export = static_dir.parent / "symlinked-export"
+            symlinked_export = static_dir / "symlinked-export"
             symlinked_export.symlink_to(static_dir, target_is_directory=True)
             with self.assertRaisesRegex(SystemExit, "export directory is missing or invalid"):
                 TARGETED.require_static_export_bound_to_source(symlinked_export)
