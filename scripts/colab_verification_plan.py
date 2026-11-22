@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import subprocess
 from pathlib import Path, PurePosixPath
@@ -60,11 +61,17 @@ def changed_paths(repo: Path, base_sha: str, source_sha: str) -> list[str]:
     if ancestor.returncode != 0:
         raise ValueError("base SHA must be an ancestor of source SHA.")
     result = subprocess.run(
-        ["git", "-C", str(repo), "diff", "--name-only", "-z", f"{base}...{source}"],
+        ["git", "-C", str(repo), "diff", "--name-status", "-z", f"{base}...{source}"],
         capture_output=True,
         check=True,
     )
-    return sorted(path.decode("utf-8") for path in result.stdout.split(b"\0") if path)
+    fields = iter(result.stdout.split(b"\0")[:-1])
+    paths = set()
+    for status in fields:
+        paths.add(os.fsdecode(next(fields)))
+        if status.startswith((b"R", b"C")):
+            paths.add(os.fsdecode(next(fields)))
+    return sorted(paths)
 
 
 def tier_for_path(path: str) -> str:

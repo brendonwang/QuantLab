@@ -427,6 +427,7 @@ class MarketDataTests(unittest.TestCase):
         for session, timestamp in (
             (date(2024, 1, 3), "2024-01-02T23:00:00-06:00"),
             (date(2024, 7, 3), "2024-07-02T21:00:00-07:00"),
+            (date(2024, 1, 3), "2024-01-03T05:00:00.000000000Z"),
         ):
             with patch(
                 "quantlab_core.market_data.urlopen",
@@ -451,6 +452,9 @@ class MarketDataTests(unittest.TestCase):
 
     def test_alpaca_rejects_non_midnight_bar_that_crosses_new_york_date(self):
         class Response:
+            def __init__(self, timestamp):
+                self.timestamp = timestamp
+
             def __enter__(self):
                 return self
 
@@ -462,7 +466,7 @@ class MarketDataTests(unittest.TestCase):
                     {
                         "bars": [
                             {
-                                "t": "2024-01-04T00:30:00Z",
+                                "t": self.timestamp,
                                 "o": 100,
                                 "h": 102,
                                 "l": 99,
@@ -474,11 +478,16 @@ class MarketDataTests(unittest.TestCase):
                     }
                 ).encode()
 
-        with patch(
-            "quantlab_core.market_data.urlopen",
-            return_value=Response(),
+        for timestamp in (
+            "2024-01-04T00:30:00Z",
+            "2024-01-04T05:00:00.000000001Z",
+            "2024-01-03T23:00:00.0000001-06:00",
         ):
-            with self.assertRaisesRegex(ValueError, "invalid Alpaca daily record"):
+            with (
+                self.subTest(timestamp=timestamp),
+                patch("quantlab_core.market_data.urlopen", return_value=Response(timestamp)),
+                self.assertRaisesRegex(ValueError, "invalid Alpaca daily record"),
+            ):
                 AlpacaMarketDataProvider("key", "secret")._get_daily_bars(
                     "SPY", date(2024, 1, 4), date(2024, 1, 4), "raw"
                 )
@@ -737,6 +746,17 @@ class MarketDataTests(unittest.TestCase):
                                     "ex_date": "2024-01-03",
                                     "currency": "USD",
                                 },
+                                {
+                                    "id": "00000000-0000-0000-0000-000000000023",
+                                    "symbol": "QQQ",
+                                    "cusip": "123456789",
+                                    "rate": 0.5,
+                                    "special": False,
+                                    "foreign": False,
+                                    "process_date": "2024-01-03",
+                                    "ex_date": "2024-01-03",
+                                    "currency": "USD",
+                                },
                             ]
                         },
                         "next_page_token": None,
@@ -808,6 +828,14 @@ class MarketDataTests(unittest.TestCase):
 
         session = date(2024, 1, 3)
         process_date = date(2024, 1, 4)
+        split = {
+            "id": "00000000-0000-0000-0000-000000000010",
+            "symbol": "SPY", "old_cusip": "123456789",
+            "new_cusip": "123456789", "new_rate": 1, "old_rate": 4,
+            "process_date": process_date.isoformat(),
+            "effective_date": session.isoformat(),
+        }
+        provider = AlpacaMarketDataProvider("key", "secret")
         with patch(
             "quantlab_core.market_data.urlopen",
             side_effect=[
@@ -822,23 +850,51 @@ class MarketDataTests(unittest.TestCase):
                     "next_page_token": None,
                 }),
                 Response({
-                    "corporate_actions": {"reverse_splits": [{
-                        "id": "00000000-0000-0000-0000-000000000010",
-                        "symbol": "SPY", "old_cusip": "123456789",
-                        "new_cusip": "123456789", "new_rate": 1, "old_rate": 4,
-                        "process_date": process_date.isoformat(),
-                        "effective_date": session.isoformat(),
-                    }]},
+                    "corporate_actions": {"reverse_splits": [split]},
                     "next_page_token": None,
                 }),
             ],
         ):
-            bars = AlpacaMarketDataProvider("key", "secret").get_daily("SPY", session, session)
+            bars = provider.get_daily("SPY", session, session)
 
         self.assertEqual(bars[0].session, session)
         self.assertEqual(bars[0].split_factor, 0.25)
         self.assertEqual(bars[0].corporate_actions_status, "snapshot")
         self.assertEqual(bars[0].corporate_action_events[0].action_type, "reverse_splits")
+
+        for new_symbol in ("", "spy"):
+            response = Response({
+                "corporate_actions": {"reverse_splits": [{**split, "new_symbol": new_symbol}]},
+                "next_page_token": None,
+            })
+            with self.subTest(new_symbol=new_symbol), patch(
+                "quantlab_core.market_data.urlopen", return_value=response
+            ):
+                actions = provider._get_corporate_actions("SPY", session, session)
+                self.assertEqual(actions[session][1], 0.25)
+
+        renamed = Response({
+            "corporate_actions": {"reverse_splits": [{**split, "new_symbol": "NEW"}]},
+            "next_page_token": None,
+        })
+        with patch("quantlab_core.market_data.urlopen", return_value=renamed):
+            for ticker in ("SPY", "NEW"):
+                with self.subTest(ticker=ticker), self.assertRaisesRegex(ValueError, "ambiguous"):
+                    provider._get_corporate_actions(ticker, session, session)
+            self.assertEqual(provider._get_corporate_actions("QQQ", session, session), {})
+            self.assertEqual(provider._get_corporate_actions("NEW", process_date, process_date), {})
+
+        for new_symbol in (None, " ", 123):
+            response = Response({
+                "corporate_actions": {"reverse_splits": [{**split, "new_symbol": new_symbol}]},
+                "next_page_token": None,
+            })
+            with (
+                self.subTest(new_symbol=new_symbol),
+                patch("quantlab_core.market_data.urlopen", return_value=response),
+                self.assertRaisesRegex(ValueError, "ambiguous"),
+            ):
+                provider._get_corporate_actions("SPY", session, session)
 
     def test_alpaca_maps_usd_capital_gains_distribution_as_gross_cash(self):
         class Response:
@@ -942,10 +998,15 @@ class MarketDataTests(unittest.TestCase):
             def read(self):
                 return json.dumps(self.payload).encode()
 
-        for index, symbol in enumerate(("", " ")):
+        for index, symbols in enumerate((
+            {"symbol": ""},
+            {"symbol": " "},
+            {"symbol": "QQQ", "new_symbol": "SPY"},
+            {"symbol": "SPY", "source_symbol": "QQQ"},
+        )):
             event = {
                 "id": f"00000000-0000-0000-0000-{index + 20:012d}",
-                "symbol": symbol,
+                **symbols,
                 "cusip": "123456789",
                 "rate": 0.1,
                 "special": False,
@@ -957,7 +1018,9 @@ class MarketDataTests(unittest.TestCase):
             response = Response(
                 {"corporate_actions": {"cash_dividends": [event]}, "next_page_token": None}
             )
-            with patch("quantlab_core.market_data.urlopen", return_value=response):
+            with self.subTest(symbols=symbols), patch(
+                "quantlab_core.market_data.urlopen", return_value=response
+            ):
                 with self.assertRaisesRegex(ValueError, "invalid or ambiguous"):
                     AlpacaMarketDataProvider("key", "secret")._get_corporate_actions(
                         "SPY", date(2024, 1, 3), date(2024, 1, 3)
@@ -994,7 +1057,7 @@ class MarketDataTests(unittest.TestCase):
             }
         )
         original = {
-            "id": "00000000-0000-0000-0000-000000000004",
+            "id": "ab000000-0000-0000-0000-000000000004",
             "symbol": "SPY",
             "cusip": "123456789",
             "rate": 0.1,
@@ -1002,6 +1065,7 @@ class MarketDataTests(unittest.TestCase):
             "foreign": False,
             "process_date": date.today().isoformat(),
             "ex_date": "2024-01-03",
+            "currency": "USD",
         }
         revised = {**original, "id": original["id"].upper(), "rate": 0.2}
         with patch(
@@ -1016,11 +1080,16 @@ class MarketDataTests(unittest.TestCase):
                     {"corporate_actions": {"cash_dividends": [revised]}, "next_page_token": None}
                 ),
             ],
-        ):
+        ) as fetch:
             with self.assertRaisesRegex(ValueError, "ambiguous"):
                 AlpacaMarketDataProvider("key", "secret").get_daily(
                     "SPY", date(2024, 1, 3), date(2024, 1, 3)
                 )
+        action_urls = [urlparse(call.args[0].full_url) for call in fetch.call_args_list[2:]]
+        self.assertEqual(
+            [(url.path, parse_qs(url.query).get("page_token")) for url in action_urls],
+            [("/v1/corporate-actions", None), ("/v1/corporate-actions", ["p2"])],
+        )
 
     def test_alpaca_checks_unsupported_action_overlap_with_nested_schema(self):
         class Response:
@@ -1067,8 +1136,11 @@ class MarketDataTests(unittest.TestCase):
             "id": "00000000-0000-0000-0000-000000000008",
             "process_date": date.today().isoformat(),
             "effective_date": "2024-01-02",
-            "old_symbol": "SPY",
-            "stock_movements": [{"symbol": "SPY", "ratio": 1.0}],
+            "symbol": "QQQ",
+            "cusip": "987654321",
+            "stock_movements": [
+                {"symbol": "SPY", "cusip": "123456789", "new_rate": 1, "source_rate": 1}
+            ],
         }
         with patch(
             "quantlab_core.market_data.urlopen",
@@ -1087,6 +1159,11 @@ class MarketDataTests(unittest.TestCase):
 
         event["effective_date"] = "2024-01-03"
         event["ex_date"] = "2024-01-02"
+        session = date(2024, 1, 3)
+        provider = AlpacaMarketDataProvider("key", "secret")
+        page = {"corporate_actions": {"reorganizations": [event]}, "next_page_token": None}
+        with patch("quantlab_core.market_data.urlopen", return_value=Response(page)):
+            self.assertEqual(provider._get_corporate_actions("IWM", session, session), {})
         with patch(
             "quantlab_core.market_data.urlopen",
             side_effect=[
@@ -1116,8 +1193,20 @@ class MarketDataTests(unittest.TestCase):
                     "SPY", date(2024, 1, 3), date(2024, 1, 3)
                 )
 
+        for movements in ({}, [{}], [{"symbol": 123}]):
+            malformed = {**event, "stock_movements": movements}
+            response = Response({
+                "corporate_actions": {"reorganizations": [malformed]}, "next_page_token": None,
+            })
+            with (
+                self.subTest(movements=movements),
+                patch("quantlab_core.market_data.urlopen", return_value=response),
+                self.assertRaisesRegex(ValueError, "ambiguous"),
+            ):
+                provider._get_corporate_actions("SPY", session, session)
+
         for currency in (None, "", "EUR"):
-            dividend = {**original, "id": f"currency-{currency}", "currency": currency}
+            dividend = {**original, "currency": currency}
             with patch(
                 "quantlab_core.market_data.urlopen",
                 side_effect=[

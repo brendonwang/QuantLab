@@ -1,5 +1,7 @@
+import os
 from dataclasses import replace
 from datetime import date
+from multiprocessing import get_context
 from threading import Event, Thread, current_thread
 from unittest.mock import patch
 
@@ -298,6 +300,17 @@ def test_parquet_store_rejects_duplicate_batch_keys(tmp_path):
             store.put([bar, bar])
 
 
+def _fail_snapshot_publication(parquet):
+    replace_file = os.replace
+
+    def fail_export(source, destination):
+        if destination == parquet and source.name == parquet.name:
+            raise OSError("disk full")
+        return replace_file(source, destination)
+
+    return patch("quantlab_core.storage.os.replace", side_effect=fail_export)
+
+
 def test_snapshot_export_failure_rolls_back_catalog_and_preserves_parquet(tmp_path):
     database = tmp_path / "market.duckdb"
     parquet = database.with_suffix(".parquet")
@@ -307,7 +320,7 @@ def test_snapshot_export_failure_rolls_back_catalog_and_preserves_parquet(tmp_pa
         store.put([original])
         previous_snapshot = parquet.read_bytes()
         with (
-            patch("quantlab_core.storage.os.replace", side_effect=OSError("disk full")),
+            _fail_snapshot_publication(parquet),
             pytest.raises(RuntimeError, match="previous snapshot was preserved"),
         ):
             store.put([revised])
@@ -324,7 +337,7 @@ def test_range_replacement_rolls_back_if_parquet_export_fails(tmp_path):
         store.put([original])
         previous_snapshot = parquet.read_bytes()
         with (
-            patch("quantlab_core.storage.os.replace", side_effect=OSError("disk full")),
+            _fail_snapshot_publication(parquet),
             pytest.raises(RuntimeError, match="previous snapshot was preserved"),
         ):
             store.replace_range("SPY", original.session, replacement.session, [replacement])
@@ -367,6 +380,85 @@ def test_failed_duckdb_commit_restores_the_previous_parquet_snapshot(tmp_path):
             store.put([revised])
         assert store.get_daily("SPY", original.session, original.session) == (original,)
         assert parquet.read_bytes() == previous_snapshot
+
+
+def _exit_at_snapshot_commit(database, stage):
+    bar = DailyOHLCV("SPY", date(2024, 1, 2), 100, 102, 99, 101, 50, "p", "l")
+    with ParquetMarketDataStore(database) as store:
+        connection = store._connection
+
+        class InterruptedConnection:
+            def execute(self, sql, *args):
+                if sql == "COMMIT":
+                    if stage == "after_delete_commit":
+                        connection.execute(sql)
+                    os._exit(73)
+                return connection.execute(sql, *args)
+
+            def __getattr__(self, name):
+                return getattr(connection, name)
+
+        store._connection = InterruptedConnection()
+        if stage == "after_delete_commit":
+            store.replace_range("SPY", bar.session, bar.session, [])
+        else:
+            if stage == "before_first_commit_without_snapshot":
+                database.with_suffix(".parquet").unlink()
+            store.put([bar])
+
+
+@pytest.mark.parametrize(
+    "stage", ["before_first_commit", "before_first_commit_without_snapshot", "after_delete_commit"]
+)
+def test_recovery_respects_the_duckdb_commit_after_process_exit(tmp_path, stage):
+    database = tmp_path / "market.duckdb"
+    parquet = database.with_suffix(".parquet")
+    bar = DailyOHLCV("SPY", date(2024, 1, 2), 100, 102, 99, 101, 50, "p", "l")
+    with ParquetMarketDataStore(database) as store:
+        if stage == "after_delete_commit":
+            store.put([bar])
+    previous_snapshot = parquet.read_bytes()
+
+    writer = get_context("spawn").Process(target=_exit_at_snapshot_commit, args=(database, stage))
+    writer.start()
+    writer.join(30)
+    if writer.is_alive():
+        writer.kill()
+        writer.join()
+        pytest.fail("writer did not reach the snapshot commit")
+    assert writer.exitcode == 73
+    with duckdb.connect() as connection:
+        candidate_count = connection.execute(
+            "SELECT count(*) FROM read_parquet(?)", [str(parquet)]
+        ).fetchone()[0]
+    assert candidate_count == (0 if stage == "after_delete_commit" else 1)
+
+    if stage == "before_first_commit":
+        replace_file = os.replace
+
+        def interrupted_restore(source, destination):
+            replace_file(source, destination)
+            if destination == parquet:
+                raise OSError("snapshot restoration interrupted")
+
+        with (
+            patch("quantlab_core.storage.os.replace", side_effect=interrupted_restore),
+            pytest.raises(OSError, match="restoration interrupted"),
+        ):
+            ParquetMarketDataStore(database)
+    elif stage == "after_delete_commit":
+        # A stale Parquet must never resurrect the last row of a committed deletion.
+        parquet.write_bytes(previous_snapshot)
+        with (
+            _fail_snapshot_publication(parquet),
+            pytest.raises(RuntimeError, match="publish failed"),
+        ):
+            ParquetMarketDataStore(database)
+    with ParquetMarketDataStore(database) as store:
+        assert store.get_daily("SPY", bar.session, bar.session) == ()
+    database.unlink()
+    with ParquetMarketDataStore(database) as store:
+        assert store.get_daily("SPY", bar.session, bar.session) == ()
 
 
 def test_startup_rebuilds_stale_parquet_from_nonempty_catalog(tmp_path):

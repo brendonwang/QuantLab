@@ -13,6 +13,7 @@ import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, replace
 from datetime import date, datetime, timedelta, timezone
+from itertools import product
 from pathlib import Path
 from threading import Barrier, Event, Thread
 from types import SimpleNamespace
@@ -1294,9 +1295,16 @@ class ApiTest(unittest.TestCase):
                 "_alpaca_rights_review_is_current",
             ),
         )
-        for provider, persisted_review, env_key, current_check in cases:
-            with self.subTest(provider=provider):
-                current_review = {**persisted_review, "plan_tier": "Reviewed updated plan"}
+        for (provider, persisted_review, env_key, current_check), changes in product(
+            cases,
+            (
+                {"plan_tier": "Reviewed updated plan"},
+                {"local_retention_allowed": 1},
+                {"derived_artifacts_allowed": 0},
+            ),
+        ):
+            with self.subTest(provider=provider, changes=changes):
+                current_review = {**persisted_review, **changes}
                 job = SimpleNamespace(
                     id=1,
                     status="queued",

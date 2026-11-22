@@ -6,7 +6,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from scripts.colab_verification_plan import changed_paths
+from scripts.colab_verification_plan import changed_paths, make_plan
 
 
 class ChangedPathsGitTests(unittest.TestCase):
@@ -50,6 +50,31 @@ class ChangedPathsGitTests(unittest.TestCase):
             changed_paths(self.repo, self.base_sha, self.source_sha),
             ["apps/api/main.py", "base.txt"],
         )
+
+    def test_cross_tier_rename_keeps_both_paths_and_tiers(self):
+        old = "apps/api/main.py"
+        new = "retired API\tnotes.md"
+        self._git("config", "diff.renames", "true")
+        self._git("mv", old, new)
+        self._git("commit", "-qm", "retire API example")
+        tip = self._git("rev-parse", "HEAD")
+
+        paths = changed_paths(self.repo, self.source_sha, tip)
+
+        self.assertEqual(paths, [old, new])
+        self.assertEqual(make_plan(self.source_sha, tip, paths)["tiers"], ["docs", "backend"])
+
+    def test_copy_from_modified_file_lists_each_path_once(self):
+        original = "apps/api/main.py"
+        copy = "example.md"
+        self._git("config", "diff.renames", "copies")
+        (self.repo / copy).write_bytes((self.repo / original).read_bytes())
+        self._write(original, "updated\n")
+        self._git("add", original, copy)
+        self._git("commit", "-qm", "copy API example")
+        tip = self._git("rev-parse", "HEAD")
+
+        self.assertEqual(changed_paths(self.repo, self.source_sha, tip), [original, copy])
 
     def test_abbreviated_sha_is_rejected(self):
         with self.assertRaisesRegex(ValueError, "full 40- or 64-character Git SHA"):

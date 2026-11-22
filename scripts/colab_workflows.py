@@ -280,7 +280,8 @@ def _validate_training_outputs(
             raise ValueError(f"training result {field} must be a positive signed 32-bit integer")
     if (
         result["model_type"] != job["model"]["type"]
-        or result["settings"] != job["model"]
+        or json.dumps(result["settings"], sort_keys=True)
+        != json.dumps(job["model"], sort_keys=True)
         or not isinstance(manifest.get("provider"), str)
         or manifest["provider"].casefold() != job["dataset"]["provider"]
         or job["dataset"]["manifest_sha256"] != manifest_sha256
@@ -325,7 +326,7 @@ def _validate_training_outputs(
         raise ValueError("model comparison failed provenance or verification-status validation")
     _, metadata = load_model_bundle(model_bundle)
     if (
-        metadata["training_job"] != job
+        json.dumps(metadata["training_job"], sort_keys=True) != json.dumps(job, sort_keys=True)
         or metadata["validation_mse"] != result["validation_mse"]
         or metadata.get("source_revision") != source_revision
     ):

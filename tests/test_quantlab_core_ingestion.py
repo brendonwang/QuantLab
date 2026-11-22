@@ -1,4 +1,5 @@
 import json
+from dataclasses import replace
 from datetime import date
 from unittest.mock import patch
 
@@ -519,6 +520,112 @@ def test_ingestion_refreshes_corrected_provider_rows(tmp_path):
         assert ingest_daily(provider, store, "SPY", existing.session, existing.session) == (
             revised,
         )
+
+
+def test_empty_incremental_update_preserves_the_overlapping_session(tmp_path):
+    existing = bar("2024-01-02")
+    end = date(2024, 1, 3)
+    provider = RecordingProvider([])
+    with ParquetMarketDataStore(tmp_path / "market.duckdb") as store:
+        store.put([existing])
+        assert ingest_daily(provider, store, "SPY", existing.session, end) == (existing,)
+    assert provider.calls == [("SPY", existing.session, end)]
+
+
+@pytest.mark.parametrize("provider,license_text", [("other", "feed=iex"), ("Alpaca", "feed=sip")])
+def test_incremental_update_rejects_conflicting_provider_or_feed(tmp_path, provider, license_text):
+    session = date(2024, 1, 2)
+    existing = DailyOHLCV("SPY", session, 100, 102, 99, 101, 10, "Alpaca", "feed=iex")
+    incoming = DailyOHLCV("SPY", session, 100, 102, 99, 102, 10, provider, license_text)
+    with ParquetMarketDataStore(tmp_path / "market.duckdb") as store:
+        store.put([existing])
+        with pytest.raises(ValueError, match="stored bar provenance conflicts"):
+            ingest_daily(RecordingProvider([incoming]), store, "SPY", session, session)
+        assert store.get_daily("SPY", session, session) == (existing,)
+
+
+@pytest.mark.parametrize(
+    "day,source,license_text",
+    [("2024-01-03", "other", "feed=iex"), ("2024-01-04", "Alpaca", "feed=sip")],
+)
+def test_action_refetch_rejects_conflicting_sources_and_preserves_history(
+    tmp_path, day, source, license_text
+):
+    first = replace(bar("2024-01-02"), provider="Alpaca", license="feed=iex")
+    last = replace(first, session=date(2024, 1, 3))
+    revised = replace(bar(day), provider=source, license=license_text, dividend_cash=0.25)
+    with ParquetMarketDataStore(tmp_path / "market.duckdb") as store:
+        store.put([first, last])
+        with pytest.raises(ValueError, match="stored bar provenance conflicts"):
+            ingest_daily(RecordingProvider([revised]), store, "SPY", first.session, revised.session)
+        assert store.get_daily("SPY", first.session, revised.session) == (first, last)
+
+
+def test_action_refetch_cannot_remove_another_data_origin_with_matching_labels(tmp_path):
+    imported = replace(
+        bar("2024-01-02"),
+        provider="Tiingo",
+        license="terms reviewed",
+        data_origin="operator_csv",
+    )
+    incoming = replace(
+        bar("2024-01-03"),
+        provider=imported.provider,
+        license=imported.license,
+        data_origin="provider_api",
+        dividend_cash=0.25,
+    )
+    with ParquetMarketDataStore(tmp_path / "market.duckdb") as store:
+        store.put([imported])
+        with pytest.raises(ValueError, match="stored bar provenance conflicts"):
+            ingest_daily(
+                RecordingProvider([incoming]), store, "SPY", imported.session, incoming.session
+            )
+        assert store.get_daily("SPY", imported.session, incoming.session) == (imported,)
+
+
+def test_action_refetch_rejects_providers_swapped_between_sessions(tmp_path):
+    first = bar("2024-01-02")
+    last = replace(bar("2024-01-03"), provider="other")
+    provider = RecordingProvider([
+        replace(first, provider=last.provider),
+        replace(last, provider=first.provider, split_factor=2),
+    ])
+    with ParquetMarketDataStore(tmp_path / "market.duckdb") as store:
+        store.put([first, last])
+        with pytest.raises(ValueError, match="stored bar provenance conflicts"):
+            ingest_daily(provider, store, "SPY", first.session, last.session)
+        assert store.get_daily("SPY", first.session, last.session) == (first, last)
+
+
+def test_empty_action_refetch_preserves_existing_history(tmp_path):
+    first = bar("2024-01-02")
+    last = bar("2024-01-03")
+    provider = RecordingProvider([])
+    with ParquetMarketDataStore(tmp_path / "market.duckdb") as store:
+        store.put([first, last])
+        with (
+            patch.object(provider, "get_daily", side_effect=[(replace(last, split_factor=2),), ()]),
+            pytest.raises(ValueError, match="stored bar provenance conflicts"),
+        ):
+            ingest_daily(provider, store, "SPY", first.session, last.session)
+        assert store.get_daily("SPY", first.session, last.session) == (first, last)
+
+
+def test_action_refetch_rejects_same_source_truncated_response_and_preserves_history(tmp_path):
+    stale = replace(bar("2024-01-02"), dividend_cash=0.5)
+    last = bar("2024-01-03")
+    revised = replace(last, split_factor=2)
+    provider = RecordingProvider([revised])
+    with ParquetMarketDataStore(tmp_path / "market.duckdb") as store:
+        store.put([stale, last])
+        with pytest.raises(ValueError, match="omits existing stored sessions"):
+            ingest_daily(provider, store, "SPY", stale.session, last.session)
+        assert store.get_daily("SPY", stale.session, last.session) == (stale, last)
+    assert provider.calls == [
+        ("SPY", last.session, last.session),
+        ("SPY", stale.session, last.session),
+    ]
 
 
 def test_explicit_refresh_reconciles_old_bars_and_actions(tmp_path):

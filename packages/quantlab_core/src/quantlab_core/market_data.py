@@ -3,6 +3,7 @@
 import csv
 import hashlib
 import json
+import re
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta, timezone
 from datetime import time as datetime_time
@@ -531,12 +532,10 @@ class AlpacaMarketDataProvider:
         "expiration_date",
         "old_isin", "new_isin", "source_isin", "acquirer_isin", "acquiree_isin",
         "alternate_isin", "results_publication_date", "lottery_date", "lottery_type",
-        "price", "dividend_rate", "long_term_rate", "short_term_rate", "new_symbol",
-        "old_symbol", "source_symbol", "acquirer_symbol", "acquiree_symbol", "symbol",
+        "price", "dividend_rate", "long_term_rate", "short_term_rate",
         "new_cusip", "old_cusip", "source_cusip", "acquirer_cusip", "acquiree_cusip",
         "cusip", "old_rate", "new_rate", "alternate_rate", "source_rate", "acquirer_rate",
-        "acquiree_rate", "cash_rate", "rate", "special", "foreign", "alternate_symbol",
-        "alternate_cusip",
+        "acquiree_rate", "cash_rate", "rate", "special", "foreign", "alternate_cusip",
     }
 
     def __init__(self, api_key: str, secret_key: str, *, feed: str = "iex") -> None:
@@ -654,6 +653,9 @@ class AlpacaMarketDataProvider:
                         raise ValueError
                     timestamp = record["t"]
                     if not isinstance(timestamp, str):
+                        raise ValueError
+                    # fromisoformat truncates fractional seconds beyond microseconds.
+                    if re.search(r"[.,]\d{6}0*[1-9]", timestamp):
                         raise ValueError
                     parsed_time = datetime.fromisoformat(
                         timestamp[:-1] + "+00:00" if timestamp.endswith("Z") else timestamp
@@ -810,14 +812,12 @@ class AlpacaMarketDataProvider:
                             ):
                                 if not isinstance(value, str):
                                     raise ValueError
-                        symbols = {
-                            _symbol(value)
-                            for name, value in record.items()
-                            if name.endswith("symbol") and value is not None
-                        }
-                        if symbols and ticker not in symbols:
-                            continue
                         if supported:
+                            primary = _symbol(record["symbol"])
+                            new_symbol = record.get("new_symbol", "")
+                            post_split = primary if new_symbol == "" else _symbol(new_symbol)
+                            if ticker not in (primary, post_split):
+                                continue
                             event_dates = {
                                 record[field]
                                 for field in ("ex_date", "effective_date")
@@ -830,19 +830,39 @@ class AlpacaMarketDataProvider:
                             effective = date.fromisoformat(event_dates.pop())
                             if not start <= effective <= end:
                                 continue
+                            if primary != post_split:
+                                raise ValueError("unsupported symbol-changing reverse split")
                         else:
+                            involved = {
+                                _symbol(value)
+                                for name, value in record.items()
+                                if (name == "symbol" or name.endswith("_symbol"))
+                                and value is not None
+                            }
                             # Unsupported event types may expose both dates; either
                             # interval overlap must fail closed.
                             event_dates = [
                                 date.fromisoformat(record[field])
                                 for field in ("ex_date", "effective_date")
-                                if field in record
+                                if record.get(field) is not None
                             ]
+                            if event_dates and not any(start <= day <= end for day in event_dates):
+                                continue
+                            if action_type == "reorganizations":
+                                movements = record.get("stock_movements", [])
+                                if not isinstance(movements, list):
+                                    raise ValueError
+                                for movement in movements:
+                                    if not isinstance(movement, dict) or not isinstance(
+                                        movement.get("symbol"), str
+                                    ):
+                                        raise ValueError
+                                    involved.add(_symbol(movement["symbol"]))
+                            if involved and ticker not in involved:
+                                continue
                             if not event_dates:
                                 # process_date is API availability, not event timing.
                                 raise ValueError("unsupported action has no effective date")
-                            if not any(start <= event_date <= end for event_date in event_dates):
-                                continue
                             raise ValueError("unsupported corporate action")
                         if action_type in {
                             "cash_dividends", "capital_gains_distributions"

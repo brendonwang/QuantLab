@@ -614,12 +614,26 @@ class ColabWorkflowValidationTests(unittest.TestCase):
                 manifest_bytes,
                 job,
                 bundle,
-                json.dumps(result).encode(),
+                json.dumps(result, sort_keys=True).encode(),
                 json.dumps(comparison).encode(),
                 revision,
             )
             self.assertEqual(validated_result, result)
             self.assertEqual(validated_comparison, comparison)
+            for alpha in (True, 1):
+                settings = {**job["model"], "alpha": alpha}
+                with (
+                    self.subTest(alpha=alpha),
+                    self.assertRaisesRegex(ValueError, "training result failed provenance"),
+                ):
+                    WORKFLOWS._validate_training_outputs(
+                        manifest_bytes,
+                        job,
+                        bundle,
+                        json.dumps({**result, "settings": settings}).encode(),
+                        json.dumps(comparison).encode(),
+                        revision,
+                    )
             for field in ("train_rows", "validation_rows"):
                 for invalid_count in (0, True, 1.5, "1", 2**31):
                     with (
@@ -687,16 +701,23 @@ class ColabWorkflowValidationTests(unittest.TestCase):
                     nonstandard_comparison_json,
                     revision,
                 )
-            model_metadata["training_job"] = {**job, "seed": 99}
-            with self.assertRaisesRegex(ValueError, "model metadata"):
-                WORKFLOWS._validate_training_outputs(
-                    manifest_bytes,
-                    job,
-                    bundle,
-                    json.dumps(result).encode(),
-                    json.dumps(comparison).encode(),
-                    revision,
-                )
+            for job_changes in (
+                {"seed": 99},
+                {"model": {**job["model"], "alpha": 1}},
+            ):
+                model_metadata["training_job"] = {**job, **job_changes}
+                with (
+                    self.subTest(changes=job_changes),
+                    self.assertRaisesRegex(ValueError, "model metadata"),
+                ):
+                    WORKFLOWS._validate_training_outputs(
+                        manifest_bytes,
+                        job,
+                        bundle,
+                        json.dumps(result).encode(),
+                        json.dumps(comparison).encode(),
+                        revision,
+                    )
             model_metadata["training_job"] = job
             mismatched_provider_job = {
                 **job,

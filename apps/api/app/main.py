@@ -2944,7 +2944,12 @@ def _valid_tiingo_rights_review(review: Any) -> bool:
 
 def _tiingo_rights_review_is_current(review: Any) -> bool:
     """Require queued work to retain the exact operator review it recorded."""
-    return _valid_tiingo_rights_review(review) and review == _tiingo_rights_review()
+    current = _tiingo_rights_review()
+    return (
+        _valid_tiingo_rights_review(review)
+        and _valid_tiingo_rights_review(current)
+        and review == current
+    )
 
 
 _ALPACA_MARKET_DATA_FEEDS = frozenset({"iex", "sip", "boats", "overnight"})
@@ -3010,7 +3015,12 @@ def _valid_alpaca_rights_review(review: Any) -> bool:
 
 def _alpaca_rights_review_is_current(review: Any) -> bool:
     """Require queued Alpaca work to retain its exact provider/feed review."""
-    return _valid_alpaca_rights_review(review) and review == _alpaca_rights_review()
+    current = _alpaca_rights_review()
+    return (
+        _valid_alpaca_rights_review(review)
+        and _valid_alpaca_rights_review(current)
+        and review == current
+    )
 
 
 def _stored_bar_allows_v2_scopes(bar: Any, *required_scopes: str) -> bool:

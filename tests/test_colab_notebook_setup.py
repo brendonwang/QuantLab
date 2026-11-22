@@ -5,6 +5,7 @@ import io
 import json
 import os
 import re
+import runpy
 import stat
 import subprocess
 import sys
@@ -44,8 +45,19 @@ def load_notebook_functions(source, names, namespace):
     return namespace
 
 
+def fixture_notebook_source(_checkout, source_sha, **_kwargs):
+    return {
+        "path": "colab/00_setup.ipynb",
+        "source_sha": source_sha,
+        "git_file_sha256": "1" * 64,
+        "code_cells_sha256": "2" * 64,
+    }
+
+
 def load_colab_stage_helpers(root):
     namespace = {
+        "DEST": root,
+        "verified_notebook_source": fixture_notebook_source,
         "Path": Path,
         "datetime": datetime,
         "json": json,
@@ -70,6 +82,182 @@ def load_colab_stage_helpers(root):
 
 
 class ColabNotebookSetupTests(unittest.TestCase):
+    def test_checkout_advance_requires_one_exact_origin_before_reading_secret(self):
+        advance = notebook_cell_source("a1f58cdbff034a5f")
+        require_origin = load_notebook_functions(
+            advance, {"require_approved_origin"}, {"sp": subprocess}
+        )["require_approved_origin"]
+        approved = "https://github.com/brendonwang/QuantLab.git\n"
+        other = "https://example.invalid/other.git\n"
+        for configured, resolved, allowed in [
+            (approved, approved, True),
+            (approved, other, False),
+            (other, approved, False),
+            (approved + other, approved, False),
+            (approved, approved + other, False),
+        ]:
+            outputs = [
+                SimpleNamespace(returncode=0, stdout=value) for value in (configured, resolved)
+            ]
+            with (
+                self.subTest(configured=configured, resolved=resolved),
+                patch.object(subprocess, "run", side_effect=outputs),
+            ):
+                if allowed:
+                    self.assertEqual(require_origin(Path("/fixture")), approved.rstrip("\n"))
+                else:
+                    with self.assertRaisesRegex(RuntimeError, "approved QuantLab"):
+                        require_origin(Path("/fixture"))
+        self.assertLess(
+            advance.index("require_approved_origin(DEST)"), advance.index("colab_userdata.get(")
+        )
+        self.assertLess(advance.index("colab_userdata.get("), advance.index("fetched = sp.run("))
+
+    def test_notebook_identity_rejects_invalid_sha_before_git(self):
+        verify = runpy.run_path(str(NOTEBOOK.parents[1] / "scripts/colab_notebook_source.py"))[
+            "verify_notebook_source"
+        ]
+        with patch.object(subprocess, "check_output") as git:
+            for invalid in (None, "main", "a" * 39, "A" * 40, "g" * 64, "a" * 40 + "\n"):
+                with self.subTest(sha=invalid), self.assertRaisesRegex(ValueError, "lowercase"):
+                    verify(NOTEBOOK.parents[1], invalid)
+            git.assert_not_called()
+
+    def test_notebook_identity_checks_active_and_executed_code_against_git_blob(self):
+        verify = runpy.run_path(str(NOTEBOOK.parents[1] / "scripts/colab_notebook_source.py"))[
+            "verify_notebook_source"
+        ]
+        sha = "a" * 40
+        source = "print('fixture')"
+        pinned = {"cells": [{"cell_type": "code", "source": [source + "\n"]}]}
+        blob = json.dumps(pinned).encode()
+        active = {"cells": [{"cell_type": "code", "source": source, "outputs": ["output"]}]}
+        expected = hashlib.sha256(json.dumps([source], separators=(",", ":")).encode()).hexdigest()
+        kernel = SimpleNamespace(get_parent=lambda: {"content": {"code": source}})
+        ipython = SimpleNamespace(get_ipython=lambda: SimpleNamespace(kernel=kernel))
+        reply = {"ipynb": active}
+        colab = SimpleNamespace(_message=SimpleNamespace(blocking_request=lambda *a, **k: reply))
+        with (
+            patch.object(subprocess, "check_output", return_value=blob) as git,
+            patch.dict(sys.modules, {"google.colab": colab, "IPython": ipython}),
+        ):
+            identity = verify(NOTEBOOK.parents[1], sha, also_executed=(source,))
+            git.assert_called_once_with(
+                ["git", "show", f"{sha}:colab/00_setup.ipynb"], cwd=NOTEBOOK.parents[1]
+            )
+            self.assertEqual(identity["git_file_sha256"], hashlib.sha256(blob).hexdigest())
+            self.assertEqual(identity["code_cells_sha256"], expected)
+            for stale_recorder in [None, "old recorder"]:
+                with self.assertRaisesRegex(RuntimeError, "differs from the pinned workflow"):
+                    verify(NOTEBOOK.parents[1], sha, also_executed=(stale_recorder,))
+            kernel.get_parent = lambda: {"content": {"code": "old command"}}
+            with self.assertRaisesRegex(RuntimeError, "differs from the pinned workflow"):
+                verify(NOTEBOOK.parents[1], sha)
+            kernel.get_parent = lambda: {"content": {"code": source}}
+            active["cells"][0]["source"] = "old Drive copy"
+            with self.assertRaisesRegex(RuntimeError, "differs from the pinned workflow"):
+                verify(NOTEBOOK.parents[1], sha)
+            reply.clear()
+            with self.assertRaisesRegex(RuntimeError, "source is unavailable"):
+                verify(NOTEBOOK.parents[1], sha)
+        sync = notebook_cell_source("acae54e37e7d407bbb7b55eff062a284")
+        self.assertLess(
+            sync.index("verified_notebook_source(DEST, resolved_sha)"),
+            sync.index("SOURCE_REVISION = resolved_sha"),
+        )
+
+    def test_interrupted_gate_rerun_is_pending_with_verified_notebook_identity(self):
+        source = notebook_cell_source("0371f3240d314d0e")
+        sha = "e" * 40
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            namespace = {
+                "DEST": root,
+                "_COLAB_LOCK_ROOT": root,
+                "_COLAB_VERIFICATION_ROOT": root,
+                "input": lambda prompt: "FREE",
+            }
+            exec(compile(source, "<recorder rerun>", "exec"), namespace)
+            namespace["verified_notebook_source"] = fixture_notebook_source
+            namespace["record_verification_check"] = lambda *a, **k: sha
+
+            def read_gate():
+                manifest = json.loads(namespace["_VERIFICATION_PATHS"][sha].read_bytes())
+                gate = next(g for g in manifest["release_gates"] if g["gate"] == "Ruff")
+                return gate["status"], manifest["results"][-1]
+
+            def run(command, **_):
+                if command == ["git", "rev-parse", "HEAD"]:
+                    return SimpleNamespace(stdout=sha)
+                if command == ["git", "status", "--porcelain"]:
+                    return SimpleNamespace(stdout="")
+                self.assertEqual(read_gate()[0], "pending")
+                if command == ["interrupt"]:
+                    raise KeyboardInterrupt
+                return SimpleNamespace(returncode=0)
+
+            with patch.object(subprocess, "run", side_effect=run):
+                check = namespace["run_verification_check"]
+                check("release-ruff", ["pass"])
+                self.assertEqual(read_gate()[0], "passed")
+                with self.assertRaises(KeyboardInterrupt):
+                    check("release-ruff", ["interrupt"])
+                gate, result = read_gate()
+                self.assertEqual(
+                    (gate, result["status"], result["exit_code"]), ("pending", "pending", None)
+                )
+                self.assertEqual(result["notebook_source"], fixture_notebook_source(root, sha))
+                with patch.dict(
+                    namespace,
+                    {
+                        "verified_notebook_source": unittest.mock.Mock(
+                            side_effect=RuntimeError("stale notebook")
+                        )
+                    },
+                ):
+                    with self.assertRaisesRegex(RuntimeError, "stale notebook"):
+                        check("release-ruff", ["must not run"])
+                gate, result = read_gate()
+                self.assertEqual((gate, result["notebook_source"]), ("pending", None))
+
+    def test_clean_gate_imports_required_packages_inside_locked_uv_command(self):
+        build = load_notebook_functions(
+            notebook_cell_source("0371f3240d314d0e"),
+            {"build_clean_runtime_setup_command"},
+            {"Path": Path, "re": re},
+        )["build_clean_runtime_setup_command"]
+        command = build("b" * 40, project_path=Path("/fixture"))
+        self.assertIn("--locked", command[:-1])
+        imports = {
+            alias.name
+            for node in ast.walk(ast.parse(command[-1]))
+            if isinstance(node, ast.Import)
+            for alias in node.names
+        }
+        self.assertLessEqual(
+            {"quantlab_core", "fastapi", "duckdb", "cvxpy", "lightgbm", "pytest"}, imports
+        )
+
+    def test_stage_only_failure_is_exported_without_recorder_globals(self):
+        export = notebook_cell_source("persist-verification-evidence")
+        sha = "b" * 40
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            stage = root / f"quantlab-stage-{sha}-source-sync-a2345678.json"
+            stage.write_text(
+                json.dumps({"source_sha": sha, "stage": "source-sync", "status": "pending"}),
+                encoding="utf-8",
+            )
+            namespace = {"_COLAB_VERIFICATION_ROOT": root}
+            exec(compile(export, "<setup-only evidence>", "exec"), namespace)
+            with zipfile.ZipFile(namespace["archive_path"]) as archive:
+                self.assertEqual(archive.read(f"{sha}/{stage.name}"), stage.read_bytes())
+                index = json.loads(archive.read("index.json"))
+                self.assertEqual(index["run_ids"], [])
+                self.assertEqual(
+                    index["records"][0]["sha256"], hashlib.sha256(stage.read_bytes()).hexdigest()
+                )
+
     def test_verification_archive_export_uses_unique_no_overwrite_name(self):
         notebook = json.loads(NOTEBOOK.read_text(encoding="utf-8"))
         export = next(
@@ -107,6 +295,7 @@ class ColabNotebookSetupTests(unittest.TestCase):
                 },
             }
             exec(compile(recorder, "<verification recorder harness>", "exec"), namespace)
+            namespace["verified_notebook_source"] = fixture_notebook_source
             namespace["record_verification_check"] = (
                 lambda check_name, **kwargs: source_sha
             )
@@ -135,6 +324,10 @@ class ColabNotebookSetupTests(unittest.TestCase):
                 [result["check"] for result in results],
                 ["first-check", "second-check"],
             )
+            for result in results:
+                self.assertEqual(
+                    result["notebook_source"], fixture_notebook_source(root, source_sha)
+                )
             log_paths = [Path(result["log_path"]) for result in results]
             self.assertEqual(len(set(log_paths)), 2)
             self.assertTrue(all(path.is_file() for path in log_paths))
@@ -155,13 +348,13 @@ class ColabNotebookSetupTests(unittest.TestCase):
             in "".join(cell.get("source", []))
         )
         source_sha = "e" * 40
-        run_id = "20261108T000000Z-test"
+        run_id = "20261108T000000Z-a2345678"
 
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             log_paths = [
-                root / f"quantlab-verification-{source_sha}-{run_id}-first.log",
-                root / f"quantlab-verification-{source_sha}-{run_id}-second.log",
+                root / f"quantlab-verification-{source_sha}-{run_id}-a1111111.log",
+                root / f"quantlab-verification-{source_sha}-{run_id}-a2222222.log",
             ]
             for index, path in enumerate(log_paths):
                 path.write_text(f"check {index}\n", encoding="utf-8")
@@ -172,6 +365,7 @@ class ColabNotebookSetupTests(unittest.TestCase):
                 json.dumps(
                     {
                         "source_sha": source_sha,
+                        "run_id": run_id,
                         "results": [
                             {
                                 "source_sha": source_sha,
@@ -184,14 +378,14 @@ class ColabNotebookSetupTests(unittest.TestCase):
                 ),
                 encoding="utf-8",
             )
-            namespace = {
-                "verification_root": root,
-                "_COLAB_VERIFICATION_ROOT": root,
-                "_VERIFICATION_PATHS": {source_sha: manifest_path},
-                "_VERIFICATION_RUN_ID": run_id,
-            }
-            source = export.replace('Path("/content")', "verification_root")
-            exec(compile(source, "<verification evidence export>", "exec"), namespace)
+            previous_id = "20261107T000000Z-a1234567"
+            previous = root / f"quantlab-verification-{source_sha}-{previous_id}.json"
+            previous.write_text(json.dumps({
+                "source_sha": source_sha, "run_id": previous_id, "results": []
+            }), encoding="utf-8")
+            # A restarted kernel has lost the recorder's in-memory paths and run ID.
+            exec(compile(export, "<verification evidence export>", "exec"),
+                 {"_COLAB_VERIFICATION_ROOT": root})
 
             archives = list(root.glob("quantlab-verification-evidence-*.zip"))
             self.assertEqual(len(archives), 1)
@@ -203,6 +397,9 @@ class ColabNotebookSetupTests(unittest.TestCase):
                 index = json.loads(archive.read("index.json"))
                 archived_files = {record["file"] for record in index["records"]}
                 self.assertTrue({path.name for path in log_paths} <= archived_files)
+                self.assertIn(previous.name, archived_files)
+                self.assertEqual(index["run_ids"], [previous_id, run_id])
+                self.assertIsNone(index["run_id"])
 
     def test_t061_synthetic_hpo_browser_gate_reuses_pinned_generated_outputs(self):
         notebook = json.loads(NOTEBOOK.read_text(encoding="utf-8"))
@@ -1035,6 +1232,7 @@ class ColabNotebookSetupTests(unittest.TestCase):
                 compile(recorder_source, "<verification recorder harness>", "exec"),
                 namespace,
             )
+            namespace["verified_notebook_source"] = fixture_notebook_source
             namespace["record_verification_check"] = (
                 lambda check_name, **kwargs: source_sha
             )
@@ -1125,7 +1323,8 @@ class ColabNotebookSetupTests(unittest.TestCase):
         ):
             helpers = load_colab_stage_helpers(root)
             for stage in stages:
-                evidence = {"runtime_session_id": runtime_session_id}
+                evidence = {"runtime_session_id": runtime_session_id,
+                            "notebook_source": fixture_notebook_source(root, source_sha)}
                 if stage == "source-sync":
                     evidence["resolved_source_sha"] = source_sha
                 if stage == "clean-runtime-preflight":
@@ -1163,7 +1362,7 @@ class ColabNotebookSetupTests(unittest.TestCase):
             root = Path(temporary)
             helpers = populate(root)
             validated = helpers["validate_clean_runtime_stage_evidence"](
-                source_sha, runtime_session_id, root=root
+                source_sha, runtime_session_id, fixture_notebook_source(root, source_sha), root=root
             )
             self.assertEqual(set(validated), set(stages))
 
@@ -1186,11 +1385,12 @@ class ColabNotebookSetupTests(unittest.TestCase):
                 )
                 with self.assertRaisesRegex(RuntimeError, error):
                     helpers["validate_clean_runtime_stage_evidence"](
-                        source_sha, runtime_session_id, root=root
+                        source_sha, runtime_session_id, fixture_notebook_source(root, source_sha),
+                        root=root
                     )
 
         clean_wrapper = notebook_cell_source("clean-runtime-setup-check-code")
-        self.assertIn("validate_clean_runtime_stage_evidence(", clean_wrapper)
+        self.assertIn("run_verification_check(", clean_wrapper)
         self.assertIn('"verified_setup_stages"', clean_wrapper)
 
     def test_clean_runtime_verification_api_rechecks_stage_evidence_and_separation(self):
@@ -1222,6 +1422,7 @@ class ColabNotebookSetupTests(unittest.TestCase):
                 },
             }
             exec(compile(recorder_source, "<clean-runtime recorder harness>", "exec"), namespace)
+            namespace["verified_notebook_source"] = fixture_notebook_source
             namespace["record_verification_check"] = (
                 lambda check_name, **kwargs: source_sha
             )
@@ -1288,11 +1489,13 @@ class ColabNotebookSetupTests(unittest.TestCase):
                 },
             }
             exec(compile(recorder_source, "<clean-runtime command harness>", "exec"), namespace)
+            namespace["verified_notebook_source"] = fixture_notebook_source
             namespace["record_verification_check"] = (
                 lambda check_name, **kwargs: source_sha
             )
             for stage in stages:
-                evidence = {"runtime_session_id": session_id}
+                evidence = {"runtime_session_id": session_id,
+                            "notebook_source": fixture_notebook_source(root, source_sha)}
                 if stage == "source-sync":
                     evidence["resolved_source_sha"] = source_sha
                 if stage == "clean-runtime-preflight":
@@ -1357,6 +1560,7 @@ class ColabNotebookSetupTests(unittest.TestCase):
                 ),
                 namespace,
             )
+            namespace["verified_notebook_source"] = fixture_notebook_source
             namespace["record_verification_check"] = (
                 lambda check_name, **kwargs: source_sha
             )
@@ -1573,7 +1777,7 @@ class ColabNotebookSetupTests(unittest.TestCase):
         verification_export = next(
             cell
             for cell in cells
-            if 'quantlab-verification-evidence-{_VERIFICATION_RUN_ID}-' in cell
+            if 'quantlab-verification-evidence-{export_id}-' in cell
             and 'archive.writestr("index.json", index)' in cell
         )
         persist_evidence_instructions = next(
@@ -1682,18 +1886,10 @@ class ColabNotebookSetupTests(unittest.TestCase):
         self.assertIn('archive.writestr(f"{source_sha}/{path.name}", content)', persist_evidence)
         self.assertNotIn("files.download", persist_evidence)
         self.assertIn("SHA256={archive_hash}", persist_evidence)
-        self.assertIn(
-            'f"t087-{source_sha}-{_VERIFICATION_RUN_ID}-*.json"',
-            verification_export,
-        )
-        self.assertIn(
-            "section_path.is_symlink() or not section_path.is_file()",
-            verification_export,
-        )
-        self.assertIn(
-            'section_manifest.get("source_sha") != source_sha', verification_export
-        )
-        self.assertIn("*section_manifest_paths, *stage_manifest_paths", verification_export)
+        self.assertIn('verification_root.glob("t087-*.json")', verification_export)
+        self.assertIn("read_evidence_manifest(section_path, source_sha)", verification_export)
+        self.assertIn('stage_root.glob("quantlab-stage-*.json")', verification_export)
+        self.assertIn("read_evidence_manifest(stage_path, source_sha)", verification_export)
         self.assertIn(
             'records.append({"source_sha": source_sha, "file": path.name, "sha256": digest})',
             verification_export,

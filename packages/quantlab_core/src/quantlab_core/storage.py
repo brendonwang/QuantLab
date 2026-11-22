@@ -19,6 +19,21 @@ _active_market_data_stores: set[tuple[int, Path]] = set()
 _active_market_data_stores_lock = Lock()
 
 
+def _sync_path(path: Path) -> None:
+    descriptor = os.open(path, os.O_RDONLY)
+    try:
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
+
+
+def _link_or_copy(source: Path, target: Path) -> None:
+    try:
+        os.link(source, target)
+    except OSError:
+        shutil.copy2(source, target)
+
+
 class ParquetMarketDataStore:
     """Store daily bars in a local DuckDB catalog backed by Parquet."""
 
@@ -26,6 +41,8 @@ class ParquetMarketDataStore:
         path = Path(database).resolve()
         path.parent.mkdir(parents=True, exist_ok=True)
         self._parquet_path = path.with_suffix(".parquet")
+        self._journal_path = self._parquet_path.with_suffix(".parquet.journal")
+        self._backup_path = self._parquet_path.with_suffix(".parquet.previous")
         self._lock_key = (get_ident(), path)
         with _active_market_data_stores_lock:
             if self._lock_key in _active_market_data_stores:
@@ -63,6 +80,11 @@ class ParquetMarketDataStore:
             raise
         try:
             self._connection.execute("BEGIN TRANSACTION")
+            self._connection.execute(
+                """CREATE TABLE IF NOT EXISTS market_data_snapshot_state AS
+                   SELECT 0::BIGINT AS snapshot_generation"""
+            )
+            committed_snapshot = self._recover_snapshot(defer_committed=True)
             had_table = self._connection.execute(
                 "SELECT count(*) FROM information_schema.tables WHERE table_name = 'daily_bars'"
             ).fetchone()[0]
@@ -110,7 +132,11 @@ class ParquetMarketDataStore:
                     self._connection.execute(
                         f"ALTER TABLE daily_bars ADD COLUMN {name} {kind} {default}"
                     )
-            if (not had_table or empty_table) and self._parquet_path.exists():
+            if (
+                not committed_snapshot
+                and (not had_table or empty_table)
+                and self._parquet_path.exists()
+            ):
                 parquet = str(self._parquet_path).replace("'", "''")
                 snapshot_columns = {
                     row[0]
@@ -180,6 +206,7 @@ class ParquetMarketDataStore:
             raise
         try:
             self._write_snapshot()
+            self._clear_snapshot_journal()
         except Exception:
             try:
                 self._connection.close()
@@ -218,6 +245,8 @@ class ParquetMarketDataStore:
         start: date,
         end: date,
         bars: Iterable[DailyOHLCV],
+        *,
+        require_matching_provenance: bool = False,
     ) -> None:
         ticker = _symbol(symbol)
         if (
@@ -236,12 +265,16 @@ class ParquetMarketDataStore:
             for bar in records
         ):
             raise ValueError("replacement bars must match the symbol and range")
-        self._put(records, (ticker, start, end))
+        self._put(
+            records, (ticker, start, end), require_matching_provenance=require_matching_provenance
+        )
 
     def _put(
         self,
         records: tuple[DailyOHLCV, ...],
         replacement: tuple[str, date, date] | None = None,
+        *,
+        require_matching_provenance: bool = False,
     ) -> None:
         keys = [(bar.symbol, bar.session) for bar in records]
         if len(keys) != len(set(keys)):
@@ -287,8 +320,38 @@ class ParquetMarketDataStore:
         ]
         if not rows and replacement is None:
             return
+        if self._journal_path.exists():
+            self._recover_snapshot()
         self._connection.execute("BEGIN TRANSACTION")
         try:
+            if require_matching_provenance:
+                stored_sources = self._connection.execute(
+                    """SELECT DISTINCT provider, license, data_origin,
+                                      synthetic_provenance_json FROM daily_bars
+                       WHERE symbol = ? AND session BETWEEN ? AND ?""",
+                    replacement,
+                ).fetchall()
+                incoming_sources = {
+                    (bar.provider, bar.license, bar.data_origin, bar.synthetic_provenance_json)
+                    for bar in records
+                }
+                if set(stored_sources) != incoming_sources:
+                    raise ValueError(
+                        "stored bar provenance conflicts with incoming replacement range"
+                    )
+                stored_keys = {
+                    (symbol, session)
+                    for symbol, session in self._connection.execute(
+                        """SELECT symbol, session FROM daily_bars
+                           WHERE symbol = ? AND session BETWEEN ? AND ?""",
+                        replacement,
+                    ).fetchall()
+                }
+                incoming_keys = {(bar.symbol, bar.session) for bar in records}
+                if not stored_keys.issubset(incoming_keys):
+                    raise ValueError(
+                        "incoming replacement range omits existing stored sessions"
+                    )
             if rows:
                 self._connection.execute(
                     "CREATE TEMP TABLE incoming AS SELECT * FROM daily_bars LIMIT 0"
@@ -299,7 +362,7 @@ class ParquetMarketDataStore:
                         "?, ?, ?, ?, ?, ?, ?)",
                         rows,
                     )
-                    if replacement is None:
+                    if replacement is None or require_matching_provenance:
                         conflict = self._connection.execute(
                             """SELECT 1 FROM incoming i JOIN daily_bars d USING (symbol, session)
                                WHERE i.provider IS DISTINCT FROM d.provider
@@ -364,50 +427,110 @@ class ParquetMarketDataStore:
                     replacement,
                 )
             self._write_snapshot(commit_transaction=True)
-        except Exception:
+        except BaseException as error:
             try:
                 self._connection.execute("ROLLBACK")
             except duckdb.Error:
                 pass
+            try:
+                committed = self._recover_snapshot()
+            except OSError as restore_error:
+                raise RuntimeError(
+                    "Parquet snapshot recovery failed; journal retained for retry"
+                ) from restore_error
+            if committed and isinstance(error, Exception):
+                return
             raise
+
+    def _clear_snapshot_journal(self) -> None:
+        if self._journal_path.exists():
+            self._journal_path.unlink()
+            _sync_path(self._parquet_path.parent)
+        self._backup_path.unlink(missing_ok=True)
+
+    def _recover_snapshot(self, *, defer_committed: bool = False) -> bool:
+        """Return whether the pending publication committed in DuckDB."""
+        try:
+            journal = json.loads(self._journal_path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            self._backup_path.unlink(missing_ok=True)
+            return False
+        if (
+            not isinstance(journal, dict)
+            or type(journal.get("generation")) is not int
+            or journal["generation"] < 1
+            or type(journal.get("had_snapshot")) is not bool
+        ):
+            raise ValueError("invalid market-data snapshot journal")
+        committed_generation = self._connection.execute(
+            "SELECT snapshot_generation FROM market_data_snapshot_state"
+        ).fetchone()[0]
+        if journal["generation"] == committed_generation:
+            if not defer_committed:
+                self._write_snapshot()
+                self._clear_snapshot_journal()
+            return True
+        if journal["had_snapshot"]:
+            if not self._parquet_path.exists() or not self._parquet_path.samefile(self._backup_path):
+                with tempfile.TemporaryDirectory(dir=self._parquet_path.parent) as directory:
+                    previous = Path(directory) / "previous.parquet"
+                    _link_or_copy(self._backup_path, previous)
+                    _sync_path(previous)
+                    os.replace(previous, self._parquet_path)
+        else:
+            self._parquet_path.unlink(missing_ok=True)
+        _sync_path(self._parquet_path.parent)
+        self._clear_snapshot_journal()
+        return False
 
     def _write_snapshot(self, *, commit_transaction: bool = False) -> None:
         with tempfile.TemporaryDirectory(dir=self._parquet_path.parent) as directory:
             snapshot = Path(directory) / self._parquet_path.name
-            backup = Path(directory) / f"previous-{self._parquet_path.name}"
             parquet = str(snapshot).replace("'", "''")
             self._connection.execute(f"COPY daily_bars TO '{parquet}' (FORMAT PARQUET)")
-            had_snapshot = self._parquet_path.exists()
-            if commit_transaction and had_snapshot:
-                try:
-                    os.link(self._parquet_path, backup)
-                except OSError:
-                    shutil.copy2(self._parquet_path, backup)
-            published = False
+            _sync_path(snapshot)
             try:
-                # shortcut: startup reconciles the snapshots; no journal for readers before init.
-                os.replace(snapshot, self._parquet_path)
-                published = True
                 if commit_transaction:
-                    self._connection.execute("COMMIT")
+                    generation = self._connection.execute(
+                        """UPDATE market_data_snapshot_state
+                           SET snapshot_generation = snapshot_generation + 1
+                           RETURNING snapshot_generation"""
+                    ).fetchone()[0]
+                    had_snapshot = self._parquet_path.exists()
+                    if had_snapshot:
+                        backup = Path(directory) / "previous"
+                        _link_or_copy(self._parquet_path, backup)
+                        _sync_path(backup)
+                        os.replace(backup, self._backup_path)
+                        _sync_path(self._parquet_path.parent)
+                    journal = Path(directory) / "journal"
+                    journal.write_text(
+                        json.dumps({"generation": generation, "had_snapshot": had_snapshot}),
+                        encoding="utf-8",
+                    )
+                    _sync_path(journal)
+                    os.replace(journal, self._journal_path)
+                    _sync_path(self._parquet_path.parent)
+                # shortcut: external readers can see uncommitted Parquet; version snapshots for atomic visibility.
+                os.replace(snapshot, self._parquet_path)
+                _sync_path(self._parquet_path.parent)
             except Exception as error:
-                if published:
-                    try:
-                        if had_snapshot:
-                            os.replace(backup, self._parquet_path)
-                        else:
-                            self._parquet_path.unlink(missing_ok=True)
-                    except OSError as restore_error:
-                        raise RuntimeError(
-                            "DuckDB snapshot commit failed and the previous Parquet snapshot "
-                            "could not be restored"
-                        ) from restore_error
-                    raise RuntimeError(
-                        "DuckDB snapshot commit failed; the previous Parquet snapshot was restored"
-                    ) from error
                 raise RuntimeError(
                     "Parquet snapshot publish failed; the previous snapshot was preserved"
                 ) from error
+            if commit_transaction:
+                try:
+                    self._connection.execute("COMMIT")
+                except Exception as error:
+                    raise RuntimeError(
+                        "DuckDB snapshot commit failed; the previous Parquet snapshot was restored"
+                    ) from error
+        if commit_transaction:
+            try:
+                self._clear_snapshot_journal()
+            except OSError:
+                # Both stores committed. The next open can retry journal cleanup.
+                pass
 
     def get_daily(self, symbol: str, start: date, end: date) -> tuple[DailyOHLCV, ...]:
         ticker = _symbol(symbol)

@@ -75,7 +75,6 @@ def ingest_daily(
         return bars
 
     bars = fetch(fetch_start)
-    full_range_fetched = fetch_start == start
     if rights_review_json is not None:
         bars = tuple(replace(bar, rights_review_json=rights_review_json) for bar in bars)
     revised_actions = False
@@ -91,13 +90,15 @@ def ingest_daily(
             revised_actions |= (
                 bar_has_action or stored.dividend_cash != 0 or stored.split_factor != 1
             )
-    if latest is not None and revised_actions and fetch_start > start:
+    refresh_for_actions = latest is not None and revised_actions
+    if refresh_for_actions and fetch_start > start:
         bars = fetch(start)
-        full_range_fetched = True
         if rights_review_json is not None:
             bars = tuple(replace(bar, rights_review_json=rights_review_json) for bar in bars)
-    if full_range_fetched:
-        store.replace_range(ticker, start, end, bars)
+    if refresh_existing or refresh_for_actions:
+        store.replace_range(
+            ticker, start, end, bars, require_matching_provenance=not refresh_existing
+        )
     else:
         store.put(bars)
     return store.get_daily(symbol, start, end)
