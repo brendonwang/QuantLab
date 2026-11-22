@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import { runInNewContext } from "node:vm";
+import ts from "typescript";
 
 test("strategy list loading and empty states are announced to assistive technology", () => {
   const page = readFileSync(new URL("./page.tsx", import.meta.url), "utf8");
@@ -41,11 +43,60 @@ test("successful strategy creation reports a failed refresh and keeps loaded row
   assert.ok(saveStrategy);
   assert.ok(listFailure);
   assert.ok(list);
-  assert.match(saveStrategy, /if \(editingId === null\) await api\.createStrategy\(payload\);[\s\S]*?await loadStrategies\(\);/);
+  assert.match(saveStrategy, /await api\.createStrategy\(payload\)[\s\S]*?await api\.updateStrategy\(editingId, payload\);[\s\S]*?await loadStrategies\(\);/);
   assert.match(listFailure, /setListError\(/);
   assert.doesNotMatch(listFailure, /setStrategies\(/);
   assert.match(list, /strategies\.length === 0 && listError \?[\s\S]*?: <ul className="strategy-list">\{strategies\.map/);
 });
+
+for (const operation of ["create", "update", "duplicate"]) {
+  test(`confirmed strategy ${operation} remains visible when the list refresh fails`, async () => {
+    const page = readFileSync(new URL("./page.tsx", import.meta.url), "utf8");
+    const handlerName = operation === "duplicate" ? "duplicateStrategy" : "saveStrategy";
+    const handler = page.match(new RegExp(`async function ${handlerName}\\([^\\n]*\\) \\{[\\s\\S]*?\\n  \\}`))?.[0];
+    const loadStrategies = page.match(/const loadStrategies = useCallback\(async \(\) => \{[\s\S]*?\n  \}, \[\]\);/)?.[0];
+    assert.ok(handler);
+    assert.ok(loadStrategies);
+
+    const existing = { id: 2, version: 1, name: "Original", description: null, config: {}, archived: false };
+    const unrelated = { ...existing, id: 1, name: "Keep this row" };
+    const saved = { ...existing, id: operation === "update" ? 2 : 3, version: operation === "update" ? 2 : 1, name: "Server-confirmed name", config: { confirmed: true } };
+    const state = { strategies: [unrelated, existing], strategiesLoaded: false, listError: "", operationError: "", status: "" };
+    const invocation = operation === "duplicate" ? "duplicateStrategy(existing)" : "saveStrategy({ preventDefault() {} })";
+    const compiled = ts.transpileModule(`${loadStrategies}\n${handler}\n${invocation};`, {
+      compilerOptions: { target: ts.ScriptTarget.ES2022 },
+    }).outputText;
+    const noop = () => {};
+    await runInNewContext(compiled, {
+      Error, existing,
+      api: {
+        createStrategy: async () => saved,
+        updateStrategy: async () => saved,
+        duplicateStrategy: async () => saved,
+        listStrategies: async () => { throw new Error("Refresh unavailable"); },
+      },
+      useCallback: callback => callback, strategyRequest: { current: 0 },
+      saving: false, actionBusy: false, eligibilityImportBusy: { current: false },
+      editingId: operation === "update" ? existing.id : null,
+      name: "Draft name", description: "", configText: "{}", modelArtifactId: "",
+      setStrategies: value => { state.strategies = typeof value === "function" ? value(state.strategies) : value; },
+      setStrategiesLoaded: value => { state.strategiesLoaded = value; },
+      setListError: value => { state.listError = value; },
+      setOperationError: value => { state.operationError = value; },
+      setStrategySaveStatus: value => { state.status = value; },
+      setLoading: noop, setSaving: noop, setActionBusy: noop, setFormError: noop, resetStrategyForm: noop,
+    });
+
+    assert.equal(state.strategies.find(strategy => strategy.id === saved.id), saved);
+    assert.equal(state.strategies.filter(strategy => strategy.id === saved.id).length, 1);
+    assert.equal(state.strategies.find(strategy => strategy.id === unrelated.id), unrelated);
+    if (operation !== "update") assert.equal(state.strategies.find(strategy => strategy.id === existing.id), existing);
+    assert.equal(state.strategiesLoaded, true);
+    assert.equal(state.listError, "Refresh unavailable");
+    assert.equal(state.operationError, "");
+    if (operation !== "duplicate") assert.equal(state.status, operation === "create" ? "Strategy created." : "Strategy updated.");
+  });
+}
 
 test("strategy creation and updates announce accurate success and clear stale status", () => {
   const page = readFileSync(new URL("./page.tsx", import.meta.url), "utf8");

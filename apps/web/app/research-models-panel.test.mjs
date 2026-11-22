@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import test from "node:test";
+import { isValidElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import ts from "typescript";
 import { hasInvalidInferenceSymbols } from "./inference-symbols.mjs";
 import { hasInvalidInferenceSource } from "./inference-source.mjs";
 import { parseDatasetManifestBytes } from "./training-dataset-manifest.mjs";
@@ -34,6 +38,80 @@ test("historical models with incomplete rights stay out of new local-use actions
   assert.match(panel, /!modelUseAllowed \|\| active\.some/);
   assert.match(panel, /!modelImportance && modelUseAllowed/);
   assert.match(panel, /disabled=\{model\.rights_status !== "affirmative" && model\.rights_status !== "synthetic_only_not_market_evidence"\}/);
+});
+
+test("refreshed rights withhold cached and late-arriving feature importance", async () => {
+  const source = readFileSync(new URL("./research-models-panel.tsx", import.meta.url), "utf8");
+  const compiled = ts.transpileModule(source, {
+    compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS, esModuleInterop: true },
+  }).outputText;
+  const require = createRequire(import.meta.url);
+  const find = (node, predicate) => {
+    if (Array.isArray(node)) return node.map(item => find(item, predicate)).find(Boolean);
+    if (!isValidElement(node)) return undefined;
+    return predicate(node) ? node : find(Object.values(node.props), predicate);
+  };
+  for (const deniedStatus of ["incomplete", "nonaffirmative"]) {
+    for (const lateResponse of [false, true]) {
+      let rightsStatus = "affirmative";
+      let resolveImportance;
+      const importanceResponse = new Promise(resolve => { resolveImportance = resolve; });
+      const api = {
+        listExperiments: async () => [],
+        listModels: async () => [{ artifact_id: "artifact", model_type: "ridge", rights_status: rightsStatus, feature_columns: [], validation_mse: null }],
+        listActiveModels: async () => [],
+        listModelComparisons: async () => ({ reports: [] }),
+        listTrainingResults: async () => [],
+        modelImportance: () => importanceResponse,
+      };
+      const state = [], refs = [];
+      let stateIndex = 0, refIndex = 0;
+      const module = { exports: {} };
+      new Function("require", "module", "exports", compiled)(name => {
+        if (name === "./api-client") return { api };
+        if (name === "./section-heading") return { __esModule: true, default: ({ aside }) => aside };
+        if (name !== "react") return require(name);
+        return {
+          useState(initial) {
+            const index = stateIndex++;
+            if (!(index in state)) state[index] = initial;
+            return [state[index], value => { state[index] = typeof value === "function" ? value(state[index]) : value; }];
+          },
+          useRef(initial) { return refs[refIndex++] ??= { current: initial }; },
+          useCallback: callback => callback,
+          useEffect() {},
+        };
+      }, module, module.exports);
+      const render = () => { stateIndex = 0; refIndex = 0; return module.exports.default(); };
+      const settle = () => new Promise(resolve => setImmediate(resolve));
+      const refresh = async () => {
+        find(render(), element => element.props.className === "bt-refresh").props.onClick();
+        await settle();
+      };
+      const assertWithheld = () => {
+        const html = renderToStaticMarkup(render());
+        assert.match(html, /Feature importance withheld/);
+        assert.doesNotMatch(html, /cached-sensitive-feature|WITHIN-MODEL SHARE|Loading importance/);
+      };
+      const importance = { method: "ridge_standardized_coefficient", features: [{ feature: "cached-sensitive-feature", value: 1, importance: 1, share: 1 }] };
+      await refresh();
+      find(render(), element => element.type === "details" && element.props.children[0]?.props.children === "Feature importance · global · unverified")
+        .props.onToggle({ currentTarget: { open: true } });
+      if (!lateResponse) {
+        resolveImportance(importance);
+        await settle();
+        assert.match(renderToStaticMarkup(render()), /cached-sensitive-feature/);
+      }
+      rightsStatus = deniedStatus;
+      await refresh();
+      assertWithheld();
+      if (lateResponse) {
+        resolveImportance(importance);
+        await settle();
+        assertWithheld();
+      }
+    }
+  }
 });
 
 test("registered-model activation buttons retain their visible action and identify the artifact", () => {

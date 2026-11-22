@@ -4,6 +4,7 @@ set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 PYTHONPATH="$ROOT/apps/api:$ROOT/packages/quantlab_core/src"
 export PYTHONPATH
+unset PYTHONHOME
 PYTHON="$ROOT/.venv/bin/python"
 if [ ! -x "$PYTHON" ]; then
   echo "Missing app Python environment; install the app first or run uv sync --all-packages." >&2

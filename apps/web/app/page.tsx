@@ -221,8 +221,11 @@ export default function Home() {
         description: description.trim() || null,
         config,
       };
-      if (editingId === null) await api.createStrategy(payload);
-      else await api.updateStrategy(editingId, payload);
+      const saved = editingId === null
+        ? await api.createStrategy(payload)
+        : await api.updateStrategy(editingId, payload);
+      setStrategies(current => [...current.filter(item => item.id !== saved.id), saved]);
+      setStrategiesLoaded(true);
       resetStrategyForm();
       await loadStrategies();
       setStrategySaveStatus(successStatus);
@@ -239,7 +242,9 @@ export default function Home() {
     setActionBusy(true);
     setOperationError("");
     try {
-      await api.duplicateStrategy({ name: `${strategy.name.slice(0, 195)} copy`, description: strategy.description ?? undefined, config: strategy.config });
+      const saved = await api.duplicateStrategy({ name: `${strategy.name.slice(0, 195)} copy`, description: strategy.description ?? undefined, config: strategy.config });
+      setStrategies(current => [...current.filter(item => item.id !== saved.id), saved]);
+      setStrategiesLoaded(true);
       await loadStrategies();
     } catch (err) {
       setOperationError(err instanceof Error ? err.message : "Could not duplicate strategy.");

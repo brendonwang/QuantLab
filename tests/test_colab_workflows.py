@@ -1073,6 +1073,36 @@ class ColabWorkflowValidationTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "non-symlink directory"):
                 WORKFLOWS._training_output_root(symlink)
 
+    def test_rejected_training_output_root_does_not_create_source_directories(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = root / "source"
+            source.mkdir()
+            alias = root / "source-alias"
+            alias.symlink_to(source, target_is_directory=True)
+
+            with patch.object(WORKFLOWS, "ROOT", source):
+                for parent in (source, alias):
+                    with (
+                        self.subTest(parent=parent),
+                        self.assertRaisesRegex(ValueError, "outside the source checkout"),
+                    ):
+                        WORKFLOWS._training_output_root(parent / "new" / "output")
+                    self.assertEqual(list(source.iterdir()), [])
+
+    def test_training_output_root_rejects_dangling_symlink_without_creating_target(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            target = root / "missing-target"
+            symlink = root / "linked-output"
+            symlink.symlink_to(target, target_is_directory=True)
+
+            with self.assertRaisesRegex(ValueError, "non-symlink directory"):
+                WORKFLOWS._training_output_root(symlink)
+
+            self.assertFalse(target.exists())
+            self.assertTrue(symlink.is_symlink())
+
 
 if __name__ == "__main__":
     unittest.main()

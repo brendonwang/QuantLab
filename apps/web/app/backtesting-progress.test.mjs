@@ -1,7 +1,33 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
+import { renderToStaticMarkup } from "react-dom/server";
+import ts from "typescript";
+
+test("unavailable performance metrics retain their labels alongside valid zero and numeric results", () => {
+  const source = readFileSync(new URL("./backtesting-panel.tsx", import.meta.url), "utf8");
+  const metricSource = source.slice(source.indexOf("const metricNames"), source.indexOf("function recordedNumber"));
+  const compiled = ts.transpileModule(`${metricSource}\nexports.MetricGrid = MetricGrid;`, {
+    compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS },
+  }).outputText;
+  const exports = {};
+  runInNewContext(compiled, { exports, require: createRequire(import.meta.url) });
+
+  const html = renderToStaticMarkup(exports.MetricGrid({ values: {
+    total_return: 0, annualized_return: null, sharpe_ratio: null, sortino_ratio: null,
+    max_drawdown: 0, tracking_error: null, information_ratio: null, turnover: 0.5, profit_loss: -12.5,
+  } }));
+
+  for (const label of ["CAGR (252 sessions/year)", "Annualized Sharpe ratio", "Annualized Sortino ratio", "Annualized tracking error", "Annualized information ratio"]) {
+    assert.ok(html.includes(`<dt>${label}</dt><dd>Unavailable</dd>`), `${label} should explain its unavailable value`);
+  }
+  assert.match(html, /<dt>Run-period return<\/dt><dd>0\.00%<\/dd>/);
+  assert.match(html, /<dt>Run-period maximum drawdown<\/dt><dd>0\.00%<\/dd>/);
+  assert.match(html, /<dt>Turnover \(traded notional \/ mean NAV\)<\/dt><dd>0\.500× mean NAV<\/dd>/);
+  assert.match(html, /<dt>Run-period profit \/ loss<\/dt><dd>\$-12\.50<\/dd>/);
+});
 
 test("backtest progress distinguishes preparation and measurable simulation sessions", () => {
   const preparingJob = { status: "running", phase: "preparing" };

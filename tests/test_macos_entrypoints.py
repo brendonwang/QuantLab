@@ -1,12 +1,41 @@
+import os
 import subprocess
 import tempfile
 import unittest
+import venv
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
 class MacOSEntrypointTests(unittest.TestCase):
+    def test_private_python_ignores_external_pythonhome(self):
+        with tempfile.TemporaryDirectory(prefix="QuantLab private Python ") as directory:
+            root = Path(directory)
+            launcher = root / "scripts/quantlab"
+            launcher.parent.mkdir()
+            launcher.write_bytes((ROOT / "scripts/quantlab").read_bytes())
+            launcher.chmod(0o755)
+            environment = root / ".venv"
+            venv.EnvBuilder(with_pip=False, symlinks=True).create(environment)
+            service = root / "apps/api/app/service.py"
+            service.parent.mkdir(parents=True)
+            service.write_text(
+                "import sys\nprint(sys.prefix)\nprint(sys.argv[1:])\n", encoding="utf-8"
+            )
+
+            result = subprocess.run(
+                [str(launcher), "status"],
+                cwd=root.parent,
+                capture_output=True,
+                text=True,
+                env={**os.environ, "PYTHONHOME": str(root / "unrelated Python")},
+                check=False,
+            )
+
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout.splitlines(), [str(environment), "['status']"])
+
     def test_entrypoints_forward_arguments_and_exit_status_from_paths_with_spaces(self):
         wrappers = {
             "QuantLab.command": ("scripts/QuantLab.command", ["from root"], ["from root"]),

@@ -133,6 +133,9 @@ def _versioned_rights_review(
     return versioned
 
 
+TIINGO_REVIEW_V2 = json.dumps(_versioned_rights_review(json.loads(TIINGO_REVIEW)))
+
+
 def _reviewed_tiingo_bar(
     symbol: str,
     session: date,
@@ -5777,8 +5780,8 @@ class ApiTest(unittest.TestCase):
         self.assertNotIn(token, missing.text)
 
     def test_queued_tiingo_ingestion_requires_unchanged_rights_review(self):
-        review = json.loads(TIINGO_REVIEW)
-        with patch.dict(os.environ, {"TIINGO_RIGHTS_REVIEW_JSON": TIINGO_REVIEW}, clear=True):
+        review = json.loads(TIINGO_REVIEW_V2)
+        with patch.dict(os.environ, {"TIINGO_RIGHTS_REVIEW_JSON": TIINGO_REVIEW_V2}, clear=True):
             self.assertTrue(_tiingo_rights_review_is_current(review))
 
         updated_review = json.loads(TIINGO_REVIEW)
@@ -5792,6 +5795,54 @@ class ApiTest(unittest.TestCase):
 
         with patch.dict(os.environ, {}, clear=True):
             self.assertFalse(_tiingo_rights_review_is_current(review))
+
+    def test_legacy_provider_reviews_cannot_authorize_new_ingestion(self):
+        cases = (
+            (
+                "tiingo",
+                "TIINGO_RIGHTS_REVIEW_JSON",
+                TIINGO_REVIEW,
+                _tiingo_rights_review_is_current,
+            ),
+            (
+                "alpaca",
+                "ALPACA_MARKET_DATA_RIGHTS_REVIEW_JSON",
+                ALPACA_REVIEW,
+                _alpaca_rights_review_is_current,
+            ),
+        )
+        for provider, env_key, review_json, current_check in cases:
+            with self.subTest(provider=provider):
+                review = json.loads(review_json)
+                with patch.dict(os.environ, {env_key: review_json}, clear=True):
+                    self.assertFalse(current_check(review))
+
+                with (
+                    patch.dict(
+                        os.environ,
+                        {
+                            "QUANTLAB_DATA_DIR": self.temp_dir.name,
+                            env_key: review_json,
+                        },
+                        clear=True,
+                    ),
+                    patch("app.main.get_credential") as get_credential,
+                    patch("app.main.TiingoMarketDataProvider") as tiingo_provider,
+                    patch("app.main.AlpacaMarketDataProvider") as alpaca_provider,
+                ):
+                    response = self.client.post(
+                        "/api/market-data/SPY/ingest"
+                        "?start=2024-01-01&end=2024-01-03"
+                        f"&provider={provider}"
+                    )
+                    ingestion_status = self.client.get("/api/market-data/ingestions/1")
+
+                self.assertEqual(response.status_code, 503, response.text)
+                self.assertIn("review must permit persistent", response.text)
+                self.assertEqual(ingestion_status.status_code, 404)
+                get_credential.assert_not_called()
+                tiingo_provider.assert_not_called()
+                alpaca_provider.assert_not_called()
 
     def test_tiingo_review_rejects_duplicate_json_keys(self):
         review = json.loads(TIINGO_REVIEW)
@@ -5836,7 +5887,7 @@ class ApiTest(unittest.TestCase):
                 os.environ,
                 {
                     "TIINGO_API_TOKEN": token,
-                    "TIINGO_RIGHTS_REVIEW_JSON": TIINGO_REVIEW,
+                    "TIINGO_RIGHTS_REVIEW_JSON": TIINGO_REVIEW_V2,
                 },
             ),
             patch("app.main.ingest_daily", return_value=(bar,)) as ingest,
@@ -5859,7 +5910,7 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(
             ingest.call_args.kwargs["rights_review_json"],
             json.dumps(
-                json.loads(TIINGO_REVIEW),
+                json.loads(TIINGO_REVIEW_V2),
                 sort_keys=True,
                 separators=(",", ":"),
                 ensure_ascii=True,
@@ -5875,7 +5926,7 @@ class ApiTest(unittest.TestCase):
                 os.environ,
                 {
                     "TIINGO_API_TOKEN": token,
-                    "TIINGO_RIGHTS_REVIEW_JSON": TIINGO_REVIEW,
+                    "TIINGO_RIGHTS_REVIEW_JSON": TIINGO_REVIEW_V2,
                 },
             ),
             patch("app.main.TiingoMarketDataProvider", side_effect=RuntimeError(token)),
@@ -5920,7 +5971,7 @@ class ApiTest(unittest.TestCase):
 
         with patch.dict(
             os.environ,
-            {"ALPACA_MARKET_DATA_RIGHTS_REVIEW_JSON": ALPACA_REVIEW},
+            {"ALPACA_MARKET_DATA_RIGHTS_REVIEW_JSON": ALPACA_REVIEW_V2},
             clear=True,
         ), patch("app.main.get_credential", return_value=None):
             missing_keys = self.client.post(

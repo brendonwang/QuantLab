@@ -343,15 +343,19 @@ def _publish_directory(stage: Path, destination: Path) -> None:
 def _training_output_root(output_root: Path) -> Path:
     if not output_root.is_absolute():
         raise ValueError("training output root must be an absolute path")
-    output_root.mkdir(parents=True, exist_ok=True)
-    if not output_root.is_dir() or output_root.is_symlink():
+    if output_root.is_symlink():
         raise ValueError("training output root must be a non-symlink directory")
     resolved = output_root.resolve()
     try:
         resolved.relative_to(ROOT.resolve())
     except ValueError:
-        return resolved
-    raise ValueError("training outputs must be written outside the source checkout")
+        pass
+    else:
+        raise ValueError("training outputs must be written outside the source checkout")
+    output_root.mkdir(parents=True, exist_ok=True)
+    if not output_root.is_dir():
+        raise ValueError("training output root must be a non-symlink directory")
+    return resolved
 
 
 def train(args: argparse.Namespace) -> dict[str, Any]:

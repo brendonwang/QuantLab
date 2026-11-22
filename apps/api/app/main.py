@@ -2863,6 +2863,15 @@ _RIGHTS_REVIEW_V2_FIELDS = {
     "redistribution_allowed",
 }
 
+_TIINGO_LEGACY_RIGHTS_REVIEW_FIELDS = {
+    "provider", "plan_tier", "terms_url", "reviewed_on",
+    "local_retention_allowed", "derived_artifacts_allowed", "cloud_processing_allowed",
+}
+_ALPACA_LEGACY_RIGHTS_REVIEW_FIELDS = {
+    "provider", "plan_tier", "feed", "terms_url", "reviewed_on",
+    "local_retention_allowed", "derived_artifacts_allowed", "cloud_processing_allowed",
+}
+
 
 def _rights_review_version(review: Any, legacy_fields: set[str]) -> int | None:
     if not isinstance(review, dict):
@@ -2895,11 +2904,7 @@ def _tiingo_rights_review() -> dict[str, Any] | None:
 
 
 def _valid_tiingo_rights_review(review: Any) -> bool:
-    legacy_fields = {
-        "provider", "plan_tier", "terms_url", "reviewed_on",
-        "local_retention_allowed", "derived_artifacts_allowed", "cloud_processing_allowed",
-    }
-    review_version = _rights_review_version(review, legacy_fields)
+    review_version = _rights_review_version(review, _TIINGO_LEGACY_RIGHTS_REVIEW_FIELDS)
     if review_version is None:
         return False
     tier = review["plan_tier"]
@@ -2948,6 +2953,8 @@ def _tiingo_rights_review_is_current(review: Any) -> bool:
     return (
         _valid_tiingo_rights_review(review)
         and _valid_tiingo_rights_review(current)
+        and _rights_review_version(review, _TIINGO_LEGACY_RIGHTS_REVIEW_FIELDS) == 2
+        and _rights_review_version(current, _TIINGO_LEGACY_RIGHTS_REVIEW_FIELDS) == 2
         and review == current
     )
 
@@ -2967,11 +2974,7 @@ def _alpaca_rights_review() -> dict[str, Any] | None:
 
 
 def _valid_alpaca_rights_review(review: Any) -> bool:
-    legacy_fields = {
-        "provider", "plan_tier", "feed", "terms_url", "reviewed_on",
-        "local_retention_allowed", "derived_artifacts_allowed", "cloud_processing_allowed",
-    }
-    review_version = _rights_review_version(review, legacy_fields)
+    review_version = _rights_review_version(review, _ALPACA_LEGACY_RIGHTS_REVIEW_FIELDS)
     if review_version is None:
         return False
     tier, feed = review["plan_tier"], review["feed"]
@@ -3019,6 +3022,8 @@ def _alpaca_rights_review_is_current(review: Any) -> bool:
     return (
         _valid_alpaca_rights_review(review)
         and _valid_alpaca_rights_review(current)
+        and _rights_review_version(review, _ALPACA_LEGACY_RIGHTS_REVIEW_FIELDS) == 2
+        and _rights_review_version(current, _ALPACA_LEGACY_RIGHTS_REVIEW_FIELDS) == 2
         and review == current
     )
 
@@ -3293,11 +3298,17 @@ def ingest_market_data(
         raise HTTPException(status_code=422, detail=str(error)) from None
     if provider == "tiingo":
         review = _tiingo_rights_review()
-        review_valid = _valid_tiingo_rights_review(review)
+        review_valid = (
+            _valid_tiingo_rights_review(review)
+            and _rights_review_version(review, _TIINGO_LEGACY_RIGHTS_REVIEW_FIELDS) == 2
+        )
         credential_names = ("TIINGO_API_TOKEN",)
     else:
         review = _alpaca_rights_review()
-        review_valid = _valid_alpaca_rights_review(review)
+        review_valid = (
+            _valid_alpaca_rights_review(review)
+            and _rights_review_version(review, _ALPACA_LEGACY_RIGHTS_REVIEW_FIELDS) == 2
+        )
         credential_names = ("ALPACA_PAPER_API_KEY", "ALPACA_PAPER_SECRET_KEY")
     if not review_valid:
         raise HTTPException(
