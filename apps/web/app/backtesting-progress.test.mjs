@@ -160,6 +160,7 @@ test("a history response from before submission cannot replace the newly selecte
     AbortController, window: { setTimeout: noop, clearTimeout: noop }, useCallback: callback => callback,
     refreshInProgress: { current: false }, refreshRequest: { current: 0 }, refreshController: { current: null },
     selectedJobIdRef, selectedJobRevision, artifactErrorRef: { current: null },
+    safeMessage: () => "Request failed.",
     strategyId: "1", start: "2024-01-02", end: "2024-01-03", cash: "1000", participation: "0.01", commission: "1", slippage: "5",
     setSelected: id => { selected = id; }, setJobs: rows => displayed.push(rows),
     setSubmittedJobId: noop, setOperationError: noop, setBusy: noop, setRefreshError: noop, setLoading: noop, updateArtifactError: noop,
