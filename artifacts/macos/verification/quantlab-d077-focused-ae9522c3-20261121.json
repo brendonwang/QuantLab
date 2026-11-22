@@ -1,0 +1,124 @@
+{
+  "record_type": "quantlab-local-verification",
+  "recorded_on": "2026-11-21",
+  "current_source_sha": "ae9522c3295259f66f0eda1de78e49d58aa0a7cc",
+  "runtime": {
+    "platform": "macOS ARM64",
+    "python": "3.12.10",
+    "pytest": "8.4.2",
+    "node": "24.6.0",
+    "pnpm": "11.1.2"
+  },
+  "verification_plan": {
+    "base_sha": "cb6b420bca4b8977f2eab7fad0114206a9ca29b8",
+    "source_sha": "ae9522c3295259f66f0eda1de78e49d58aa0a7cc",
+    "exit_code": 0,
+    "selected_tiers": ["frontend", "backend"],
+    "colab_checks": [
+      "Node unit tests",
+      "web typecheck",
+      "static build and static-export validation",
+      "targeted Market Data browser check",
+      "focused backend pytest",
+      "fixture API/browser integration"
+    ],
+    "colab_checks_status": "pending"
+  },
+  "runs": [
+    {
+      "source_sha": "ae9522c3295259f66f0eda1de78e49d58aa0a7cc",
+      "check": "fixture runner regressions",
+      "command": "rtk .venv/bin/python -m pytest -q --durations=20 tests/test_verify_alpaca_fixture_vertical.py",
+      "exit_code": 0,
+      "result": "16 passed in 2.12 seconds; includes clean tracked worktree, symlink, static marker, HTML source revision, and capital-gains fixture checks"
+    },
+    {
+      "source_sha": "ae9522c3295259f66f0eda1de78e49d58aa0a7cc",
+      "check": "capital-gains atomicity",
+      "command": "rtk .venv/bin/python -m pytest -q --durations=20 tests/test_quantlab_core_ingestion.py::test_invalid_alpaca_actions_preserve_existing_snapshot -k 'capital-gains'",
+      "exit_code": 0,
+      "result": "3 passed in 1.08 seconds; non-USD, missing-rate, and negative-rate cases preserve the prior DuckDB/Parquet snapshot"
+    },
+    {
+      "source_sha": "ae9522c3295259f66f0eda1de78e49d58aa0a7cc",
+      "check": "Alpaca market-data core",
+      "command": "rtk .venv/bin/python -m pytest -q --durations=20 tests/test_quantlab_core_market_data.py -k alpaca",
+      "exit_code": 0,
+      "result": "16 passed in 1.16 seconds"
+    },
+    {
+      "source_sha": "ae9522c3295259f66f0eda1de78e49d58aa0a7cc",
+      "check": "fail-closed Alpaca API boundaries",
+      "command": "rtk .venv/bin/python -m pytest -q --durations=20 apps/api/tests/test_api.py::ApiTest::test_fixture_only_alpaca_v1_bars_stay_out_of_read_and_search_routes apps/api/tests/test_api.py::ApiTest::test_alpaca_recent_sip_range_is_rejected_before_credentials_or_queue",
+      "exit_code": 0,
+      "result": "2 passed in 1.73 seconds"
+    },
+    {
+      "source_sha": "ae9522c3295259f66f0eda1de78e49d58aa0a7cc",
+      "check": "Market Data frontend contracts",
+      "command": "rtk node --experimental-strip-types --test apps/web/app/market-data-accessibility.test.mjs apps/web/app/market-data-pending.test.mjs apps/web/app/market-data-polling.test.mjs apps/web/app/market-data-errors.test.mjs",
+      "exit_code": 0,
+      "result": "35 passed in 83.5 ms"
+    },
+    {
+      "source_sha": "ae9522c3295259f66f0eda1de78e49d58aa0a7cc",
+      "check": "web typecheck",
+      "command": "rtk pnpm web:typecheck",
+      "exit_code": 0,
+      "result": "TypeScript completed with no diagnostics"
+    },
+    {
+      "source_sha": "ae9522c3295259f66f0eda1de78e49d58aa0a7cc",
+      "check": "scoped Ruff",
+      "command": "rtk .venv/bin/ruff check scripts/verify_alpaca_fixture_vertical.py tests/test_verify_alpaca_fixture_vertical.py",
+      "exit_code": 0,
+      "result": "All checks passed"
+    },
+    {
+      "source_sha": "ae9522c3295259f66f0eda1de78e49d58aa0a7cc",
+      "check": "change-based verification plan",
+      "command": "rtk .venv/bin/python scripts/colab_verification_plan.py --base-sha cb6b420bca4b8977f2eab7fad0114206a9ca29b8 --source-sha ae9522c3295259f66f0eda1de78e49d58aa0a7cc",
+      "exit_code": 0,
+      "result": "Selected frontend and backend tiers; full release gates remain pending"
+    },
+    {
+      "source_sha": "ae9522c3295259f66f0eda1de78e49d58aa0a7cc",
+      "check": "exact-range diff check",
+      "command": "rtk git diff --check cb6b420bca4b8977f2eab7fad0114206a9ca29b8...ae9522c3295259f66f0eda1de78e49d58aa0a7cc",
+      "exit_code": 0,
+      "result": "Passed"
+    },
+    {
+      "source_sha": "ae9522c3295259f66f0eda1de78e49d58aa0a7cc",
+      "check": "macOS ARM64 runtime acceptance initial attempt",
+      "command": "rtk .venv/bin/python scripts/verify_macos_arm64.py --source-sha ae9522c3295259f66f0eda1de78e49d58aa0a7cc",
+      "exit_code": 1,
+      "result": "Sandbox denied temporary localhost socket binding before application assertions ran"
+    },
+    {
+      "source_sha": "ae9522c3295259f66f0eda1de78e49d58aa0a7cc",
+      "check": "macOS ARM64 runtime acceptance",
+      "command": "rtk .venv/bin/python scripts/verify_macos_arm64.py --source-sha ae9522c3295259f66f0eda1de78e49d58aa0a7cc",
+      "exit_code": 0,
+      "result": "Passed after approved localhost access: optimizer, synthetic model load/inference, shared core, SQLite, DuckDB/Parquet, API startup/restart/shutdown, synthetic paper-trading lifecycle and persistence. Bundle source SHA matched checkout SHA."
+    },
+    {
+      "source_sha": "6a040e2a9c7add63372719e67775f4651abab749",
+      "check": "scoped Ruff initial attempt",
+      "command": "rtk .venv/bin/ruff check scripts/verify_alpaca_fixture_vertical.py tests/test_verify_alpaca_fixture_vertical.py",
+      "exit_code": 1,
+      "result": "Found import-order I001 in the new HTMLParser import; corrected at the next commit and rerun successfully at the current source SHA"
+    }
+  ],
+  "pending": [
+    "Free Colab Linux focused checks at this exact SHA",
+    "Colab static frontend build and static-export validation",
+    "Colab targeted Market Data browser/API fixture vertical",
+    "Colab evidence archive recovery and SHA verification",
+    "Independent Alpaca entitlement, retention, derived-artifact, Colab-processing, and corporate-action completeness review",
+    "Separate clean-runtime setup",
+    "Serial full Python suite with pytest --durations=20 and full-repository Ruff release gates",
+    "Full browser smoke and deterministic synthetic historical backtest",
+    "Included-quota macOS ARM64 CI and packaged Mac browser walkthrough"
+  ]
+}
