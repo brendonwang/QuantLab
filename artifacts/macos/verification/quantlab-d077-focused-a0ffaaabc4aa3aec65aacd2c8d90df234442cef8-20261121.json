@@ -1,0 +1,85 @@
+{
+  "record_type": "quantlab-local-verification",
+  "recorded_on": "2026-11-21",
+  "current_source_sha": "a0ffaaabc4aa3aec65aacd2c8d90df234442cef8",
+  "runtime": {
+    "platform": "macOS ARM64",
+    "macos": "26.5.1",
+    "python": "3.12.10",
+    "node": "24.6.0",
+    "pnpm": "11.1.2"
+  },
+  "scope": "D-077 T021/T043 fixture-only local revalidation; synthetic/mocked fixtures only; no provider request, credential use, external order, portfolio target, rights conclusion, or performance claim",
+  "runs": [
+    {
+      "check": "fixture runner regressions",
+      "command": "rtk .venv/bin/python -m pytest -q --durations=20 tests/test_verify_alpaca_fixture_vertical.py",
+      "exit_code": 0,
+      "result": "16 passed in 2.25s; three existing NumPy/exchange-calendars deprecation warnings; slowest test 2.02s"
+    },
+    {
+      "check": "capital-gains snapshot atomicity",
+      "command": "rtk .venv/bin/python -m pytest -q --durations=20 tests/test_quantlab_core_ingestion.py::test_invalid_alpaca_actions_preserve_existing_snapshot -k 'capital-gains'",
+      "exit_code": 0,
+      "result": "3 passed, 8 deselected in 1.09s; three existing NumPy/exchange-calendars deprecation warnings"
+    },
+    {
+      "check": "Alpaca market-data core",
+      "command": "rtk .venv/bin/python -m pytest -q --durations=20 tests/test_quantlab_core_market_data.py -k alpaca",
+      "exit_code": 0,
+      "result": "16 passed, 10 deselected in 1.10s; three existing NumPy/exchange-calendars deprecation warnings"
+    },
+    {
+      "check": "API fixture privacy and timing boundaries",
+      "command": "rtk .venv/bin/python -m pytest -q --durations=20 apps/api/tests/test_api.py::ApiTest::test_fixture_only_alpaca_v1_bars_stay_out_of_read_and_search_routes apps/api/tests/test_api.py::ApiTest::test_alpaca_recent_sip_range_is_rejected_before_credentials_or_queue",
+      "exit_code": 0,
+      "result": "2 passed in 1.82s; three existing NumPy/exchange-calendars deprecation warnings"
+    },
+    {
+      "check": "Market Data UI contracts",
+      "command": "rtk node --experimental-strip-types --test apps/web/app/market-data-accessibility.test.mjs apps/web/app/market-data-pending.test.mjs apps/web/app/market-data-polling.test.mjs apps/web/app/market-data-errors.test.mjs",
+      "exit_code": 0,
+      "result": "37 passed in 304ms"
+    },
+    {
+      "check": "web typecheck",
+      "command": "rtk pnpm web:typecheck",
+      "exit_code": 0,
+      "result": "TypeScript completed with no diagnostics"
+    },
+    {
+      "check": "scoped Ruff",
+      "command": "rtk .venv/bin/ruff check scripts/verify_alpaca_fixture_vertical.py tests/test_verify_alpaca_fixture_vertical.py apps/api/app/alpaca.py apps/api/tests/test_alpaca.py tests/test_quantlab_core_ingestion.py tests/test_quantlab_core_market_data.py",
+      "exit_code": 0,
+      "result": "All checks passed"
+    },
+    {
+      "check": "exact-range diff check",
+      "command": "rtk git diff --check HEAD^ HEAD",
+      "exit_code": 0,
+      "result": "Passed"
+    },
+    {
+      "check": "macOS ARM64 runtime acceptance",
+      "command": "rtk .venv/bin/python scripts/verify_macos_arm64.py --source-sha a0ffaaabc4aa3aec65aacd2c8d90df234442cef8",
+      "exit_code": 0,
+      "elapsed_seconds": 9.91,
+      "result": "Passed: optimizer, synthetic model load/inference, shared core, SQLite, DuckDB/Parquet, stored-market search, local API startup, persistence, and shutdown. APP_SOURCE_SHA and BUNDLE_SOURCE_SHA matched the recorded source SHA."
+    },
+    {
+      "check": "macOS ARM64 runtime acceptance initial sandbox attempt",
+      "command": "rtk .venv/bin/python scripts/verify_macos_arm64.py --source-sha a0ffaaabc4aa3aec65aacd2c8d90df234442cef8",
+      "exit_code": 1,
+      "result": "Sandbox denied ephemeral localhost socket binding before application assertions; the same check passed with approved local-network access."
+    }
+  ],
+  "pending": [
+    "Free Colab/Linux fixture vertical at this exact SHA",
+    "Colab static build and static-export validation",
+    "Targeted Colab Market Data browser/API fixture vertical",
+    "Recovered evidence archive with manifest, log, and SHA-256",
+    "Separate clean-runtime setup",
+    "Independent provider rights and corporate-action completeness review",
+    "Full Python suite/profile, full Ruff, full browser smoke, deterministic synthetic historical backtest, included-quota ARM64 CI, and packaged Mac browser acceptance"
+  ]
+}
