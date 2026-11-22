@@ -90,6 +90,14 @@ test("a refreshed history replaces a stale selection without revising an already
   assert.match(source, /if \(!rows\.some\(item => item\.id === selectedJobIdRef\.current\)\) \{\s*const nextSelected = rows\[0\]\?\.id \?\? null;\s*if \(selectedJobIdRef\.current !== nextSelected\) \{\s*selectedJobIdRef\.current = nextSelected;\s*selectedJobRevision\.current \+= 1;\s*setSelected\(nextSelected\);/);
 });
 
+test("a refreshed history removes comparison selections for missing or no-longer-completed runs", () => {
+  const source = readFileSync(new URL("./backtesting-panel.tsx", import.meta.url), "utf8");
+
+  assert.match(source, /const compareIdsRef = useRef\(compareIds\);/);
+  assert.match(source, /const nextCompareIds = compareIdsRef\.current\.filter\(id => rows\.some\(item => item\.id === id && item\.status === "completed"\)\);\s*if \(nextCompareIds\.length !== compareIdsRef\.current\.length\) \{\s*compareIdsRef\.current = nextCompareIds;\s*\+\+compareRequest\.current;\s*setComparing\(false\);\s*setComparison\(null\);\s*setCompareIds\(nextCompareIds\);/);
+  assert.doesNotMatch(source, /setCompareIds\(current => current\.filter\(/);
+});
+
 test("slow history requests do not overlap and invalidate every polling response", () => {
   const source = readFileSync(new URL("./backtesting-panel.tsx", import.meta.url), "utf8");
 

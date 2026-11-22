@@ -2158,6 +2158,132 @@ class ApiTest(unittest.TestCase):
             legacy_result["validation_mse"],
         )
 
+    def test_training_result_list_skips_damaged_persisted_record(self):
+        _, bundle, result = self._training_result_fixture()
+        imported_bundle = self.client.post(
+            "/api/models/import",
+            content=bundle,
+            headers={"Content-Type": "application/octet-stream"},
+        )
+        self.assertEqual(imported_bundle.status_code, 201, imported_bundle.text)
+        imported = self.client.post("/api/training-results/import", json=result)
+        self.assertEqual(imported.status_code, 201, imported.text)
+
+        engine = _engines[str((Path(self.temp_dir.name) / "quantlab.db").resolve())]
+        with Session(engine) as session:
+            stored = session.get(
+                main.ImportedTrainingResult, imported_bundle.json()["artifact_id"]
+            )
+            self.assertIsNotNone(stored)
+            stored.record_json = '{"artifact_id":"wrong","artifact_id":"wrong"}'
+            session.commit()
+
+        listed = self.client.get("/api/training-results")
+
+        self.assertEqual(listed.status_code, 200, listed.text)
+        self.assertEqual(listed.json(), [])
+
+    def test_training_result_list_skips_overflowing_persisted_float(self):
+        _, bundle, result = self._training_result_fixture()
+        imported_bundle = self.client.post(
+            "/api/models/import",
+            content=bundle,
+            headers={"Content-Type": "application/octet-stream"},
+        )
+        self.assertEqual(imported_bundle.status_code, 201, imported_bundle.text)
+        imported = self.client.post("/api/training-results/import", json=result)
+        self.assertEqual(imported.status_code, 201, imported.text)
+
+        engine = _engines[str((Path(self.temp_dir.name) / "quantlab.db").resolve())]
+        with Session(engine) as session:
+            stored = session.get(
+                main.ImportedTrainingResult, imported_bundle.json()["artifact_id"]
+            )
+            self.assertIsNotNone(stored)
+            stored.record_json = '{"validation_mse":1e9999}'
+            session.commit()
+
+        with self.assertLogs(main.logger, "WARNING") as logs:
+            listed = self.client.get("/api/training-results")
+
+        self.assertEqual(listed.status_code, 200, listed.text)
+        self.assertEqual(listed.json(), [])
+        self.assertIn(imported_bundle.json()["artifact_id"][:12], logs.output[0])
+        self.assertNotIn(imported_bundle.json()["artifact_id"], logs.output[0])
+        self.assertNotIn('"validation_mse"', logs.output[0])
+
+    def test_training_result_list_skips_record_manifest_row_mismatch(self):
+        _, bundle, result = self._training_result_fixture()
+        imported_bundle = self.client.post(
+            "/api/models/import",
+            content=bundle,
+            headers={"Content-Type": "application/octet-stream"},
+        )
+        self.assertEqual(imported_bundle.status_code, 201, imported_bundle.text)
+        imported = self.client.post("/api/training-results/import", json=result)
+        self.assertEqual(imported.status_code, 201, imported.text)
+
+        other_manifest = self.client.post(
+            "/api/training-dataset-manifests", json=self._synthetic_dataset_manifest()
+        )
+        self.assertEqual(other_manifest.status_code, 201, other_manifest.text)
+        other_manifest_sha256 = other_manifest.json()["sha256"]
+        engine = _engines[str((Path(self.temp_dir.name) / "quantlab.db").resolve())]
+        with Session(engine) as session:
+            stored = session.get(
+                main.ImportedTrainingResult, imported_bundle.json()["artifact_id"]
+            )
+            self.assertIsNotNone(stored)
+            stored.dataset_manifest_sha256 = other_manifest_sha256
+            session.commit()
+
+        with self.assertLogs(main.logger, "WARNING") as logs:
+            listed = self.client.get("/api/training-results")
+
+        self.assertEqual(listed.status_code, 200, listed.text)
+        self.assertEqual(listed.json(), [])
+        self.assertIn("dataset manifest does not match row", logs.output[0])
+
+    def test_training_result_list_degrades_for_malformed_persisted_manifest(self):
+        _, bundle, result = self._training_result_fixture()
+        imported_bundle = self.client.post(
+            "/api/models/import",
+            content=bundle,
+            headers={"Content-Type": "application/octet-stream"},
+        )
+        self.assertEqual(imported_bundle.status_code, 201, imported_bundle.text)
+        imported = self.client.post("/api/training-results/import", json=result)
+        self.assertEqual(imported.status_code, 201, imported.text)
+
+        manifest_sha256 = result["dataset_manifest_sha256"]
+        engine = _engines[str((Path(self.temp_dir.name) / "quantlab.db").resolve())]
+        with Session(engine) as session:
+            stored_manifest = session.get(main.TrainingDatasetManifest, manifest_sha256)
+            self.assertIsNotNone(stored_manifest)
+            original_manifest_json = stored_manifest.manifest_json
+        for malformed_manifest in ("[]", '{"provider":[]}'):
+            with self.subTest(manifest=malformed_manifest):
+                with Session(engine) as session:
+                    stored_manifest = session.get(
+                        main.TrainingDatasetManifest, manifest_sha256
+                    )
+                    self.assertIsNotNone(stored_manifest)
+                    stored_manifest.manifest_json = malformed_manifest
+                    session.commit()
+
+                listed = self.client.get("/api/training-results")
+
+                self.assertEqual(listed.status_code, 200, listed.text)
+                self.assertEqual(len(listed.json()), 1)
+                self.assertEqual(listed.json()[0]["rights_status"], "incomplete")
+
+                with Session(engine) as session:
+                    stored_manifest = session.get(
+                        main.TrainingDatasetManifest, manifest_sha256
+                    )
+                    stored_manifest.manifest_json = original_manifest_json
+                    session.commit()
+
     def test_provider_training_result_import_rejects_incomplete_rights_without_experiment(self):
         cases = [("legacy v1", {"rights_review_v2": False})]
         for scope in (

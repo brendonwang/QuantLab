@@ -6971,14 +6971,69 @@ def list_training_results(
     ).all()
     records = []
     for row in rows:
-        record = json.loads(row.record_json)
+        def omit(reason: str) -> None:
+            artifact_id = row.artifact_id
+            safe_artifact_id = (
+                artifact_id[:12]
+                if isinstance(artifact_id, str) and re.fullmatch(r"[0-9a-f]{64}", artifact_id)
+                else "invalid"
+            )
+            logger.warning(
+                "Omitting persisted training result artifact_id_prefix=%s: %s",
+                safe_artifact_id,
+                reason,
+            )
+
+        def reject_duplicate_keys(pairs):
+            record = {}
+            for key, value in pairs:
+                if key in record:
+                    raise ValueError("duplicate JSON key")
+                record[key] = value
+            return record
+
+        def reject_nonfinite_json_constant(_value: str):
+            raise ValueError("non-finite JSON value")
+
+        def parse_finite_float(value: str) -> float:
+            parsed = float(value)
+            if not isfinite(parsed):
+                raise ValueError("non-finite JSON value")
+            return parsed
+
+        try:
+            record = json.loads(
+                row.record_json,
+                object_pairs_hook=reject_duplicate_keys,
+                parse_constant=reject_nonfinite_json_constant,
+                parse_float=parse_finite_float,
+            )
+        except (RecursionError, TypeError, ValueError):
+            # A damaged local history entry must not make every valid imported result
+            # unavailable. It cannot be trusted enough to return, so omit it.
+            omit("invalid record JSON")
+            continue
+        if not isinstance(record, dict):
+            omit("record is not an object")
+            continue
+        if record.get("artifact_id") != row.artifact_id:
+            omit("record artifact does not match row")
+            continue
+        if record.get("dataset_manifest_sha256") != row.dataset_manifest_sha256:
+            omit("record dataset manifest does not match row")
+            continue
         manifest = session.get(TrainingDatasetManifest, row.dataset_manifest_sha256)
         rights_status = "incomplete"
         data_provider = None
         if manifest is not None:
             try:
                 manifest_payload = json.loads(manifest.manifest_json)
-                data_provider = manifest_payload.get("provider", "").casefold()
+                if not isinstance(manifest_payload, dict):
+                    raise ValueError("stored dataset manifest is not an object")
+                provider = manifest_payload.get("provider")
+                if not isinstance(provider, str):
+                    raise ValueError("stored dataset manifest provider is invalid")
+                data_provider = provider.casefold()
                 _, bundle = ModelBundleStore(Settings.from_env().models_dir).load(
                     row.artifact_id
                 )
