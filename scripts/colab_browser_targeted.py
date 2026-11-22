@@ -2988,6 +2988,7 @@ def mock_backtest_progress(page) -> dict[str, object]:
                                     "side": "buy",
                                     "requested_quantity": 2.0,
                                     "filled_quantity": 2.0,
+                                    "unfilled_quantity": 0.0,
                                     "fill_price": 101.25,
                                 },
                                 "fee": 0.02,
@@ -4101,9 +4102,12 @@ def check_backtest_progress(page, state: dict[str, object]) -> None:
         raise AssertionError("Drawdown chart hover does not match its accessible data row")
 
     fills = section.locator(".bt-chart").filter(
-        has=page.get_by_role("heading", name="Fill history", exact=False)
+        has=page.get_by_role("heading", name="Order outcomes", exact=False)
     )
     fill_row = fills.get_by_role("row").filter(has_text="QLTEST")
+    fills.get_by_role("region", name="Backtest order outcomes", exact=True).wait_for(
+        timeout=30000
+    )
     fill_cells = fill_row.locator("td").all_inner_texts()
     if fill_row.count() != 1 or fill_cells != [
         "2024-01-03",
@@ -4111,10 +4115,11 @@ def check_backtest_progress(page, state: dict[str, object]) -> None:
         "buy",
         "2.0000",
         "2.0000",
+        "0.0000",
         "101.25",
         "0.02",
     ]:
-        raise AssertionError("Fill history does not render its persisted synthetic trade")
+        raise AssertionError("Order outcomes do not render their persisted synthetic trade")
 
     strategy_id = str(state["strategy"]["id"])
     page.locator("#bt-strategy").select_option(strategy_id)
@@ -4521,6 +4526,9 @@ def check_research_models(
                 raise AssertionError("Synthetic forecast did not return a finite prediction")
             if not isclose(value, expected, rel_tol=1e-12, abs_tol=1e-12):
                 raise AssertionError("API forecast differs from quantlab_core inference")
+            inference.get_by_role("status").filter(has_text="Forecast ready ·").wait_for(
+                timeout=30000
+            )
             status_text = inference.get_by_role("status").inner_text()
             if not status_text.startswith("Forecast ready ·"):
                 raise AssertionError("Synthetic forecast omitted the live status announcement")
@@ -4555,7 +4563,12 @@ def check_research_models(
         first_prediction = run_forecast()
         assert_no_orders_or_targets()
         inference.get_by_label("ELIGIBILITY SOURCE").fill("changed synthetic browser fixture")
-        if inference.get_by_role("status").count():
+        inference.locator(".bt-status").wait_for(state="detached", timeout=30000)
+        if (
+            inference.get_by_role("status").count() != 1
+            or inference.get_by_role("status").inner_text().strip()
+            or inference.get_by_role("row").count()
+        ):
             raise AssertionError("Editing inference input left a stale forecast visible")
         inference.get_by_label("ELIGIBILITY SOURCE").fill("synthetic browser fixture")
 

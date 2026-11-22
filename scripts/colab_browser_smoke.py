@@ -1625,13 +1625,14 @@ def assert_completed_backtest_ui(page, job_id: int) -> str:
             state="visible", timeout=30000
         )
     fill_history = page.locator(".bt-chart").filter(
-        has=page.get_by_role("heading", name="Fill history")
+        has=page.get_by_role("heading", name="Order outcomes")
     )
-    fill_history.get_by_role("heading", name="Fill history").wait_for(timeout=30000)
-    if (
-        fill_history.locator("tbody tr").count() == 0
-        and not fill_history.get_by_text("No fills in this run.", exact=True).is_visible()
-    ):
+    fill_history.get_by_role("heading", name="Order outcomes").wait_for(timeout=30000)
+    if fill_history.locator("tbody tr").count():
+        fill_history.get_by_role("region", name="Backtest order outcomes", exact=True).wait_for(
+            timeout=30000
+        )
+    elif not fill_history.get_by_text("No fills in this run.", exact=True).is_visible():
         raise RuntimeError("Completed backtest showed neither fill rows nor its empty state.")
     export_path = page.get_by_role("link", name="Download JSON").get_attribute("href")
     if export_path is None or not export_path.endswith(f"/api/backtests/{job_id}/export"):

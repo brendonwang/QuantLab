@@ -597,13 +597,13 @@ def search(args: argparse.Namespace) -> dict[str, Any]:
     candidates_bytes = _read(args.candidates)
     if len(candidates_bytes) > 16 * 1024:
         raise ValueError("Candidate settings file must be at most 16 KiB.")
-    candidates = json.loads(candidates_bytes)
+    candidates = _load_json(candidates_bytes)
     if not isinstance(candidates, list) or not 1 <= len(candidates) <= 16:
         raise ValueError("Candidates must be a JSON array with 1 to 16 settings.")
     report_bytes = run_hyperparameter_search(
         job_bundle, dataset_manifest, args.data_directory, candidates
     )
-    report = json.loads(report_bytes)
+    report = _load_json(report_bytes)
     if not isinstance(report, dict):
         raise ValueError("Search report must be a JSON object.")
     training_job_sha256 = hashlib.sha256(make_training_job_bundle(job)).hexdigest()

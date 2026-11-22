@@ -319,7 +319,7 @@ export default function Home() {
                 <label htmlFor="strategy-model">FIVE-SESSION RETURN MODEL <span>OPTIONAL</span></label>
                 <select id="strategy-model" value={modelArtifactId} onChange={(event) => setModelArtifactId(event.target.value)} disabled={saving || actionBusy || eligibilityImporting || models === null}>
                   <option value="">Momentum baseline</option>
-                  {modelArtifactId && !models?.some((model) => model.artifact_id === modelArtifactId) && <option value={modelArtifactId}>Unlisted artifact · {modelArtifactId}</option>}
+                  {modelArtifactId && !models?.some((model) => model.artifact_id === modelArtifactId && model.target === "absolute_five_session_open_to_open_return") && <option value={modelArtifactId}>{models === null ? "Saved artifact (catalog not loaded)" : "Unavailable artifact"} · {modelArtifactId}</option>}
                   {(models ?? []).filter((model) => model.target === "absolute_five_session_open_to_open_return").map((model) => <option key={model.artifact_id} value={model.artifact_id}>{model.artifact_id} · {model.model_type} · registry v{model.registry_version}</option>)}
                 </select>
                 {modelsError && <div className="form-error" role="alert">{modelsError} <button type="button" className="market-button secondary" onClick={() => void loadModels()}>Retry model list</button></div>}

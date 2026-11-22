@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
+import { createRequire } from "node:module";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
+import { renderToStaticMarkup } from "react-dom/server";
+import ts from "typescript";
 import { marketDataErrorMessage } from "./market-data-errors.mjs";
 import { operatorRightsReviewCoverage } from "./market-data-provenance.mjs";
 
@@ -154,6 +157,60 @@ test("stored-symbol and corporate-action tables have identifying captions", () =
 
 test("stored-symbol actions identify the selected instrument", () => {
   assert.match(source, /aria-label=\{`Use \$\{instrument\.symbol\} as instrument symbol`\}/);
+});
+
+test("stored-symbol search reports matches only after the current request completes", async () => {
+  const start = source.indexOf("  async function searchStored(");
+  const end = source.indexOf("  async function loadStoredData(", start);
+  assert.ok(start >= 0 && end > start);
+  const handler = ts.transpileModule(`${source.slice(start, end)}\nsearchStored;`, {
+    compilerOptions: { target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+
+  for (const results of [[], [{ symbol: "SPY" }]]) {
+    let finishSearch;
+    const response = new Promise((resolve) => { finishSearch = resolve; });
+    const state = { didSearch: true, instruments: [{ symbol: "OLD" }], error: "old error" };
+    const searchStored = runInNewContext(handler, {
+      instrumentQuery: "SP",
+      storedSearchId: { current: 0 },
+      api: { searchStoredInstruments: () => response },
+      marketDataErrorMessage,
+      setDidSearch: (value) => { state.didSearch = value; },
+      setStoredInstruments: (value) => { state.instruments = value; },
+      setSearchError: (value) => { state.error = value; },
+    });
+
+    const pending = searchStored({ preventDefault() {} });
+    assert.equal(state.didSearch, false, "pending searches must not announce a result count");
+    assert.equal(state.instruments.length, 0, "previous matches must not remain during the new search");
+    assert.equal(state.error, "");
+    finishSearch(results);
+    await pending;
+    assert.equal(state.didSearch, true);
+    assert.equal(state.instruments, results);
+  }
+});
+
+test("stored-symbol search keeps an empty status region mounted before announcing results", () => {
+  const status = source.split("\n").find((line) => line.includes('role="status"') && line.includes("storedInstruments.length"));
+  assert.ok(status);
+  const compiled = ts.transpileModule(`exports.render = ({ didSearch, searchError, storedInstruments }) => <>${status.trim()}</>;`, {
+    compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS },
+  }).outputText;
+  const exports = {};
+  runInNewContext(compiled, { exports, require: createRequire(import.meta.url) });
+
+  for (const [didSearch, searchError, storedInstruments, message] of [
+    [false, "", [], ""],
+    [false, "", [{ symbol: "OLD" }], ""],
+    [true, "Search unavailable", [], ""],
+    [true, "", [], "No locally stored symbols matched this search."],
+    [true, "", [{ symbol: "SPY" }], "1 locally stored symbols matched."],
+  ]) {
+    const html = renderToStaticMarkup(exports.render({ didSearch, searchError, storedInstruments }));
+    assert.equal(html, `<p class="market-help" role="status">${message}</p>`);
+  }
 });
 
 test("provider action provenance is typed and rendered as escaped event fields", () => {

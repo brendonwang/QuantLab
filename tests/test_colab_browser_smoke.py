@@ -356,6 +356,20 @@ class ColabBrowserSmokeTests(unittest.TestCase):
             "Forecast changed after API restart",
         ):
             self.assertIn(expected, flow)
+        self.assertLess(
+            flow.index('filter(has_text="Forecast ready ·").wait_for('),
+            flow.index('status_text = inference.get_by_role("status").inner_text()'),
+        )
+        cleared_forecast = flow.split('fill("changed synthetic browser fixture")', 1)[1].split(
+            'fill("synthetic browser fixture")', 1
+        )[0]
+        for expected in (
+            'locator(".bt-status").wait_for(state="detached", timeout=30000)',
+            'get_by_role("status").count() != 1',
+            'get_by_role("status").inner_text().strip()',
+            'get_by_role("row").count()',
+        ):
+            self.assertIn(expected, cleared_forecast)
         self.assertNotIn("page.route(", flow)
 
     def test_targeted_research_models_imports_the_synthetic_comparison_after_restart(self):
@@ -3230,7 +3244,8 @@ class ColabBrowserSmokeTests(unittest.TestCase):
             '"middle", count // 2',
             '"late", count - 1',
             'check_hover_samples(',
-            'name="Fill history"',
+            'name="Order outcomes"',
+            'name="Backtest order outcomes", exact=True',
             '"No fills in this run."',
             '"Run provenance and execution assumptions", exact=True',
             '"Persisted provenance and execution assumptions for run #{job_id}"',
@@ -3411,9 +3426,11 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         self.assertRegex(
             source,
             r'fill_cells != \[\s*"2024-01-03",\s*"QLTEST",\s*"buy",\s*'
-            r'"2\.0000",\s*"2\.0000",\s*"101\.25",\s*"0\.02",\s*\]',
+            r'"2\.0000",\s*"2\.0000",\s*"0\.0000",\s*"101\.25",\s*"0\.02",\s*\]',
         )
-        self.assertIn('"Fill history does not render its persisted synthetic trade"', source)
+        self.assertIn('name="Order outcomes", exact=False', source)
+        self.assertIn('name="Backtest order outcomes", exact=True', source)
+        self.assertIn('"Order outcomes do not render their persisted synthetic trade"', source)
 
     def test_targeted_backtest_chart_hover_matches_accessible_table_rows(self):
         targeted = SCRIPT.parents[1] / "scripts" / "colab_browser_targeted.py"

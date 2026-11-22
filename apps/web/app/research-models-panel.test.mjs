@@ -10,6 +10,38 @@ import { hasInvalidInferenceSource } from "./inference-source.mjs";
 import { parseDatasetManifestBytes } from "./training-dataset-manifest.mjs";
 import { manifestProviderLabel } from "./training-result-provider.mjs";
 
+const compiledPanel = ts.transpileModule(readFileSync(new URL("./research-models-panel.tsx", import.meta.url), "utf8"), {
+  compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS, esModuleInterop: true },
+}).outputText;
+const require = createRequire(import.meta.url);
+function findPanelElement(node, predicate) {
+  if (Array.isArray(node)) return node.map(item => findPanelElement(item, predicate)).find(Boolean);
+  if (!isValidElement(node)) return undefined;
+  return predicate(node) ? node : findPanelElement(Object.values(node.props), predicate);
+}
+function createPanelRenderer(api) {
+  const state = [], refs = [];
+  let stateIndex = 0, refIndex = 0;
+  const module = { exports: {} };
+  new Function("require", "module", "exports", compiledPanel)(name => {
+    if (name === "./api-client") return { api };
+    if (name === "./section-heading") return { __esModule: true, default: ({ aside }) => aside };
+    if (name !== "react") return require(name);
+    return {
+      useState(initial) {
+        const index = stateIndex++;
+        if (!(index in state)) state[index] = initial;
+        return [state[index], value => { state[index] = typeof value === "function" ? value(state[index]) : value; }];
+      },
+      useRef(initial) { return refs[refIndex++] ??= { current: initial }; },
+      useCallback: callback => callback,
+      useEffect() {},
+    };
+  }, module, module.exports);
+  return () => { stateIndex = 0; refIndex = 0; return module.exports.default(); };
+}
+const settlePanel = () => new Promise(resolve => setImmediate(resolve));
+
 test("dataset manifest files must contain a UTF-8 JSON object", () => {
   const encode = value => new TextEncoder().encode(value).buffer;
 
@@ -41,16 +73,6 @@ test("historical models with incomplete rights stay out of new local-use actions
 });
 
 test("refreshed rights withhold cached and late-arriving feature importance", async () => {
-  const source = readFileSync(new URL("./research-models-panel.tsx", import.meta.url), "utf8");
-  const compiled = ts.transpileModule(source, {
-    compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS, esModuleInterop: true },
-  }).outputText;
-  const require = createRequire(import.meta.url);
-  const find = (node, predicate) => {
-    if (Array.isArray(node)) return node.map(item => find(item, predicate)).find(Boolean);
-    if (!isValidElement(node)) return undefined;
-    return predicate(node) ? node : find(Object.values(node.props), predicate);
-  };
   for (const deniedStatus of ["incomplete", "nonaffirmative"]) {
     for (const lateResponse of [false, true]) {
       let rightsStatus = "affirmative";
@@ -64,29 +86,10 @@ test("refreshed rights withhold cached and late-arriving feature importance", as
         listTrainingResults: async () => [],
         modelImportance: () => importanceResponse,
       };
-      const state = [], refs = [];
-      let stateIndex = 0, refIndex = 0;
-      const module = { exports: {} };
-      new Function("require", "module", "exports", compiled)(name => {
-        if (name === "./api-client") return { api };
-        if (name === "./section-heading") return { __esModule: true, default: ({ aside }) => aside };
-        if (name !== "react") return require(name);
-        return {
-          useState(initial) {
-            const index = stateIndex++;
-            if (!(index in state)) state[index] = initial;
-            return [state[index], value => { state[index] = typeof value === "function" ? value(state[index]) : value; }];
-          },
-          useRef(initial) { return refs[refIndex++] ??= { current: initial }; },
-          useCallback: callback => callback,
-          useEffect() {},
-        };
-      }, module, module.exports);
-      const render = () => { stateIndex = 0; refIndex = 0; return module.exports.default(); };
-      const settle = () => new Promise(resolve => setImmediate(resolve));
+      const render = createPanelRenderer(api);
       const refresh = async () => {
-        find(render(), element => element.props.className === "bt-refresh").props.onClick();
-        await settle();
+        findPanelElement(render(), element => element.props.className === "bt-refresh").props.onClick();
+        await settlePanel();
       };
       const assertWithheld = () => {
         const html = renderToStaticMarkup(render());
@@ -95,11 +98,11 @@ test("refreshed rights withhold cached and late-arriving feature importance", as
       };
       const importance = { method: "ridge_standardized_coefficient", features: [{ feature: "cached-sensitive-feature", value: 1, importance: 1, share: 1 }] };
       await refresh();
-      find(render(), element => element.type === "details" && element.props.children[0]?.props.children === "Feature importance · global · unverified")
+      findPanelElement(render(), element => element.type === "details" && element.props.children[0]?.props.children === "Feature importance · global · unverified")
         .props.onToggle({ currentTarget: { open: true } });
       if (!lateResponse) {
         resolveImportance(importance);
-        await settle();
+        await settlePanel();
         assert.match(renderToStaticMarkup(render()), /cached-sensitive-feature/);
       }
       rightsStatus = deniedStatus;
@@ -107,7 +110,7 @@ test("refreshed rights withhold cached and late-arriving feature importance", as
       assertWithheld();
       if (lateResponse) {
         resolveImportance(importance);
-        await settle();
+        await settlePanel();
         assertWithheld();
       }
     }
@@ -381,9 +384,38 @@ test("the inference form rejects invalid eligibility sources before calling the 
   assert.match(panel.slice(validation, predict), /setInferenceError\([\s\S]*?\);\s*return;/);
 });
 
-test("inference announces a concise status without live-annotating prediction rows", () => {
-  const panel = readFileSync(new URL("./research-models-panel.tsx", import.meta.url), "utf8");
+test("inference keeps a polite status mounted through progress, results, and input changes", async () => {
+  let resolveForecast;
+  const forecastResponse = new Promise(resolve => { resolveForecast = resolve; });
+  const render = createPanelRenderer({
+    listExperiments: async () => [],
+    listModels: async () => [{ artifact_id: "artifact", model_type: "ridge", rights_status: "affirmative", feature_columns: [], validation_mse: null }],
+    listActiveModels: async () => [],
+    listModelComparisons: async () => ({ reports: [] }),
+    listTrainingResults: async () => [],
+    predictWithModel: () => forecastResponse,
+  });
+  const inferenceSection = () => findPanelElement(render(), element => element.props["aria-label"] === "Local model inference");
+  const status = () => findPanelElement(inferenceSection(), element => element.props.role === "status");
+  assert.ok(status(), "The status must exist before a forecast starts");
+  assert.equal(status().props.children, "");
+  assert.equal(status().props["aria-live"], "polite");
+  assert.equal(status().props["aria-atomic"], "true");
 
-  assert.match(panel, /\{inference && <><p role="status">Forecast ready · \{inference\.predictions\.length\} predictions · provenance, eligibility, and freshness unverified · no orders created\.<\/p><div className="bt-status">/);
-  assert.doesNotMatch(panel, /\{inference && <div className="bt-status" role="status">/);
+  findPanelElement(render(), element => element.props.className === "bt-refresh").props.onClick();
+  await settlePanel();
+  for (const [id, value] of [["inference-model", "artifact"], ["inference-date", "2024-01-02"], ["inference-symbols", "SPY"], ["eligibility-source", "test universe"]]) {
+    findPanelElement(render(), element => element.props.id === id).props.onChange({ target: { value } });
+  }
+  findPanelElement(render(), element => element.type === "button" && element.props.children === "Run local forecast").props.onClick();
+  assert.equal(status().props.children, "Forecasting with the selected model…");
+  resolveForecast({ artifact_id: "artifact", model_type: "ridge", model_version: "1", target: "absolute_five_session_open_to_open_return", signal_session: "2024-01-02", eligibility_source: "test universe", predictions: [{ symbol: "SPY", expected_absolute_return_5d: 0.01234 }] });
+  await settlePanel();
+  assert.match(status().props.children, /Forecast ready · 1 predictions/);
+  assert.equal(findPanelElement(status(), element => element.type === "table"), undefined);
+  assert.match(renderToStaticMarkup(inferenceSection()), /1\.234%/);
+
+  findPanelElement(render(), element => element.props.id === "inference-symbols").props.onChange({ target: { value: "QQQ" } });
+  assert.equal(status().props.children, "");
+  assert.equal(findPanelElement(inferenceSection(), element => element.type === "table"), undefined);
 });

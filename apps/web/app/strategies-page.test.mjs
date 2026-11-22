@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import ts from "typescript";
 
 test("strategy list loading and empty states are announced to assistive technology", () => {
@@ -196,6 +198,32 @@ test("strategy model selector uses the dark form and focus styles", () => {
 
   assert.match(css, /\.form-panel input,\.form-panel select,\.form-panel textarea\{[^}]*color-scheme:dark/);
   assert.match(css, /\.form-panel input:focus,\.form-panel select:focus,\.form-panel textarea:focus\{border-color:#52735b\}/);
+});
+
+test("stored strategy artifacts keep accurate labels while the catalog loads or lacks a compatible model", () => {
+  const page = readFileSync(new URL("./page.tsx", import.meta.url), "utf8");
+  const selector = page.match(/<select id="strategy-model"[\s\S]*?<\/select>/)?.[0];
+  assert.ok(selector);
+  const compiled = ts.transpileModule(`(${selector});`, {
+    compilerOptions: { jsx: ts.JsxEmit.React, target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  const compatibleModel = { artifact_id: "stored-artifact", target: "absolute_five_session_open_to_open_return", model_type: "ridge", registry_version: 1 };
+  for (const [models, expectedLabel] of [
+    [null, "Saved artifact (catalog not loaded) · stored-artifact"],
+    [[], "Unavailable artifact · stored-artifact"],
+    [[{ ...compatibleModel, target: "other_target" }], "Unavailable artifact · stored-artifact"],
+    [[compatibleModel], "stored-artifact · ridge · registry v1"],
+  ]) {
+    const element = runInNewContext(compiled, {
+      React: { createElement },
+      modelArtifactId: "stored-artifact",
+      models,
+      saving: false, actionBusy: false, eligibilityImporting: false, setModelArtifactId() {},
+    });
+    const selectedLabel = renderToStaticMarkup(element).match(/<option[^>]*selected=""[^>]*>([^<]*)<\/option>/)?.[1];
+    assert.equal(selectedLabel, expectedLabel);
+    assert.equal(element.props.disabled, models === null);
+  }
 });
 
 test("Strategies imports exact operator-supplied CSV membership into the draft config", () => {

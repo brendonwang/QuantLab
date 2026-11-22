@@ -894,6 +894,97 @@ class ColabWorkflowValidationTests(unittest.TestCase):
 
             search_job.assert_not_called()
 
+    def test_search_rejects_ambiguous_json_before_compute_or_publication(self):
+        revision = "c" * 40
+        job_bundle = b"training job"
+        manifest = {"provider": "synthetic", "files": {"bars.parquet": "b" * 64}}
+        manifest_bytes = json.dumps(manifest).encode()
+        job = {
+            "job_id": "run-1",
+            "seed": 9,
+            "model": {"type": "ridge"},
+            "dataset": {"provider": "synthetic"},
+        }
+        report = {
+            "format": "quantlab-hyperparameter-search-synthetic-v1",
+            "data_status": "synthetic_only_not_market_evidence",
+            "job_id": job["job_id"],
+            "dataset_manifest_sha256": hashlib.sha256(manifest_bytes).hexdigest(),
+            "input_files_sha256": manifest["files"],
+            "seed": job["seed"],
+            "verification_status": "unverified",
+            "trials": [{"settings": {"alpha": 0.5}}],
+            "best_settings": {"alpha": 0.5},
+            "best_validation_mse": 0.25,
+        }
+        report_bytes = json.dumps(report).encode()
+        candidates_bytes = b'[{"alpha": 0.5}]'
+        cases = (
+            (candidates_bytes, report_bytes, None, True),
+            (b'[{"alpha": 0.9, "alpha": 0.5}]', report_bytes, "duplicate JSON key", False),
+            (b'[{"alpha": NaN}]', report_bytes, "invalid JSON constant: NaN", False),
+            (
+                candidates_bytes,
+                report_bytes.replace(
+                    b'"verification_status": "unverified"',
+                    b'"verification_status": "verified", "verification_status": "unverified"',
+                ),
+                "duplicate JSON key",
+                True,
+            ),
+            (
+                candidates_bytes,
+                report_bytes.replace(b'"best_validation_mse": 0.25', b'"extra": NaN'),
+                "invalid JSON constant: NaN",
+                True,
+            ),
+        )
+        for candidates_json, output_json, error, runner_called in cases:
+            with self.subTest(error=error, runner_called=runner_called):
+                with tempfile.TemporaryDirectory() as temporary:
+                    run_directory = Path(temporary)
+                    saved = {
+                        "model.qmodel": b"model",
+                        "training-result.json": b"result",
+                        "model-comparison.json": b"comparison",
+                        "dataset-manifest.json": manifest_bytes,
+                        "training-job.json": job_bundle,
+                        "source-revision.txt": (revision + "\n").encode(),
+                        "candidates.json": candidates_json,
+                    }
+                    for filename, contents in saved.items():
+                        (run_directory / filename).write_bytes(contents)
+                    args = WORKFLOWS.argparse.Namespace(
+                        source_revision=revision,
+                        run_directory=run_directory,
+                        data_directory=run_directory,
+                        candidates=run_directory / "candidates.json",
+                    )
+                    with (
+                        patch.object(
+                            WORKFLOWS, "_require_clean_source_revision", return_value=revision
+                        ),
+                        patch.object(
+                            WORKFLOWS, "_inputs", return_value=(job_bundle, manifest_bytes, job)
+                        ),
+                        patch.object(WORKFLOWS, "_validate_training_outputs"),
+                        patch.object(
+                            WORKFLOWS, "make_training_job_bundle", return_value=job_bundle
+                        ),
+                        patch.object(
+                            WORKFLOWS, "run_hyperparameter_search", return_value=output_json
+                        ) as search_job,
+                    ):
+                        if error is None:
+                            result = WORKFLOWS.search(args)
+                            self.assertEqual(result["verification_status"], "unverified")
+                        else:
+                            with self.assertRaisesRegex(ValueError, error):
+                                WORKFLOWS.search(args)
+                        self.assertEqual(search_job.called, runner_called)
+                    output_path = run_directory / "hyperparameter-search.json"
+                    self.assertEqual(output_path.exists(), error is None)
+
     def test_search_output_checks_license_revision_inputs_and_candidate(self):
         manifest = {
             "files": {"bars.parquet": "b" * 64},

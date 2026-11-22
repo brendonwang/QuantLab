@@ -37,6 +37,17 @@ test("mobile navigation keeps the active tab visible when the viewport becomes n
   assert.match(page, /window\.removeEventListener\("resize", syncMobileNavigation\)/);
 });
 
+test("mobile navigation keeps keyboard focus outlines inside its clipped scroll area", () => {
+  const css = readFileSync(new URL("./globals.css", import.meta.url), "utf8");
+  const focusRule = css.match(/\.mobile-nav a:focus-visible\s*\{([^}]*)\}/)?.[1];
+  assert.ok(focusRule);
+  const outlineWidth = Number(focusRule.match(/\boutline:\s*(\d+)px/)?.[1]);
+  const outlineOffset = Number(focusRule.match(/\boutline-offset:\s*(-?\d+)px/)?.[1]);
+
+  assert.ok(outlineWidth > 0);
+  assert.ok(outlineWidth + outlineOffset <= 0, "focus outline must fit inside the link bounds");
+});
+
 test("mobile navigation respects reduced-motion preferences", () => {
   assert.equal(mobileNavigationScrollBehavior(true), "auto");
   assert.equal(mobileNavigationScrollBehavior(false), "smooth");

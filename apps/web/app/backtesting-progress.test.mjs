@@ -29,6 +29,39 @@ test("unavailable performance metrics retain their labels alongside valid zero a
   assert.match(html, /<dt>Run-period profit \/ loss<\/dt><dd>\$-12\.50<\/dd>/);
 });
 
+test("unfilled order outcomes remain visible without inflating the executed-fill count", () => {
+  const source = readFileSync(new URL("./backtesting-panel.tsx", import.meta.url), "utf8");
+  const orderOutcomes = source.split("\n").find(line => line.includes("<h4>Order outcomes"));
+  assert.ok(orderOutcomes);
+  const compiled = ts.transpileModule(`exports.render = fills => (${orderOutcomes});`, {
+    compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS },
+  }).outputText;
+  const exports = {};
+  runInNewContext(compiled, { exports, require: createRequire(import.meta.url) });
+
+  for (const quantities of [[0, 3, 10], [0], []]) {
+    const fills = quantities.map((quantity, index) => ({
+      fill: { session: "2024-01-03", symbol: `STOCK${index}`, side: "buy", requested_quantity: 10,
+        filled_quantity: quantity, unfilled_quantity: 10 - quantity, fill_price: quantity ? 20 : null },
+      fee: 0,
+    }));
+    const html = renderToStaticMarkup(exports.render(fills));
+
+    assert.match(html, /<h4>Order outcomes /);
+    assert.ok(html.includes(`<span>${quantities.filter(quantity => quantity > 0).length} executed fills</span>`));
+    const rows = [...html.matchAll(/<tbody>(.*?)<\/tbody>/gs)].flatMap(([, body]) => [...body.matchAll(/<tr[^>]*>(.*?)<\/tr>/gs)].map(([, row]) => [...row.matchAll(/<td>(.*?)<\/td>/g)].map(([, cell]) => cell)));
+    assert.equal(rows.length, fills.length, "unfilled orders should retain their rows");
+    if (!fills.length) {
+      assert.match(html, /No fills in this run\./);
+      continue;
+    }
+    assert.match(html, /role="region" aria-label="Backtest order outcomes" tabindex="0"/);
+    assert.match(html, /Executed, partially executed, and unfilled orders recorded for this backtest/);
+    assert.match(html, /<th scope="col">UNFILLED SHARES<\/th>/);
+    assert.deepEqual(rows.map(cells => cells[5]), fills.map(row => row.fill.unfilled_quantity.toFixed(4)));
+  }
+});
+
 test("backtest progress distinguishes preparation and measurable simulation sessions", () => {
   const preparingJob = { status: "running", phase: "preparing" };
   const simulatingJob = { status: "running", phase: "simulating", completed_sessions: 3, total_sessions: 10 };
@@ -72,7 +105,7 @@ test("completed results expose persisted provenance and costs with a historical-
   assert.match(source, /currentArtifact\.manifest\.parameters\.commission_bps/);
   assert.match(source, /currentArtifact\.manifest\.parameters\.slippage_bps/);
   assert.match(source, /JSON\.stringify\(currentArtifact\.manifest\.parameters, null, 2\)/);
-  assert.match(source, /aria-label="Backtest fill history"[\s\S]*?FEE \(USD\)/);
+  assert.match(source, /aria-label="Backtest order outcomes"[\s\S]*?FEE \(USD\)/);
 });
 
 test("volume participation accepts decimal rates within the API range", () => {
@@ -93,7 +126,7 @@ test("wide Backtesting tables are named keyboard-scrollable regions", () => {
   assert.match(source, /aria-label=\{`\$\{label\} plotted values table`\}/);
   assert.match(source, /aria-label="Completed backtest comparison results"/);
   assert.match(source, /aria-label="Backtest provenance and execution assumptions"/);
-  assert.match(source, /aria-label="Backtest fill history"/);
+  assert.match(source, /aria-label="Backtest order outcomes"/);
   assert.match(styles, /\.backtesting-section \.table-scroll:focus-visible\{outline:2px solid var\(--green\);outline-offset:2px\}/);
 });
 
