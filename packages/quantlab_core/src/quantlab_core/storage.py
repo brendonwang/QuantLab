@@ -471,7 +471,9 @@ class ParquetMarketDataStore:
                 self._clear_snapshot_journal()
             return True
         if journal["had_snapshot"]:
-            if not self._parquet_path.exists() or not self._parquet_path.samefile(self._backup_path):
+            if not self._parquet_path.exists() or not self._parquet_path.samefile(
+                self._backup_path
+            ):
                 with tempfile.TemporaryDirectory(dir=self._parquet_path.parent) as directory:
                     previous = Path(directory) / "previous.parquet"
                     _link_or_copy(self._backup_path, previous)
@@ -511,7 +513,7 @@ class ParquetMarketDataStore:
                     _sync_path(journal)
                     os.replace(journal, self._journal_path)
                     _sync_path(self._parquet_path.parent)
-                # shortcut: external readers can see uncommitted Parquet; version snapshots for atomic visibility.
+                # shortcut: external readers can see uncommitted Parquet; the journal handles crashes.
                 os.replace(snapshot, self._parquet_path)
                 _sync_path(self._parquet_path.parent)
             except Exception as error:

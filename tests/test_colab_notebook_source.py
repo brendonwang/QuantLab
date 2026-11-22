@@ -9,7 +9,6 @@ from pathlib import Path
 from types import ModuleType, SimpleNamespace
 from unittest.mock import patch
 
-
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "colab_notebook_source.py"
 
 

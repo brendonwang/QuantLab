@@ -128,7 +128,8 @@ def make_plan(base_sha: str, source_sha: str, paths: list[str]) -> dict[str, Any
         for path in paths
     ):
         checks.append(
-            "Colab: focused workflow regressions, including tests/test_colab_notebook_setup.py for notebook changes and tests/test_colab_verification_plan.py for plan changes"
+            "Colab: notebook regressions (tests/test_colab_notebook_setup.py) and plan regressions "
+            "(tests/test_colab_verification_plan_git.py)"
         )
     if "quant-core" in tiers:
         checks.append("Colab: focused quantlab_core pytest files or node IDs")
