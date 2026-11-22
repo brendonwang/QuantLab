@@ -1,0 +1,61 @@
+{
+  "format": "quantlab-macos-focused-acceptance-v1",
+  "date": "2026-11-21",
+  "source_sha": "391c1407bc5caacba22b860ebbe91cbf63ea0cb4",
+  "base_sha": "ec02503719d884bab9ce90fbe5ab0e6398c36eef",
+  "runtime": {
+    "platform": "macOS",
+    "architecture": "arm64",
+    "node": "v24.6.0",
+    "python": "3.12.10"
+  },
+  "checks": [
+    {
+      "name": "change-based-plan",
+      "command": "rtk .venv/bin/python scripts/colab_verification_plan.py --base-sha ec02503719d884bab9ce90fbe5ab0e6398c36eef --source-sha 391c1407bc5caacba22b860ebbe91cbf63ea0cb4",
+      "status": "passed",
+      "selected_tiers": ["frontend", "backend"]
+    },
+    {
+      "name": "focused-frontend-node-tests",
+      "command": "rtk node --experimental-strip-types --test-concurrency=1 --test apps/web/app/backtesting-progress.test.mjs apps/web/app/backtesting-accessibility.test.mjs apps/web/app/market-data-accessibility.test.mjs apps/web/app/navigation-shell.test.mjs apps/web/app/strategies-page.test.mjs apps/web/app/research-models-panel.test.mjs",
+      "status": "passed",
+      "summary": "114 passed, 0 failed, 1.43 seconds"
+    },
+    {
+      "name": "web-typecheck",
+      "command": "rtk pnpm web:typecheck",
+      "status": "passed"
+    },
+    {
+      "name": "browser-harness-and-training-search-contracts",
+      "command": "rtk .venv/bin/python -m pytest -q tests/test_colab_browser_smoke.py tests/test_colab_workflows.py::ColabWorkflowValidationTests::test_search_rejects_ambiguous_json_before_compute_or_publication --durations=20",
+      "status": "passed",
+      "summary": "119 passed in 27.83 seconds; the slowest case was the existing registered-model backtest harness test at 23.79 seconds; 953 existing NumPy/exchange-calendars deprecation warnings"
+    },
+    {
+      "name": "scoped-ruff",
+      "command": "rtk .venv/bin/ruff check scripts/colab_browser_smoke.py scripts/colab_browser_targeted.py scripts/colab_workflows.py tests/test_colab_browser_smoke.py tests/test_colab_workflows.py",
+      "status": "passed"
+    },
+    {
+      "name": "exact-range-diff-check",
+      "command": "rtk git diff ec02503719d884bab9ce90fbe5ab0e6398c36eef 391c1407bc5caacba22b860ebbe91cbf63ea0cb4 --check",
+      "status": "passed"
+    }
+  ],
+  "pending_checks": [
+    "Colab static build and export validation",
+    "Colab targeted browser checks for Backtesting, Market Data, Strategies, Research / Models, and mobile navigation",
+    "Colab/Linux focused integration for the training search handoff",
+    "full serial pytest --durations=20 release gate",
+    "full Ruff release gate",
+    "full browser smoke release gate",
+    "deterministic synthetic historical backtest release gate",
+    "separate clean-runtime setup release gate",
+    "macOS ARM64 release acceptance and packaged browser walkthrough"
+  ],
+  "provider_rights_review": "pending; no live provider request or data was used",
+  "performance_claim": false,
+  "paid_infrastructure": false
+}
