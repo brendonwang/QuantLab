@@ -2421,6 +2421,15 @@ class ColabBrowserSmokeTests(unittest.TestCase):
                 self.assertEqual(TARGETED.configured_static_dir(), custom_dir.resolve())
             self.assertFalse(custom_dir.exists())
 
+            custom_dir.mkdir()
+            symlink_dir = Path(temporary) / "export-alias"
+            symlink_dir.symlink_to(custom_dir, target_is_directory=True)
+            with patch.dict(os.environ, {"QUANTLAB_STATIC_DIR": str(symlink_dir)}):
+                configured_symlink = TARGETED.configured_static_dir()
+            self.assertTrue(configured_symlink.is_symlink())
+            with self.assertRaisesRegex(SystemExit, "export directory is missing or invalid"):
+                TARGETED.require_static_export_bound_to_source(configured_symlink)
+
         with patch.dict(os.environ, {}, clear=True):
             self.assertEqual(
                 TARGETED.configured_static_dir(),

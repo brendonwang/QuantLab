@@ -72,7 +72,7 @@ def configured_static_dir() -> Path:
     )
     if not static_dir.is_absolute():
         static_dir = ROOT / static_dir
-    return static_dir
+    return static_dir.parent.resolve() / static_dir.name
 
 
 def read_static_source_revision(static_dir: Path) -> str:
