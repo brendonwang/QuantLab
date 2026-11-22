@@ -1,0 +1,70 @@
+{
+  "record_type": "quantlab-local-verification",
+  "recorded_on": "2026-11-21",
+  "current_source_sha": "144b18d5f775eb4e6c83a8bbd063f6aa9fadadba",
+  "runtime": {
+    "platform": "macOS ARM64",
+    "python": "3.12.10",
+    "pytest": "8.4.2",
+    "ruff": "0.17.0"
+  },
+  "runs": [
+    {
+      "source_sha": "47a42c4fbfc66bb88aae5c88c7dc3fb922706968",
+      "check": "focused pytest",
+      "command": "rtk .venv/bin/python -m pytest --durations=20 tests/test_quantlab_core_storage.py tests/test_quantlab_core_ingestion.py tests/test_quantlab_core_market_data.py tests/test_colab_workflows.py tests/test_colab_notebook_setup.py tests/test_colab_notebook_source.py tests/test_colab_verification_plan_git.py apps/api/tests/test_api.py::ApiTest::test_market_data_worker_rejects_stale_reviews_before_credential_lookup",
+      "exit_code": 0,
+      "result": "182 passed; serial; 13.47 seconds"
+    },
+    {
+      "source_sha": "47a42c4fbfc66bb88aae5c88c7dc3fb922706968",
+      "check": "scoped Ruff",
+      "command": "rtk .venv/bin/python -m ruff check apps/api/app/main.py apps/api/tests/test_api.py packages/quantlab_core/src/quantlab_core/ingestion.py packages/quantlab_core/src/quantlab_core/market_data.py packages/quantlab_core/src/quantlab_core/storage.py scripts/colab_notebook_source.py scripts/colab_verification_plan.py scripts/colab_workflows.py tests/test_colab_notebook_setup.py tests/test_colab_notebook_source.py tests/test_colab_verification_plan_git.py tests/test_colab_workflows.py tests/test_quantlab_core_ingestion.py tests/test_quantlab_core_market_data.py tests/test_quantlab_core_storage.py",
+      "exit_code": 1,
+      "result": "Four findings: two long storage lines, one long verification-planner string, and one import-spacing issue"
+    },
+    {
+      "source_sha": "9e0ca5cb0afccba45c34413a5a28837c06d10e91",
+      "check": "scoped Ruff",
+      "command": "rtk .venv/bin/python -m ruff check apps/api/app/main.py apps/api/tests/test_api.py packages/quantlab_core/src/quantlab_core/ingestion.py packages/quantlab_core/src/quantlab_core/market_data.py packages/quantlab_core/src/quantlab_core/storage.py scripts/colab_notebook_source.py scripts/colab_verification_plan.py scripts/colab_workflows.py tests/test_colab_notebook_setup.py tests/test_colab_notebook_source.py tests/test_colab_verification_plan_git.py tests/test_colab_workflows.py tests/test_quantlab_core_ingestion.py tests/test_quantlab_core_market_data.py tests/test_quantlab_core_storage.py",
+      "exit_code": 1,
+      "result": "One remaining 102-character storage comment"
+    },
+    {
+      "source_sha": "144b18d5f775eb4e6c83a8bbd063f6aa9fadadba",
+      "check": "focused pytest",
+      "command": "rtk .venv/bin/python -m pytest --durations=20 tests/test_quantlab_core_storage.py tests/test_quantlab_core_ingestion.py tests/test_quantlab_core_market_data.py tests/test_colab_workflows.py tests/test_colab_notebook_setup.py tests/test_colab_notebook_source.py tests/test_colab_verification_plan_git.py apps/api/tests/test_api.py::ApiTest::test_market_data_worker_rejects_stale_reviews_before_credential_lookup",
+      "exit_code": 0,
+      "result": "182 passed; serial; 12.69 seconds"
+    },
+    {
+      "source_sha": "144b18d5f775eb4e6c83a8bbd063f6aa9fadadba",
+      "check": "scoped Ruff",
+      "command": "rtk .venv/bin/python -m ruff check apps/api/app/main.py apps/api/tests/test_api.py packages/quantlab_core/src/quantlab_core/ingestion.py packages/quantlab_core/src/quantlab_core/market_data.py packages/quantlab_core/src/quantlab_core/storage.py scripts/colab_notebook_source.py scripts/colab_verification_plan.py scripts/colab_workflows.py tests/test_colab_notebook_setup.py tests/test_colab_notebook_source.py tests/test_colab_verification_plan_git.py tests/test_colab_workflows.py tests/test_quantlab_core_ingestion.py tests/test_quantlab_core_market_data.py tests/test_quantlab_core_storage.py",
+      "exit_code": 0,
+      "result": "All checks passed"
+    },
+    {
+      "source_sha": "144b18d5f775eb4e6c83a8bbd063f6aa9fadadba",
+      "check": "macOS ARM64 runtime acceptance",
+      "command": "rtk .venv/bin/python scripts/verify_macos_arm64.py --source-sha 144b18d5f775eb4e6c83a8bbd063f6aa9fadadba",
+      "exit_code": 1,
+      "result": "Initial sandbox attempt stopped at localhost socket bind with PermissionError; no application assertion ran"
+    },
+    {
+      "source_sha": "144b18d5f775eb4e6c83a8bbd063f6aa9fadadba",
+      "check": "macOS ARM64 runtime acceptance",
+      "command": "rtk .venv/bin/python scripts/verify_macos_arm64.py --source-sha 144b18d5f775eb4e6c83a8bbd063f6aa9fadadba",
+      "exit_code": 0,
+      "result": "Passed after authorized localhost access; 13.4 seconds; synthetic model inference, optimizer, SQLite, DuckDB/Parquet, API startup/restart/shutdown, and paper-trading persistence passed"
+    }
+  ],
+  "pending": [
+    "Full Python suite with pytest --durations=20 in free Colab",
+    "Full-repository Ruff release gate in free Colab",
+    "Colab/Linux focused integration and exact-SHA clean-runtime setup",
+    "Full browser smoke and synthetic historical backtest in free Colab",
+    "macOS ARM64 CI and packaged Chrome UI walkthrough",
+    "Colab source sync and evidence export until the user's credential update is complete"
+  ]
+}
