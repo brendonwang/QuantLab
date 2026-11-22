@@ -16,6 +16,32 @@ export async function fetchPaperAccountDetail<T extends { account: { id: string 
   return detail;
 }
 
+function validatePaperTargetAllocation(weights: unknown, cashWeight: unknown) {
+  // Match the server's one-trillionth reconciliation tolerance so a static UI
+  // fails closed when it receives a malformed or version-skewed target payload.
+  const reconciliationTolerance = 1e-12;
+  if (typeof weights !== "object" || weights == null || Array.isArray(weights)) {
+    throw new Error("Invalid target allocation");
+  }
+  let total = 0;
+  const normalizedSymbols = new Set<string>();
+  for (const [symbol, weight] of Object.entries(weights)) {
+    const normalizedSymbol = symbol.toUpperCase();
+    const validSymbol = symbol.length > 0
+      && symbol === symbol.trim()
+      && /^[\x00-\x7F]+$/.test(symbol)
+      && symbol.replaceAll(".", "").replaceAll("-", "").match(/^[A-Za-z0-9]+$/) != null;
+    if (!validSymbol || normalizedSymbols.has(normalizedSymbol) || typeof weight !== "number" || !Number.isFinite(weight) || weight < 0 || weight > 1) {
+      throw new Error("Invalid target allocation");
+    }
+    normalizedSymbols.add(normalizedSymbol);
+    total += weight;
+  }
+  if (!Number.isFinite(total) || typeof cashWeight !== "number" || !Number.isFinite(cashWeight) || cashWeight < 0 || cashWeight > 1 || Math.abs(total + cashWeight - 1) > reconciliationTolerance) {
+    throw new Error("Invalid target allocation");
+  }
+}
+
 export async function fetchPaperAccountTarget<T extends {
   account_id: string;
   weights: Record<string, number> | null;
@@ -34,6 +60,9 @@ export async function fetchPaperAccountTarget<T extends {
     ? target.rights_status !== "not_applicable"
     : target.rights_status !== "affirmative" && target.rights_status !== "synthetic_only_not_market_evidence")) {
     throw new Error("Target rights unavailable");
+  }
+  if (target?.weights != null && target.cash_weight != null) {
+    validatePaperTargetAllocation(target.weights, target.cash_weight);
   }
   return target;
 }

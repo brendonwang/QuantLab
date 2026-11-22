@@ -2429,7 +2429,10 @@ class ColabBrowserSmokeTests(unittest.TestCase):
 
         source = TARGETED_SCRIPT.read_text(encoding="utf-8")
         self.assertIn('platform.system() not in {"Linux", "Darwin"}', source)
-        self.assertIn("static_source_revision = read_static_source_revision(static_dir)", source)
+        self.assertIn(
+            "static_source_revision = require_static_export_bound_to_source(static_dir)",
+            source,
+        )
         self.assertIn('print(f"Static source revision: {static_source_revision}"', source)
 
     def test_targeted_runner_requires_a_full_lowercase_static_source_revision(self):
@@ -2453,6 +2456,67 @@ class ColabBrowserSmokeTests(unittest.TestCase):
             (static_dir / "marker-target").write_text("c" * 40, encoding="ascii")
             with self.assertRaisesRegex(SystemExit, "marker is missing or invalid"):
                 TARGETED.read_static_source_revision(static_dir)
+
+    def test_targeted_runner_binds_static_html_revision_to_exact_source(self):
+        source_sha = "a" * 40
+        with tempfile.TemporaryDirectory() as temporary:
+            static_dir = Path(temporary)
+            marker = static_dir / TARGETED.STATIC_SOURCE_REVISION_MARKER
+            index = static_dir / "index.html"
+            marker.write_text(source_sha + "\n", encoding="ascii")
+
+            with self.assertRaisesRegex(SystemExit, "index.html is missing or invalid"):
+                TARGETED.require_static_export_bound_to_source(static_dir)
+
+            index.write_text("", encoding="utf-8")
+            with self.assertRaisesRegex(SystemExit, "missing or ambiguous"):
+                TARGETED.require_static_export_bound_to_source(static_dir)
+
+            index.write_text(
+                '<meta name="quantlab-source-revision" content="' + source_sha + '">\n',
+                encoding="utf-8",
+            )
+            self.assertEqual(
+                TARGETED.require_static_export_bound_to_source(static_dir), source_sha
+            )
+
+            index.write_text(
+                '<meta name="other" name="quantlab-source-revision" '
+                'content="' + source_sha + '">\n',
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(SystemExit, "does not match its sidecar"):
+                TARGETED.require_static_export_bound_to_source(static_dir)
+
+            index.write_text(
+                '<meta name="quantlab-source-revision" content="' + source_sha + '">\n'
+                '<meta name="quantlab-source-revision" content="' + source_sha + '">\n',
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(SystemExit, "missing or ambiguous"):
+                TARGETED.require_static_export_bound_to_source(static_dir)
+
+            index.write_text(
+                '<meta name="quantlab-source-revision" content="' + "b" * 40 + '">\n',
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(SystemExit, "does not match its sidecar"):
+                TARGETED.require_static_export_bound_to_source(static_dir)
+
+            index.unlink()
+            target = static_dir / "index-target.html"
+            target.write_text(
+                '<meta name="quantlab-source-revision" content="' + source_sha + '">\n',
+                encoding="utf-8",
+            )
+            index.symlink_to(target)
+            with self.assertRaisesRegex(SystemExit, "index.html is missing or invalid"):
+                TARGETED.require_static_export_bound_to_source(static_dir)
+
+            symlinked_export = static_dir.parent / "symlinked-export"
+            symlinked_export.symlink_to(static_dir, target_is_directory=True)
+            with self.assertRaisesRegex(SystemExit, "export directory is missing or invalid"):
+                TARGETED.require_static_export_bound_to_source(symlinked_export)
 
     def test_targeted_manifest_uses_full_head_sha_and_checks_only_tracked_changes(self):
         source_sha = "a" * 40
@@ -2485,7 +2549,7 @@ class ColabBrowserSmokeTests(unittest.TestCase):
             with self.assertRaisesRegex(SystemExit, "full lowercase checked-out Git SHA"):
                 TARGETED.checked_out_source_sha()
 
-    def test_targeted_server_environment_removes_review_and_pins_manifest_code_revision(self):
+    def test_targeted_server_environment_removes_review_and_pins_code_revision(self):
         ambient = {
             "ALPACA_MARKET_DATA_RIGHTS_REVIEW_JSON": "configured review",
             "TIINGO_RIGHTS_REVIEW_JSON": "configured review",
@@ -2504,8 +2568,12 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         self.assertEqual(manifest_env["QUANTLAB_CODE_REVISION"], "a" * 40)
         self.assertEqual(default_env["QUANTLAB_CODE_REVISION"], "ambient revision")
         source = TARGETED_SCRIPT.read_text(encoding="utf-8")
-        self.assertIn("env = isolated_server_environment(", source)
-        self.assertIn("manifest_source_sha if args.manifest is not None else None", source)
+        self.assertIn("env = isolated_server_environment(checked_out_sha)", source)
+        compatibility_call = source.index(
+            "require_static_export_compatible(static_source_revision, checked_out_sha)"
+        )
+        manifest_branch = source.index("if args.manifest is not None:", compatibility_call)
+        self.assertLess(compatibility_call, manifest_branch)
 
     def test_targeted_manifest_allows_docs_only_changes_and_rejects_app_code_changes(self):
         with tempfile.TemporaryDirectory() as temporary:

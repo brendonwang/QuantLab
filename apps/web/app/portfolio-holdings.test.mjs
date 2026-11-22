@@ -114,6 +114,32 @@ test("target lookup stays account-scoped and accepts the endpoint's empty snapsh
   );
 });
 
+test("target lookup rejects malformed allocations before Portfolio can display them", async () => {
+  const target = overrides => fetchPaperAccountTarget("paper-account", async () => ({
+    account_id: "paper-account",
+    weights: { AAA: 0.25 },
+    cash_weight: 0.75,
+    rights_status: "synthetic_only_not_market_evidence",
+    ...overrides,
+  }));
+
+  for (const overrides of [
+    { weights: [] },
+    { weights: true },
+    { weights: { AAA: true }, cash_weight: 0.75 },
+    { weights: { AAA: Number.NaN }, cash_weight: 0.75 },
+    { weights: { AAA: -0.01 }, cash_weight: 1.01 },
+    { weights: { "bad symbol": 0.25 }, cash_weight: 0.75 },
+    { weights: { AAA: 0.25, aaa: 0.25 }, cash_weight: 0.5 },
+    { weights: { AAA: 0.8 }, cash_weight: 0.8 },
+  ]) {
+    await assert.rejects(target(overrides), /Invalid target allocation/);
+  }
+
+  const toleratedRoundoff = await target({ weights: { AAA: 0.6, BBB: 0.4000000000005 }, cash_weight: 0 });
+  assert.deepEqual(toleratedRoundoff.weights, { AAA: 0.6, BBB: 0.4000000000005 });
+});
+
 test("a forbidden target snapshot leaves the account's actual allocation available", async () => {
   const originalFetch = globalThis.fetch;
   globalThis.fetch = async () => new Response("target unavailable", { status: 403 });

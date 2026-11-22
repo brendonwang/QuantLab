@@ -13,6 +13,7 @@ import sys
 import tempfile
 import time
 import zipfile
+from html.parser import HTMLParser
 from pathlib import Path
 from urllib.error import URLError
 from urllib.parse import parse_qs, urlsplit
@@ -43,6 +44,25 @@ STATIC_COMPATIBILITY_PATHS = (
 )
 
 
+class SourceRevisionMetaParser(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__()
+        self.revisions: list[str | None] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag.lower() != "meta":
+            return
+        names = [name.lower() for name, _ in attrs]
+        name_values = [value for name, value in attrs if name.lower() == "name"]
+        if "quantlab-source-revision" not in name_values:
+            return
+        if len(set(names)) != len(names) or len(name_values) != 1:
+            self.revisions.append(None)
+            return
+        content_values = [value for name, value in attrs if name.lower() == "content"]
+        self.revisions.append(content_values[0] if len(content_values) == 1 else None)
+
+
 def configured_static_dir() -> Path:
     configured = os.environ.get("QUANTLAB_STATIC_DIR")
     static_dir = (
@@ -52,7 +72,7 @@ def configured_static_dir() -> Path:
     )
     if not static_dir.is_absolute():
         static_dir = ROOT / static_dir
-    return static_dir.resolve()
+    return static_dir
 
 
 def read_static_source_revision(static_dir: Path) -> str:
@@ -67,6 +87,26 @@ def read_static_source_revision(static_dir: Path) -> str:
         ) from error
     if not FULL_GIT_SHA.fullmatch(revision):
         raise SystemExit("Static export source revision must be a full lowercase Git SHA.")
+    return revision
+
+
+def require_static_export_bound_to_source(static_dir: Path) -> str:
+    if static_dir.is_symlink() or not static_dir.is_dir():
+        raise SystemExit("Static frontend export directory is missing or invalid.")
+    revision = read_static_source_revision(static_dir)
+    index = static_dir / "index.html"
+    if index.is_symlink() or not index.is_file():
+        raise SystemExit("Static frontend index.html is missing or invalid.")
+    try:
+        parser = SourceRevisionMetaParser()
+        parser.feed(index.read_text(encoding="utf-8"))
+        parser.close()
+    except (OSError, UnicodeError) as error:
+        raise SystemExit("Static frontend index.html is missing or invalid.") from error
+    if len(parser.revisions) != 1:
+        raise SystemExit("Static frontend source revision meta tag is missing or ambiguous.")
+    if parser.revisions[0] != revision:
+        raise SystemExit("Static frontend source revision meta tag does not match its sidecar.")
     return revision
 
 
@@ -5122,15 +5162,14 @@ def main() -> None:
         raise SystemExit("This targeted browser check supports Linux/Colab and macOS.")
 
     static_dir = configured_static_dir()
-    if not (static_dir / "index.html").is_file():
-        raise SystemExit(f"Static frontend index.html is missing: {static_dir}")
-    static_source_revision = read_static_source_revision(static_dir)
+    checked_out_sha = checked_out_source_sha()
+    static_source_revision = require_static_export_bound_to_source(static_dir)
+    require_static_export_compatible(static_source_revision, checked_out_sha)
     print(f"Static source revision: {static_source_revision}", flush=True)
     manifest_source_sha = None
     if args.manifest is not None:
         require_clean_tracked_worktree()
-        manifest_source_sha = checked_out_source_sha()
-        require_static_export_compatible(static_source_revision, manifest_source_sha)
+        manifest_source_sha = checked_out_sha
     responsive_metrics: dict[int, dict[str, object]] = {}
     mobile_navigation_checks: dict[str, object] = {}
 
@@ -5138,9 +5177,7 @@ def main() -> None:
 
     with tempfile.TemporaryDirectory(prefix="quantlab-targeted-browser-") as temporary:
         temporary_path = Path(temporary)
-        env = isolated_server_environment(
-            manifest_source_sha if args.manifest is not None else None
-        )
+        env = isolated_server_environment(checked_out_sha)
         env["QUANTLAB_DATA_DIR"] = str(temporary_path / "data")
         env["QUANTLAB_STATIC_DIR"] = str(static_dir)
         env["PYTHONPATH"] = os.pathsep.join(
