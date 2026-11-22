@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 import platform
+import re
 import socket
 import subprocess
 import tempfile
@@ -19,6 +20,8 @@ from urllib.parse import parse_qs, urlsplit
 from urllib.request import urlopen as health_urlopen
 
 ROOT = Path(__file__).resolve().parents[1]
+STATIC_SOURCE_REVISION_MARKER = "quantlab-source-revision.txt"
+FULL_GIT_SHA = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})\Z")
 START = date(2024, 1, 2)
 SESSION = date(2024, 1, 3)
 END = date(2024, 1, 4)
@@ -188,6 +191,16 @@ def assert_action_rejections_preserve_snapshot(database: Path) -> tuple[str, ...
         "alternate_symbol": "SPY.WS", "alternate_cusip": "987654321",
         "alternate_rate": 1,
     }
+    capital_gains_distribution = {
+        "id": "00000000-0000-0000-0000-000000000035",
+        "process_date": END.isoformat(),
+        "symbol": "SPY",
+        "cusip": "123456789",
+        "currency": "USD",
+        "ex_date": SESSION.isoformat(),
+        "long_term_rate": "0.12",
+        "short_term_rate": "0.03",
+    }
     scenarios = {
         "unsupported_dated_cash_merger": [{"cash_mergers": [unsupported_dated]}],
         "unsupported_undated_cash_merger": [{"cash_mergers": [unsupported_undated]}],
@@ -195,6 +208,31 @@ def assert_action_rejections_preserve_snapshot(database: Path) -> tuple[str, ...
             {"cash_dividends": [{key: value for key, value in action.items() if key != "ex_date"}]}
         ],
         "non_usd": [{"cash_dividends": [{**action, "currency": "EUR"}]}],
+        "capital-gains-non-usd": [
+            {
+                "capital_gains_distributions": [
+                    {**capital_gains_distribution, "currency": "EUR"}
+                ]
+            }
+        ],
+        "capital-gains-missing-rates": [
+            {
+                "capital_gains_distributions": [
+                    {
+                        key: value
+                        for key, value in capital_gains_distribution.items()
+                        if key not in {"long_term_rate", "short_term_rate"}
+                    }
+                ]
+            }
+        ],
+        "capital-gains-negative-rate": [
+            {
+                "capital_gains_distributions": [
+                    {**capital_gains_distribution, "long_term_rate": "-0.01"}
+                ]
+            }
+        ],
         "unit_split": [{"unit_splits": [unit_split]}],
         "duplicate": [
             {"cash_dividends": [action]}, {"cash_dividends": [action]},
@@ -301,16 +339,58 @@ def require_supported_browser_platform(system: str, machine: str) -> None:
         )
 
 
+def checked_out_source_sha() -> str:
+    revision = subprocess.run(
+        ["git", "rev-parse", "HEAD"],
+        cwd=ROOT,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+    if not FULL_GIT_SHA.fullmatch(revision):
+        raise RuntimeError("Could not resolve the checked-out source to a full Git SHA.")
+    return revision
+
+
+def require_clean_tracked_worktree() -> None:
+    status = subprocess.run(
+        ["git", "status", "--porcelain", "--untracked-files=no"],
+        cwd=ROOT,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+    if status:
+        raise RuntimeError(
+            "Fixture acceptance requires a clean tracked source checkout."
+        )
+
+
+def require_static_export_for_revision(static_dir: Path, source_sha: str) -> None:
+    if not FULL_GIT_SHA.fullmatch(source_sha):
+        raise ValueError("Static export requires a full lowercase source SHA.")
+    index = static_dir / "index.html"
+    marker = static_dir / STATIC_SOURCE_REVISION_MARKER
+    if static_dir.is_symlink() or not static_dir.is_dir():
+        raise RuntimeError("Static export directory is missing or is a symlink.")
+    if index.is_symlink() or not index.is_file():
+        raise RuntimeError("Static export index is missing or is a symlink.")
+    if marker.is_symlink() or not marker.is_file():
+        raise RuntimeError("Static export source revision marker is missing or is a symlink.")
+    try:
+        marker_revision = marker.read_text(encoding="ascii")
+    except UnicodeDecodeError as error:
+        raise RuntimeError("Static export source revision marker is invalid.") from error
+    if marker_revision != f"{source_sha}\n":
+        raise RuntimeError("Static export source revision does not match checkout HEAD.")
+
+
 def main() -> None:
     require_supported_browser_platform(platform.system(), platform.machine())
     static_dir = ROOT / "apps" / "web" / "out"
-    if not (static_dir / "index.html").is_file():
-        raise SystemExit("Build the static frontend before running this check.")
-    revision = subprocess.check_output(
-        ["git", "rev-parse", "HEAD"], cwd=ROOT, text=True
-    ).strip()
-    if len(revision) not in {40, 64} or any(char not in "0123456789abcdef" for char in revision):
-        raise RuntimeError("Could not resolve the checked-out source to a full Git SHA.")
+    revision = checked_out_source_sha()
+    require_clean_tracked_worktree()
+    require_static_export_for_revision(static_dir, revision)
 
     env = {
         "QUANTLAB_STATIC_DIR": str(static_dir),

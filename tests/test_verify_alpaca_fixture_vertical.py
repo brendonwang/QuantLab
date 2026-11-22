@@ -5,6 +5,7 @@ import tempfile
 import unittest
 from datetime import date, datetime, timezone
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 RUNNER_PATH = Path(__file__).resolve().parents[1] / "scripts" / "verify_alpaca_fixture_vertical.py"
@@ -15,6 +16,82 @@ SPEC.loader.exec_module(RUNNER)
 
 
 class AlpacaFixtureVerticalTests(unittest.TestCase):
+    def test_fixture_runner_requires_clean_tracked_worktree(self):
+        with patch.object(
+            RUNNER.subprocess,
+            "run",
+            return_value=SimpleNamespace(stdout=""),
+        ) as run:
+            RUNNER.require_clean_tracked_worktree()
+
+        self.assertEqual(
+            run.call_args.args[0],
+            ["git", "status", "--porcelain", "--untracked-files=no"],
+        )
+
+        with patch.object(
+            RUNNER.subprocess,
+            "run",
+            return_value=SimpleNamespace(stdout=" M apps/api/app/main.py\n"),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "clean tracked source checkout"):
+                RUNNER.require_clean_tracked_worktree()
+
+    def test_fixture_runner_requires_static_export_bound_to_checkout_sha(self):
+        source_sha = "a" * 40
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            static_dir = root / "out"
+            static_dir.mkdir()
+            index = static_dir / "index.html"
+            marker = static_dir / RUNNER.STATIC_SOURCE_REVISION_MARKER
+
+            with self.assertRaisesRegex(RuntimeError, "index is missing"):
+                RUNNER.require_static_export_for_revision(static_dir, source_sha)
+
+            index.write_text("<html></html>", encoding="utf-8")
+            with self.assertRaisesRegex(RuntimeError, "marker is missing"):
+                RUNNER.require_static_export_for_revision(static_dir, source_sha)
+
+            marker.write_text("A" * 40 + "\n", encoding="ascii")
+            with self.assertRaisesRegex(RuntimeError, "does not match checkout HEAD"):
+                RUNNER.require_static_export_for_revision(static_dir, source_sha)
+
+            marker.write_text("b" * 40 + "\n", encoding="ascii")
+            with self.assertRaisesRegex(RuntimeError, "does not match checkout HEAD"):
+                RUNNER.require_static_export_for_revision(static_dir, source_sha)
+
+            marker.write_text(source_sha + "\n", encoding="ascii")
+            RUNNER.require_static_export_for_revision(static_dir, source_sha)
+
+            marker.unlink()
+            marker.symlink_to(root / "marker-target")
+            (root / "marker-target").write_text(source_sha + "\n", encoding="ascii")
+            with self.assertRaisesRegex(RuntimeError, "marker is missing or is a symlink"):
+                RUNNER.require_static_export_for_revision(static_dir, source_sha)
+
+    def test_fixture_runner_rejects_symlinked_static_directory_or_index(self):
+        source_sha = "a" * 40
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            static_target = root / "static-target"
+            static_target.mkdir()
+            static_dir = root / "out"
+            static_dir.symlink_to(static_target, target_is_directory=True)
+            with self.assertRaisesRegex(RuntimeError, "directory is missing or is a symlink"):
+                RUNNER.require_static_export_for_revision(static_dir, source_sha)
+
+            static_dir.unlink()
+            static_dir.mkdir()
+            index_target = root / "index-target"
+            index_target.write_text("<html></html>", encoding="utf-8")
+            (static_dir / "index.html").symlink_to(index_target)
+            (static_dir / RUNNER.STATIC_SOURCE_REVISION_MARKER).write_text(
+                source_sha + "\n", encoding="ascii"
+            )
+            with self.assertRaisesRegex(RuntimeError, "index is missing or is a symlink"):
+                RUNNER.require_static_export_for_revision(static_dir, source_sha)
+
     def test_fixture_provider_review_stays_exact_nonaffirmative_v1(self):
         review = RUNNER.NONAFFIRMATIVE_TEST_REVIEW
         v1_rights = {
@@ -233,6 +310,9 @@ class AlpacaFixtureVerticalTests(unittest.TestCase):
             "unsupported_undated_cash_merger",
             "undatable",
             "non_usd",
+            "capital-gains-non-usd",
+            "capital-gains-missing-rates",
+            "capital-gains-negative-rate",
             "unit_split",
             "duplicate",
             "revised",
