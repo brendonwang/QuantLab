@@ -1,0 +1,32 @@
+{
+  "schema_version": 1,
+  "task": "T045",
+  "source_sha": "c3e2d556ff44ca3145ee39aa22c745315f9b5423",
+  "recorded_date": "2026-11-26",
+  "environment": {
+    "platform": "macOS ARM64",
+    "architecture": "arm64",
+    "node": "v24.6.0"
+  },
+  "checks": [
+    {
+      "name": "Strategies page and model-loading contracts",
+      "command": "node --test apps/web/app/strategies-page.test.mjs apps/web/app/strategy-model-loading.test.mjs",
+      "status": "passed",
+      "passed": 21,
+      "failed": 0,
+      "elapsed_milliseconds": 805.2
+    }
+  ],
+  "not_verified": [
+    "Colab/Linux static build and export validation",
+    "targeted Strategies browser flow",
+    "packaged macOS ARM64 browser acceptance",
+    "full Python suite and pytest duration profile",
+    "full Ruff and browser smoke",
+    "deterministic synthetic historical backtest",
+    "separate clean-runtime setup",
+    "included-quota macOS ARM64 CI"
+  ],
+  "scope_note": "Focused local UI contract tests only; no browser, Colab, provider, or broker action. T045 and independent release gates remain open."
+}
