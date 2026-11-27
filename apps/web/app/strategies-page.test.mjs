@@ -200,6 +200,12 @@ test("strategy model selector uses the dark form and focus styles", () => {
   assert.match(css, /\.form-panel input:focus,\.form-panel select:focus,\.form-panel textarea:focus\{border-color:#52735b\}/);
 });
 
+test("strategy model catalog loading is announced only in the Strategies section", () => {
+  const page = readFileSync(new URL("./page.tsx", import.meta.url), "utf8");
+
+  assert.match(page, /activeSection === "strategies" && models === null && !modelsError && <div className="config-help" role="status" aria-live="polite">Loading registered models…<\/div>/);
+});
+
 test("strategy model choices enforce rights and preserve blocked saved artifacts", () => {
   const page = readFileSync(new URL("./page.tsx", import.meta.url), "utf8");
   const selector = page.match(/<select id="strategy-model"[\s\S]*?<\/select>/)?.[0];

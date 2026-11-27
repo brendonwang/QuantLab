@@ -327,6 +327,7 @@ export default function Home() {
                   {modelArtifactId && (!selectedModel || !isBacktestEligibleModel(selectedModel)) && <option value={modelArtifactId} disabled={models !== null}>{models === null ? `Saved artifact (catalog not loaded) · ${modelArtifactId}` : `Unavailable artifact${selectedModel?.target === "absolute_five_session_open_to_open_return" ? ` · rights status ${selectedModel.rights_status}` : ""} · ${modelArtifactId}`}</option>}
                   {(models ?? []).filter(isBacktestEligibleModel).map((model) => <option key={model.artifact_id} value={model.artifact_id}>{model.artifact_id} · {model.model_type}{model.rights_status === "synthetic_only_not_market_evidence" ? " · synthetic only · not market evidence" : ""} · registry v{model.registry_version}</option>)}
                 </select>
+                {activeSection === "strategies" && models === null && !modelsError && <div className="config-help" role="status" aria-live="polite">Loading registered models…</div>}
                 {modelsError && <div className="form-error" role="alert">{modelsError} <button type="button" className="market-button secondary" onClick={() => void loadModels()}>Retry model list</button></div>}
                 <p className="config-help">Selected models use the exact registered artifact SHA-256. Model provenance is unverified; selection is explicit and does not follow the active model.</p>
                 <label htmlFor="strategy-eligibility-csv">POINT-IN-TIME MEMBERSHIP CSV <span>SESSION, SYMBOL</span></label>

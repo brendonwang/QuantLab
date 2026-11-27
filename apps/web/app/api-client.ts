@@ -21,6 +21,7 @@ export type BacktestManifest = {
   license_labels: string[];
   data_origins?: ("provider_api" | "operator_csv" | "synthetic_generated" | "unspecified")[];
   corporate_actions_statuses?: ("unknown" | "snapshot" | "verified")[];
+  operator_rights_attestations?: { status: "unverified"; review: RightsReview }[];
   parameters: { allocation_method?: string; [key: string]: unknown };
   events: { signal_session: string; execution_session: string; weights: Record<string, number>; cash_weight: number; actual_weights?: Record<string, number>; actual_cash_weight?: number; optimizer_diagnostics?: { expected_return_5d: number; expected_risk_5d: number; turnover_fraction: number | null; estimated_cost_fraction: number | null; actual_sector_exposure: Record<string, number> | null; target_sector_exposure: Record<string, number> | null; sector_classifications?: Record<string, Record<string, number>> | null }; signals: { symbol: string; expected_absolute_return_5d: number; expected_benchmark_return_5d: number; expected_excess_return_5d: number }[] }[];
 };

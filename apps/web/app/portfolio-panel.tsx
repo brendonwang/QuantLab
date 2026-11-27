@@ -63,9 +63,7 @@ function optimizerConstraintText(
     && Object.keys(constraints.sector_exposures).length > 0
     && diagnostics?.sector_classifications != null
     && Object.keys(diagnostics.sector_classifications).length > 0;
-  const noSectorCap = constraints.max_sector_exposure == null
-    && constraints.sector_exposures == null
-    && diagnostics?.sector_classifications == null;
+  const noSectorCap = constraints.max_sector_exposure == null;
   const sectorConstraint = noSectorCap
     ? "No sector cap"
     : constraints.max_sector_exposure != null && hasClassifications

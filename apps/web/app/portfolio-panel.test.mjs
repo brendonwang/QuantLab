@@ -128,6 +128,12 @@ test("portfolio labels liquidity and sector constraints unavailable when their i
   assert.match(source, /optimizerConstraintText\(targetOptimizerInputs, targetDiagnostics\)/);
 });
 
+test("portfolio reports no sector cap when exposure mappings exist without a cap", () => {
+  const source = readFileSync(new URL("./portfolio-panel.tsx", import.meta.url), "utf8");
+
+  assert.match(source, /const noSectorCap = constraints\.max_sector_exposure == null;/);
+});
+
 test("local account identifiers wrap inside the mobile metrics grid", () => {
   const styles = readFileSync(new URL("./globals.css", import.meta.url), "utf8");
 
