@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "task": "T042",
+  "source_sha": "af287d730bd7e434f24a884afc86ca617285f9e6",
+  "recorded_date": "2026-11-26",
+  "environment": {
+    "platform": "macOS ARM64",
+    "architecture": "arm64",
+    "node": "v24.6.0"
+  },
+  "checks": [
+    {
+      "name": "Dashboard UI contracts",
+      "command": "node --test apps/web/app/dashboard-backtest.test.mjs",
+      "status": "passed",
+      "passed": 15,
+      "failed": 0,
+      "elapsed_milliseconds": 147.7
+    }
+  ],
+  "not_verified": [
+    "Colab/Linux static build and Dashboard browser flow",
+    "packaged macOS ARM64 browser acceptance",
+    "full Python suite and pytest duration profile",
+    "full Ruff and browser smoke",
+    "deterministic synthetic historical backtest",
+    "separate clean-runtime setup",
+    "included-quota macOS ARM64 CI"
+  ],
+  "scope_note": "Focused local UI contract tests only; rendered Dashboard and independent release gates remain pending."
+}
