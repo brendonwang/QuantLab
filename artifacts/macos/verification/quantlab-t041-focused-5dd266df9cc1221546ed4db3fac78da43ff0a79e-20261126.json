@@ -1,0 +1,32 @@
+{
+  "schema_version": 1,
+  "task": "T041",
+  "source_sha": "5dd266df9cc1221546ed4db3fac78da43ff0a79e",
+  "recorded_date": "2026-11-26",
+  "environment": {
+    "platform": "macOS ARM64",
+    "architecture": "arm64",
+    "node": "v24.6.0"
+  },
+  "checks": [
+    {
+      "name": "application-shell navigation contracts",
+      "command": "node --test apps/web/app/navigation-shell.test.mjs",
+      "status": "passed",
+      "passed": 12,
+      "failed": 0,
+      "elapsed_milliseconds": 92.6
+    }
+  ],
+  "not_verified": [
+    "rendered responsive browser checks at 320px and 390px",
+    "Colab/Linux static build and section browser flows",
+    "packaged macOS ARM64 browser acceptance",
+    "full Python suite and pytest duration profile",
+    "full Ruff and browser smoke",
+    "deterministic synthetic historical backtest",
+    "separate clean-runtime setup",
+    "included-quota macOS ARM64 CI"
+  ],
+  "scope_note": "Focused local UI contract tests only; rendered browser and independent release gates remain pending."
+}
