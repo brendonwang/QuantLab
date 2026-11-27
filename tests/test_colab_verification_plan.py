@@ -7,6 +7,12 @@ from scripts.colab_verification_plan import make_plan, tier_for_path
 
 
 class VerificationPlanTests(unittest.TestCase):
+    WORKFLOW_CHECKS = (
+        "Colab: focused workflow regressions, including "
+        "tests/test_colab_notebook_setup.py for notebook changes and "
+        "tests/test_colab_verification_plan.py plus "
+        "tests/test_colab_verification_plan_git.py for plan changes"
+    )
     RELEASE_GATES = [
         "serial full Python suite with pytest --durations=20",
         "Ruff",
@@ -161,7 +167,7 @@ class VerificationPlanTests(unittest.TestCase):
         plan = make_plan("a" * 40, "b" * 40, ["colab/00_setup.ipynb"])
 
         self.assertIn(
-            "Colab: focused workflow regressions, including tests/test_colab_notebook_setup.py for notebook changes and tests/test_colab_verification_plan.py plus tests/test_colab_verification_plan_git.py for plan changes",
+            self.WORKFLOW_CHECKS,
             plan["checks"],
         )
         self.assertEqual(plan["skipped_checks_status"], "pending")
@@ -172,7 +178,7 @@ class VerificationPlanTests(unittest.TestCase):
         )
 
         self.assertIn(
-            "Colab: focused workflow regressions, including tests/test_colab_notebook_setup.py for notebook changes and tests/test_colab_verification_plan.py plus tests/test_colab_verification_plan_git.py for plan changes",
+            self.WORKFLOW_CHECKS,
             plan["checks"],
         )
         self.assertEqual(plan["skipped_checks_status"], "pending")
