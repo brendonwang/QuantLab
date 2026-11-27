@@ -1,0 +1,32 @@
+{
+  "schema_version": 1,
+  "task": "T047",
+  "source_sha": "5141c24c2c43d6ee2e3a57681dfab5a46813fd8e",
+  "recorded_date": "2026-11-26",
+  "environment": {
+    "platform": "macOS ARM64",
+    "architecture": "arm64",
+    "node": "v24.6.0"
+  },
+  "checks": [
+    {
+      "name": "Backtesting progress and accessibility contracts",
+      "command": "node --test apps/web/app/backtesting-progress.test.mjs apps/web/app/backtesting-accessibility.test.mjs",
+      "status": "passed",
+      "passed": 26,
+      "failed": 0,
+      "elapsed_milliseconds": 1267.6
+    }
+  ],
+  "not_verified": [
+    "Colab/Linux static build and export validation",
+    "targeted Backtesting browser flow",
+    "packaged macOS ARM64 browser acceptance",
+    "full Python suite and pytest duration profile",
+    "full Ruff and browser smoke",
+    "deterministic synthetic historical backtest",
+    "separate clean-runtime setup",
+    "included-quota macOS ARM64 CI"
+  ],
+  "scope_note": "Focused local UI contract tests only. No browser, Colab, provider, or broker action was performed. T047 and the independent release gates remain open."
+}
