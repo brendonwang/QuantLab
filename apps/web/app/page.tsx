@@ -13,6 +13,10 @@ import ResearchModelsPanel from "./research-models-panel";
 import SectionHeading from "./section-heading";
 import { documentNavigationScrollBehavior, focusNavigationTarget, horizontalNavigationScrollLeft, mobileNavigationScrollBehavior } from "./navigation-shell.mjs";
 
+const isBacktestEligibleModel = (model: RegisteredModel) =>
+  model.target === "absolute_five_session_open_to_open_return" &&
+  (model.rights_status === "affirmative" || model.rights_status === "synthetic_only_not_market_evidence");
+
 export default function Home() {
   const [health, setHealth] = useState<"loading" | "online" | "offline">("loading");
   const [strategies, setStrategies] = useState<Strategy[]>([]);
@@ -42,6 +46,7 @@ export default function Home() {
   const strategyRequest = useRef(0);
   const modelRequest = useRef(0);
   const sectionLabels = { overview: "Overview", strategies: "Strategies", "market-data": "Market Data", backtesting: "Backtesting", portfolio: "Portfolio", "paper-trading": "Paper Trading", "research-models": "Research / Models", settings: "Settings" };
+  const selectedModel = models?.find((model) => model.artifact_id === modelArtifactId);
   const focusNavigationTargetFromLink = (event: MouseEvent<HTMLElement>) => {
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     const link = (event.target as Element).closest<HTMLAnchorElement>("a[href^='#']");
@@ -319,8 +324,8 @@ export default function Home() {
                 <label htmlFor="strategy-model">FIVE-SESSION RETURN MODEL <span>OPTIONAL</span></label>
                 <select id="strategy-model" value={modelArtifactId} onChange={(event) => setModelArtifactId(event.target.value)} disabled={saving || actionBusy || eligibilityImporting || models === null}>
                   <option value="">Momentum baseline</option>
-                  {modelArtifactId && !models?.some((model) => model.artifact_id === modelArtifactId && model.target === "absolute_five_session_open_to_open_return") && <option value={modelArtifactId}>{models === null ? "Saved artifact (catalog not loaded)" : "Unavailable artifact"} · {modelArtifactId}</option>}
-                  {(models ?? []).filter((model) => model.target === "absolute_five_session_open_to_open_return").map((model) => <option key={model.artifact_id} value={model.artifact_id}>{model.artifact_id} · {model.model_type} · registry v{model.registry_version}</option>)}
+                  {modelArtifactId && (!selectedModel || !isBacktestEligibleModel(selectedModel)) && <option value={modelArtifactId} disabled={models !== null}>{models === null ? `Saved artifact (catalog not loaded) · ${modelArtifactId}` : `Unavailable artifact${selectedModel?.target === "absolute_five_session_open_to_open_return" ? ` · rights status ${selectedModel.rights_status}` : ""} · ${modelArtifactId}`}</option>}
+                  {(models ?? []).filter(isBacktestEligibleModel).map((model) => <option key={model.artifact_id} value={model.artifact_id}>{model.artifact_id} · {model.model_type}{model.rights_status === "synthetic_only_not_market_evidence" ? " · synthetic only · not market evidence" : ""} · registry v{model.registry_version}</option>)}
                 </select>
                 {modelsError && <div className="form-error" role="alert">{modelsError} <button type="button" className="market-button secondary" onClick={() => void loadModels()}>Retry model list</button></div>}
                 <p className="config-help">Selected models use the exact registered artifact SHA-256. Model provenance is unverified; selection is explicit and does not follow the active model.</p>

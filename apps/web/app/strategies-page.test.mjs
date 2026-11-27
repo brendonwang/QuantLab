@@ -200,30 +200,52 @@ test("strategy model selector uses the dark form and focus styles", () => {
   assert.match(css, /\.form-panel input:focus,\.form-panel select:focus,\.form-panel textarea:focus\{border-color:#52735b\}/);
 });
 
-test("stored strategy artifacts keep accurate labels while the catalog loads or lacks a compatible model", () => {
+test("strategy model choices enforce rights and preserve blocked saved artifacts", () => {
   const page = readFileSync(new URL("./page.tsx", import.meta.url), "utf8");
   const selector = page.match(/<select id="strategy-model"[\s\S]*?<\/select>/)?.[0];
+  const eligibility = page.match(/const isBacktestEligibleModel = \(model: RegisteredModel\) =>[\s\S]*?;\n/)?.[0];
   assert.ok(selector);
-  const compiled = ts.transpileModule(`(${selector});`, {
+  assert.ok(eligibility);
+  const compiled = ts.transpileModule(`${eligibility}\n(${selector});`, {
     compilerOptions: { jsx: ts.JsxEmit.React, target: ts.ScriptTarget.ES2022 },
   }).outputText;
-  const compatibleModel = { artifact_id: "stored-artifact", target: "absolute_five_session_open_to_open_return", model_type: "ridge", registry_version: 1 };
-  for (const [models, expectedLabel] of [
-    [null, "Saved artifact (catalog not loaded) · stored-artifact"],
-    [[], "Unavailable artifact · stored-artifact"],
-    [[{ ...compatibleModel, target: "other_target" }], "Unavailable artifact · stored-artifact"],
-    [[compatibleModel], "stored-artifact · ridge · registry v1"],
+  const compatibleModel = { target: "absolute_five_session_open_to_open_return", model_type: "ridge", registry_version: 1 };
+  const providerModel = { ...compatibleModel, artifact_id: "provider-model", rights_status: "affirmative" };
+  const syntheticModel = { ...compatibleModel, artifact_id: "synthetic-model", rights_status: "synthetic_only_not_market_evidence" };
+  const renderSelector = (models, modelArtifactId = "stored-artifact") => runInNewContext(compiled, {
+    React: { createElement },
+    modelArtifactId,
+    selectedModel: models?.find((model) => model.artifact_id === modelArtifactId),
+    models,
+    saving: false, actionBusy: false, eligibilityImporting: false, setModelArtifactId() {},
+  });
+  const options = (element) => [...renderToStaticMarkup(element).matchAll(/<option([^>]*)>([^<]*)<\/option>/g)].map(([, attributes, label]) => ({ attributes, label, value: attributes.match(/value="([^"]*)"/)?.[1] ?? "" }));
+
+  for (const [models, expectedLabel, fallbackDisabled] of [
+    [null, "Saved artifact (catalog not loaded) · stored-artifact", false],
+    [[], "Unavailable artifact · stored-artifact", true],
+    [[{ ...providerModel, target: "other_target" }], "Unavailable artifact · provider-model", true],
+    [[providerModel], "provider-model · ridge · registry v1", false],
   ]) {
-    const element = runInNewContext(compiled, {
-      React: { createElement },
-      modelArtifactId: "stored-artifact",
-      models,
-      saving: false, actionBusy: false, eligibilityImporting: false, setModelArtifactId() {},
-    });
-    const selectedLabel = renderToStaticMarkup(element).match(/<option[^>]*selected=""[^>]*>([^<]*)<\/option>/)?.[1];
-    assert.equal(selectedLabel, expectedLabel);
+    const element = renderSelector(models, models?.length && models[0].artifact_id === "provider-model" ? "provider-model" : "stored-artifact");
+    const renderedOptions = options(element);
+    const selected = renderedOptions.find((option) => option.attributes.includes('selected=""'));
+    assert.equal(selected?.label, expectedLabel);
+    assert.equal(Boolean(selected?.attributes.includes('disabled=""')), fallbackDisabled);
     assert.equal(element.props.disabled, models === null);
   }
+
+  const blockedModel = { ...compatibleModel, artifact_id: "blocked-model", rights_status: "incomplete" };
+  const nonaffirmativeModel = { ...compatibleModel, artifact_id: "nonaffirmative-model", rights_status: "nonaffirmative" };
+  const wrongTargetModel = { ...providerModel, artifact_id: "wrong-target-model", target: "other_target" };
+  const catalogOptions = options(renderSelector([providerModel, syntheticModel, blockedModel, nonaffirmativeModel, wrongTargetModel], "blocked-model"));
+  const blockedFallback = catalogOptions.find((option) => option.value === "blocked-model");
+
+  assert.equal(blockedFallback?.label, "Unavailable artifact · rights status incomplete · blocked-model");
+  assert.match(blockedFallback?.attributes ?? "", /disabled=""/);
+  assert.match(blockedFallback?.attributes ?? "", /selected=""/);
+  assert.deepEqual(catalogOptions.filter((option) => option.value && option.value !== "blocked-model").map((option) => option.value), ["provider-model", "synthetic-model"]);
+  assert.equal(catalogOptions.find((option) => option.value === "synthetic-model")?.label, "synthetic-model · ridge · synthetic only · not market evidence · registry v1");
 });
 
 test("Strategies imports exact operator-supplied CSV membership into the draft config", () => {
