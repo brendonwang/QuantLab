@@ -1,0 +1,32 @@
+{
+  "schema_version": 1,
+  "task": "T043",
+  "source_sha": "dfd528abb999c00e3edcfce4eb6617298a50b3e1",
+  "recorded_date": "2026-11-26",
+  "environment": {
+    "platform": "macOS ARM64",
+    "architecture": "arm64",
+    "node": "v24.6.0"
+  },
+  "checks": [
+    {
+      "name": "Market Data UI contracts",
+      "command": "node --test apps/web/app/market-data-polling.test.mjs apps/web/app/market-data-pending.test.mjs apps/web/app/market-data-accessibility.test.mjs apps/web/app/market-data-errors.test.mjs",
+      "status": "passed",
+      "passed": 37,
+      "failed": 0,
+      "elapsed_milliseconds": 659.0
+    }
+  ],
+  "not_verified": [
+    "Colab/Linux static build and export validation",
+    "targeted Market Data browser/API flow",
+    "packaged macOS ARM64 browser acceptance",
+    "full Python suite and pytest duration profile",
+    "full Ruff and browser smoke",
+    "deterministic synthetic historical backtest",
+    "separate clean-runtime setup",
+    "included-quota macOS ARM64 CI"
+  ],
+  "scope_note": "Focused local UI contract tests only. No provider call, browser, or Colab execution. T043, T021/T026 rights requirements, and independent release gates remain open."
+}
