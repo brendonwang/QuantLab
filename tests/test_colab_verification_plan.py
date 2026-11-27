@@ -161,7 +161,18 @@ class VerificationPlanTests(unittest.TestCase):
         plan = make_plan("a" * 40, "b" * 40, ["colab/00_setup.ipynb"])
 
         self.assertIn(
-            "Colab: focused workflow regressions, including tests/test_colab_notebook_setup.py for notebook changes and tests/test_colab_verification_plan.py for plan changes",
+            "Colab: focused workflow regressions, including tests/test_colab_notebook_setup.py for notebook changes and tests/test_colab_verification_plan.py plus tests/test_colab_verification_plan_git.py for plan changes",
+            plan["checks"],
+        )
+        self.assertEqual(plan["skipped_checks_status"], "pending")
+
+    def test_verification_plan_change_selects_both_plan_regression_suites(self):
+        plan = make_plan(
+            "a" * 40, "b" * 40, ["scripts/colab_verification_plan.py"]
+        )
+
+        self.assertIn(
+            "Colab: focused workflow regressions, including tests/test_colab_notebook_setup.py for notebook changes and tests/test_colab_verification_plan.py plus tests/test_colab_verification_plan_git.py for plan changes",
             plan["checks"],
         )
         self.assertEqual(plan["skipped_checks_status"], "pending")

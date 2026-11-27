@@ -365,6 +365,7 @@ def _rights_display_status(review: Any) -> str:
         if _has_affirmative_v2_rights(
             review,
             "personal_research_allowed",
+            "source_retention_allowed",
             "derived_artifacts_allowed",
             "local_visualization_allowed",
         )

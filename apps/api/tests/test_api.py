@@ -1271,6 +1271,16 @@ class ApiTest(unittest.TestCase):
 
         self.assertEqual(progress_at_completion, [("simulating", 0, 20)])
 
+    def test_local_rights_status_requires_retention_but_not_cloud_processing(self):
+        review = _versioned_rights_review(
+            {}, source_retention_allowed=True, derived_artifacts_allowed=True,
+            cloud_processing_allowed=False,
+        )
+        self.assertEqual(main._rights_display_status(review), "affirmative")
+
+        review["source_retention_allowed"] = False
+        self.assertEqual(main._rights_display_status(review), "nonaffirmative")
+
     def test_market_data_worker_rejects_stale_reviews_before_credential_lookup(self):
         main._worker_stop.set()
         main._worker.join()

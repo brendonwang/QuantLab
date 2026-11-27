@@ -57,7 +57,7 @@ def export_smoke(source_revision: str, output_directory: Path) -> dict[str, obje
     from quantlab_core.training_job import SYNTHETIC_RETRIEVAL
 
     sessions = xnys_sessions(date(2022, 1, 3), date(2024, 12, 31))
-    data_sessions = sessions[:337]
+    data_sessions = sessions[:338]
     training_temporary = tempfile.TemporaryDirectory(
         prefix=f".{output_directory.name}-inputs-", dir=parent
     )

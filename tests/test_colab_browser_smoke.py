@@ -30,6 +30,7 @@ from quantlab_core import (
     build_point_in_time_features,
     estimate_5d_covariance_with_inputs,
     input_bars_sha256,
+    load_model_bundle,
     make_training_job_bundle,
     momentum_baseline_predictions,
     next_xnys_session,
@@ -2344,6 +2345,29 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         self.assertIn("\"performance_claim\": False", exporter)
         self.assertIn("synthetic import remains unverified", exporter)
         self.assertIn("\"training_result_sha256\"", exporter)
+
+    def test_synthetic_model_export_includes_declared_development_end(self):
+        spec = importlib.util.spec_from_file_location(
+            "export_synthetic_model_smoke", SCRIPT.parent / "export_synthetic_model_smoke.py"
+        )
+        self.assertIsNotNone(spec)
+        self.assertIsNotNone(spec.loader)
+        exporter = importlib.util.module_from_spec(spec)
+        with patch.dict("sys.modules", {"colab_browser_smoke": SMOKE}):
+            spec.loader.exec_module(exporter)
+
+        revision = "a" * 40
+        with tempfile.TemporaryDirectory() as temporary:
+            output = Path(temporary) / "synthetic-smoke"
+            with patch.object(exporter, "checked_out_source_revision", return_value=revision):
+                exporter.export_smoke(revision, output)
+
+            dataset_manifest = json.loads((output / "dataset-manifest.json").read_text())
+            _, bundle_metadata = load_model_bundle((output / "model.qmodel").read_bytes())
+            self.assertEqual(
+                dataset_manifest["generator"]["sessions"][-1],
+                bundle_metadata["training_job"]["dataset"]["development_end"],
+            )
 
     def test_targeted_backtest_mock_lists_jobs_before_any_submission(self):
         routes = {}

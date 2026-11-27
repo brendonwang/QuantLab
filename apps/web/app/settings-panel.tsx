@@ -363,7 +363,7 @@ export default function SettingsPanel() {
         {logRefreshError && <p className="error-banner" role="alert">{logRefreshError} Showing the last successful diagnostics and service log; they may be stale.</p>}
         {logClearError && <p className="error-banner" role="alert">{logClearError}</p>}
         {logClearStatus && <p className="settings-state" role="status">{logClearStatus}</p>}
-        {diagnostics.log.lines.length ? <pre className="settings-log">{diagnostics.log.lines.join("\n")}</pre> : <p className="settings-state">No service log has been written yet.</p>}
+        {diagnostics.log.lines.length ? <pre className="settings-log" role="region" aria-label="Latest 100 service log lines" tabIndex={0}>{diagnostics.log.lines.join("\n")}</pre> : <p className="settings-state">No service log has been written yet.</p>}
       </section>
     </>}
   </section>;

@@ -43,6 +43,12 @@ test("storage table scroll region has a visible keyboard focus cue", () => {
   assert.match(styles, /\.settings-section \.table-scroll:focus-visible\{outline:2px solid var\(--green\);outline-offset:2px\}/);
 });
 
+test("recent service log is a named, keyboard-scrollable region with a focus cue", () => {
+  assert.match(source, /<pre className="settings-log" role="region" aria-label="Latest 100 service log lines" tabIndex=\{0\}>\{diagnostics\.log\.lines\.join\("\\n"\)\}<\/pre>/);
+  const styles = readFileSync(new URL("./globals.css", import.meta.url), "utf8");
+  assert.match(styles, /\.settings-section \.settings-log:focus-visible\{outline:2px solid var\(--green\);outline-offset:2px\}/);
+});
+
 test("missing paper risk settings leave diagnostics visible and risk editing disabled", () => {
   assert.match(source, /maxSymbolWeight === null \? "Unavailable"/);
   assert.match(source, /Paper trading remains blocked until this risk limit is restored\./);
