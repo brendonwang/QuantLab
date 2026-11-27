@@ -21,7 +21,7 @@ from datetime import date, timedelta
 from pathlib import Path
 from urllib.error import URLError
 from urllib.parse import urlsplit
-from urllib.request import Request, urlopen
+from urllib.request import ProxyHandler, Request, build_opener
 
 from quantlab_core import (
     MAX_MODEL_BUNDLE_BYTES,
@@ -35,6 +35,8 @@ from quantlab_core import (
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE_SHA = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})\Z")
 MAX_TRAINING_ARTIFACT_BYTES = 64 * 1024
+# These checks target loopback only; environment proxies must not redirect them.
+urlopen = build_opener(ProxyHandler({})).open
 
 
 def _request(

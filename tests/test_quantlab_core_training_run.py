@@ -627,6 +627,29 @@ class TrainingRunTests(unittest.TestCase):
         self.assertTrue(all(bar.rights_review_json == review for bar in bars))
         self.assertNotIn("rights_review_json", FEATURE_COLUMNS)
 
+        mismatched_review = review.replace("Tiingo", "Alpaca")
+        pl.read_parquet(bars_path).with_columns(
+            pl.lit(mismatched_review, dtype=pl.String).alias("rights_review_json")
+        ).write_parquet(bars_path)
+        mismatched_manifest = make_training_dataset_manifest(
+            self.directory,
+            provider="tiingo",
+            provider_plan="eligible test plan",
+            eligibility_source="point-in-time fixture membership",
+            terms_url="https://app.tiingo.com/tos/",
+            reviewed_on=date.today(),
+            source_retention_allowed=True,
+            derived_artifacts_allowed=True,
+            cloud_processing_allowed=True,
+            personal_research_allowed=True,
+            local_visualization_allowed=True,
+            redistribution_allowed=True,
+        )
+        with self.assertRaisesRegex(ValueError, "rights review provider"):
+            _load_training_inputs(
+                _job(mismatched_manifest), mismatched_manifest, self.directory
+            )
+
         pl.read_parquet(bars_path).with_columns(
             pl.lit('{"provider": NaN}', dtype=pl.String).alias("rights_review_json")
         ).write_parquet(bars_path)

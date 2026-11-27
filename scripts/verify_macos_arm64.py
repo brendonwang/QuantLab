@@ -14,7 +14,7 @@ import time
 from datetime import date
 from pathlib import Path
 from urllib.error import HTTPError, URLError
-from urllib.request import Request, urlopen
+from urllib.request import ProxyHandler, Request, build_opener
 
 import numpy as np
 import polars as pl
@@ -35,6 +35,8 @@ from quantlab_core import (
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE_SHA = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})\Z")
+# These checks target loopback only; environment proxies must not redirect them.
+urlopen = build_opener(ProxyHandler({})).open
 _API_SERVER_STARTUP = """\
 import sys
 import app.credentials as credentials

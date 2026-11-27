@@ -1,13 +1,16 @@
 from __future__ import annotations
 
 import hashlib
+import http.client
 import importlib.util
 import json
 import sys
 from io import BytesIO
 from pathlib import Path
 from unittest.mock import Mock
+from urllib import request as urllib_request
 from urllib.error import HTTPError
+from urllib.request import Request
 
 import pytest
 from quantlab_core import is_verified_synthetic_bar
@@ -151,6 +154,33 @@ def test_arm64_verifier_does_not_pass_colab_sync_token_to_api(
     assert "TIINGO_API_TOKEN" not in environment
     assert environment["QUANTLAB_DATA_DIR"] == str(tmp_path)
     assert environment["QUANTLAB_STATIC_DIR"] == str(tmp_path / "static")
+
+
+def test_macos_verifiers_keep_loopback_requests_out_of_environment_proxies(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("HTTP_PROXY", "http://proxy.invalid:8080")
+    monkeypatch.setenv("http_proxy", "http://proxy.invalid:8080")
+    monkeypatch.setenv("NO_PROXY", "")
+    monkeypatch.setenv("no_proxy", "")
+    monkeypatch.setattr(urllib_request, "proxy_bypass", lambda *_args: False)
+    monkeypatch.setattr(urllib_request, "_opener", None)
+
+    class ConnectionAttempt(Exception):
+        pass
+
+    connection_hosts = []
+
+    def stop_before_connect(connection: http.client.HTTPConnection) -> None:
+        connection_hosts.append(connection.host)
+        raise ConnectionAttempt
+
+    monkeypatch.setattr(http.client.HTTPConnection, "connect", stop_before_connect)
+    request = Request("http://127.0.0.1:4321/api/health")
+    for verifier in (ARM64_MODULE, MODULE):
+        with pytest.raises(ConnectionAttempt):
+            verifier.urlopen(request, timeout=1)
+        assert connection_hosts.pop() == "127.0.0.1"
 
 
 def test_prepare_data_rejects_a_mismatched_bundle_before_seeding(

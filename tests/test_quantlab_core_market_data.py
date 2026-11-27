@@ -518,6 +518,20 @@ class MarketDataTests(unittest.TestCase):
         ):
             with self.assertRaisesRegex(ValueError, "invalid Alpaca daily record"):
                 provider.get_daily("SPY", date(2024, 1, 2), date(2024, 1, 2))
+        for vwap in (float("nan"), float("inf"), -float("inf")):
+            with (
+                self.subTest(vwap=vwap),
+                patch(
+                    "quantlab_core.market_data.urlopen",
+                    return_value=Response({
+                        "bars": [{"t": "2024-01-02T05:00:00Z", "o": 100, "h": 102,
+                                  "l": 99, "c": 101, "v": 10, "vw": vwap}],
+                        "next_page_token": None,
+                    }),
+                ),
+                self.assertRaisesRegex(ValueError, "invalid Alpaca daily record"),
+            ):
+                provider.get_daily("SPY", date(2024, 1, 2), date(2024, 1, 2))
         with patch(
             "quantlab_core.market_data.urlopen",
             side_effect=[

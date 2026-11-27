@@ -678,9 +678,7 @@ class AlpacaMarketDataProvider:
                         not isinstance(record["n"], int) or isinstance(record["n"], bool)
                     ):
                         raise ValueError
-                    if "vw" in record and (
-                        not isinstance(record["vw"], (int, float)) or isinstance(record["vw"], bool)
-                    ):
+                    if "vw" in record and not _finite_number(record["vw"]):
                         raise ValueError
                     bars[session] = DailyOHLCV(
                         ticker,

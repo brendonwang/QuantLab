@@ -571,6 +571,13 @@ def _load_training_inputs(
         for bar in bars
     ):
         raise ValueError("every bar must identify the reviewed provider and license")
+    for bar in bars:
+        if bar.rights_review_json is not None:
+            review_provider = json.loads(bar.rights_review_json).get("provider")
+            if not isinstance(review_provider, str) or (
+                review_provider.casefold() != bar.provider.casefold()
+            ):
+                raise ValueError("bar rights review provider does not match its provider")
     if manifest["provider"].casefold() == "alpaca":
         feed = manifest["market_data"]["feed"]
         expected_license = _alpaca_provenance_label(feed, "all")
