@@ -268,6 +268,7 @@ test("stored rights attestations display the reviewed feed when present", () => 
 });
 
 test("CSV import exposes provenance labels and the local retention boundary", () => {
+  assert.match(source, /const \[csvProvider, setCsvProvider\] = useState<HistoricalDataProvider>\("alpaca"\)/);
   assert.match(source, /aria-label="Daily market data CSV" type="file" accept="\.csv,text\/csv"/);
   assert.match(source, /aria-label="CSV provider"/);
   assert.match(source, /aria-label="CSV license label"/);

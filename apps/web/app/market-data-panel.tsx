@@ -115,7 +115,7 @@ export default function MarketDataPanel({ onDemoCreated }: { onDemoCreated: (str
   const [pendingRecoverySaved, setPendingRecoverySaved] = useState(true);
   const [refreshExisting, setRefreshExisting] = useState(false);
   const [csvFile, setCsvFile] = useState<File | null>(null);
-  const [csvProvider, setCsvProvider] = useState<HistoricalDataProvider>("tiingo");
+  const [csvProvider, setCsvProvider] = useState<HistoricalDataProvider>("alpaca");
   const [csvLicense, setCsvLicense] = useState("");
   const [csvFeed, setCsvFeed] = useState<AlpacaMarketDataFeed>("iex");
   const [instrumentQuery, setInstrumentQuery] = useState("");
