@@ -1,0 +1,32 @@
+{
+  "schema_version": 1,
+  "check": "macos_arm64_compatibility",
+  "status": "passed",
+  "source_sha": "fcd9d2481b726141275b8b5d5f940f3f1b2fe81a",
+  "observed_at_utc": "2026-11-27T04:43:15Z",
+  "runtime": {
+    "platform": "macOS 26.5.1 (25F80)",
+    "architecture": "arm64"
+  },
+  "command": "rtk .venv/bin/python scripts/verify_macos_arm64.py --source-sha fcd9d2481b726141275b8b5d5f940f3f1b2fe81a",
+  "attempts": [
+    {
+      "status": "blocked_by_sandbox",
+      "exit_code": 1,
+      "detail": "The sandbox denied binding the temporary loopback port before assertions ran."
+    },
+    {
+      "status": "passed",
+      "exit_code": 0,
+      "detail": "Retried with scoped local socket permission; the verifier completed and stopped its child API process."
+    }
+  ],
+  "elapsed_seconds": 15.608,
+  "elapsed_source": "exec_command wall_time_seconds",
+  "result": "PASS: optimizer, model load/inference, shared core, SQLite, DuckDB/Parquet, stored-market search, API startup, persistence, and shutdown; synthetic local paper lifecycle accepted next-session fill and rejected emergency-stop attempts before and after restart.",
+  "limitations": [
+    "Synthetic fixtures only; no provider request or broker order.",
+    "This source-tree compatibility check does not verify the packaged browser application.",
+    "Colab/Linux checks and separate release gates remain pending."
+  ]
+}
