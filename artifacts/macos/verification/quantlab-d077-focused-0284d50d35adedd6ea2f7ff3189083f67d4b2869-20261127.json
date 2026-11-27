@@ -1,0 +1,42 @@
+{
+  "schema_version": 1,
+  "check": "d077_t021_t043_local_focused_regressions",
+  "status": "passed",
+  "source_sha": "0284d50d35adedd6ea2f7ff3189083f67d4b2869",
+  "observed_at_utc": "2026-11-27T04:46:40Z",
+  "runtime": {
+    "platform": "macOS 26.5.1 (25F80)",
+    "architecture": "arm64",
+    "python": "3.12"
+  },
+  "commands": [
+    {
+      "command": "rtk .venv/bin/python -m pytest -q tests/test_verify_alpaca_fixture_vertical.py",
+      "status": "passed",
+      "passed": 16,
+      "elapsed_seconds": 3.37,
+      "warnings": 3
+    },
+    {
+      "command": "rtk .venv/bin/python -m pytest -q tests/test_quantlab_core_market_data.py -k alpaca",
+      "status": "passed",
+      "passed": 16,
+      "deselected": 10,
+      "elapsed_seconds": 2.52,
+      "warnings": 3
+    },
+    {
+      "command": "rtk .venv/bin/python -m pytest -q apps/api/tests/test_api.py -k fixture_only_alpaca_v1_bars_stay_out_of_read_and_search_routes",
+      "status": "passed",
+      "passed": 1,
+      "deselected": 200,
+      "elapsed_seconds": 2.50,
+      "warnings": 3
+    }
+  ],
+  "summary": "33 focused tests passed serially. Only synthetic and mocked fixtures were used; no provider request or broker order was made.",
+  "limitations": [
+    "These local unit and API regressions do not verify the Colab/Linux browser vertical.",
+    "Static build/export, targeted rendered browser acceptance, provider rights, and corporate-action completeness remain separate pending requirements."
+  ]
+}

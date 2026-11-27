@@ -20,6 +20,8 @@ This tracker preserves the original 92 task IDs and requirements. Check a task o
 
 At exact source SHA `fcd9d2481b726141275b8b5d5f940f3f1b2fe81a`, `scripts/verify_macos_arm64.py --source-sha fcd9d2481b726141275b8b5d5f940f3f1b2fe81a` passed on macOS 26.5.1 ARM64 in 15.61 seconds. The initial sandbox attempt was denied before assertions at the temporary loopback bind; the same check passed with scoped local socket permission. It verified model load/inference, optimizer, shared-core imports, SQLite, DuckDB/Parquet, stored-market search, local FastAPI startup/persistence/shutdown, and the synthetic next-session paper lifecycle. [Machine-readable record](artifacts/macos/verification/quantlab-arm64-fcd9d2481b726141275b8b5d5f940f3f1b2fe81a-20261127.json), SHA-256 `4f75a76dc0683b790450ea95122ed26cdea4d818af4e18fcc65df1ef57ea9f36`.
 
+At exact source SHA `0284d50d35adedd6ea2f7ff3189083f67d4b2869`, local serial pytest passed 33 focused D-077 regressions: fixture runner (16), Alpaca market-data core (16), and the fixture-only API visibility boundary (1). [Machine-readable record](artifacts/macos/verification/quantlab-d077-focused-0284d50d35adedd6ea2f7ff3189083f67d4b2869-20261127.json), SHA-256 `ed0b4623ea382c9f3c7b1c44c7a42299397cb1ef1c014bed807873fb6bc39d5e`.
+
 This is source-tree platform evidence only; packaged-browser acceptance, current-SHA Colab/Linux checks, and independent release gates remain pending. Colab source sync still needs the user's credential update; the visible notebook remains at the old failed `09f1affa...` attempt and was not run or reset. Synthetic fixtures only; no provider or broker call and no performance claim.
 
 ## Verification checkpoint — 2026-11-21 local checks
