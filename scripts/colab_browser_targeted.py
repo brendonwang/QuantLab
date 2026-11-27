@@ -215,6 +215,7 @@ def isolated_server_environment(source_sha: str | None = None) -> dict[str, str]
         "GH_TOKEN",
     ):
         env.pop(name, None)
+    env["QUANTLAB_DISABLE_CREDENTIAL_LOOKUPS"] = "1"
     if source_sha is not None:
         env["QUANTLAB_CODE_REVISION"] = source_sha
     return env

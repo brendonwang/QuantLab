@@ -2607,6 +2607,7 @@ class ColabNotebookSetupTests(unittest.TestCase):
             'Path("apps/web/out")',
             '"quantlab-source-revision.txt"',
             'subprocess.check_output(["git", "rev-parse", "HEAD"]',
+            "len(source_revision) not in (40, 64)",
             "if source_revision != current_revision:",
             "scripts/validate_static_export.py",
             "path.is_symlink()",

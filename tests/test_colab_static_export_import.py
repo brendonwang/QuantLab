@@ -93,6 +93,23 @@ class ColabStaticExportImportTests(unittest.TestCase):
             (self.destination / "_next/static/app.css").read_text(), "body{}"
         )
 
+    def test_stages_verified_export_with_64_character_git_sha(self):
+        self.revision = "b" * 64
+        with zipfile.ZipFile(self.archive, "w") as bundle:
+            bundle.writestr("index.html", "<html></html>")
+            bundle.writestr("quantlab-source-revision.txt", self.revision + "\n")
+            bundle.writestr("_next/static/app.css", "body{}")
+        self.digest = hashlib.sha256(self.archive.read_bytes()).hexdigest()
+        self.write_receipt()
+
+        self.assertEqual(
+            stage_from_receipt(self.archive, self.receipt, self.destination), self.revision
+        )
+        self.assertEqual(
+            (self.destination / "quantlab-source-revision.txt").read_text(),
+            self.revision + "\n",
+        )
+
     def test_stages_archive_from_colab_receipt_and_checks_content_fingerprint(self):
         self.assertEqual(
             stage_from_receipt(self.archive, self.receipt, self.destination), self.revision

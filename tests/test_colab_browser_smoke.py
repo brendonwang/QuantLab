@@ -2578,6 +2578,7 @@ class ColabBrowserSmokeTests(unittest.TestCase):
             "TIINGO_RIGHTS_REVIEW_JSON": "configured review",
             "TIINGO_API_TOKEN": "configured token",
             "ALPACA_PAPER_API_KEY": "configured key",
+            "QUANTLAB_DISABLE_CREDENTIAL_LOOKUPS": "0",
             "QUANTLAB_CODE_REVISION": "ambient revision",
         }
         with patch.dict(os.environ, ambient):
@@ -2588,6 +2589,7 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         self.assertNotIn("TIINGO_RIGHTS_REVIEW_JSON", manifest_env)
         self.assertNotIn("TIINGO_API_TOKEN", manifest_env)
         self.assertNotIn("ALPACA_PAPER_API_KEY", manifest_env)
+        self.assertEqual(manifest_env["QUANTLAB_DISABLE_CREDENTIAL_LOOKUPS"], "1")
         self.assertEqual(manifest_env["QUANTLAB_CODE_REVISION"], "a" * 40)
         self.assertEqual(default_env["QUANTLAB_CODE_REVISION"], "ambient revision")
         source = TARGETED_SCRIPT.read_text(encoding="utf-8")

@@ -12,7 +12,7 @@ import zipfile
 from pathlib import Path, PurePosixPath
 
 SOURCE_REVISION_MARKER = "quantlab-source-revision.txt"
-_FULL_SHA = re.compile(r"[0-9a-f]{40}")
+_FULL_SHA = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})")
 MAX_STATIC_EXPORT_FILES = 10_000
 MAX_STATIC_EXPORT_BYTES = 512 * 1024 * 1024
 _FULL_SHA256 = re.compile(r"[0-9a-f]{64}")
@@ -137,7 +137,7 @@ def stage_export(
     expected_file_count: int | None = None,
 ) -> None:
     if not _FULL_SHA.fullmatch(source_sha):
-        raise ValueError("source SHA must be a full lowercase 40-character Git SHA")
+        raise ValueError("source SHA must be a full lowercase Git SHA")
     if not re.fullmatch(r"[0-9a-f]{64}", archive_sha256):
         raise ValueError("archive SHA-256 must be 64 lowercase hexadecimal characters")
     if destination.exists() or destination.is_symlink():
