@@ -1,0 +1,73 @@
+{
+  "schema_version": 1,
+  "task": "T068",
+  "source_sha": "7300eca2f4b832c324184fc15986bce4956d3007",
+  "recorded_date": "2026-11-26",
+  "environment": {
+    "platform": "macOS ARM64",
+    "architecture": "arm64",
+    "python": "3.12.10",
+    "node": "v24.6.0",
+    "pnpm": "11.1.2"
+  },
+  "checks": [
+    {
+      "name": "supervised paper target invariants",
+      "command": ".venv/bin/pytest -q apps/api/tests/test_supervised_paper_sessions.py::SupervisedPaperSessionTest::test_target_endpoint_rejects_inconsistent_optimizer_snapshot apps/api/tests/test_supervised_paper_sessions.py::SupervisedPaperSessionTest::test_target_endpoint_revalidates_persisted_long_only_weights apps/api/tests/test_supervised_paper_sessions.py::SupervisedPaperSessionTest::test_account_target_endpoint_isolates_accounts_and_marks_old_session_stale apps/api/tests/test_supervised_paper_sessions.py::SupervisedPaperSessionTest::test_restart_marks_active_session_interrupted_without_resuming",
+      "status": "passed",
+      "passed": 4,
+      "elapsed_seconds": 3.65,
+      "warnings": 4
+    },
+    {
+      "name": "Portfolio frontend contracts",
+      "command": "node --test apps/web/app/portfolio-panel.test.mjs apps/web/app/portfolio-holdings.test.mjs",
+      "status": "passed",
+      "passed": 22,
+      "elapsed_milliseconds": 162.9,
+      "node": "v24.6.0"
+    },
+    {
+      "name": "web typecheck",
+      "command": "pnpm web:typecheck",
+      "status": "passed",
+      "elapsed_seconds": 1.0,
+      "node": "v24.6.0"
+    },
+    {
+      "name": "macOS ARM64 source-tree compatibility and synthetic paper lifecycle",
+      "command": ".venv/bin/python scripts/verify_macos_arm64.py --source-sha 7300eca2f4b832c324184fc15986bce4956d3007",
+      "status": "passed",
+      "elapsed_observed_seconds": 10.7,
+      "elapsed_note": "Observed after the approved retry; the verifier does not report its own elapsed time.",
+      "source_sha": "7300eca2f4b832c324184fc15986bce4956d3007",
+      "bundle_source_sha": "7300eca2f4b832c324184fc15986bce4956d3007",
+      "coverage": [
+        "synthetic local paper lifecycle and risk controls",
+        "portfolio optimizer",
+        "synthetic model load and inference",
+        "shared quantlab_core imports",
+        "SQLite",
+        "DuckDB and Parquet",
+        "stored-market search",
+        "API startup, persistence, and shutdown"
+      ],
+      "initial_attempt": "Sandboxed localhost bind was denied before assertions; the unchanged command passed with scoped loopback access."
+    }
+  ],
+  "not_verified": [
+    "Colab/Linux focused integration and paper-trading browser flow",
+    "matching static build and export validation",
+    "packaged macOS ARM64 browser persistence walkthrough",
+    "full Python suite and pytest duration profile",
+    "full Ruff and browser smoke",
+    "deterministic synthetic historical backtest",
+    "separate clean-runtime setup",
+    "included-quota macOS ARM64 CI"
+  ],
+  "scope_note": "Synthetic local data only; no provider request, external order, or performance claim. These focused local checks do not complete T068 or any independent release gate.",
+  "selection_attempts": [
+    "An initial pytest selection targeted test_api.py; 201 tests were deselected and no test ran (exit 5).",
+    "A second pytest selection used an incorrect test path; no test ran (exit 4)."
+  ]
+}
