@@ -44,21 +44,51 @@ test("dashboard strategy attribution uses the independently selected completed r
   assert.doesNotMatch(overview, /jobs\.find\(job => job\.status === "completed"\)/);
 });
 
-test("dashboard backtest summary announces each asynchronously loaded state", () => {
+test("dashboard backtest summary announces selection and result loading independently", () => {
   const overview = readFileSync(new URL("./backtest-overview.tsx", import.meta.url), "utf8");
   const summary = overview.match(/<div className="equity-empty">([\s\S]*?)<button className="overview-refresh"/)?.[1];
 
   assert.ok(summary);
-  assert.equal([...summary.matchAll(/<strong role="status" aria-live="polite">/g)].length, 5);
-  assert.match(overview, /loading \|\| \(latestCompletedJob && !result && !error\)/);
+  assert.equal([...summary.matchAll(/<strong role="status" aria-live="polite">/g)].length, 6);
+  assert.match(overview, /const backtestSummaryLoading = completedBacktestsLoading \|\| resultLoading/);
+  assert.match(overview, /aria-busy=\{backtestSummaryLoading\}/);
+  assert.match(summary, /backtestSummaryLoading \?/);
   assert.match(overview, /completedBacktestsLoaded \? <><strong role="status" aria-live="polite">No completed backtest results yet/);
+});
+
+test("dashboard keeps backtest history, selection, and result errors scoped", () => {
+  const overview = readFileSync(new URL("./backtest-overview.tsx", import.meta.url), "utf8");
+  const summary = overview.match(/<div className="equity-empty">([\s\S]*?)<button className="overview-refresh"/)?.[1];
+  const history = overview.match(/<div className="activity-item"><h3>Recent backtests<\/h3>([\s\S]*?)<\/div>/)?.[1];
+
+  assert.ok(summary);
+  assert.ok(history);
+  assert.match(overview, /const \[backtestHistoryError, setBacktestHistoryError\]/);
+  assert.match(overview, /const \[completedBacktestsError, setCompletedBacktestsError\]/);
+  assert.match(overview, /const \[resultError, setResultError\]/);
+  assert.match(history, /backtestHistoryError/);
+  assert.doesNotMatch(history, /completedBacktestsError|resultError/);
+  assert.match(summary, /result \?/);
+  assert.match(summary, /completedBacktestsError/);
+  assert.match(summary, /resultError/);
+  assert.doesNotMatch(summary, /backtestHistoryError/);
+});
+
+test("dashboard preserves backtest loading cancellation guards", () => {
+  const overview = readFileSync(new URL("./backtest-overview.tsx", import.meta.url), "utf8");
+
+  assert.match(overview, /if \(!cancelled\) setJobs\(rows\)/);
+  assert.match(overview, /if \(!cancelled\) setBacktestHistoryLoading\(false\)/);
+  assert.match(overview, /if \(!cancelled\) setResult\(artifact\)/);
+  assert.match(overview, /if \(!cancelled\) setResultError\(/);
+  assert.match(overview, /if \(!cancelled\) setResultLoading\(false\)/);
 });
 
 test("dashboard regions expose loading state to assistive technology", () => {
   const overview = readFileSync(new URL("./backtest-overview.tsx", import.meta.url), "utf8");
 
-  assert.match(overview, /<section className="dashboard-panel" aria-label="Latest persisted backtest performance" aria-busy=\{loading \|\| Boolean\(latestCompletedJob && !result && !error\)\}>/);
-  assert.match(overview, /<section className="activity-grid" aria-label="Recent research and paper-trading activity" aria-busy=\{loading \|\| paperAccountLoading\}>/);
+  assert.match(overview, /<section className="dashboard-panel" aria-label="Latest persisted backtest performance" aria-busy=\{backtestSummaryLoading\}>/);
+  assert.match(overview, /<section className="activity-grid" aria-label="Recent research and paper-trading activity" aria-busy=\{loading \|\| backtestHistoryLoading \|\| completedBacktestsLoading \|\| paperAccountLoading\}>/);
 });
 
 test("dashboard activity items are navigable headings", () => {
@@ -89,12 +119,13 @@ test("dashboard activity rows wrap long values without clipping", () => {
   assert.match(styles, /\.activity-item:has\(\.overview-job-list\)\{[^}]*min-width:0\}/);
 });
 
-test("dashboard keeps a loaded completed result visible when recent activity fails", () => {
+test("dashboard keeps a loaded completed result visible when history fails", () => {
   const overview = readFileSync(new URL("./backtest-overview.tsx", import.meta.url), "utf8");
   const summary = overview.match(/<div className="equity-empty">([\s\S]*?)<button className="overview-refresh"/)?.[1];
 
   assert.ok(summary);
-  assert.ok(summary.indexOf(": result ?") < summary.indexOf(": error ?"));
+  assert.ok(summary.indexOf("result ?") < summary.indexOf("completedBacktestsError"));
+  assert.ok(summary.indexOf("result ?") < summary.indexOf("resultError"));
 });
 
 test("dashboard identifies persisted synthetic backtests as test data", () => {

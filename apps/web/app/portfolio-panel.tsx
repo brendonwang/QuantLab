@@ -6,6 +6,23 @@ import SectionHeading from "./section-heading";
 import { endingShareState, equityWeight, fetchPaperAccountDetail, fetchPaperAccountTarget, paperAllocationRows, preferredPaperAccountId } from "./portfolio-holdings";
 import { loadLatestPortfolioResult } from "./portfolio-result.mjs";
 
+const PAPER_ACCOUNT_PREFERENCE_KEY = "quantlab.portfolio.paper-account-id";
+
+function storedPaperAccountId() {
+  try {
+    return window.localStorage.getItem(PAPER_ACCOUNT_PREFERENCE_KEY) ?? "";
+  } catch {
+    return "";
+  }
+}
+
+function savePaperAccountId(accountId: string) {
+  try {
+    if (accountId) window.localStorage.setItem(PAPER_ACCOUNT_PREFERENCE_KEY, accountId);
+    else window.localStorage.removeItem(PAPER_ACCOUNT_PREFERENCE_KEY);
+  } catch { /* Storage is optional; account selection still works for this session. */ }
+}
+
 function money(value: number | undefined) {
   return value == null || !Number.isFinite(value) ? "Unavailable" : `$${value.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
@@ -148,8 +165,10 @@ export default function PortfolioPanel({ refreshKey }: { refreshKey: number }) {
         return;
       }
       if (cancelled || requestId !== paperListRequestId.current) return;
-      const accountId = preferredPaperAccountId(accounts, paperAccountIdRef.current);
+      const preferredId = paperAccountIdRef.current || storedPaperAccountId();
+      const accountId = preferredPaperAccountId(accounts, preferredId);
       paperAccountIdRef.current = accountId;
+      savePaperAccountId(accountId);
       setPaperAccounts(accounts);
       setPaperAccountId(accountId);
       if (!accountId) {
@@ -181,6 +200,7 @@ export default function PortfolioPanel({ refreshKey }: { refreshKey: number }) {
 
   function selectPaperAccount(accountId: string) {
     paperAccountIdRef.current = accountId;
+    savePaperAccountId(accountId);
     setPaperAccountId(accountId);
     setPaperDetail(null);
     setPaperError(false);

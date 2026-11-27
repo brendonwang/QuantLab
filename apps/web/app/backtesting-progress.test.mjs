@@ -105,7 +105,9 @@ test("completed results expose persisted provenance and costs with a historical-
   assert.match(source, /currentArtifact\.manifest\.parameters\.commission_bps/);
   assert.match(source, /currentArtifact\.manifest\.parameters\.slippage_bps/);
   assert.match(source, /JSON\.stringify\(currentArtifact\.manifest\.parameters, null, 2\)/);
-  assert.match(source, /aria-label="Backtest order outcomes"[\s\S]*?FEE \(USD\)/);
+  assert.match(source, /currentArtifact\.manifest\.data_origins\?\.includes\("synthetic_generated"\) \|\| currentArtifact\.manifest\.provider_labels\?\.includes\("synthetic"\)/);
+  assert.match(source, /Synthetic \/ test input data; this run is not market-performance evidence\./);
+  assert.match(source, /aria-label="Backtest order outcomes"[\s\S]*?TOTAL TRANSACTION COST \(USD\)/);
 });
 
 test("volume participation accepts decimal rates within the API range", () => {

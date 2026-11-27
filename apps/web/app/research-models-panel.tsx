@@ -16,6 +16,10 @@ function rightsReviewNote(status: RightsDisplayStatus | null | undefined) {
   if (status === "synthetic_only_not_market_evidence") return "Generated synthetic diagnostics only; not market evidence.";
   return status === "affirmative" ? "Rights review affirmative; provenance remains unverified." : "Rights status unavailable.";
 }
+function localModelUseAllowed(status: RightsDisplayStatus | null | undefined) {
+  return status === "affirmative" || status === "synthetic_only_not_market_evidence";
+}
+
 function validationMetric(value: number | null, status: RightsDisplayStatus | null | undefined) {
   if (value !== null) return `${value} · unverified diagnostic`;
   return status === "incomplete" || status === "nonaffirmative"
@@ -168,6 +172,7 @@ export default function ResearchModelsPanel() {
   const [hasLoadedData, setHasLoadedData] = useState(false);
   const [loading, setLoading] = useState(true);
   const refreshId = useRef(0);
+  const modelCatalogRef = useRef<RegisteredModel[]>([]);
   const [busy, setBusy] = useState(false);
   const [datasetManifest, setDatasetManifest] = useState<File | null>(null);
   const [trainingResultManifest, setTrainingResultManifest] = useState<File | null>(null);
@@ -211,6 +216,8 @@ export default function ResearchModelsPanel() {
     try {
       const [runs, registered, activated, comparisons, importedResults] = await Promise.all([api.listExperiments(), api.listModels(), api.listActiveModels(), api.listModelComparisons(), api.listTrainingResults()]);
       if (requestId !== refreshId.current) return;
+      modelCatalogRef.current = registered;
+      setInference(current => current && !localModelUseAllowed(registered.find(model => model.artifact_id === current.artifact_id)?.rights_status) ? null : current);
       setExperiments(runs); setModels(registered); setActive(activated); setComparisonReports(comparisons.reports); setTrainingResults(importedResults);
       setHasLoadedData(true);
     } catch (err) { if (requestId === refreshId.current) setLoadError(err instanceof Error ? err.message : "Could not load research models."); }
@@ -324,7 +331,12 @@ export default function ResearchModelsPanel() {
     }
     setInferenceBusy(true);
     try {
-      setInference(await api.predictWithModel(inferenceArtifactId, { as_of: inferenceDate, eligible_symbols: symbols, eligibility_source: eligibilitySource.trim() }));
+      const result = await api.predictWithModel(inferenceArtifactId, { as_of: inferenceDate, eligible_symbols: symbols, eligibility_source: eligibilitySource.trim() });
+      if (result.artifact_id !== inferenceArtifactId || !localModelUseAllowed(modelCatalogRef.current.find(model => model.artifact_id === inferenceArtifactId)?.rights_status)) {
+        setInferenceError("The selected model is no longer available for local inference.");
+        return;
+      }
+      setInference(result);
     } catch (err) {
       setInferenceError(err instanceof Error ? err.message : "Could not run local inference.");
     } finally {
@@ -408,7 +420,7 @@ export default function ResearchModelsPanel() {
       <p className="market-help"><a href="https://colab.research.google.com/drive/1uuvooi6l0jEm1BcWuCzEKaiFlkFiM6-c" target="_blank" rel="noopener noreferrer">Open the QuantLab notebook in Colab</a></p>
     </section>
     <section className="bt-results" aria-label="Registered models"><h3>Registry</h3>{loading ? <p className="state">Loading models…</p> : models.length ? models.map(model => {
-      const modelUseAllowed = model.rights_status === "affirmative" || model.rights_status === "synthetic_only_not_market_evidence";
+      const modelUseAllowed = localModelUseAllowed(model.rights_status);
       const modelImportance = modelUseAllowed ? importance[model.artifact_id] : undefined;
       const hasImportance = modelImportance !== undefined && modelImportance !== "loading" && modelImportance !== "error";
       return <article className="bt-status" key={model.artifact_id}><strong>{model.model_type} · registry v{model.registry_version} · Unverified</strong><span>{manifestProviderLabel(trainingResultProviders.get(model.artifact_id))}</span><span>{rightsReviewNote(model.rights_status)}</span><span>Artifact ID: <code>{model.artifact_id}</code></span><span>Target: {model.target}</span><span>Bundle version: {model.bundle_version}</span><span>Validation MSE for this target: {model.validation_mse === null ? `Withheld · ${model.rights_status}` : `${diagnostic(model.validation_mse)} · unverified diagnostic; not evidence of profitability or live performance`}</span><details><summary>Feature schema</summary><pre style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{show(model.feature_columns)}</pre></details><details onToggle={event => { if (event.currentTarget.open && !modelImportance && modelUseAllowed) void loadImportance(model.artifact_id); }}><summary>Feature importance · global · unverified</summary>{!modelUseAllowed && <p className="market-help">Feature importance withheld. {rightsReviewNote(model.rights_status)}</p>}{modelImportance === "loading" && <p className="state">Loading importance…</p>}{modelImportance === "error" && <p role="alert">Could not load feature importance. <button type="button" onClick={() => void loadImportance(model.artifact_id)}>Retry</button></p>}{hasImportance && <><p className="market-help">{modelImportance.method === "ridge_standardized_coefficient" ? "Ridge is a global conditional coefficient per training-standardized feature; correlated inputs can redistribute weight. It is not causal or per-row. " : "LightGBM gain is aggregate training split-loss reduction; it is unsigned, not causal or per-row. "}Shares normalize within this model only. Provenance remains unverified.</p><div className="table-scroll" role="region" aria-label={`Feature importance for ${model.model_type} artifact ${model.artifact_id}`} tabIndex={0}><table><thead><tr><th scope="col">FEATURE</th><th scope="col">{modelImportance.method === "ridge_standardized_coefficient" ? "SIGNED COEFFICIENT" : "GAIN"}</th><th scope="col">IMPORTANCE</th><th scope="col">WITHIN-MODEL SHARE</th></tr></thead><tbody>{modelImportance.features.map(row => <tr key={row.feature}><td>{row.feature}</td><td>{row.value.toExponential(3)}</td><td>{row.importance.toExponential(3)}</td><td>{(row.share * 100).toFixed(2)}%</td></tr>)}</tbody></table></div></>}</details><button type="button" className="market-button" aria-label={`Activate explicitly (${model.model_type} model, artifact ${model.artifact_id})`} disabled={busy || !modelUseAllowed || active.some(item => item.target === model.target && item.artifact_id === model.artifact_id)} onClick={() => void act(() => api.activateModel(model.artifact_id))}>Activate explicitly</button></article>;

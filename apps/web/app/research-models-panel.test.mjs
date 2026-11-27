@@ -66,7 +66,7 @@ test("active models show a loading state while refresh is pending", () => {
 test("historical models with incomplete rights stay out of new local-use actions", () => {
   const panel = readFileSync(new URL("./research-models-panel.tsx", import.meta.url), "utf8");
 
-  assert.match(panel, /const modelUseAllowed = model\.rights_status === "affirmative" \|\| model\.rights_status === "synthetic_only_not_market_evidence"/);
+  assert.match(panel, /const modelUseAllowed = localModelUseAllowed\(model\.rights_status\);/);
   assert.match(panel, /!modelUseAllowed \|\| active\.some/);
   assert.match(panel, /!modelImportance && modelUseAllowed/);
   assert.match(panel, /disabled=\{model\.rights_status !== "affirmative" && model\.rights_status !== "synthetic_only_not_market_evidence"\}/);
@@ -418,4 +418,55 @@ test("inference keeps a polite status mounted through progress, results, and inp
   findPanelElement(render(), element => element.props.id === "inference-symbols").props.onChange({ target: { value: "QQQ" } });
   assert.equal(status().props.children, "");
   assert.equal(findPanelElement(inferenceSection(), element => element.type === "table"), undefined);
+});
+
+test("refreshed rights clear cached forecasts and suppress pending responses", async () => {
+  const allowedModel = { artifact_id: "artifact", model_type: "ridge", rights_status: "affirmative", feature_columns: [], validation_mse: null };
+  const forecast = { artifact_id: "artifact", model_type: "ridge", model_version: "1", target: "absolute_five_session_open_to_open_return", signal_session: "2024-01-02", eligibility_source: "test universe", predictions: [{ symbol: "SPY", expected_absolute_return_5d: 0.01234 }] };
+
+  for (const ineligibleCatalog of [
+    [],
+    [{ ...allowedModel, rights_status: "incomplete" }],
+    [{ ...allowedModel, rights_status: "nonaffirmative" }],
+  ]) {
+    let catalog = [allowedModel];
+    let forecastResponse = Promise.resolve(forecast);
+    let resolvePendingForecast;
+    const render = createPanelRenderer({
+      listExperiments: async () => [],
+      listModels: async () => catalog,
+      listActiveModels: async () => [],
+      listModelComparisons: async () => ({ reports: [] }),
+      listTrainingResults: async () => [],
+      predictWithModel: () => forecastResponse,
+    });
+    const inferenceSection = () => findPanelElement(render(), element => element.props["aria-label"] === "Local model inference");
+    const refresh = async () => {
+      findPanelElement(render(), element => element.props.className === "bt-refresh").props.onClick();
+      await settlePanel();
+    };
+    const runForecast = () => findPanelElement(render(), element => element.type === "button" && element.props.children === "Run local forecast").props.onClick();
+
+    await refresh();
+    for (const [id, value] of [["inference-model", "artifact"], ["inference-date", "2024-01-02"], ["inference-symbols", "SPY"], ["eligibility-source", "test universe"]]) {
+      findPanelElement(render(), element => element.props.id === id).props.onChange({ target: { value } });
+    }
+    runForecast();
+    await settlePanel();
+    assert.match(renderToStaticMarkup(inferenceSection()), /1\.234%/);
+
+    catalog = ineligibleCatalog;
+    await refresh();
+    assert.doesNotMatch(renderToStaticMarkup(inferenceSection()), /1\.234%/);
+
+    catalog = [allowedModel];
+    await refresh();
+    forecastResponse = new Promise(resolve => { resolvePendingForecast = resolve; });
+    runForecast();
+    catalog = ineligibleCatalog;
+    await refresh();
+    resolvePendingForecast(forecast);
+    await settlePanel();
+    assert.doesNotMatch(renderToStaticMarkup(inferenceSection()), /1\.234%|Forecast ready/);
+  }
 });

@@ -35,12 +35,24 @@ export default function BacktestOverview({ refreshKey }: { refreshKey: number })
   const [alerts, setAlerts] = useState<DashboardAlert[] | null>(null);
   const [alertsIncomplete, setAlertsIncomplete] = useState(false);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
+  const [backtestHistoryLoading, setBacktestHistoryLoading] = useState(true);
+  const [backtestHistoryError, setBacktestHistoryError] = useState("");
+  const [completedBacktestsLoading, setCompletedBacktestsLoading] = useState(true);
+  const [completedBacktestsError, setCompletedBacktestsError] = useState("");
+  const [resultLoading, setResultLoading] = useState(false);
+  const [resultError, setResultError] = useState("");
+  const [activityError, setActivityError] = useState("");
   const [manualRefreshKey, setManualRefreshKey] = useState(0);
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
-    setError("");
+    setBacktestHistoryLoading(true);
+    setBacktestHistoryError("");
+    setCompletedBacktestsLoading(true);
+    setCompletedBacktestsError("");
+    setResultLoading(false);
+    setResultError("");
+    setActivityError("");
     setResult(null);
     setJobs([]);
     setLatestCompletedJob(undefined);
@@ -53,17 +65,42 @@ export default function BacktestOverview({ refreshKey }: { refreshKey: number })
     setPaperAccountLoading(false);
     setAlerts(null);
     setAlertsIncomplete(false);
+    void api.listBacktests().then(rows => {
+      if (!cancelled) setJobs(rows);
+    }).catch(() => {
+      if (!cancelled) setBacktestHistoryError("Could not load saved backtests. Refresh to try again.");
+    }).finally(() => {
+      if (!cancelled) setBacktestHistoryLoading(false);
+    });
+    void latestCompletedBacktest(api.listBacktests).then(latestCompleted => {
+      if (cancelled) return;
+      setLatestCompletedJob(latestCompleted);
+      setCompletedBacktestsLoaded(true);
+      if (latestCompleted) {
+        setResultLoading(true);
+        void api.getBacktestResult(latestCompleted.id).then(artifact => {
+          if (!cancelled) setResult(artifact);
+        }).catch(() => {
+          if (!cancelled) setResultError("Could not load the saved result. Refresh to try again.");
+        }).finally(() => {
+          if (!cancelled) setResultLoading(false);
+        });
+      }
+    }).catch(() => {
+      if (!cancelled) {
+        setCompletedBacktestsLoaded(false);
+        setCompletedBacktestsError("Could not load completed backtests. Refresh to try again.");
+      }
+    }).finally(() => {
+      if (!cancelled) setCompletedBacktestsLoading(false);
+    });
     Promise.allSettled([
-      api.listBacktests(),
-      latestCompletedBacktest(api.listBacktests),
       api.listExperiments(),
       api.listTrainingResults(),
       api.listActiveModels(),
       api.listPaperTradingAccounts(),
       api.listBacktests("failed"),
-    ]).then(async ([
-      backtests,
-      completedBacktests,
+    ]).then(([
       experimentRows,
       importedResults,
       models,
@@ -71,11 +108,6 @@ export default function BacktestOverview({ refreshKey }: { refreshKey: number })
       failedBacktests,
     ]) => {
       if (cancelled) return;
-      if (backtests.status === "fulfilled") {
-        setJobs(backtests.value);
-      } else {
-        setError("Could not load saved backtests. Refresh to try again.");
-      }
       setExperiments(experimentRows.status === "fulfilled" ? experimentRows.value : null);
       setTrainingResults(importedResults.status === "fulfilled" ? importedResults.value : null);
       setActiveModels(models.status === "fulfilled" ? models.value : null);
@@ -85,21 +117,6 @@ export default function BacktestOverview({ refreshKey }: { refreshKey: number })
       );
       setAlerts(alertSummary.alerts);
       setAlertsIncomplete(alertSummary.incomplete);
-      const latestCompleted = completedBacktests.status === "fulfilled"
-        ? completedBacktests.value
-        : undefined;
-      setLatestCompletedJob(latestCompleted);
-      setCompletedBacktestsLoaded(completedBacktests.status === "fulfilled");
-      if (completedBacktests.status === "rejected") {
-        setError("Could not load completed backtests. Refresh to try again.");
-      }
-      if (latestCompleted) {
-        void api.getBacktestResult(latestCompleted.id).then(artifact => {
-          if (!cancelled) setResult(artifact);
-        }).catch(() => {
-          if (!cancelled) setError("Could not load the saved result. Refresh to try again.");
-        });
-      }
       if (accounts.status === "fulfilled") {
         setPaperAccounts(accounts.value);
         const account = accounts.value[0];
@@ -117,7 +134,7 @@ export default function BacktestOverview({ refreshKey }: { refreshKey: number })
         setPaperAccounts(null);
       }
     }).catch(() => {
-      if (!cancelled) setError("Could not load dashboard activity. Refresh to try again.");
+      if (!cancelled) setActivityError("Could not load dashboard activity. Refresh to try again.");
     }).finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
   }, [refreshKey, manualRefreshKey]);
@@ -131,11 +148,12 @@ export default function BacktestOverview({ refreshKey }: { refreshKey: number })
   const strategy = result?.performance.strategy;
   const benchmark = result?.performance.benchmark;
   const recentFills = paperAccount?.orders.filter(order => order.filled_quantity > 0).slice(-3).reverse() ?? [];
+  const backtestSummaryLoading = completedBacktestsLoading || resultLoading;
   return <>
     <SectionHeading index="01" title="Latest backtest" aside={<span className="count">PERSISTED RESULTS</span>} />
-    <section className="dashboard-panel" aria-label="Latest persisted backtest performance" aria-busy={loading || Boolean(latestCompletedJob && !result && !error)}>
+    <section className="dashboard-panel" aria-label="Latest persisted backtest performance" aria-busy={backtestSummaryLoading}>
       <div className="equity-empty">
-        {loading || (latestCompletedJob && !result && !error) ? <><strong role="status" aria-live="polite">Loading saved backtests…</strong><span>Reading persisted job and result records.</span></> : result ? <><strong role="status" aria-live="polite">Latest completed backtest · run {result.run_id.slice(0, 10)}</strong><span>Persisted sessions: {persistedPeriod}. Final persisted equity ${lastEquity?.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) ?? "Unavailable"}. This is a historical simulation, not a live portfolio.</span>{usesSyntheticData && <span>Synthetic / test input data; this run is not market-performance evidence.</span>}<a href="#backtesting">Open backtest workspace</a></> : error ? <><strong role="status" aria-live="polite">Backtest summary unavailable</strong><span role="alert">{error}</span></> : completedBacktestsLoaded ? <><strong role="status" aria-live="polite">No completed backtest results yet</strong><span>Saved completed runs will appear here. This view does not represent a live portfolio.</span><a href="#backtesting">Run a backtest</a></> : <><strong role="status" aria-live="polite">Loading saved backtests…</strong><span>Reading persisted job and result records.</span></>}
+        {backtestSummaryLoading ? <><strong role="status" aria-live="polite">Loading saved backtests…</strong><span>Reading persisted job and result records.</span></> : result ? <><strong role="status" aria-live="polite">Latest completed backtest · run {result.run_id.slice(0, 10)}</strong><span>Persisted sessions: {persistedPeriod}. Final persisted equity ${lastEquity?.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) ?? "Unavailable"}. This is a historical simulation, not a live portfolio.</span>{usesSyntheticData && <span>Synthetic / test input data; this run is not market-performance evidence.</span>}<a href="#backtesting">Open backtest workspace</a></> : completedBacktestsError ? <><strong role="status" aria-live="polite">Backtest summary unavailable</strong><span role="alert">{completedBacktestsError}</span></> : resultError ? <><strong role="status" aria-live="polite">Backtest summary unavailable</strong><span role="alert">{resultError}</span></> : completedBacktestsLoaded ? <><strong role="status" aria-live="polite">No completed backtest results yet</strong><span>Saved completed runs will appear here. This view does not represent a live portfolio.</span><a href="#backtesting">Run a backtest</a></> : <><strong role="status" aria-live="polite">Loading saved backtests…</strong><span>Reading persisted job and result records.</span></>}
         <button className="overview-refresh" type="button" disabled={loading} onClick={() => setManualRefreshKey(value => value + 1)}>{loading ? "Refreshing…" : "Refresh"}</button>
       </div>
       {result && <div className="overview-equity-chart"><h3>Persisted equity curve <span>Historical simulation · not live portfolio data</span></h3><div className="bt-legend"><span><i/>Portfolio</span><span><i className="benchmark-line"/>SPY benchmark</span></div><EquityChart portfolio={result.result.daily} benchmark={result.performance.benchmark_equity} /></div>}
@@ -150,13 +168,14 @@ export default function BacktestOverview({ refreshKey }: { refreshKey: number })
           ["Annualized strategy Sharpe ratio (252 sessions/year)", metric(strategy?.sharpe_ratio)],
           ["Run-period strategy maximum drawdown", metric(strategy?.max_drawdown, true)],
           ["Run-period benchmark maximum drawdown", metric(benchmark?.max_drawdown, true)],
-        ].map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{loading ? "Loading…" : value}</dd></div>)}
+        ].map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{backtestSummaryLoading ? "Loading…" : value}</dd></div>)}
       </dl>
     </section>
 
     <SectionHeading index="02" title="Activity" aside={<span className="count">PERSISTED RECORDS</span>} />
-    <section className="activity-grid" aria-label="Recent research and paper-trading activity" aria-busy={loading || paperAccountLoading}>
-      <div className="activity-item"><h3>Recent backtests</h3>{loading ? <span>Loading saved jobs…</span> : jobs.length ? <ul className="overview-job-list">{jobs.slice(0, 5).map(job => <li key={job.id}><a href="#backtesting">Run #{job.id}</a><span className={`job-status status-${job.status}`}>{job.status}</span></li>)}</ul> : <span>{error || "No saved backtests yet."}</span>}</div>
+    <section className="activity-grid" aria-label="Recent research and paper-trading activity" aria-busy={loading || backtestHistoryLoading || completedBacktestsLoading || paperAccountLoading}>
+      {activityError && <span role="alert">{activityError}</span>}
+      <div className="activity-item"><h3>Recent backtests</h3>{backtestHistoryLoading ? <span role="status" aria-live="polite">Loading saved jobs…</span> : backtestHistoryError ? <span role="alert">{backtestHistoryError}</span> : jobs.length ? <ul className="overview-job-list">{jobs.slice(0, 5).map(job => <li key={job.id}><a href="#backtesting">Run #{job.id}</a><span className={`job-status status-${job.status}`}>{job.status}</span></li>)}</ul> : <span>No saved backtests yet.</span>}</div>
       <div className="activity-item">
         <h3>Model-training history</h3>
         {loading ? <span>Loading training records…</span> : experiments === null && trainingResults === null ? <span>Training history unavailable.</span> : <>
@@ -184,7 +203,7 @@ export default function BacktestOverview({ refreshKey }: { refreshKey: number })
       </div>
       <div className="activity-item">
         <h3>Strategy used</h3>
-        {loading ? <span>Loading saved backtests…</span> : !completedBacktestsLoaded ? <span>Completed backtest selection unavailable.</span> : !latestCompletedJob ? <span>Each backtest selects a saved strategy; there is no global active strategy.</span> : latestCompletedJob.strategy_id == null ? <span>Latest completed run has no linked strategy.</span> : <span>Run #{latestCompletedJob.id} used strategy #{latestCompletedJob.strategy_id}, version {latestCompletedJob.strategy_version ?? "unknown"}.</span>}
+        {completedBacktestsLoading ? <span role="status" aria-live="polite">Loading saved backtests…</span> : completedBacktestsError ? <span role="alert">Completed backtest selection unavailable. {completedBacktestsError}</span> : !completedBacktestsLoaded ? <span>Completed backtest selection unavailable.</span> : !latestCompletedJob ? <span>Each backtest selects a saved strategy; there is no global active strategy.</span> : latestCompletedJob.strategy_id == null ? <span>Latest completed run has no linked strategy.</span> : <span>Run #{latestCompletedJob.id} used strategy #{latestCompletedJob.strategy_id}, version {latestCompletedJob.strategy_version ?? "unknown"}.</span>}
       </div>
       <div className="activity-item">
         <h3>Local paper account</h3>

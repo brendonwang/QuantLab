@@ -23,7 +23,21 @@ test("retrying the account list preserves the preferred account after a temporar
 
   assert.match(listFailure, /setPaperAccounts\(\[\]\)/);
   assert.doesNotMatch(listFailure, /paperAccountIdRef\.current\s*=/);
-  assert.match(source, /preferredPaperAccountId\(accounts, paperAccountIdRef\.current\)/);
+  assert.doesNotMatch(listFailure, /savePaperAccountId/);
+  assert.match(source, /paperAccountIdRef\.current \|\| storedPaperAccountId\(\)/);
+  assert.match(source, /preferredPaperAccountId\(accounts, preferredId\)/);
+});
+
+test("portfolio restores the saved account only when it remains available", () => {
+  const source = readFileSync(new URL("./portfolio-panel.tsx", import.meta.url), "utf8");
+  const selection = source.split("function selectPaperAccount(accountId: string)")[1]?.split("useEffect(() =>")[0] ?? "";
+
+  assert.match(source, /window\.localStorage\.getItem\(PAPER_ACCOUNT_PREFERENCE_KEY\)/);
+  assert.match(source, /window\.localStorage\.setItem\(PAPER_ACCOUNT_PREFERENCE_KEY, accountId\)/);
+  assert.match(source, /const preferredId = paperAccountIdRef\.current \|\| storedPaperAccountId\(\)/);
+  assert.match(source, /preferredPaperAccountId\(accounts, preferredId\)/);
+  assert.match(source, /savePaperAccountId\(accountId\)/);
+  assert.match(selection, /savePaperAccountId\(accountId\)/);
 });
 
 test("portfolio empty state is announced to assistive technology", () => {

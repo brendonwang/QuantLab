@@ -263,6 +263,10 @@ test("operator rights v2 shows all six unverified scopes and legacy v1 stays inc
   assert.match(source, /Unverified operator attestation\. This does not establish legal clearance\./);
 });
 
+test("stored rights attestations display the reviewed feed when present", () => {
+  assert.match(source, /\{review\.plan_tier\}\{review\.feed \? <> · feed \{review\.feed\}<\/> : null\}/);
+});
+
 test("CSV import exposes provenance labels and the local retention boundary", () => {
   assert.match(source, /aria-label="Daily market data CSV" type="file" accept="\.csv,text\/csv"/);
   assert.match(source, /aria-label="CSV provider"/);
