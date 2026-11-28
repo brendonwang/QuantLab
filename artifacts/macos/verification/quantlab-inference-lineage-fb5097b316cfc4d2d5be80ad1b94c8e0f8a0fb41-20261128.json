@@ -1,0 +1,71 @@
+{
+  "kind": "quantlab-macos-arm64-source-acceptance",
+  "source_sha": "fb5097b316cfc4d2d5be80ad1b94c8e0f8a0fb41",
+  "date_utc": "2026-11-28",
+  "platform": {
+    "os": "macOS 26.5.1",
+    "architecture": "arm64",
+    "python": "3.12.10",
+    "node": "24.6.0"
+  },
+  "checks": {
+    "api_inference_lineage": {
+      "status": "passed",
+      "command": ".venv/bin/pytest -q apps/api/tests/test_api.py -k test_local_inference_uses_exact_signal_bars_and_returns_forecasts_only",
+      "passed": 1,
+      "deselected": 205,
+      "duration_seconds": 6.12
+    },
+    "research_models_ui": {
+      "status": "passed",
+      "command": "node --experimental-strip-types --test --test-concurrency=1 apps/web/app/research-models-panel.test.mjs",
+      "passed": 35,
+      "failed": 0,
+      "duration_seconds": 0.705
+    },
+    "web_typecheck": {
+      "status": "passed",
+      "command": "pnpm web:typecheck"
+    },
+    "scoped_ruff": {
+      "status": "passed",
+      "command": ".venv/bin/ruff check apps/api/app/main.py apps/api/tests/test_api.py"
+    },
+    "macos_arm64_source_verifier": {
+      "status": "passed",
+      "command": ".venv/bin/python scripts/verify_macos_arm64.py --source-sha fb5097b316cfc4d2d5be80ad1b94c8e0f8a0fb41",
+      "scope": [
+        "local paper risk lifecycle",
+        "optimizer",
+        "model load and inference",
+        "shared core imports",
+        "SQLite",
+        "DuckDB and Parquet",
+        "stored-market search",
+        "API startup",
+        "persistence across restart",
+        "shutdown"
+      ],
+      "provider_calls": 0,
+      "external_broker_orders": 0,
+      "data": "synthetic fixtures"
+    },
+    "commit_diff_check": {
+      "status": "passed",
+      "command": "git diff --check HEAD^ HEAD"
+    }
+  },
+  "pending": [
+    "Colab Linux integration and notebook verification",
+    "static frontend build and export validation",
+    "targeted browser flow",
+    "full serial pytest --durations=20 profile and review",
+    "full Ruff suite",
+    "full browser smoke",
+    "synthetic historical release backtest",
+    "separate clean-runtime setup",
+    "included-quota macOS ARM64 CI",
+    "packaged Mac browser acceptance"
+  ],
+  "release_gates_passed": false
+}

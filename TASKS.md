@@ -4,6 +4,16 @@ This tracker preserves the original 92 task IDs and requirements. Check a task o
 
 **Execution allocation (D-001):** Write and manage code and Git on the Mac. Use free Colab for substantial compute, Linux integration/browser checks, and compatible production builds. The production application runs fully locally on the Mac; macOS ARM64 CI and targeted Mac acceptance verify compatibility. Do not use paid infrastructure. This supersedes only the brief's earlier Colab-only development allocation; the 92 task requirements remain in force.
 
+## Verification checkpoint — 2026-11-28 default ETF inference lineage
+
+Exact implementation SHA `fb5097b316cfc4d2d5be80ad1b94c8e0f8a0fb41`, verified on macOS 26.5.1 ARM64 with Python 3.12.10 and Node 24.6.0.
+
+- Default-universe inference now sends only the canonical universe ID/version; the API resolves point-in-time membership and returns its shared-core snapshot. Manual inference retains the existing symbol/source payload. Mixed, unsupported, and boolean-version requests are rejected. Rights, provenance, freshness, forecast-only, and no-order flags retain their prior semantics.
+- The focused API inference test passed **1 test in 6.12s** (205 deselected). The serial Research / Models Node suite passed **35 tests in 0.705s**. `pnpm web:typecheck`, scoped Ruff, and `git diff --check HEAD^ HEAD` passed.
+- The macOS ARM64 source verifier passed model load/inference, optimizer, shared-core imports, SQLite, DuckDB/Parquet, API startup, persistence across restart, local simulated-paper risk lifecycle, and shutdown. It used synthetic fixtures, with **0 provider calls** and **0 external broker orders**. The [machine-readable record](artifacts/macos/verification/quantlab-inference-lineage-fb5097b316cfc4d2d5be80ad1b94c8e0f8a0fb41-20261128.json) has SHA-256 `4528d0c3602d0a272de2b57bad4d7b325899eca5228078cd33cb99468247aead`.
+
+**Pending:** Colab/Linux integration and notebook verification, static build/export, targeted browser checks, the full serial `pytest --durations=20` profile and review, full Ruff, full browser smoke, synthetic historical release backtest, separate clean-runtime setup, included-quota macOS ARM64 CI, and packaged Mac browser acceptance. These focused checks do not close release gates; the original 92 task IDs and requirements remain intact, and no task was marked complete.
+
 ## Verification checkpoint — 2026-11-28 default ETF backtest lineage
 
 Exact implementation SHA `946a3e3c492f209577de96bd901be6a8786ce368` (base `6ae45777e9b0468171623ed3bdfd97526301ad17`), verified on macOS 26.5.1 ARM64 with Python 3.12.10 and Node 24.6.0.
