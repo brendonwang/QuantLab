@@ -4,6 +4,19 @@ This tracker preserves the original 92 task IDs and requirements. Check a task o
 
 **Execution allocation (D-001):** Write and manage code and Git on the Mac. Use free Colab for substantial compute, Linux integration/browser checks, and compatible production builds. The production application runs fully locally on the Mac; macOS ARM64 CI and targeted Mac acceptance verify compatibility. Do not use paid infrastructure. This supersedes only the brief's earlier Colab-only development allocation; the 92 task requirements remain in force.
 
+## Verification checkpoint — 2026-11-28 local parallel follow-up
+
+Exact application source SHA `642be68917e89040f6bec3a403c9cdae3ea7801f` (base `bc7ea6137694684f49a7151b6c0e827bcf5677e1`), macOS 26.5.1 ARM64, Python 3.12.10. The change planner selected `frontend, backend` and listed the ten changed paths below. The local-only code and regression tests are committed at this SHA.
+
+- Focused frontend Node tests passed **79 tests in 2.31s** across Market Data, Portfolio, and Research / Models. `pnpm web:typecheck` passed.
+- The Alpaca rights-diagnostics regression passed **1 test**; the macOS installer suite passed **30 tests in 31.99s**. Scoped Ruff for `apps/api/app/main.py` and `apps/api/tests/test_api.py`, `sh -n scripts/verify_macos_release.sh`, and `git diff --check HEAD^..HEAD` passed.
+- `scripts/verify_macos_arm64.py --source-sha 642be68917e89040f6bec3a403c9cdae3ea7801f` passed the synthetic local-paper risk lifecycle, optimizer, model load/inference, shared core, SQLite, DuckDB/Parquet, stored-market search, API startup, persistence across restart, and shutdown. Provider calls and broker orders: **0**. [Machine-readable record](artifacts/macos/verification/quantlab-arm64-642be68917e89040f6bec3a403c9cdae3ea7801f-20261128.json), SHA-256 `7186b0efbbf3bc3f0fe289d2b4063416e45f5f116b55c022a1a65ad43786993f`.
+- The focused code fixes are limited to the Market Data singular-results announcement, the five-card Portfolio divider, Research / Models status after a successful action followed by a failed refresh, Alpaca diagnostics requiring V2 rights review, and release cleanup failing when a service PID remains after an otherwise successful smoke run.
+
+**Pending:** No Colab checks ran at this source SHA. Chrome showed an automatic-save conflict in `00_setup.ipynb` and a disconnected runtime; no cells were run or reset. The `QUANTLAB_GITHUB_TOKEN` notebook-access toggle was on, but token rotation and the repository/read-only scope were not verified. Colab Node 22.14 tests, web typecheck, static build/export, targeted Market Data/Portfolio/Research / Models browser flows, focused Linux integration, and packaged Mac/browser acceptance remain pending. Full serial `pytest --durations=20`, full Ruff, full browser smoke, deterministic synthetic historical backtest, separate clean-runtime setup, and included-quota ARM64 CI remain release gates. No task was marked complete.
+
+The backlog still contains **92 unique task IDs**; their IDs and requirements are unchanged.
+
 ## Change-based verification and evidence
 
 - Before each implementation check, run `python3 scripts/colab_verification_plan.py --base-sha <full-base-sha> --source-sha <full-source-sha>` locally. The planner lists both the source and destination paths for every rename or copy reported by Git. Run the union of matching tiers for mixed changes. Docs-only changes need no Colab sync or notebook plan; run the local diff check over that same exact range. For changes with a Colab tier, `scripts/colab_verification_plan.py --base-sha <full-sha>` produces the same plan inside Colab, where the notebook requires a full baseline SHA and prints changed paths, selected checks, and release gates without marking any result passed.

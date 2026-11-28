@@ -1,0 +1,35 @@
+{
+  "source_sha": "642be68917e89040f6bec3a403c9cdae3ea7801f",
+  "timestamp_utc": "2026-11-28T04:10:17Z",
+  "environment": {
+    "os": "macOS 26.5.1",
+    "architecture": "arm64",
+    "python": "3.12.10"
+  },
+  "synthetic_only": true,
+  "provider_calls": 0,
+  "broker_orders": 0,
+  "checks": {
+    "macos_arm64_source_acceptance": {
+      "status": "passed",
+      "command": "env -u TIINGO_API_TOKEN -u ALPACA_PAPER_API_KEY -u ALPACA_PAPER_SECRET_KEY -u TIINGO_RIGHTS_REVIEW_JSON -u ALPACA_MARKET_DATA_RIGHTS_REVIEW_JSON ./.venv/bin/python scripts/verify_macos_arm64.py --source-sha 642be68917e89040f6bec3a403c9cdae3ea7801f",
+      "covers": [
+        "synthetic local paper lifecycle and risk checks",
+        "portfolio optimizer",
+        "model load and inference",
+        "shared quantlab_core",
+        "SQLite",
+        "DuckDB and Parquet",
+        "stored market search",
+        "API startup",
+        "persistence across restart",
+        "shutdown"
+      ],
+      "notes": "The first sandboxed attempt was blocked before assertions at the temporary loopback bind. The same command passed with scoped local socket permission."
+    }
+  },
+  "limits": [
+    "Source-tree acceptance only; packaged Mac/browser acceptance remains pending.",
+    "Synthetic data only; no provider rights or market-performance claim."
+  ]
+}
