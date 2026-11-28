@@ -1,0 +1,44 @@
+{
+  "kind": "quantlab-macos-arm64-source-acceptance",
+  "source_sha": "3a20d4fd914d169905e00ecf5ac30b3314192999",
+  "date_utc": "2026-11-28",
+  "platform": {
+    "os": "macOS 26.5.1",
+    "architecture": "arm64",
+    "python": "3.12.10",
+    "node": "24.6.0"
+  },
+  "checks": {
+    "macos_arm64_source_verifier": {
+      "status": "passed",
+      "command": ".venv/bin/python scripts/verify_macos_arm64.py --source-sha 3a20d4fd914d169905e00ecf5ac30b3314192999",
+      "scope": [
+        "local simulated-paper risk lifecycle",
+        "optimizer constraints",
+        "synthetic model load and inference",
+        "shared-core imports",
+        "SQLite",
+        "DuckDB and Parquet",
+        "stored-market search",
+        "API startup",
+        "persistence across restart",
+        "shutdown"
+      ],
+      "provider_calls": 0,
+      "external_broker_orders": 0,
+      "data": "synthetic fixtures"
+    }
+  },
+  "pending": [
+    "Colab Linux integration and notebook verification",
+    "static frontend build and export validation",
+    "targeted and full browser checks",
+    "full serial pytest --durations=20 profile and review",
+    "full Ruff suite",
+    "synthetic historical release backtest",
+    "separate clean-runtime setup",
+    "included-quota macOS ARM64 CI",
+    "packaged Mac browser acceptance"
+  ],
+  "release_gates_passed": false
+}

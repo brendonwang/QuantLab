@@ -4,6 +4,15 @@ This tracker preserves the original 92 task IDs and requirements. Check a task o
 
 **Execution allocation (D-001):** Write and manage code and Git on the Mac. Use free Colab for substantial compute, Linux integration/browser checks, and compatible production builds. The production application runs fully locally on the Mac; macOS ARM64 CI and targeted Mac acceptance verify compatibility. Do not use paid infrastructure. This supersedes only the brief's earlier Colab-only development allocation; the 92 task requirements remain in force.
 
+## Verification checkpoint — 2026-11-28 current-source macOS ARM64 acceptance
+
+Exact pushed source SHA `3a20d4fd914d169905e00ecf5ac30b3314192999`, verified on macOS 26.5.1 ARM64 with Python 3.12.10 and Node 24.6.0.
+
+- `scripts/verify_macos_arm64.py --source-sha 3a20d4fd914d169905e00ecf5ac30b3314192999` passed the local simulated-paper risk lifecycle, optimizer, model load/inference, shared-core imports, SQLite, DuckDB/Parquet, stored-market search, API startup, persistence across restart, and shutdown. It used synthetic fixtures with **0 provider calls** and **0 external broker orders**.
+- The [machine-readable acceptance record](artifacts/macos/verification/quantlab-arm64-3a20d4fd914d169905e00ecf5ac30b3314192999-20261128.json) has SHA-256 `ff2496a8673613a3bb4a4a4fd47782c0b6210287db51667a7bac9f7f1d9bd94e`.
+
+**Pending:** This source-tree check does not replace Colab/Linux integration, static build/export, targeted and full browser checks, the full serial `pytest --durations=20` profile and review, full Ruff, synthetic historical release backtest, separate clean-runtime setup, included-quota macOS ARM64 CI, or packaged Mac browser acceptance. The original 92 task IDs remain intact, and no task was marked complete.
+
 ## Verification checkpoint — 2026-11-28 default ETF inference lineage
 
 Exact implementation SHA `fb5097b316cfc4d2d5be80ad1b94c8e0f8a0fb41`, verified on macOS 26.5.1 ARM64 with Python 3.12.10 and Node 24.6.0.
