@@ -1,0 +1,28 @@
+{
+  "schema_version": 1,
+  "check": "macos_arm64_source_acceptance",
+  "date": "2026-11-28",
+  "source_sha": "c2726f88e229db5ce13b5efbe998237e6514d36e",
+  "command": "./.venv/bin/python scripts/verify_macos_arm64.py --source-sha c2726f88e229db5ce13b5efbe998237e6514d36e",
+  "host": {
+    "os": "macOS 26.5.1",
+    "architecture": "arm64",
+    "python": "3.12.10"
+  },
+  "result": "passed",
+  "elapsed_seconds": 11.97,
+  "checks": [
+    "optimizer constraints",
+    "synthetic model load and inference bound to the source SHA",
+    "shared quantlab_core imports",
+    "SQLite persistence and integrity",
+    "DuckDB and Parquet persistence",
+    "stored-market search",
+    "FastAPI loopback startup, restart, persistence, and shutdown",
+    "local simulated paper-trading risk lifecycle"
+  ],
+  "data_scope": "synthetic fixtures only",
+  "provider_calls": 0,
+  "external_broker_orders": 0,
+  "packaged_browser_acceptance": "pending"
+}
