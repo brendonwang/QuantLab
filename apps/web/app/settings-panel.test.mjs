@@ -49,6 +49,12 @@ test("recent service log is a named, keyboard-scrollable region with a focus cue
   assert.match(styles, /\.settings-section \.settings-log:focus-visible\{outline:2px solid var\(--green\);outline-offset:2px\}/);
 });
 
+test("backup, restore, and reset command blocks are named keyboard-scrollable regions", () => {
+  for (const [label, command] of [["Backup commands", "backup"], ["Restore commands", "restore"], ["Reset commands", "reset"]]) {
+    assert.match(source, new RegExp(`<pre className="settings-log" role="region" aria-label="${label}" tabIndex=\\{0\\}>\\{commands\\?\\.${command}`));
+  }
+});
+
 test("missing paper risk settings leave diagnostics visible and risk editing disabled", () => {
   assert.match(source, /maxSymbolWeight === null \? "Unavailable"/);
   assert.match(source, /Paper trading remains blocked until this risk limit is restored\./);

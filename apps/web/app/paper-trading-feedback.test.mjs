@@ -60,6 +60,13 @@ test("refreshing Alpaca clears old feedback but preserves a new action failure",
   assert.equal((actions.match(/setAlpacaError\(refreshed \? message : `\$\{message\} The latest account\/order state could not be verified\.`\)/g) ?? []).length, 2);
 });
 
+test("refreshing local accounts clears stale action feedback before loading", () => {
+  const source = readFileSync(new URL("./paper-trading-panel.tsx", import.meta.url), "utf8");
+  const refresh = source.slice(source.indexOf("const refresh = useCallback"), source.indexOf("const refreshSupervisedSessions"));
+
+  assert.match(refresh, /setError\(""\);\s*setNotice\(""\);\s*setDetail\(null\)/);
+});
+
 test("Alpaca emergency stop reports when its follow-up snapshot cannot be verified", () => {
   const source = readFileSync(new URL("./paper-trading-panel.tsx", import.meta.url), "utf8");
   const stop = source.slice(source.indexOf("async function stopAlpacaAccount"), source.indexOf("async function submitAlpacaOrder"));

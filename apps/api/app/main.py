@@ -32,6 +32,12 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 from quantlab_core import (
+    DEFAULT_ETF_ELIGIBILITY_SOURCE,
+    DEFAULT_ETF_INSTRUMENTS,
+    DEFAULT_ETF_MAX_WEIGHT,
+    DEFAULT_ETF_UNIVERSE_ID,
+    DEFAULT_ETF_UNIVERSE_NAME,
+    DEFAULT_ETF_UNIVERSE_NOTE,
     FEATURE_COLUMNS,
     MAX_MODEL_BUNDLE_BYTES,
     MIN_TRAIN_TO_VALIDATION_SIGNAL_INDEX_DISTANCE,
@@ -57,6 +63,7 @@ from quantlab_core import (
     build_point_in_time_features,
     build_rebalance_events,
     check_daily_data_quality,
+    default_etf_symbols_for_session,
     estimate_5d_covariance_with_inputs,
     evaluate_pretrade_risk,
     infer_five_session_return_series,
@@ -2020,6 +2027,7 @@ def _validated_strategy_config(config: object) -> dict[str, Any]:
         "max_sector_exposure",
     }
     if not isinstance(config, dict) or set(config) - {
+        "universe_id",
         "eligibility_source",
         "eligible_symbols_by_session",
         "threshold",
@@ -2029,30 +2037,48 @@ def _validated_strategy_config(config: object) -> dict[str, Any]:
         *optimizer_fields,
     }:
         raise ValueError("invalid baseline strategy configuration")
-    source = config.get("eligibility_source")
-    if (
-        not isinstance(source, str)
-        or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 ./_—-]{0,63}", source)
-        or re.search(
-            r"(?i)(?:^|[^a-z0-9])(?:token|secret|password|credential|key)(?:$|[^a-z0-9])",
-            source,
-        )
-    ):
-        raise ValueError("invalid baseline strategy configuration")
-    raw_membership = config.get("eligible_symbols_by_session")
-    if not isinstance(raw_membership, dict):
-        raise ValueError("invalid baseline strategy configuration")
-    membership = {}
+    default_universe = "universe_id" in config
+    if default_universe:
+        if (
+            config["universe_id"] != DEFAULT_ETF_UNIVERSE_ID
+            or "eligible_symbols_by_session" in config
+            or set(config) & {"sector_exposures_by_session", "max_sector_exposure"}
+            or (
+                "eligibility_source" in config
+                and config["eligibility_source"] != DEFAULT_ETF_ELIGIBILITY_SOURCE
+            )
+        ):
+            raise ValueError("invalid baseline strategy configuration")
+        source = DEFAULT_ETF_ELIGIBILITY_SOURCE
+        membership = None
+    else:
+        source = config.get("eligibility_source")
+        if (
+            not isinstance(source, str)
+            or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 ./_—-]{0,63}", source)
+            or re.search(
+                r"(?i)(?:^|[^a-z0-9])(?:token|secret|password|credential|key)(?:$|[^a-z0-9])",
+                source,
+            )
+        ):
+            raise ValueError("invalid baseline strategy configuration")
+        raw_membership = config.get("eligible_symbols_by_session")
+        if not isinstance(raw_membership, dict):
+            raise ValueError("invalid baseline strategy configuration")
+        membership = {}
     try:
-        for key, values in raw_membership.items():
-            if not isinstance(key, str) or date.fromisoformat(key).isoformat() != key:
-                raise ValueError
-            if not isinstance(values, list) or any(not isinstance(value, str) for value in values):
-                raise ValueError
-            normalized = [_symbol(value) for value in values]
-            if len(normalized) != len(set(normalized)):
-                raise ValueError
-            membership[key] = sorted(normalized)
+        if not default_universe:
+            for key, values in raw_membership.items():
+                if not isinstance(key, str) or date.fromisoformat(key).isoformat() != key:
+                    raise ValueError
+                if not isinstance(values, list) or any(
+                    not isinstance(value, str) for value in values
+                ):
+                    raise ValueError
+                normalized_symbols = [_symbol(value) for value in values]
+                if len(normalized_symbols) != len(set(normalized_symbols)):
+                    raise ValueError
+                membership[key] = sorted(normalized_symbols)
         threshold = config.get("threshold", 0.0)
         max_weight = config.get("max_weight", 0.20)
         allocation_method = config.get("allocation_method", "equal_weight")
@@ -2070,8 +2096,12 @@ def _validated_strategy_config(config: object) -> dict[str, Any]:
     except (AttributeError, TypeError, ValueError, OverflowError):
         raise ValueError("invalid baseline strategy configuration") from None
     normalized = {
+        **(
+            {"universe_id": DEFAULT_ETF_UNIVERSE_ID}
+            if default_universe
+            else {"eligible_symbols_by_session": membership}
+        ),
         "eligibility_source": source,
-        "eligible_symbols_by_session": membership,
         "threshold": float(threshold),
         "max_weight": float(max_weight),
         "allocation_method": allocation_method,
@@ -2187,6 +2217,25 @@ def _validated_strategy_config(config: object) -> dict[str, Any]:
     return normalized
 
 
+def _strategy_membership_by_session(
+    config: dict[str, Any],
+    sessions: tuple[date, ...],
+    missing_session_error: str = "missing eligibility session",
+) -> dict[date, tuple[str, ...]]:
+    if config.get("universe_id") == DEFAULT_ETF_UNIVERSE_ID:
+        return {session: default_etf_symbols_for_session(session) for session in sessions}
+    raw_membership = config.get("eligible_symbols_by_session")
+    if not isinstance(raw_membership, dict):
+        raise ValueError("eligibility map required")
+    membership = {}
+    for session in sessions:
+        values = raw_membership.get(session.isoformat())
+        if not isinstance(values, list):
+            raise ValueError(missing_session_error)
+        membership[session] = tuple(_symbol(value) for value in values)
+    return membership
+
+
 def _execute_backtest(
     snapshot: dict[str, Any],
     settings: Settings,
@@ -2201,9 +2250,6 @@ def _execute_backtest(
         "eligibility_source"
     ):
         raise ValueError("eligibility source required")
-    raw_membership = config.get("eligible_symbols_by_session")
-    if not isinstance(raw_membership, dict):
-        raise ValueError("eligibility map required")
     start, end = date.fromisoformat(params["start"]), date.fromisoformat(params["end"])
     if start > end:
         raise ValueError("start must be on or before end")
@@ -2289,12 +2335,7 @@ def _execute_backtest(
     )[-200:]
     feature_sessions = (*warmup_sessions, *sessions)
     data_end = next_xnys_session(end)
-    membership = {}
-    for session in feature_sessions:
-        values = raw_membership.get(session.isoformat())
-        if not isinstance(values, list):
-            raise ValueError("missing eligibility session")
-        membership[session] = tuple(_symbol(value) for value in values)
+    membership = _strategy_membership_by_session(config, feature_sessions)
     symbols = {symbol for values in membership.values() for symbol in values} | {"SPY"}
     needs_optimizer_history = config["allocation_method"] == "mean_variance" and bool(
         weekly_rebalance_sessions(start, end)
@@ -5514,7 +5555,6 @@ def _build_supervised_session_orders(
             raise ValueError("backdated_order")
 
     config = _validated_strategy_config(supervised.strategy_config)
-    raw_membership = config["eligible_symbols_by_session"]
     prior_session = previous_xnys_session(signal_session)
     warmup_sessions = xnys_sessions(
         prior_session - timedelta(days=365), signal_session - timedelta(days=1)
@@ -5522,12 +5562,9 @@ def _build_supervised_session_orders(
     if not warmup_sessions:
         raise ValueError("feature_history_unavailable")
     feature_sessions = (*warmup_sessions, signal_session)
-    membership: dict[date, tuple[str, ...]] = {}
-    for day in feature_sessions:
-        symbols = raw_membership.get(day.isoformat())
-        if not isinstance(symbols, list):
-            raise ValueError("missing_eligibility_session")
-        membership[day] = tuple(_symbol(symbol) for symbol in symbols)
+    membership = _strategy_membership_by_session(
+        config, feature_sessions, "missing_eligibility_session"
+    )
     symbols = {symbol for values in membership.values() for symbol in values} | {"SPY"}
     needs_covariance = config["allocation_method"] == "mean_variance"
     history_start = (
@@ -6272,6 +6309,38 @@ def paper_clear_stop(account_id: str, session: Session = Depends(get_session)):
     except ValueError as error:
         raise HTTPException(409, str(error)) from None
     return {"emergency_stop": False}
+
+
+@app.get("/api/universes/default")
+def get_default_etf_universe():
+    return {
+        "universe_id": DEFAULT_ETF_UNIVERSE_ID,
+        "name": DEFAULT_ETF_UNIVERSE_NAME,
+        "eligibility_source": DEFAULT_ETF_ELIGIBILITY_SOURCE,
+        "default_max_weight": DEFAULT_ETF_MAX_WEIGHT,
+        "instruments": [
+            {
+                "symbol": instrument.symbol,
+                "name": instrument.name,
+                "inception_date": instrument.inception_date.isoformat(),
+                "source_url": instrument.source_url,
+            }
+            for instrument in DEFAULT_ETF_INSTRUMENTS
+        ],
+        "note": DEFAULT_ETF_UNIVERSE_NOTE,
+    }
+
+
+@app.get("/api/universes/default/eligibility")
+def get_default_etf_eligibility(as_of: date = Query(...)):
+    if not is_xnys_session(as_of):
+        raise HTTPException(status_code=422, detail="as_of must be an XNYS session")
+    return {
+        "universe_id": DEFAULT_ETF_UNIVERSE_ID,
+        "as_of": as_of.isoformat(),
+        "eligibility_source": DEFAULT_ETF_ELIGIBILITY_SOURCE,
+        "symbols": default_etf_symbols_for_session(as_of),
+    }
 
 
 @app.get("/api/strategies", response_model=list[StrategyOut])

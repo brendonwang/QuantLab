@@ -96,6 +96,15 @@ from .training_run import (
     run_walk_forward_comparison,
 )
 from .transaction_costs import TransactionCostEstimate, TransactionCostModel
+from .universes import (
+    DEFAULT_ETF_ELIGIBILITY_SOURCE,
+    DEFAULT_ETF_INSTRUMENTS,
+    DEFAULT_ETF_MAX_WEIGHT,
+    DEFAULT_ETF_UNIVERSE_ID,
+    DEFAULT_ETF_UNIVERSE_NAME,
+    DEFAULT_ETF_UNIVERSE_NOTE,
+    default_etf_symbols_for_session,
+)
 
 __all__ = [
     "CsvDailyMarketDataProvider",
@@ -193,4 +202,11 @@ __all__ = [
     "run_hyperparameter_search",
     "run_training_job",
     "run_walk_forward_comparison",
+    "DEFAULT_ETF_ELIGIBILITY_SOURCE",
+    "DEFAULT_ETF_INSTRUMENTS",
+    "DEFAULT_ETF_MAX_WEIGHT",
+    "DEFAULT_ETF_UNIVERSE_ID",
+    "DEFAULT_ETF_UNIVERSE_NAME",
+    "DEFAULT_ETF_UNIVERSE_NOTE",
+    "default_etf_symbols_for_session",
 ]

@@ -1143,6 +1143,39 @@ class ColabWorkflowValidationTests(unittest.TestCase):
             self.assertEqual((destination / "old.txt").read_text(), "old")
             self.assertFalse((destination / "new.txt").exists())
 
+            dangling = root / "dangling"
+            dangling_target = root / "missing-target"
+            dangling.symlink_to(dangling_target, target_is_directory=True)
+            with self.assertRaises(FileExistsError):
+                WORKFLOWS._publish_directory(stage, dangling)
+            self.assertTrue(dangling.is_symlink())
+            self.assertFalse(dangling_target.exists())
+
+    def test_train_rejects_dangling_output_symlink_before_running(self):
+        revision = "a" * 40
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            output_root = root / "training-output"
+            output_root.mkdir()
+            output_directory = output_root / "run-1"
+            output_directory.symlink_to(root / "missing-target", target_is_directory=True)
+            job = {"job_id": "run-1", "dataset": {"provider": "synthetic"}}
+            args = WORKFLOWS.argparse.Namespace(
+                source_revision=revision,
+                output_root=output_root,
+                data_directory=root / "data",
+            )
+            with (
+                patch.object(WORKFLOWS, "_require_clean_source_revision", return_value=revision),
+                patch.object(WORKFLOWS, "_inputs", return_value=(b"job", b"{}", job)),
+                patch.object(WORKFLOWS, "_require_colab_rights_review"),
+                patch.object(WORKFLOWS, "run_training_job") as run_training,
+            ):
+                with self.assertRaises(FileExistsError):
+                    WORKFLOWS.train(args)
+            run_training.assert_not_called()
+            self.assertTrue(output_directory.is_symlink())
+
     def test_training_output_root_stays_outside_the_source_checkout(self):
         with tempfile.TemporaryDirectory() as temporary:
             temporary_path = Path(temporary)

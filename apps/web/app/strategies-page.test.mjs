@@ -264,6 +264,87 @@ test("Strategies imports exact operator-supplied CSV membership into the draft c
   assert.match(page, /eligible_symbols_by_session: membership/);
   assert.match(page, /provenance and complete point-in-time coverage are unverified/);
   assert.match(page, /Imported \{Object\.values\(eligibilityPreview\)/);
+  assert.match(page, /delete next\.universe_id/);
+});
+
+test("Strategies preset is loaded from the API and clearly labels its eligibility limits", async () => {
+  const page = readFileSync(new URL("./page.tsx", import.meta.url), "utf8");
+  const handler = page.match(/async function loadDefaultETFUniverse\(\) \{[\s\S]*?\n  \}/)?.[0];
+  assert.ok(handler);
+  assert.match(page, /onClick=\{\(\) => void loadDefaultETFUniverse\(\)\}/);
+  assert.match(page, /Membership starts no earlier than each issuer's inception date/);
+  assert.match(page, /does not claim survivorship-free ETF history/);
+  assert.match(page, /required bars are checked for every requested and warm-up session and missing bars fail closed/);
+  assert.doesNotMatch(page, /SPY|IWM|EFA|EEM|TLT|GLD|AGG/);
+
+  const state = { configText: "", universe: null, error: "", activity: "", importing: false };
+  const response = {
+    universe_id: "core-etfs-v1", name: "Core ETF set", eligibility_source: "QuantLab core ETF universe v1",
+    default_max_weight: 0.2, instruments: [{ symbol: "SPY", name: "Large cap", inception_date: "1993-01-22", source_url: "https://example.test/spy" }],
+    note: "Fixed selected ETF set.",
+  };
+  const compiled = ts.transpileModule(`${handler}\nreturn loadDefaultETFUniverse();`, {
+    compilerOptions: { target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  const load = new Function("saving", "actionBusy", "eligibilityImportBusy", "configText", "window", "api", "setFormError", "setEligibilityImporting", "setEligibilityActivity", "setEligibilityError", "setConfigText", "setEligibilityPreview", "setDefaultUniverse", compiled);
+  const confirmations = [];
+  await load(false, false, { current: false }, JSON.stringify({ threshold: 0.1, risk_aversion: 2, allocation_method: "mean_variance", eligibility_source: "old", eligible_symbols_by_session: { "2024-01-02": ["OLD"] }, sector_exposures_by_session: {}, max_sector_exposure: 0.4 }), { confirm: message => { confirmations.push(message); return true; } }, { getDefaultETFUniverse: async () => response }, () => {}, value => { state.importing = value; }, value => { state.activity = value; }, value => { state.error = value; }, value => { state.configText = value; }, () => {}, value => { state.universe = value; });
+  const config = JSON.parse(state.configText);
+  assert.equal(config.universe_id, "core-etfs-v1");
+  assert.equal(config.threshold, 0.1);
+  assert.equal(config.risk_aversion, 2);
+  assert.equal(config.max_weight, 0.2);
+  assert.equal(config.allocation_method, "mean_variance");
+  assert.equal("eligibility_source" in config, false);
+  assert.equal("eligible_symbols_by_session" in config, false);
+  assert.equal("sector_exposures_by_session" in config, false);
+  assert.equal("max_sector_exposure" in config, false);
+  assert.match(confirmations[0], /stock sector exposure constraints/);
+  assert.equal(state.universe, response);
+  assert.equal(state.importing, false);
+
+  const cancelDraft = JSON.stringify({
+    allocation_method: "mean_variance",
+    sector_exposures_by_session: {},
+    max_sector_exposure: 0.4,
+  });
+  state.configText = cancelDraft;
+  let fetchedAfterCancel = false;
+  await load(false, false, { current: false }, cancelDraft, { confirm: () => false }, {
+    getDefaultETFUniverse: async () => { fetchedAfterCancel = true; return response; },
+  }, () => {}, value => { state.importing = value; }, value => { state.activity = value; }, value => { state.error = value; }, value => { state.configText = value; }, () => {}, value => { state.universe = value; });
+  assert.equal(state.configText, cancelDraft);
+  assert.equal(fetchedAfterCancel, false);
+  assert.equal(state.importing, false);
+});
+
+test("invalid default ETF metadata preserves the current strategy draft", async () => {
+  const page = readFileSync(new URL("./page.tsx", import.meta.url), "utf8");
+  const handler = page.match(/async function loadDefaultETFUniverse\(\) \{[\s\S]*?\n  \}/)?.[0];
+  assert.ok(handler);
+  const compiled = ts.transpileModule(`${handler}\nreturn loadDefaultETFUniverse();`, {
+    compilerOptions: { target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  const load = new Function("saving", "actionBusy", "eligibilityImportBusy", "configText", "window", "api", "setFormError", "setEligibilityImporting", "setEligibilityActivity", "setEligibilityError", "setConfigText", "setEligibilityPreview", "setDefaultUniverse", compiled);
+  const valid = { symbol: "SPY", name: "Large cap", inception_date: "1993-01-22", source_url: "https://example.test/spy" };
+
+  for (const instrument of [
+    { ...valid, inception_date: "2024-02-30" },
+    { ...valid, source_url: "http://example.test/spy" },
+    { symbol: "SPY", name: "Large cap", inception_date: "1993-01-22" },
+  ]) {
+    const state = { configText: JSON.stringify({ eligibility_source: "Keep me", eligible_symbols_by_session: { "2024-01-02": ["OLD"] } }), universe: null, error: "", importing: false };
+    const originalConfig = state.configText;
+    const response = {
+      universe_id: "core-etfs-v1", name: "Core ETF set", eligibility_source: "QuantLab core ETF universe v1",
+      default_max_weight: 0.2, instruments: [instrument], note: "Fixed selected ETF set.",
+    };
+    await load(false, false, { current: false }, originalConfig, { confirm: () => true }, { getDefaultETFUniverse: async () => response }, () => {}, value => { state.importing = value; }, () => {}, value => { state.error = value; }, value => { state.configText = value; }, () => {}, value => { state.universe = value; });
+    assert.equal(state.configText, originalConfig);
+    assert.equal(state.universe, null);
+    assert.match(state.error, /default ETF universe response is invalid/);
+    assert.equal(state.importing, false);
+  }
 });
 
 test("eligibility CSV reads lock the current draft until import finishes", () => {
@@ -277,7 +358,7 @@ test("eligibility CSV reads lock the current draft until import finishes", () =>
   assert.match(page, /async function archiveStrategy\(strategy: Strategy\) \{\s*if \(saving \|\| actionBusy \|\| eligibilityImportBusy\.current \|\| !window\.confirm/);
   assert.match(page, /className="submit" type="submit" disabled=\{saving \|\| actionBusy \|\| eligibilityImporting \|\| !name\.trim\(\)\}/);
   assert.match(page, /aria-label=\{`Archive \$\{strategy\.name\}`\} disabled=\{saving \|\| actionBusy \|\| eligibilityImporting\}/);
-  assert.match(page, /role="status" aria-live="polite">Importing membership CSV…/);
+  assert.match(page, /role="status" aria-live="polite">\{eligibilityActivity \|\| "Importing membership CSV…"\}/);
 });
 
 test("canceling strategy archive returns before the archive API call", () => {

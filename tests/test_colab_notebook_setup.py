@@ -131,19 +131,37 @@ class ColabNotebookSetupTests(unittest.TestCase):
         source = "print('fixture')"
         pinned = {"cells": [{"cell_type": "code", "source": [source + "\n"]}]}
         blob = json.dumps(pinned).encode()
-        active = {"cells": [{"cell_type": "code", "source": source, "outputs": ["output"]}]}
+        active = {
+            "metadata": {"colab": {"name": "00_setup.ipynb"}},
+            "cells": [{"cell_type": "code", "source": source, "outputs": ["output"]}],
+        }
         expected = hashlib.sha256(json.dumps([source], separators=(",", ":")).encode()).hexdigest()
         kernel = SimpleNamespace(get_parent=lambda: {"content": {"code": source}})
         ipython = SimpleNamespace(get_ipython=lambda: SimpleNamespace(kernel=kernel))
         reply = {"ipynb": active}
         colab = SimpleNamespace(_message=SimpleNamespace(blocking_request=lambda *a, **k: reply))
+        def pinned_output(command, cwd):
+            if command[1] == "ls-tree":
+                return b"colab/00_setup.ipynb\n"
+            return blob
+
         with (
-            patch.object(subprocess, "check_output", return_value=blob) as git,
+            patch.object(subprocess, "check_output", side_effect=pinned_output) as git,
             patch.dict(sys.modules, {"google.colab": colab, "IPython": ipython}),
         ):
             identity = verify(NOTEBOOK.parents[1], sha, also_executed=(source,))
-            git.assert_called_once_with(
-                ["git", "show", f"{sha}:colab/00_setup.ipynb"], cwd=NOTEBOOK.parents[1]
+            self.assertEqual(
+                git.call_args_list[:2],
+                [
+                    unittest.mock.call(
+                        ["git", "ls-tree", "-r", "--name-only", sha, "--", "colab"],
+                        cwd=NOTEBOOK.parents[1],
+                    ),
+                    unittest.mock.call(
+                        ["git", "show", f"{sha}:colab/00_setup.ipynb"],
+                        cwd=NOTEBOOK.parents[1],
+                    ),
+                ],
             )
             self.assertEqual(identity["git_file_sha256"], hashlib.sha256(blob).hexdigest())
             self.assertEqual(identity["code_cells_sha256"], expected)

@@ -89,6 +89,12 @@ test("backtest results expose history and comparison refresh state", () => {
   assert.match(source, /<section className="bt-results" aria-label="Backtest jobs and results" aria-busy=\{loading \|\| comparing\}>/);
 });
 
+test("run-history loading is announced to assistive technology", () => {
+  const source = readFileSync(new URL("./backtesting-panel.tsx", import.meta.url), "utf8");
+
+  assert.match(source, /<p className="state" role="status" aria-live="polite">Loading saved runs…<\/p>/);
+});
+
 test("completed results expose persisted provenance and costs with a historical-simulation caveat", () => {
   const source = readFileSync(new URL("./backtesting-panel.tsx", import.meta.url), "utf8");
 

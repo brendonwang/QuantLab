@@ -116,6 +116,8 @@ export type RegisteredModel = { artifact_id: string; target: string; model_type:
 export type ModelImportance = { artifact_id: string; target: string; model_type: string; provenance_verified: false; method: "ridge_standardized_coefficient" | "lightgbm_gain"; features: { feature: string; value: number; importance: number; share: number }[] };
 export type ActiveModel = { target: string; artifact_id: string; registry_version: number; model_type: string; bundle_version: string; provenance_verified: false; rights_status: RightsDisplayStatus; activated_at: string };
 export type ModelInference = { artifact_id: string; model_type: string; model_version: string; target: string; signal_session: string; market_symbol: string; eligibility_source: string; eligibility_source_verified: false; data_freshness_verified: false; provenance_verified: false; forecast_only: true; orders_created: false; predictions: { symbol: string; expected_absolute_return_5d: number }[] };
+export type DefaultETFUniverse = { universe_id: string; name: string; eligibility_source: string; default_max_weight: number; instruments: { symbol: string; name: string; inception_date: string; source_url: string }[]; note: string };
+export type DefaultETFEligibility = { universe_id: string; as_of: string; eligibility_source: string; symbols: string[] };
 export type ModelComparisonFold = { fold: number; validation_start: string; validation_end: string; sample_count: number; mse: number; mae: number; mse_delta_vs_momentum_baseline: number };
 export type ModelComparisonSummary = { model: string; sample_count: number; pooled_mse: number; pooled_mae: number; best_fold_mse: number; median_fold_mse: number; worst_fold_mse: number; fold_mse_range: number; pooled_mse_delta_vs_momentum_baseline: number; folds: ModelComparisonFold[] };
 /** Legacy v1 reviews have no recorded value for personal research, local visualization, or redistribution. */
@@ -182,6 +184,8 @@ export const api = {
     }),
   storageUsage: () => request<StorageUsage>("/api/settings/storage-usage"),
   listStrategies: () => request<Strategy[]>("/api/strategies"),
+  getDefaultETFUniverse: () => request<DefaultETFUniverse>("/api/universes/default"),
+  getDefaultETFEligibility: (asOf: string) => request<DefaultETFEligibility>(`/api/universes/default/eligibility?${new URLSearchParams({ as_of: asOf })}`),
   createStrategy: (strategy: { name: string; description?: string | null; config?: Record<string, unknown> }) =>
     request<Strategy>("/api/strategies", {
       method: "POST",

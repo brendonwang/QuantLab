@@ -6930,6 +6930,106 @@ class ApiTest(unittest.TestCase):
             404,
         )
 
+    def test_default_etf_universe_metadata_and_point_in_time_membership(self):
+        metadata = self.client.get("/api/universes/default")
+        self.assertEqual(metadata.status_code, 200, metadata.text)
+        body = metadata.json()
+        self.assertEqual(body["universe_id"], "core-etfs-v1")
+        self.assertEqual(body["default_max_weight"], 0.20)
+        self.assertIn("no claim", body["note"])
+        self.assertEqual(
+            [(item["symbol"], item["inception_date"]) for item in body["instruments"]],
+            [
+                ("SPY", "1993-01-22"),
+                ("IWM", "2000-05-22"),
+                ("EFA", "2001-08-14"),
+                ("EEM", "2003-04-07"),
+                ("TLT", "2002-07-22"),
+                ("AGG", "2003-09-22"),
+            ],
+        )
+
+        before = self.client.get(
+            "/api/universes/default/eligibility", params={"as_of": "2002-07-19"}
+        )
+        after = self.client.get(
+            "/api/universes/default/eligibility", params={"as_of": "2002-07-22"}
+        )
+        self.assertEqual(before.status_code, 200, before.text)
+        self.assertEqual(after.status_code, 200, after.text)
+        self.assertEqual(before.json()["symbols"], ["EFA", "IWM", "SPY"])
+        self.assertEqual(after.json()["symbols"], ["EFA", "IWM", "SPY", "TLT"])
+        self.assertEqual(
+            self.client.get(
+                "/api/universes/default/eligibility", params={"as_of": "2002-07-20"}
+            ).status_code,
+            422,
+        )
+
+    def test_default_universe_strategy_config_preserves_manual_membership_contract(self):
+        default = main._validated_strategy_config({"universe_id": "core-etfs-v1"})
+        self.assertEqual(default["universe_id"], "core-etfs-v1")
+        self.assertEqual(default["max_weight"], 0.20)
+        self.assertNotIn("eligible_symbols_by_session", default)
+        self.assertEqual(main._validated_strategy_config(default), default)
+        with self.assertRaises(ValueError):
+            main._validated_strategy_config({"universe_id": "unknown"})
+        with self.assertRaises(ValueError):
+            main._validated_strategy_config(
+                {
+                    "universe_id": "core-etfs-v1",
+                    "eligibility_source": "operator",
+                    "eligible_symbols_by_session": {},
+                }
+            )
+        for sector_config in (
+            {"sector_exposures_by_session": {}, "max_sector_exposure": 0.8},
+            {"max_sector_exposure": 0.8},
+            {"sector_exposures_by_session": {}},
+        ):
+            with self.subTest(sector_config=sector_config), self.assertRaises(ValueError):
+                main._validated_strategy_config(
+                    {
+                        "universe_id": "core-etfs-v1",
+                        "allocation_method": "mean_variance",
+                        "risk_aversion": 1,
+                        "turnover_penalty": 0,
+                        **sector_config,
+                    }
+                )
+
+        manual = main._validated_strategy_config(
+            {
+                "eligibility_source": "fixture",
+                "eligible_symbols_by_session": {"2024-01-02": ["bbb", "AAA"]},
+            }
+        )
+        self.assertEqual(
+            manual["eligible_symbols_by_session"], {"2024-01-02": ["AAA", "BBB"]}
+        )
+        self.assertEqual(manual["eligibility_source"], "fixture")
+
+    def test_backtest_and_supervised_session_share_point_in_time_membership_resolver(self):
+        default = main._validated_strategy_config({"universe_id": "core-etfs-v1"})
+        sessions = (date(1993, 1, 21), date(1993, 1, 22), date(2000, 5, 22))
+        membership = main._strategy_membership_by_session(default, sessions)
+        self.assertEqual(membership[sessions[0]], ())
+        self.assertEqual(membership[sessions[1]], ("SPY",))
+        self.assertEqual(membership[sessions[2]], ("IWM", "SPY"))
+
+        manual = main._validated_strategy_config(
+            {
+                "eligibility_source": "fixture",
+                "eligible_symbols_by_session": {session.isoformat(): [] for session in sessions},
+            }
+        )
+        self.assertEqual(
+            main._strategy_membership_by_session(
+                manual, sessions, "missing_eligibility_session"
+            ),
+            {session: () for session in sessions},
+        )
+
     def test_backtest_submission_snapshots_latest_version_and_hides_errors(self):
         created = self.client.post(
             "/api/strategies",

@@ -459,6 +459,45 @@ test("the inference form rejects invalid eligibility sources before calling the 
   assert.match(panel.slice(validation, predict), /setInferenceError\([\s\S]*?\);\s*return;/);
 });
 
+test("default ETF eligibility fills inference inputs only after a valid response", async () => {
+  const calls = [];
+  let fail = false;
+  const render = createPanelRenderer({
+    listExperiments: async () => [], listModels: async () => [], listActiveModels: async () => [],
+    listModelComparisons: async () => ({ reports: [] }), listTrainingResults: async () => [],
+    getDefaultETFEligibility: async asOf => {
+      calls.push(asOf);
+      if (fail) throw new Error("Eligibility unavailable");
+      return {
+        universe_id: "core-etfs-v1", as_of: asOf,
+        eligibility_source: "QuantLab core ETF universe v1", symbols: ["SPY", "IWM"],
+      };
+    },
+  });
+  const section = () => findPanelElement(render(), element => element.props["aria-label"] === "Local model inference");
+  const field = id => findPanelElement(section(), element => element.props.id === id);
+  const load = () => findPanelElement(section(), element => element.type === "button" && element.props.children === "Load default ETF universe").props.onClick();
+  field("inference-date").props.onChange({ target: { value: "2024-01-02" } });
+  field("inference-symbols").props.onChange({ target: { value: "CUSTOM" } });
+  field("eligibility-source").props.onChange({ target: { value: "Existing custom source" } });
+
+  load();
+  await settlePanel();
+  assert.deepEqual(calls, ["2024-01-02"]);
+  assert.equal(field("inference-symbols").props.value, "SPY, IWM");
+  assert.equal(field("eligibility-source").props.value, "QuantLab core ETF universe v1");
+  assert.match(renderToStaticMarkup(section()), /Missing data bars still block inference/);
+
+  field("inference-symbols").props.onChange({ target: { value: "KEEP ME" } });
+  field("eligibility-source").props.onChange({ target: { value: "Keep this source" } });
+  fail = true;
+  load();
+  await settlePanel();
+  assert.equal(field("inference-symbols").props.value, "KEEP ME");
+  assert.equal(field("eligibility-source").props.value, "Keep this source");
+  assert.match(renderToStaticMarkup(section()), /Eligibility unavailable/);
+});
+
 test("inference keeps a polite status mounted through progress, results, and input changes", async () => {
   let resolveForecast;
   const forecastResponse = new Promise(resolve => { resolveForecast = resolve; });

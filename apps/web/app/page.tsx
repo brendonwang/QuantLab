@@ -1,7 +1,7 @@
 "use client";
 
 import { ChangeEvent, FormEvent, MouseEvent, useCallback, useEffect, useRef, useState } from "react";
-import { api, RegisteredModel, Strategy } from "./api-client";
+import { api, DefaultETFUniverse, RegisteredModel, Strategy } from "./api-client";
 import { parseEligibilityCsv } from "./eligibility-csv.mjs";
 import MarketDataPanel from "./market-data-panel";
 import BacktestingPanel from "./backtesting-panel";
@@ -32,7 +32,9 @@ export default function Home() {
   const [description, setDescription] = useState("");
   const [configText, setConfigText] = useState("{}");
   const [eligibilityPreview, setEligibilityPreview] = useState<Record<string, string[]> | null>(null);
+  const [defaultUniverse, setDefaultUniverse] = useState<DefaultETFUniverse | null>(null);
   const [eligibilityError, setEligibilityError] = useState("");
+  const [eligibilityActivity, setEligibilityActivity] = useState("");
   const [eligibilityImporting, setEligibilityImporting] = useState(false);
   const eligibilityImportBusy = useRef(false);
   const [modelArtifactId, setModelArtifactId] = useState("");
@@ -136,7 +138,9 @@ export default function Home() {
   }, []);
 
   useEffect(() => {
-    if (activeSection === "strategies") void loadModels();
+    if (activeSection !== "strategies") return;
+    void loadModels();
+    return () => { modelRequest.current++; };
   }, [activeSection, loadModels]);
 
   useEffect(() => {
@@ -154,6 +158,7 @@ export default function Home() {
     setDescription(strategy.description ?? "");
     setConfigText(JSON.stringify(strategy.config, null, 2));
     setEligibilityPreview(null);
+    setDefaultUniverse(null);
     setEligibilityError("");
     setModelArtifactId(typeof strategy.config.model_artifact_id === "string" ? strategy.config.model_artifact_id : "");
     setFormError("");
@@ -168,6 +173,7 @@ export default function Home() {
     setDescription("");
     setConfigText("{}");
     setEligibilityPreview(null);
+    setDefaultUniverse(null);
     setEligibilityError("");
     setModelArtifactId("");
     setFormError("");
@@ -180,6 +186,7 @@ export default function Home() {
     if (!file || eligibilityImportBusy.current) return;
     eligibilityImportBusy.current = true;
     setEligibilityImporting(true);
+    setEligibilityActivity("Importing membership CSV…");
     setEligibilityError("");
     try {
       const membership = parseEligibilityCsv(await file.text());
@@ -187,16 +194,88 @@ export default function Home() {
       if (!existing || Array.isArray(existing) || typeof existing !== "object") {
         throw new Error("Configuration must be a JSON object before importing membership.");
       }
+      const next = { ...(existing as Record<string, unknown>) };
+      delete next.universe_id;
       setConfigText(JSON.stringify({
-        ...(existing as Record<string, unknown>),
+        ...next,
         eligibility_source: "Operator supplied CSV",
         eligible_symbols_by_session: membership,
       }, null, 2));
       setEligibilityPreview(membership);
+      setDefaultUniverse(null);
     } catch (err) {
       setEligibilityError(err instanceof Error ? err.message : "Could not import membership CSV.");
     } finally {
       eligibilityImportBusy.current = false;
+      setEligibilityActivity("");
+      setEligibilityImporting(false);
+    }
+  }
+
+  async function loadDefaultETFUniverse() {
+    if (saving || actionBusy || eligibilityImportBusy.current) return;
+    let current: Record<string, unknown>;
+    try {
+      const parsed: unknown = JSON.parse(configText);
+      if (!parsed || Array.isArray(parsed) || typeof parsed !== "object") throw new Error();
+      current = parsed as Record<string, unknown>;
+    } catch {
+      setFormError("Configuration must be a valid JSON object before loading the default universe.");
+      return;
+    }
+    const hasManualMembership = Object.prototype.hasOwnProperty.call(current, "eligible_symbols_by_session");
+    const hasSectorConstraints = ["sector_exposures_by_session", "max_sector_exposure"]
+      .some(key => Object.prototype.hasOwnProperty.call(current, key));
+    if ((hasManualMembership || hasSectorConstraints) && !window.confirm(
+      `Use the QuantLab default ETF universe?${hasManualMembership ? " This replaces the explicit point-in-time membership." : ""}${hasSectorConstraints ? " This clears stock sector exposure constraints, which do not apply to this ETF universe." : ""}`
+    )) return;
+
+    eligibilityImportBusy.current = true;
+    setEligibilityImporting(true);
+    setEligibilityActivity("Loading the default ETF universe…");
+    setEligibilityError("");
+    try {
+      const universe = await api.getDefaultETFUniverse();
+      const validInstruments = Array.isArray(universe.instruments) && universe.instruments.length > 0
+        && universe.instruments.every(item => {
+          if (!item || typeof item !== "object" || !/^[A-Z][A-Z0-9.-]{0,15}$/.test(item.symbol)
+            || typeof item.name !== "string" || !item.name.trim()
+            || typeof item.inception_date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(item.inception_date)) return false;
+          const inceptionDate = new Date(`${item.inception_date}T00:00:00.000Z`);
+          if (!Number.isFinite(inceptionDate.valueOf()) || inceptionDate.toISOString().slice(0, 10) !== item.inception_date) return false;
+          try {
+            const source = new URL(item.source_url);
+            return source.protocol === "https:" && !source.username && !source.password;
+          } catch {
+            return false;
+          }
+        })
+        && new Set(universe.instruments.map(item => item.symbol)).size === universe.instruments.length;
+      if (universe.universe_id !== "core-etfs-v1" || !Number.isFinite(universe.default_max_weight)
+        || universe.default_max_weight <= 0 || universe.default_max_weight > 0.2
+        || typeof universe.name !== "string" || !universe.name.trim()
+        || typeof universe.eligibility_source !== "string" || !universe.eligibility_source.trim()
+        || typeof universe.note !== "string" || !universe.note.trim() || !validInstruments) {
+        throw new Error("The default ETF universe response is invalid.");
+      }
+      const next = { ...current };
+      delete next.eligibility_source;
+      delete next.eligible_symbols_by_session;
+      delete next.sector_exposures_by_session;
+      delete next.max_sector_exposure;
+      next.universe_id = universe.universe_id;
+      if (next.threshold === undefined) next.threshold = 0;
+      if (next.max_weight === undefined) next.max_weight = universe.default_max_weight;
+      if (next.allocation_method === undefined) next.allocation_method = "equal_weight";
+      setConfigText(JSON.stringify(next, null, 2));
+      setEligibilityPreview(null);
+      setDefaultUniverse(universe);
+      setFormError("");
+    } catch (err) {
+      setEligibilityError(err instanceof Error ? err.message : "Could not load the default ETF universe.");
+    } finally {
+      eligibilityImportBusy.current = false;
+      setEligibilityActivity("");
       setEligibilityImporting(false);
     }
   }
@@ -330,10 +409,12 @@ export default function Home() {
                 {activeSection === "strategies" && models === null && !modelsError && <div className="config-help" role="status" aria-live="polite">Loading registered models…</div>}
                 {modelsError && <div className="form-error" role="alert">{modelsError} <button type="button" className="market-button secondary" onClick={() => void loadModels()}>Retry model list</button></div>}
                 <p className="config-help">Selected models use the exact registered artifact SHA-256. Model provenance is unverified; selection is explicit and does not follow the active model.</p>
+                <button type="button" className="market-button secondary" onClick={() => void loadDefaultETFUniverse()} disabled={saving || actionBusy || eligibilityImporting}>Use QuantLab default ETF universe</button>
+                {defaultUniverse && <div className="config-help"><p>{defaultUniverse.name} · {defaultUniverse.universe_id}. Membership starts no earlier than each issuer's inception date; required bars are checked for every requested and warm-up session and missing bars fail closed. This fixed curated set does not claim survivorship-free ETF history. {defaultUniverse.note}</p><details><summary>Review eligible instruments and issuer dates</summary><ul>{defaultUniverse.instruments.map(item => <li key={item.symbol}><a href={item.source_url} target="_blank" rel="noopener noreferrer">{item.symbol} · {item.name}</a> · from {item.inception_date}</li>)}</ul></details></div>}
                 <label htmlFor="strategy-eligibility-csv">POINT-IN-TIME MEMBERSHIP CSV <span>SESSION, SYMBOL</span></label>
                 <input id="strategy-eligibility-csv" type="file" accept=".csv,text/csv" onChange={importEligibilityCsv} aria-describedby="strategy-eligibility-help" disabled={saving || actionBusy || eligibilityImporting} />
-                <p className="config-help" id="strategy-eligibility-help">Choose a CSV with exactly `session,symbol` columns. Each row adds one symbol for that ISO date. Import replaces this draft’s membership map and keeps other configuration fields. The source is labeled “Operator supplied CSV”; provenance and complete point-in-time coverage are unverified. Include every requested and warm-up session needed by a backtest.</p>
-                {eligibilityImporting && <div className="config-help" role="status" aria-live="polite">Importing membership CSV…</div>}
+                <p className="config-help" id="strategy-eligibility-help">Choose a CSV with exactly `session,symbol` columns. Each row adds one symbol for that ISO date. Import replaces the default universe or this draft’s membership map and keeps other configuration fields. The source is labeled “Operator supplied CSV”; provenance and complete point-in-time coverage are unverified. Include every requested and warm-up session needed by a backtest.</p>
+                {eligibilityImporting && <div className="config-help" role="status" aria-live="polite">{eligibilityActivity || "Importing membership CSV…"}</div>}
                 {eligibilityError && <div className="form-error" role="alert">{eligibilityError}</div>}
                 {eligibilityPreview && <div className="config-help" role="status" aria-live="polite">
                   <p>Imported {Object.values(eligibilityPreview).reduce((count, symbols) => count + symbols.length, 0)} memberships across {Object.keys(eligibilityPreview).length} sessions into the unsaved draft.</p>
@@ -344,9 +425,10 @@ export default function Home() {
                   setConfigText(event.target.value);
                   setFormError("");
                   setEligibilityPreview(null);
+                  setDefaultUniverse(null);
                   setEligibilityError("");
                 }} rows={7} spellCheck={false} aria-invalid={Boolean(formError)} aria-describedby={formError ? "strategy-config-help strategy-config-error" : "strategy-config-help"} disabled={saving || actionBusy || eligibilityImporting} />
-              <p className="config-help" id="strategy-config-help">Backtests snapshot this version and require `eligibility_source` plus `eligible_symbols_by_session` for each requested and warm-up session. For mean-variance allocation, set `allocation_method`, positive `risk_aversion`, and nonnegative `turnover_penalty`; optional cash, symbol, and point-in-time sector limits are supported. <a href="#backtesting">Configure a backtest</a>.</p>
+              <p className="config-help" id="strategy-config-help">Backtests snapshot this version and use either a versioned QuantLab default ETF universe or `eligibility_source` plus `eligible_symbols_by_session` for every requested and warm-up session. For mean-variance allocation, set `allocation_method`, positive `risk_aversion`, and nonnegative `turnover_penalty`; optional cash, symbol, and point-in-time sector limits are supported. <a href="#backtesting">Configure a backtest</a>.</p>
                 {formError && <div id="strategy-config-error" className="form-error" role="alert">{formError}</div>}
                 <div className="config-help" role="status" aria-live="polite">{strategySaveStatus}</div>
                 <button className="submit" type="submit" disabled={saving || actionBusy || eligibilityImporting || !name.trim()}>{saving ? "Saving…" : editingId === null ? "Create strategy" : "Save changes"}<span>↗</span></button>

@@ -342,17 +342,17 @@ export default function SettingsPanel() {
         <h3>Backup and restore</h3>
         <p className="settings-state">Backups require QuantLab to be stopped. The commands use the active data directory ({diagnostics.data_dir}); save the archive outside it.</p>
         <button type="button" className="market-button secondary" onClick={() => void copyBackupCommands(false)} disabled={!commands}>Copy backup commands</button>
-        <pre className="settings-log">{commands?.backup ?? "Waiting for the active data directory…"}</pre>
+        <pre className="settings-log" role="region" aria-label="Backup commands" tabIndex={0}>{commands?.backup ?? "Waiting for the active data directory…"}</pre>
         <p className="settings-state">Restore requires confirmation, targets a new directory, and never replaces existing data. After restoring, start QuantLab with that directory.</p>
         <button type="button" className="market-button secondary" onClick={() => void copyBackupCommands(true)} disabled={!commands}>Copy restore commands…</button>
-        <pre className="settings-log">{commands?.restore ?? "Waiting for the active data directory…"}</pre>
+        <pre className="settings-log" role="region" aria-label="Restore commands" tabIndex={0}>{commands?.restore ?? "Waiting for the active data directory…"}</pre>
         {backupCommandStatus && <p className="settings-state" role="status">{backupCommandStatus}</p>}
       </section>
       <section className="settings-box" aria-label="Reset local data">
         <h3>Reset local data</h3>
         <p className="settings-state">Run these commands in Terminal only after stopping QuantLab. At the prompt, type DELETE QUANTLAB DATA. Reset irreversibly removes all managed database and data directories, including local paper accounts, orders, and fills. It preserves the app installation, macOS Keychain credentials, and backups stored outside QUANTLAB_DATA_DIR. Colab/Drive artifacts are separate copies and are not removed.</p>
         <button type="button" className="market-button secondary" onClick={() => void copyResetCommands()} disabled={!commands}>Copy reset commands…</button>
-        <pre className="settings-log">{commands?.reset ?? "Waiting for the active data directory…"}</pre>
+        <pre className="settings-log" role="region" aria-label="Reset commands" tabIndex={0}>{commands?.reset ?? "Waiting for the active data directory…"}</pre>
         {resetCommandStatus && <p className="settings-state" role="status">{resetCommandStatus}</p>}
       </section>
       <section className="settings-box" aria-label="Recent service log">

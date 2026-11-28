@@ -204,6 +204,7 @@ export default function PaperTradingPanel({ strategies }: { strategies: Strategy
     const requestId = ++accountRefreshId.current;
     ++detailRequestId.current;
     setError("");
+    setNotice("");
     setDetail(null);
     setDetailLoading(true);
     let rows: PaperTradingAccount[];

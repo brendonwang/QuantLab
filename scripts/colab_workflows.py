@@ -335,7 +335,7 @@ def _validate_training_outputs(
 
 
 def _publish_directory(stage: Path, destination: Path) -> None:
-    if destination.exists():
+    if destination.exists() or destination.is_symlink():
         raise FileExistsError(destination)
     stage.rename(destination)
 
@@ -364,7 +364,7 @@ def train(args: argparse.Namespace) -> dict[str, Any]:
     _require_colab_rights_review(job, dataset_manifest, "training")
     output_root = _training_output_root(args.output_root)
     output_directory = output_root / job["job_id"]
-    if output_directory.exists():
+    if output_directory.exists() or output_directory.is_symlink():
         raise FileExistsError(output_directory)
 
     model_bundle, result_json = run_training_job(
