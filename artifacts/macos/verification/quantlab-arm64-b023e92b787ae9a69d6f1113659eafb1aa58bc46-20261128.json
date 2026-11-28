@@ -1,0 +1,73 @@
+{
+  "kind": "quantlab-macos-arm64-source-acceptance",
+  "source_sha": "b023e92b787ae9a69d6f1113659eafb1aa58bc46",
+  "date_utc": "2026-11-28",
+  "platform": {
+    "os": "macOS 26.5.1",
+    "architecture": "arm64",
+    "python": "3.12.10",
+    "node": "24.6.0"
+  },
+  "changes": [
+    "Align Alpaca historical-bar feed validation with its single-symbol endpoint contract.",
+    "Validate the required response symbol, OHLCV, trade-count, and VWAP fields and USD currency.",
+    "Update positive fixtures, UI options, and documentation while preserving the provider-rights gates."
+  ],
+  "checks": {
+    "focused_serial_python_regressions": {
+      "status": "passed",
+      "command": ".venv/bin/pytest -q --durations=20 tests/test_quantlab_core_market_data.py tests/test_quantlab_core_ingestion.py tests/test_quantlab_core_backtest_store.py tests/test_verify_alpaca_fixture_vertical.py tests/test_colab_notebook_setup.py::ColabNotebookSetupTests::test_alpaca_fixture_runner_maps_actions_by_effective_date apps/api/tests/test_api.py::ApiTest::test_queued_alpaca_ingestion_persists_provider_mapped_actions apps/api/tests/test_api.py::ApiTest::test_queued_alpaca_ingestion_reconciles_the_full_requested_range apps/api/tests/test_api.py::ApiTest::test_queued_alpaca_invalid_action_preserves_existing_snapshot apps/api/tests/test_api.py::ApiTest::test_generated_alpaca_fixture_trains_registers_and_imports_unverified",
+      "passed": 128,
+      "duration_seconds": 11.47,
+      "warnings": 186
+    },
+    "market_data_ui_node_tests": {
+      "status": "passed",
+      "command": "node --test apps/web/app/market-data-accessibility.test.mjs apps/web/app/market-data-pending.test.mjs apps/web/app/market-data-polling.test.mjs",
+      "passed": 36
+    },
+    "web_typecheck": {
+      "status": "passed",
+      "command": "pnpm --dir apps/web typecheck"
+    },
+    "changed_python_ruff": {
+      "status": "passed",
+      "command": ".venv/bin/ruff check apps/api/app/main.py apps/api/tests/test_api.py packages/quantlab_core/src/quantlab_core/backtest_store.py packages/quantlab_core/src/quantlab_core/market_data.py scripts/verify_alpaca_fixture_vertical.py tests/test_quantlab_core_backtest_store.py tests/test_quantlab_core_ingestion.py tests/test_quantlab_core_market_data.py tests/test_verify_alpaca_fixture_vertical.py"
+    },
+    "commit_whitespace": {
+      "status": "passed",
+      "command": "git diff HEAD^ HEAD --check"
+    },
+    "macos_arm64_source_verifier": {
+      "status": "passed",
+      "command": ".venv/bin/python scripts/verify_macos_arm64.py --source-sha b023e92b787ae9a69d6f1113659eafb1aa58bc46",
+      "scope": [
+        "local simulated-paper risk lifecycle",
+        "optimizer constraints",
+        "synthetic model load and inference",
+        "shared-core imports",
+        "SQLite",
+        "DuckDB and Parquet",
+        "stored-market search",
+        "API startup",
+        "persistence across restart",
+        "shutdown"
+      ],
+      "provider_calls": 0,
+      "external_broker_orders": 0,
+      "data": "synthetic fixtures"
+    }
+  },
+  "pending": [
+    "Current-SHA free Colab/Linux checks and source synchronization",
+    "Static frontend build/export validation and targeted browser check",
+    "Full serial pytest --durations=20 profile and review",
+    "Full Ruff suite",
+    "Full browser smoke and deterministic synthetic historical release backtest",
+    "Separate clean-runtime setup",
+    "Included-quota macOS ARM64 CI",
+    "Packaged Mac browser acceptance",
+    "Provider entitlement, retention/derived/cloud rights, and corporate-action completeness reviews"
+  ],
+  "release_gates_passed": false
+}
