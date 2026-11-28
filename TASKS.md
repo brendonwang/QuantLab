@@ -4,6 +4,16 @@ This tracker preserves the original 92 task IDs and requirements. Check a task o
 
 **Execution allocation (D-001):** Write and manage code and Git on the Mac. Use free Colab for substantial compute, Linux integration/browser checks, and compatible production builds. The production application runs fully locally on the Mac; macOS ARM64 CI and targeted Mac acceptance verify compatibility. Do not use paid infrastructure. This supersedes only the brief's earlier Colab-only development allocation; the 92 task requirements remain in force.
 
+## Verification checkpoint — 2026-11-28 Strategies and Market Data correction
+
+Exact committed source SHA `d0458f9886e36fad20d5eca8e36658cdb1e923c2`; macOS 26.5.1 ARM64, Python 3.12.10, Node 24.6.0.
+
+- Strategies now shows an unknown count during failed list loads rather than reporting zero. The Market Data browser-smoke assertion now matches the UI's singular grammar for one stored symbol.
+- `node --test apps/web/app/strategies-page.test.mjs` passed **23 tests**; the focused synthetic Market Data smoke-contract test passed **1 test**. `pnpm web:typecheck`, scoped Ruff, and `git diff HEAD^ HEAD --check` passed.
+- `scripts/verify_macos_arm64.py --source-sha d0458f9886e36fad20d5eca8e36658cdb1e923c2` passed in **11.83s**, including the local simulated-paper risk lifecycle, optimizer, model load/inference, shared-core imports, SQLite, DuckDB/Parquet, stored-market search, API startup, persistence across restart, and shutdown. Synthetic fixtures only; **0 provider calls** and **0 external broker orders**. The [machine-readable acceptance record](artifacts/macos/verification/quantlab-arm64-d0458f9886e36fad20d5eca8e36658cdb1e923c2-20261128.json) has SHA-256 `0024b942cb413a575a88e40943b0926768edd6c73f96f96127553a17a5e36b08`.
+
+**Pending:** Current-SHA Colab/Linux integration and source sync, static frontend build/export, targeted and full browser checks, the full serial `pytest --durations=20` profile and review, full Ruff, synthetic historical release backtest, separate clean-runtime setup, included-quota macOS ARM64 CI, and packaged Mac browser acceptance. These focused checks do not close release gates; all 92 task IDs remain intact and no task was marked complete.
+
 ## Verification checkpoint — 2026-11-28 current-source macOS ARM64 acceptance
 
 Exact pushed source SHA `3a20d4fd914d169905e00ecf5ac30b3314192999`, verified on macOS 26.5.1 ARM64 with Python 3.12.10 and Node 24.6.0.

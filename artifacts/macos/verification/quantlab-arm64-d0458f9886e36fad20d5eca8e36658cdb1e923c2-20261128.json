@@ -1,0 +1,71 @@
+{
+  "kind": "quantlab-macos-arm64-source-acceptance",
+  "source_sha": "d0458f9886e36fad20d5eca8e36658cdb1e923c2",
+  "date_utc": "2026-11-28",
+  "platform": {
+    "os": "macOS 26.5.1",
+    "architecture": "arm64",
+    "python": "3.12.10",
+    "node": "24.6.0"
+  },
+  "changes": [
+    "Strategies shows an unknown count during failed list loads instead of reporting zero.",
+    "The Market Data smoke assertion matches the UI's singular result text for one symbol."
+  ],
+  "checks": {
+    "strategies_ui_regression": {
+      "status": "passed",
+      "command": "node --test apps/web/app/strategies-page.test.mjs",
+      "passed": 23
+    },
+    "market_data_smoke_contract": {
+      "status": "passed",
+      "command": ".venv/bin/python -m unittest discover -s tests -p 'test_colab_browser_smoke.py' -k synthetic_market_data_smoke_checks_quality_and_fingerprint_in_ui",
+      "passed": 1
+    },
+    "web_typecheck": {
+      "status": "passed",
+      "command": "pnpm web:typecheck"
+    },
+    "changed_python_ruff": {
+      "status": "passed",
+      "command": ".venv/bin/ruff check scripts/colab_browser_smoke.py tests/test_colab_browser_smoke.py"
+    },
+    "exact_commit_whitespace": {
+      "status": "passed",
+      "command": "git diff HEAD^ HEAD --check"
+    },
+    "macos_arm64_source_verifier": {
+      "status": "passed",
+      "command": ".venv/bin/python scripts/verify_macos_arm64.py --source-sha d0458f9886e36fad20d5eca8e36658cdb1e923c2",
+      "duration_seconds": 11.83,
+      "scope": [
+        "local simulated-paper risk lifecycle",
+        "optimizer constraints",
+        "synthetic model load and inference",
+        "shared-core imports",
+        "SQLite",
+        "DuckDB and Parquet",
+        "stored-market search",
+        "API startup",
+        "persistence across restart",
+        "shutdown"
+      ],
+      "provider_calls": 0,
+      "external_broker_orders": 0,
+      "data": "synthetic fixtures"
+    }
+  },
+  "pending": [
+    "Current-SHA Colab/Linux integration and source sync",
+    "static frontend build/export validation",
+    "targeted and full browser checks",
+    "full serial pytest --durations=20 profile and review",
+    "full Ruff suite",
+    "synthetic historical release backtest",
+    "separate clean-runtime setup",
+    "included-quota macOS ARM64 CI",
+    "packaged Mac browser acceptance"
+  ],
+  "release_gates_passed": false
+}
