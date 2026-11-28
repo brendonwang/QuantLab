@@ -4,6 +4,15 @@ This tracker preserves the original 92 task IDs and requirements. Check a task o
 
 **Execution allocation (D-001):** Write and manage code and Git on the Mac. Use free Colab for substantial compute, Linux integration/browser checks, and compatible production builds. The production application runs fully locally on the Mac; macOS ARM64 CI and targeted Mac acceptance verify compatibility. Do not use paid infrastructure. This supersedes only the brief's earlier Colab-only development allocation; the 92 task requirements remain in force.
 
+## Verification checkpoint — 2026-11-28 D-077 local fixture/API slice
+
+Exact source SHA `18987d39af73c796120436a2f57d1d3c6d28dbcc`.
+
+- Focused local fixture/API tests passed **10 tests** for Market Data visibility, fixture-only Alpaca rows, review-gated queued ingestion, mapped corporate actions, requested-range reconciliation, and notebook action mapping.
+- This is local fixture evidence only; it does not establish provider rights or replace D-077's pinned free-Colab browser/API acceptance.
+
+**Pending:** D-077 current-SHA Colab/Linux run and browser flow, subject to source sync; provider entitlements, retention, derived-artifact, cloud-processing, and corporate-action completeness reviews remain separate open requirements.
+
 ## Verification checkpoint — 2026-11-28 Colab notebook Ruff and Mac compatibility
 
 Exact committed source SHA `19d2f311cb22919a5679701cd546c260c9ecdb17`; macOS ARM64, Python 3.12.10.
