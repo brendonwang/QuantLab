@@ -3705,7 +3705,7 @@ def main() -> None:
                                 f"{json.dumps(stored_search, sort_keys=True)}"
                             )
                         page.get_by_role("status").get_by_text(
-                            "1 locally stored symbols matched.", exact=True
+                            "1 locally stored symbol matched.", exact=True
                         ).wait_for(timeout=10000)
                         stored_symbol = (
                             page.get_by_role("region", name="Market data lookup")

@@ -16,6 +16,12 @@ test("strategy list loading and empty states are announced to assistive technolo
   assert.match(list, /<div className="state empty" role="status" aria-live="polite">/);
 });
 
+test("strategy list errors do not present an unknown count as zero", () => {
+  const page = readFileSync(new URL("./page.tsx", import.meta.url), "utf8");
+
+  assert.match(page, /<SectionHeading index="03" title="Strategies" id="strategies" aside=\{<span className="count">\{loading \|\| listError \? "—"/);
+});
+
 test("strategy editor is a named region for landmark navigation", () => {
   const page = readFileSync(new URL("./page.tsx", import.meta.url), "utf8");
   const editor = page.match(/<section className="form-panel" aria-labelledby="strategy-form-heading">([\s\S]*?)<\/section>/)?.[1];

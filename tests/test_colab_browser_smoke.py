@@ -4529,6 +4529,8 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         self.assertIn('quality_panel.get_by_text(', source)
         self.assertIn('response, "/api/market-data/search", "GET"', source)
         self.assertIn('"Search locally stored"', source)
+        self.assertIn('"1 locally stored symbol matched.", exact=True', source)
+        self.assertNotIn('"1 locally stored symbols matched.", exact=True', source)
         self.assertEqual(
             source.count('page.get_by_role("textbox", name="Search stored symbols")'), 3
         )

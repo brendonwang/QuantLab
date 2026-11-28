@@ -382,7 +382,7 @@ export default function Home() {
 
           <BacktestOverview refreshKey={backtestRefreshKey} />
 
-          <SectionHeading index="03" title="Strategies" id="strategies" aside={<span className="count">{loading ? "—" : String(strategies.length).padStart(2, "0")}</span>} />
+          <SectionHeading index="03" title="Strategies" id="strategies" aside={<span className="count">{loading || listError ? "—" : String(strategies.length).padStart(2, "0")}</span>} />
           {listError && <div className="error-banner" role="alert"><span>{listError}</span><button onClick={() => void loadStrategies()}>Retry</button></div>}
           {operationError && <div className="error-banner" role="alert"><span>{operationError}</span></div>}
 
