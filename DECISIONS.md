@@ -43,12 +43,12 @@
 
 **Change-tier rule:** For iteration, docs-only changes need the exact-range diff check; frontend changes need typecheck, static build/export validation, and a targeted browser check; backend or `quantlab_core` changes need focused tests and relevant integration checks. Reuse compatible dependencies and Chromium in an active free Colab runtime, but reserve a separate clean runtime for the release setup gate. These tiers do not replace the serial full Python profile with `pytest --durations=20`, Ruff, full browser smoke, deterministic synthetic backtest, clean-runtime setup, or ARM64 acceptance. Record each result against its full source SHA and mark skipped or unrecovered checks pending. Keep pytest serial until isolation is verified; do not use paid infrastructure without approval.
 
-## D-008 — Initial historical data provider
+## D-008 — Optional Tiingo historical-data adapter
 
 **Status:** Accepted
-**Decision:** Keep Tiingo's EOD daily API as an adapter for plans whose current terms permit the required local retention. Attach provider and license provenance, and do not redistribute its data. Personal/internal-use language does not itself grant durable storage rights: Tiingo Starter and trial data must not enter QuantLab's persistent store, as specified by D-040.
+**Decision:** Keep Tiingo's EOD daily API available as an optional adapter for plans whose current terms permit the required local retention. Alpaca is the default for new requests under D-064; Tiingo must be selected explicitly. Attach provider and license provenance, and do not redistribute Tiingo data. Personal/internal-use language does not itself grant durable storage rights: Tiingo Starter and trial data must not enter QuantLab's persistent store, as specified by D-040.
 
-**Reason:** The adapter remains useful when an eligible plan is selected, while the local persistence requirement must follow the active plan's terms.
+**Reason:** Retaining Tiingo compatibility does not make its paid plan a product prerequisite or change the Alpaca default; persistence still follows the selected provider plan's reviewed terms.
 
 ## D-009 — Point-in-time daily features
 
