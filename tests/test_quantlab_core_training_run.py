@@ -985,7 +985,21 @@ class TrainingRunTests(unittest.TestCase):
         self.assertEqual(folds[-1]["validation_end"], declared_sessions[330].isoformat())
 
     def test_colab_training_cell_validates_and_publishes_complete_output(self):
+        import zipfile
+        from contextlib import redirect_stdout
+        from io import StringIO
+
         notebook = json.loads(Path("colab/00_setup.ipynb").read_text())
+        helper = next(
+            "".join(candidate["source"])
+            for candidate in notebook["cells"]
+            if candidate["cell_type"] == "code"
+            and "def run_quantlab_with_training_inputs" in "".join(candidate["source"])
+        )
+        helper = helper[
+            helper.index("def run_quantlab_with_training_inputs(") :
+            helper.index("\n\ntraining_job = json.loads(")
+        ]
         cell = next(
             "".join(candidate["source"])
             for candidate in notebook["cells"]
@@ -1002,34 +1016,41 @@ class TrainingRunTests(unittest.TestCase):
         job_path.write_bytes(job_bundle)
         manifest_path.write_bytes(self.manifest)
         cell = cell.replace("/content/QuantLab-training-output", str(output_root))
+        cell = cell.replace('Path("/content")', f"Path({str(self.directory)!r})")
+        recorded_checks = []
+        downloaded = []
 
-        def run_workflow(command, *arguments):
-            parsed = WORKFLOWS._parser().parse_args(
-                [
-                    command,
-                    "--job-bundle",
-                    str(job_path),
-                    "--dataset-manifest",
-                    str(manifest_path),
-                    *arguments,
-                ]
-            )
-            if command == "train":
-                parsed.data_directory = self.directory
-                parsed.output_root = output_root
-                return json.dumps(WORKFLOWS.train(parsed), sort_keys=True)
-            raise AssertionError(f"unexpected Colab workflow command: {command}")
+        def run_verification_check(check_name, command, *, cwd=None, capture_stdout=False):
+            self.assertTrue(capture_stdout)
+            recorded_checks.append(check_name)
+            command = list(command)
+            if "/content/QuantLab-data" in command:
+                command[command.index("/content/QuantLab-data")] = str(self.directory)
+            script_index = command.index("scripts/colab_workflows.py")
+            output = StringIO()
+            with redirect_stdout(output):
+                exit_code = WORKFLOWS.main(command[script_index + 1 :])
+            self.assertEqual(exit_code, 0)
+            return SimpleNamespace(stdout=output.getvalue(), returncode=exit_code)
 
         namespace = {
             "json": json,
             "Path": Path,
-            "run_quantlab_with_training_inputs": run_workflow,
+            "tempfile": tempfile,
+            "job_bundle": job_bundle,
+            "dataset_manifest": self.manifest,
+            "run_verification_check": run_verification_check,
+            "run_quantlab_with_training_inputs": None,
             "training_job": training_job,
             "SOURCE_REVISION": source_revision,
+            "DEST": self.directory,
+            "uv": "uv",
+            "files": SimpleNamespace(download=downloaded.append),
         }
         with patch.object(
             WORKFLOWS, "_require_clean_source_revision", return_value=source_revision
         ):
+            exec(compile(helper, "colab/00_setup.ipynb#training-helper", "exec"), namespace)
             exec(compile(cell, "colab/00_setup.ipynb#training", "exec"), namespace)
 
         run_directory = output_root / training_job["job_id"]
@@ -1060,6 +1081,16 @@ class TrainingRunTests(unittest.TestCase):
         self.assertGreater(len(model._coefficients), 0)
         self.assertEqual(metadata["validation_mse"], result["validation_mse"])
         self.assertEqual(result["job_id"], training_job["job_id"])
+        self.assertEqual(
+            recorded_checks, ["t058-training-export", "t058-training-output-archive"]
+        )
+        self.assertEqual(len(downloaded), 1)
+        with zipfile.ZipFile(downloaded[0]) as archive:
+            receipt = json.loads(archive.read("SHA256SUMS.json"))
+            self.assertEqual(receipt["source_sha"], source_revision)
+            self.assertEqual(receipt["job_id"], training_job["job_id"])
+            self.assertFalse(receipt["data_included"])
+            self.assertFalse(any(name.startswith("dataset/") for name in archive.namelist()))
 
     def test_colab_hyperparameter_cell_saves_validated_search_report(self):
         notebook = json.loads(Path("colab/00_setup.ipynb").read_text())
@@ -1102,7 +1133,8 @@ class TrainingRunTests(unittest.TestCase):
         cell = cell.replace("/content/QuantLab-data", str(self.directory))
         cell = cell.replace("/content/QuantLab-training-output", str(output_root))
 
-        def run_workflow(command, *arguments, attachments=()):
+        def run_workflow(command, *arguments, verification_check=None, attachments=()):
+            self.assertEqual(verification_check, "t058-bounded-search")
             self.assertEqual(
                 attachments,
                 (("--candidates", "hyperparameter-candidates.json", candidates_bytes),),

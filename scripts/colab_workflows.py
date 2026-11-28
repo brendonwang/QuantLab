@@ -8,8 +8,10 @@ import hashlib
 import json
 import math
 import re
+import stat
 import subprocess
 import tempfile
+import zipfile
 from dataclasses import asdict, replace
 from datetime import date, timedelta
 from importlib.metadata import version
@@ -392,6 +394,155 @@ def train(args: argparse.Namespace) -> dict[str, Any]:
         (staged / "source-revision.txt").write_text(source_revision + "\n")
         _publish_directory(staged, output_directory)
     return {"result": result, "comparison": comparison, "output_directory": str(output_directory)}
+
+
+def _create_training_output_archive(
+    output_directory: Path,
+    archive_path: Path,
+    source_revision: str,
+    *,
+    data_directory: Path | None = None,
+) -> dict[str, Any]:
+    source_revision = _validate_revision(source_revision)
+    output_directory = Path(output_directory)
+    if (
+        not output_directory.is_absolute()
+        or output_directory.is_symlink()
+        or not output_directory.is_dir()
+    ):
+        raise ValueError("training output directory must be an absolute regular directory")
+    if output_directory.resolve().is_relative_to(ROOT.resolve()):
+        raise ValueError("training outputs must be read from outside the source checkout")
+    output_names = {
+        "model.qmodel",
+        "training-result.json",
+        "model-comparison.json",
+        "dataset-manifest.json",
+        "training-job.json",
+        "source-revision.txt",
+    }
+    output_entries = list(output_directory.iterdir())
+    if (
+        {path.name for path in output_entries} != output_names
+        or any(path.is_symlink() or not path.is_file() for path in output_entries)
+    ):
+        raise ValueError("training output directory does not match the exact file allowlist")
+    files = {path.name: _read(path) for path in output_entries}
+    if files["source-revision.txt"] != (source_revision + "\n").encode("ascii"):
+        raise ValueError("training outputs belong to a different source revision")
+    job_bundle = files["training-job.json"]
+    job = load_training_job_bundle(job_bundle)
+    manifest_bytes = files["dataset-manifest.json"]
+    manifest = _load_json(manifest_bytes)
+    _require_colab_rights_review(job, manifest_bytes, "training output archive")
+    _validate_training_outputs(
+        manifest_bytes,
+        job,
+        files["model.qmodel"],
+        files["training-result.json"],
+        files["model-comparison.json"],
+        source_revision,
+    )
+
+    provider = job["dataset"]["provider"].casefold()
+    if provider == "synthetic":
+        if data_directory is None:
+            raise ValueError("synthetic training archive requires its generated input files")
+        if set(manifest.get("files", {})) != {"bars.parquet", "eligibility.parquet"}:
+            raise ValueError("synthetic training manifest has an invalid input-file allowlist")
+        data_directory = Path(data_directory)
+        data_entries = list(data_directory.iterdir()) if data_directory.is_dir() else []
+        if (
+            not data_directory.is_absolute()
+            or data_directory.is_symlink()
+            or {path.name for path in data_entries} != {"bars.parquet", "eligibility.parquet"}
+            or any(path.is_symlink() or not path.is_file() for path in data_entries)
+        ):
+            raise ValueError("synthetic data directory does not match the exact input allowlist")
+        for path in data_entries:
+            content = _read(path)
+            if manifest["files"].get(path.name) != hashlib.sha256(content).hexdigest():
+                raise ValueError("synthetic training input does not match its manifest")
+            files[f"dataset/{path.name}"] = content
+    elif data_directory is not None:
+        raise ValueError("provider input data is not included in the training output archive")
+
+    archive_path = Path(archive_path)
+    if (
+        not archive_path.is_absolute()
+        or archive_path.exists()
+        or archive_path.is_symlink()
+        or archive_path.parent.is_symlink()
+        or not archive_path.parent.is_dir()
+    ):
+        raise ValueError("training archive path must be new and have a regular existing parent")
+    try:
+        archive_path.resolve().relative_to(ROOT.resolve())
+    except ValueError:
+        pass
+    else:
+        raise ValueError("training archive must be written outside the source checkout")
+    try:
+        archive_path.resolve().relative_to(output_directory.resolve())
+    except ValueError:
+        pass
+    else:
+        raise ValueError("training archive cannot be placed inside its source output directory")
+
+    file_hashes = {
+        name: hashlib.sha256(content).hexdigest() for name, content in sorted(files.items())
+    }
+    receipt = {
+        "format": "quantlab-training-output-bundle-v1",
+        "source_sha": source_revision,
+        "job_id": job["job_id"],
+        "provider": provider,
+        "input_files_sha256": manifest["files"],
+        "data_included": provider == "synthetic",
+        "files": file_hashes,
+    }
+    receipt_bytes = (json.dumps(receipt, sort_keys=True, separators=(",", ":")) + "\n").encode()
+    created = False
+    try:
+        with archive_path.open("xb") as target:
+            created = True
+            with zipfile.ZipFile(
+                target, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9
+            ) as archive:
+                for name, content in sorted((*files.items(), ("SHA256SUMS.json", receipt_bytes))):
+                    info = zipfile.ZipInfo(name, date_time=(2020, 1, 1, 0, 0, 0))
+                    info.create_system = 3
+                    info.external_attr = (stat.S_IFREG | 0o644) << 16
+                    info.compress_type = zipfile.ZIP_DEFLATED
+                    archive.writestr(info, content)
+        with zipfile.ZipFile(archive_path, "r") as archive:
+            expected_names = sorted(set(files) | {"SHA256SUMS.json"})
+            if archive.namelist() != expected_names or archive.testzip() is not None:
+                raise ValueError("training archive member list or CRC validation failed")
+            if _load_json(archive.read("SHA256SUMS.json")) != receipt:
+                raise ValueError("training archive receipt does not match its source or outputs")
+            for name, expected_hash in file_hashes.items():
+                if hashlib.sha256(archive.read(name)).hexdigest() != expected_hash:
+                    raise ValueError(f"training archive digest mismatch: {name}")
+    except BaseException:
+        if created:
+            archive_path.unlink(missing_ok=True)
+        raise
+    return {
+        "archive_path": str(archive_path),
+        "archive_sha256": hashlib.sha256(_read(archive_path)).hexdigest(),
+        "receipt": receipt,
+    }
+
+
+def archive_training_output(args: argparse.Namespace) -> dict[str, Any]:
+    source_revision = _require_clean_source_revision(args.source_revision)
+    return _create_training_output_archive(
+        args.output_directory,
+        args.archive_path,
+        source_revision,
+        data_directory=args.data_directory,
+    )
 
 
 def synthetic_model_comparison(args: argparse.Namespace) -> dict[str, Any]:
@@ -868,6 +1019,12 @@ def _parser() -> argparse.ArgumentParser:
     training.add_argument("--output-root", type=Path, required=True)
     training.add_argument("--source-revision", required=True)
 
+    archive_training = commands.add_parser("archive-training-output")
+    archive_training.add_argument("--output-directory", type=Path, required=True)
+    archive_training.add_argument("--archive-path", type=Path, required=True)
+    archive_training.add_argument("--source-revision", required=True)
+    archive_training.add_argument("--data-directory", type=Path)
+
     tuning = commands.add_parser("search")
     _add_job_inputs(tuning)
     tuning.add_argument("--data-directory", type=Path, required=True)
@@ -895,6 +1052,7 @@ def main(argv: list[str] | None = None) -> int:
     handlers = {
         "validate-training": validate_training,
         "train": train,
+        "archive-training-output": archive_training_output,
         "search": search,
         "synthetic-backtest": synthetic_backtest,
         "synthetic-model-comparison": synthetic_model_comparison,

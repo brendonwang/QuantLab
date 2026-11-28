@@ -339,6 +339,10 @@ class ColabNotebookSetupTests(unittest.TestCase):
                 if command == ["git", "status", "--porcelain"]:
                     return SimpleNamespace(returncode=0, stdout="")
                 self.assertEqual(command[0], "local-check")
+                if kwargs.get("capture_output"):
+                    return SimpleNamespace(
+                        returncode=0, stdout='{"valid":true}\n', stderr="WARN"
+                    )
                 kwargs["stdout"].write(f"ONLY_{command[1]}\n")
                 return SimpleNamespace(returncode=0)
 
@@ -349,28 +353,35 @@ class ColabNotebookSetupTests(unittest.TestCase):
                 namespace["run_verification_check"](
                     "second-check", ["local-check", "SECOND"]
                 )
+                captured = namespace["run_verification_check"](
+                    "json-check", ["local-check", "JSON"], capture_stdout=True
+                )
+                self.assertEqual(captured.stdout, '{"valid":true}\n')
 
             manifest_path = namespace["_VERIFICATION_PATHS"][source_sha]
             manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
             results = manifest["results"]
             self.assertEqual(
                 [result["check"] for result in results],
-                ["first-check", "second-check"],
+                ["first-check", "second-check", "json-check"],
             )
             for result in results:
                 self.assertEqual(
                     result["notebook_source"], fixture_notebook_source(root, source_sha)
                 )
             log_paths = [Path(result["log_path"]) for result in results]
-            self.assertEqual(len(set(log_paths)), 2)
+            self.assertEqual(len(set(log_paths)), 3)
             self.assertTrue(all(path.is_file() for path in log_paths))
-            first_log, second_log = (
+            first_log, second_log, json_log = (
                 path.read_text(encoding="utf-8") for path in log_paths
             )
             self.assertIn("ONLY_FIRST", first_log)
             self.assertNotIn("ONLY_SECOND", first_log)
             self.assertIn("ONLY_SECOND", second_log)
             self.assertNotIn("ONLY_FIRST", second_log)
+            self.assertIn('{"valid":true}', json_log)
+            self.assertIn("--- STDERR ---", json_log)
+            self.assertIn("WARN", json_log)
 
     def test_verification_evidence_export_includes_each_check_log(self):
         notebook = json.loads(NOTEBOOK.read_text(encoding="utf-8"))
@@ -2830,6 +2841,37 @@ class ColabNotebookSetupTests(unittest.TestCase):
         )
         self.assertIn('"source-revision.txt"', workflow_source)
         self.assertIn("write_text(source_revision +", workflow_source)
+
+    def test_t058_training_and_archive_checks_are_sha_recorded(self):
+        notebook = json.loads(NOTEBOOK.read_text(encoding="utf-8"))
+        cells = ["".join(cell.get("source", [])) for cell in notebook["cells"]]
+        helper = next(cell for cell in cells if "def run_quantlab_with_training_inputs" in cell)
+        validation = next(cell for cell in cells if '"t058-validate-training"' in cell)
+        training = next(cell for cell in cells if '"t058-training-export"' in cell)
+        search = next(cell for cell in cells if '"t058-bounded-search"' in cell)
+
+        self.assertIn(
+            "verification_check, command_line, cwd=DEST, capture_stdout=True", helper
+        )
+        self.assertIn("return completed.stdout", helper)
+        self.assertNotIn("subprocess.run", helper)
+        self.assertIn(
+            '"validate-training", verification_check="t058-validate-training"', validation
+        )
+        self.assertIn('verification_check="t058-training-export"', training)
+        self.assertIn('verification_check="t058-bounded-search"', search)
+        self.assertIn('"archive-training-output"', training)
+        self.assertIn('"t058-training-output-archive"', training)
+        self.assertIn("capture_stdout=True", training)
+        self.assertIn("files.download(str(archive_path))", training)
+        self.assertIn('provider"].casefold() == "synthetic"', training)
+
+        workflow_source = (NOTEBOOK.parents[1] / "scripts" / "colab_workflows.py").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn('"quantlab-training-output-bundle-v1"', workflow_source)
+        self.assertIn('"SHA256SUMS.json"', workflow_source)
+        self.assertIn("provider input data is not included", workflow_source)
 
     def test_t061_lightgbm_rejects_stale_inputs_before_creating_output_root(self):
         notebook = json.loads(NOTEBOOK.read_text(encoding="utf-8"))

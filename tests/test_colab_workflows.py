@@ -4,6 +4,7 @@ import json
 import subprocess
 import tempfile
 import unittest
+import zipfile
 from datetime import date
 from pathlib import Path
 from unittest.mock import patch
@@ -754,6 +755,120 @@ class ColabWorkflowValidationTests(unittest.TestCase):
                     json.dumps(comparison).encode(),
                     "c" * 40,
                 )
+
+    def test_synthetic_training_output_archive_is_reproducible_and_binds_inputs(self):
+        revision = "a" * 40
+        job = {"job_id": "synthetic-run-1", "dataset": {"provider": "synthetic"}}
+        bars = b"synthetic bars"
+        eligibility = b"synthetic eligibility"
+        manifest = {
+            "provider": "synthetic",
+            "files": {
+                "bars.parquet": hashlib.sha256(bars).hexdigest(),
+                "eligibility.parquet": hashlib.sha256(eligibility).hexdigest(),
+            },
+        }
+        manifest_bytes = json.dumps(manifest, sort_keys=True).encode()
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            output = root / "output"
+            output.mkdir()
+            data = root / "dataset"
+            data.mkdir()
+            (data / "bars.parquet").write_bytes(bars)
+            (data / "eligibility.parquet").write_bytes(eligibility)
+            for name, content in {
+                "model.qmodel": b"model",
+                "training-result.json": b"result",
+                "model-comparison.json": b"comparison",
+                "dataset-manifest.json": manifest_bytes,
+                "training-job.json": b"job bundle",
+                "source-revision.txt": (revision + "\n").encode(),
+            }.items():
+                (output / name).write_bytes(content)
+
+            with (
+                patch.object(WORKFLOWS, "load_training_job_bundle", return_value=job),
+                patch.object(WORKFLOWS, "_validate_training_outputs"),
+            ):
+                first = WORKFLOWS._create_training_output_archive(
+                    output, root / "first.zip", revision, data_directory=data
+                )
+                second = WORKFLOWS._create_training_output_archive(
+                    output, root / "second.zip", revision, data_directory=data
+                )
+                first_bytes = Path(first["archive_path"]).read_bytes()
+                self.assertEqual(first_bytes, Path(second["archive_path"]).read_bytes())
+                with zipfile.ZipFile(first["archive_path"]) as archive:
+                    self.assertIn("dataset/bars.parquet", archive.namelist())
+                    receipt = json.loads(archive.read("SHA256SUMS.json"))
+                    self.assertEqual(receipt["source_sha"], revision)
+                    self.assertTrue(receipt["data_included"])
+                    self.assertEqual(
+                        receipt["files"]["dataset/bars.parquet"],
+                        hashlib.sha256(bars).hexdigest(),
+                    )
+                self.assertEqual(
+                    first["archive_sha256"], hashlib.sha256(first_bytes).hexdigest()
+                )
+
+                (data / "bars.parquet").write_bytes(b"changed bars")
+                with self.assertRaisesRegex(ValueError, "does not match its manifest"):
+                    WORKFLOWS._create_training_output_archive(
+                        output, root / "tampered.zip", revision, data_directory=data
+                    )
+                self.assertFalse((root / "tampered.zip").exists())
+
+    def test_training_output_archive_rejects_output_inside_source_checkout(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            checkout = root / "checkout"
+            output = checkout / "output"
+            output.mkdir(parents=True)
+            with patch.object(WORKFLOWS, "ROOT", checkout):
+                with self.assertRaisesRegex(ValueError, "outside the source checkout"):
+                    WORKFLOWS._create_training_output_archive(
+                        output, root / "archive.zip", "a" * 40
+                    )
+            self.assertFalse((root / "archive.zip").exists())
+
+    def test_training_output_archive_does_not_include_provider_input_data(self):
+        revision = "b" * 40
+        job = {"job_id": "provider-run-1", "dataset": {"provider": "tiingo"}}
+        manifest = {
+            "provider": "Tiingo",
+            "files": {"bars.parquet": hashlib.sha256(b"provider bars").hexdigest()},
+        }
+        manifest_bytes = json.dumps(manifest, sort_keys=True).encode()
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            output = root / "output"
+            output.mkdir()
+            data = root / "dataset"
+            data.mkdir()
+            (data / "bars.parquet").write_bytes(b"provider bars")
+            for name, content in {
+                "model.qmodel": b"model",
+                "training-result.json": b"result",
+                "model-comparison.json": b"comparison",
+                "dataset-manifest.json": manifest_bytes,
+                "training-job.json": b"job bundle",
+                "source-revision.txt": (revision + "\n").encode(),
+            }.items():
+                (output / name).write_bytes(content)
+
+            with (
+                patch.object(WORKFLOWS, "load_training_job_bundle", return_value=job),
+                patch.object(WORKFLOWS, "_validate_training_outputs"),
+                patch.object(WORKFLOWS, "_require_colab_rights_review"),
+                self.assertRaisesRegex(ValueError, "provider input data is not included"),
+            ):
+                WORKFLOWS._create_training_output_archive(
+                    output, root / "provider.zip", revision, data_directory=data
+                )
+            self.assertFalse((root / "provider.zip").exists())
 
     def test_legacy_provider_comparison_remains_readable_without_inferred_scopes(self):
         legacy_review = {
