@@ -4,6 +4,15 @@ This tracker preserves the original 92 task IDs and requirements. Check a task o
 
 **Execution allocation (D-001):** Write and manage code and Git on the Mac. Use free Colab for substantial compute, Linux integration/browser checks, and compatible production builds. The production application runs fully locally on the Mac; macOS ARM64 CI and targeted Mac acceptance verify compatibility. Do not use paid infrastructure. This supersedes only the brief's earlier Colab-only development allocation; the 92 task requirements remain in force.
 
+## Verification checkpoint — 2026-11-28 Colab notebook Ruff and Mac compatibility
+
+Exact committed source SHA `19d2f311cb22919a5679701cd546c260c9ecdb17`; macOS ARM64, Python 3.12.10.
+
+- Repository-wide `ruff check .` passed. The nine numbered Colab stage notebooks now use their validated setup aliases for cross-cell values, preserve stage order and commands, and pass notebook catalog/setup checks: **2** catalog tests and **56** setup tests.
+- `scripts/verify_macos_arm64.py --source-sha 19d2f311cb22919a5679701cd546c260c9ecdb17` passed the simulated-paper risk lifecycle, optimizer, model load/inference, shared-core imports, SQLite, DuckDB/Parquet, stored-market search, API startup, persistence across restart, and shutdown. Synthetic/local fixtures only; this is not packaged browser acceptance.
+
+**Pending:** Current-SHA free-Colab source sync and D-077/Linux integration, static frontend build and targeted browser check, full serial `pytest --durations=20` profile, full browser smoke, deterministic synthetic historical backtest, separate clean-runtime setup, included-quota ARM64 CI, and packaged Mac browser acceptance. Skipped checks remain pending; no task is marked complete.
+
 ## Verification checkpoint — 2026-11-28 focused local corrections
 
 Exact committed source SHA `7fa10b0f1b17db2e598d2ebba9e36847d456c70b`; macOS ARM64, Python 3.12.10, Node 24.6.0.
