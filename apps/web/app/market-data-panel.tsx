@@ -141,6 +141,11 @@ export default function MarketDataPanel({ onDemoCreated }: { onDemoCreated: (str
     setQualityError("");
   }
 
+  function clearSelectedHistory() {
+    clearLoadedData();
+    if (!pendingIngestion) setIngestionStatus("");
+  }
+
   async function searchStored(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const searchId = ++storedSearchId.current;
@@ -389,9 +394,9 @@ export default function MarketDataPanel({ onDemoCreated }: { onDemoCreated: (str
         <section className={styles.workflow} aria-labelledby="market-retrieval-title">
           <h3 id="market-retrieval-title" className={styles.workflowTitle}>Retrieve or update history</h3>
       <form className="market-controls" onSubmit={submit}>
-        <label>INSTRUMENT SYMBOL<input aria-label="Instrument symbol" value={symbol} onChange={(event) => { clearLoadedData(); setSymbol(event.target.value); }} maxLength={16} autoCapitalize="characters" placeholder="SPY" required disabled={!!busy} /></label>
-        <label>FROM<input aria-label="Start date" type="date" value={start} onChange={(event) => { clearLoadedData(); setStart(event.target.value); }} required disabled={!!busy} /></label>
-        <label>TO<input aria-label="End date" type="date" value={end} onChange={(event) => { clearLoadedData(); setEnd(event.target.value); }} required disabled={!!busy} /></label>
+        <label>INSTRUMENT SYMBOL<input aria-label="Instrument symbol" value={symbol} onChange={(event) => { clearSelectedHistory(); setSymbol(event.target.value); }} maxLength={16} autoCapitalize="characters" placeholder="SPY" required disabled={!!busy} /></label>
+        <label>FROM<input aria-label="Start date" type="date" value={start} onChange={(event) => { clearSelectedHistory(); setStart(event.target.value); }} required disabled={!!busy} /></label>
+        <label>TO<input aria-label="End date" type="date" value={end} onChange={(event) => { clearSelectedHistory(); setEnd(event.target.value); }} required disabled={!!busy} /></label>
         <label>DOWNLOAD PROVIDER<select aria-label="Historical data provider" value={provider} onChange={(event) => { const next = event.target.value as HistoricalDataProvider; setProvider(next); if (next === "alpaca") setRefreshExisting(false); }} disabled={!!busy}><option value="alpaca">Alpaca</option><option value="tiingo">Tiingo</option></select></label>
         <button className="market-button secondary" type="submit" disabled={!!busy}>{busy === "read" ? "Loading…" : "Retrieve history"}</button>
         <button className="market-button" type="button" disabled={!!busy || !!pendingIngestion} onClick={() => void load(true)}>{busy === "ingest" ? "Updating…" : pendingIngestion ? `Job #${pendingIngestion.id} active` : "Download / update"}</button>
@@ -420,7 +425,7 @@ export default function MarketDataPanel({ onDemoCreated }: { onDemoCreated: (str
       <p className="market-help">Search covers symbols with locally persisted bars only (up to 20 prefix matches); unimported assets are not listed.</p>
       {searchError && <div className="error-banner" role="alert">{searchError}</div>}
       <p className="market-help" role="status">{didSearch && !searchError ? (storedInstruments.length === 1 ? "1 locally stored symbol matched." : storedInstruments.length ? `${storedInstruments.length} locally stored symbols matched.` : "No locally stored symbols matched this search.") : ""}</p>
-      {storedInstruments.length > 0 && <div className="table-scroll" role="region" aria-label="Stored symbols matching search" tabIndex={0}><table><caption>Locally stored symbols matching the search</caption><thead><tr><th scope="col">SYMBOL</th><th scope="col">FIRST SESSION</th><th scope="col">LAST SESSION</th><th scope="col">STORED BARS</th><th scope="col" aria-label="ACTIONS"></th></tr></thead><tbody>{storedInstruments.map((instrument) => <tr key={instrument.symbol}><td>{instrument.symbol}</td><td>{instrument.first_session}</td><td>{instrument.last_session}</td><td>{instrument.bar_count}</td><td><button className="market-button secondary" type="button" aria-label={`Use ${instrument.symbol} as instrument symbol`} disabled={!!busy} onClick={() => { clearLoadedData(); setSymbol(instrument.symbol); }}>Use symbol</button></td></tr>)}</tbody></table></div>}
+      {storedInstruments.length > 0 && <div className="table-scroll" role="region" aria-label="Stored symbols matching search" tabIndex={0}><table><caption>Locally stored symbols matching the search</caption><thead><tr><th scope="col">SYMBOL</th><th scope="col">FIRST SESSION</th><th scope="col">LAST SESSION</th><th scope="col">STORED BARS</th><th scope="col" aria-label="ACTIONS"></th></tr></thead><tbody>{storedInstruments.map((instrument) => <tr key={instrument.symbol}><td>{instrument.symbol}</td><td>{instrument.first_session}</td><td>{instrument.last_session}</td><td>{instrument.bar_count}</td><td><button className="market-button secondary" type="button" aria-label={`Use ${instrument.symbol} as instrument symbol`} disabled={!!busy} onClick={() => { clearSelectedHistory(); setSymbol(instrument.symbol); }}>Use symbol</button></td></tr>)}</tbody></table></div>}
         </section>
       </div>
       {error && <div className="error-banner" role="alert">{error}</div>}

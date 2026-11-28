@@ -76,6 +76,12 @@ test("pending-job notice only promises refresh when the selected history matches
   assert.doesNotMatch(source, /The persisted history and quality report will refresh when it finishes\./);
 });
 
+test("selection changes clear stale operation feedback without losing pending-job status", () => {
+  assert.match(source, /function clearSelectedHistory\(\) \{\s*clearLoadedData\(\);\s*if \(!pendingIngestion\) setIngestionStatus\(""\);\s*\}/);
+  assert.match(source, /onChange=\{\(event\) => \{ clearSelectedHistory\(\); setSymbol\(event\.target\.value\); \}\}/);
+  assert.match(source, /onClick=\{\(\) => \{ clearSelectedHistory\(\); setSymbol\(instrument\.symbol\); \}\}/);
+});
+
 test("pending-ingestion rights and 503 failures do not retain loaded fixture rows", async () => {
   const clearStart = source.indexOf("  function clearLoadedData()");
   const clearEnd = source.indexOf("  async function searchStored(", clearStart);

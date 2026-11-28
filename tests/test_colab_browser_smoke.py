@@ -4332,11 +4332,11 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         self.assertNotIn("setPendingIngestion", clear_loaded_data)
         self.assertNotIn("setIngestionStatus", clear_loaded_data)
         self.assertIn(
-            "clearLoadedData(); setSymbol(instrument.symbol);",
+            "clearSelectedHistory(); setSymbol(instrument.symbol);",
             source,
         )
-        self.assertIn('clearLoadedData(); setStart(event.target.value);', source)
-        self.assertIn('clearLoadedData(); setEnd(event.target.value);', source)
+        self.assertIn('clearSelectedHistory(); setStart(event.target.value);', source)
+        self.assertIn('clearSelectedHistory(); setEnd(event.target.value);', source)
 
     def test_market_data_smoke_checks_selection_hides_stale_results(self):
         source = SCRIPT.read_text(encoding="utf-8")

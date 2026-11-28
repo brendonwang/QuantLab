@@ -111,6 +111,15 @@ test("dashboard activity separators match its incomplete final grid row", () => 
   assert.doesNotMatch(styles, /\.activity-item:nth-last-child/);
 });
 
+test("dashboard mobile metrics keep a full separator before the final single cell", () => {
+  const styles = readFileSync(new URL("./globals.css", import.meta.url), "utf8");
+
+  assert.match(
+    styles,
+    /@media\(max-width:600px\)\{\.metrics-grid>div:nth-child\(even\):nth-last-child\(2\)\{border-bottom:1px solid var\(--line\)\}\}/,
+  );
+});
+
 test("dashboard activity rows wrap long values without clipping", () => {
   const styles = readFileSync(new URL("./globals.css", import.meta.url), "utf8");
 

@@ -6492,10 +6492,10 @@ class ApiTest(unittest.TestCase):
         self.assertNotIn(secret_key, response.text + completed.text + bars.text)
 
     def test_queued_alpaca_ingestion_requires_the_same_provider_feed_review(self):
-        review = json.loads(ALPACA_REVIEW)
+        review = json.loads(ALPACA_REVIEW_V2)
         with patch.dict(
             os.environ,
-            {"ALPACA_MARKET_DATA_RIGHTS_REVIEW_JSON": ALPACA_REVIEW},
+            {"ALPACA_MARKET_DATA_RIGHTS_REVIEW_JSON": ALPACA_REVIEW_V2},
             clear=True,
         ):
             self.assertTrue(_alpaca_rights_review_is_current(review))
@@ -6511,7 +6511,7 @@ class ApiTest(unittest.TestCase):
         ):
             self.assertFalse(_alpaca_rights_review_is_current(review))
 
-        changed_review = json.loads(ALPACA_REVIEW)
+        changed_review = json.loads(ALPACA_REVIEW_V2)
         changed_review["feed"] = "sip"
         with patch.dict(
             os.environ,
@@ -6522,10 +6522,10 @@ class ApiTest(unittest.TestCase):
 
         changed_review["feed"] = "unknown"
         self.assertFalse(main._valid_alpaca_rights_review(changed_review))
-        changed_review = json.loads(ALPACA_REVIEW)
+        changed_review = json.loads(ALPACA_REVIEW_V2)
         changed_review["local_retention_allowed"] = False
         self.assertFalse(main._valid_alpaca_rights_review(changed_review))
-        changed_review = json.loads(ALPACA_REVIEW)
+        changed_review = json.loads(ALPACA_REVIEW_V2)
         changed_review["terms_url"] = "https://example.invalid/terms"
         self.assertFalse(main._valid_alpaca_rights_review(changed_review))
 
@@ -6533,7 +6533,7 @@ class ApiTest(unittest.TestCase):
         main._worker_stop.set()
         main._worker.join()
 
-        review = json.loads(ALPACA_REVIEW)
+        review = json.loads(ALPACA_REVIEW_V2)
         changed_review = {**review, "feed": "sip"}
         session = date(2024, 1, 2)
         original = DailyOHLCV(
@@ -6608,7 +6608,7 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(parquet.read_bytes(), original_snapshot)
 
     def test_alpaca_ingestion_requires_valid_review_and_credentials_before_queueing(self):
-        nonaffirmative_review = json.loads(ALPACA_REVIEW)
+        nonaffirmative_review = json.loads(ALPACA_REVIEW_V2)
         nonaffirmative_review["local_retention_allowed"] = False
         cases = (
             (
@@ -6632,7 +6632,7 @@ class ApiTest(unittest.TestCase):
             ),
             (
                 "credentials",
-                {"ALPACA_MARKET_DATA_RIGHTS_REVIEW_JSON": ALPACA_REVIEW},
+                {"ALPACA_MARKET_DATA_RIGHTS_REVIEW_JSON": ALPACA_REVIEW_V2},
                 True,
             ),
         )
