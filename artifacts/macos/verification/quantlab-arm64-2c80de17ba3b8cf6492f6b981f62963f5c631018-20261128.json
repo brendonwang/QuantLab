@@ -1,0 +1,27 @@
+{
+  "recorded_at_utc": "2026-11-28T03:09:10Z",
+  "source_sha": "2c80de17ba3b8cf6492f6b981f62963f5c631018",
+  "bundle_source_sha": "2c80de17ba3b8cf6492f6b981f62963f5c631018",
+  "command": "./.venv/bin/python scripts/verify_macos_arm64.py --source-sha 2c80de17ba3b8cf6492f6b981f62963f5c631018",
+  "status": "passed",
+  "elapsed_seconds": 16.0,
+  "platform": {
+    "os": "macOS 26.5.1",
+    "architecture": "arm64",
+    "python": "3.12.10"
+  },
+  "script_sha256": "67953150fb5db90a3fdfe294da3fa021f9d58c35e5fd0e2144a26a5ae4c7fb89",
+  "checks": [
+    "model load and inference",
+    "portfolio optimizer",
+    "shared quantlab_core imports",
+    "SQLite",
+    "DuckDB and Parquet",
+    "stored-market search",
+    "FastAPI startup, persistence, and shutdown",
+    "synthetic paper lifecycle and emergency-stop persistence"
+  ],
+  "external_provider_calls": false,
+  "external_broker_orders": false,
+  "performance_claim": false
+}
