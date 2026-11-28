@@ -102,6 +102,10 @@ cleanup() {
         *)
           if kill -0 "$pid" 2>/dev/null; then
             echo "QuantLab PID $pid remains; preserving isolated files at $TEST_ROOT." >&2
+            if [ "$exit_status" -eq 0 ]; then
+              trap - EXIT
+              exit 1
+            fi
             return "$exit_status"
           fi
           ;;

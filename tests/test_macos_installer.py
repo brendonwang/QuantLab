@@ -263,7 +263,7 @@ class MacOSInstallerTests(unittest.TestCase):
         self.assertIn('test -f "$QUANTLAB_DATA_DIR/quantlab.db"', source)
         self.assertIn('"SQLite data did not survive backup and restore"', source)
 
-    def test_release_cleanup_stops_both_isolated_roots_and_preserves_a_live_one(self):
+    def test_release_cleanup_fails_when_a_live_service_remains_after_success(self):
         source = RELEASE_SCRIPT.read_text(encoding="utf-8")
         start = source.index("cleanup() {")
         end = source.index("\n}", start) + 2
@@ -293,7 +293,7 @@ class MacOSInstallerTests(unittest.TestCase):
                 'export STOP_LOG\n'
                 'printf "%s\\n" "$$" > "$RESTORED_DATA/config/service.pid"\n'
                 f"{cleanup}\n"
-                "false\ncleanup\n",
+                "trap cleanup EXIT\ntrue\n",
                 encoding="utf-8",
             )
             result = subprocess.run(

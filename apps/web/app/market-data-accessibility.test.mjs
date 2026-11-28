@@ -206,7 +206,8 @@ test("stored-symbol search keeps an empty status region mounted before announcin
     [false, "", [{ symbol: "OLD" }], ""],
     [true, "Search unavailable", [], ""],
     [true, "", [], "No locally stored symbols matched this search."],
-    [true, "", [{ symbol: "SPY" }], "1 locally stored symbols matched."],
+    [true, "", [{ symbol: "SPY" }], "1 locally stored symbol matched."],
+    [true, "", [{ symbol: "SPY" }, { symbol: "QQQ" }], "2 locally stored symbols matched."],
   ]) {
     const html = renderToStaticMarkup(exports.render({ didSearch, searchError, storedInstruments }));
     assert.equal(html, `<p class="market-help" role="status">${message}</p>`);

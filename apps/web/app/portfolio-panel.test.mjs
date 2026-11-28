@@ -141,6 +141,16 @@ test("local account identifiers wrap inside the mobile metrics grid", () => {
   assert.match(styles, /\.portfolio-current-metrics>div:first-child strong\{overflow-wrap:anywhere\}/);
 });
 
+test("portfolio fact grid keeps the separator before its final single card", () => {
+  const source = readFileSync(new URL("./portfolio-panel.tsx", import.meta.url), "utf8");
+  const styles = readFileSync(new URL("./globals.css", import.meta.url), "utf8");
+
+  for (const label of ["BACKTEST RUN", "FINAL SNAPSHOT DATE", "FINAL SIMULATED TOTAL EQUITY", "FINAL SIMULATED CASH", "ALLOCATION METHOD"]) {
+    assert.match(source, new RegExp(`<div><span>${label}</span>`));
+  }
+  assert.match(styles, /\.portfolio-facts>div:last-child\{border-bottom:0\}/);
+});
+
 test("portfolio labels and table headings meet normal-text contrast", () => {
   const styles = readFileSync(new URL("./globals.css", import.meta.url), "utf8");
   const root = styles.match(/:root\{([^}]+)\}/)?.[1] ?? "";

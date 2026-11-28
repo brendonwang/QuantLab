@@ -3577,7 +3577,10 @@ def settings_diagnostics(session: Session = Depends(get_session)):
     review = _tiingo_rights_review()
     review_valid = _valid_tiingo_rights_review(review)
     alpaca_review = _alpaca_rights_review()
-    alpaca_review_valid = _valid_alpaca_rights_review(alpaca_review)
+    alpaca_review_valid = (
+        _valid_alpaca_rights_review(alpaca_review)
+        and _rights_review_version(alpaca_review, _ALPACA_LEGACY_RIGHTS_REVIEW_FIELDS) == 2
+    )
     return {
         "status": "ok" if all(state == "alive" for state in workers.values()) else "degraded",
         "workers": workers,

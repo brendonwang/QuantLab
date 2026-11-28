@@ -242,6 +242,46 @@ test("model import announces success without live-annotating its metadata and ac
   assert.doesNotMatch(panel.slice(metadata, register), /role="status"|aria-live=/);
 });
 
+test("confirmed model registration remains successful when the follow-up refresh fails", async () => {
+  const panel = readFileSync(new URL("./research-models-panel.tsx", import.meta.url), "utf8");
+  let failRefresh = false;
+  const imported = {
+    artifact_id: "artifact",
+    model_type: "ridge",
+    model_version: "1",
+    target: "absolute_five_session_open_to_open_return",
+    training_job_id: "job",
+    validation_mse: null,
+    feature_columns: [],
+    rights_status: "affirmative",
+  };
+  const render = createPanelRenderer({
+    listExperiments: async () => [],
+    listModels: async () => { if (failRefresh) throw new Error("catalog unavailable"); return []; },
+    listActiveModels: async () => [],
+    listModelComparisons: async () => ({ reports: [] }),
+    listTrainingResults: async () => [],
+    importModel: async () => imported,
+    registerModel: async () => imported,
+  });
+  const refresh = async () => {
+    findPanelElement(render(), element => element.props.className === "bt-refresh").props.onClick();
+    await settlePanel();
+  };
+
+  await refresh();
+  await findPanelElement(render(), element => element.props.id === "model-bundle").props.onChange({
+    target: { files: [{ size: 1, arrayBuffer: async () => new ArrayBuffer(1) }], value: "" },
+  });
+  await settlePanel();
+  failRefresh = true;
+  findPanelElement(render(), element => element.props.children === "Register this artifact").props.onClick();
+  await settlePanel();
+
+  assert.match(renderToStaticMarkup(render()), /Model registered\. Refresh failed; use Refresh to verify the latest model state\./);
+  assert.match(panel, /act\(\(\) => api\.activateModel\(model\.artifact_id\), "Model activated\."\)/);
+});
+
 test("Research / Models data tables expose explicit column headers", () => {
   const panel = readFileSync(new URL("./research-models-panel.tsx", import.meta.url), "utf8");
   const headers = [...panel.matchAll(/<th\b([^>]*)>/g)];

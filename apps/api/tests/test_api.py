@@ -6663,6 +6663,21 @@ class ApiTest(unittest.TestCase):
             },
             clear=True,
         ):
+            legacy = self.client.get("/api/settings/diagnostics")
+        self.assertEqual(legacy.status_code, 200, legacy.text)
+        self.assertFalse(legacy.json()["alpaca_market_data"]["rights_review_configured"])
+        self.assertIsNone(legacy.json()["alpaca_market_data"]["rights_review"])
+
+        with patch.dict(
+            os.environ,
+            {
+                "QUANTLAB_DATA_DIR": self.temp_dir.name,
+                "ALPACA_PAPER_API_KEY": api_key,
+                "ALPACA_PAPER_SECRET_KEY": secret_key,
+                "ALPACA_MARKET_DATA_RIGHTS_REVIEW_JSON": ALPACA_REVIEW_V2,
+            },
+            clear=True,
+        ):
             response = self.client.get("/api/settings/diagnostics")
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(
@@ -6671,7 +6686,7 @@ class ApiTest(unittest.TestCase):
                 "api_key_configured": True,
                 "secret_key_configured": True,
                 "rights_review_configured": True,
-                "rights_review": json.loads(ALPACA_REVIEW),
+                "rights_review": json.loads(ALPACA_REVIEW_V2),
             },
         )
         self.assertNotIn(api_key, response.text)

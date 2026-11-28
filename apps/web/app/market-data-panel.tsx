@@ -419,7 +419,7 @@ export default function MarketDataPanel({ onDemoCreated }: { onDemoCreated: (str
       </form>
       <p className="market-help">Search covers symbols with locally persisted bars only (up to 20 prefix matches); unimported assets are not listed.</p>
       {searchError && <div className="error-banner" role="alert">{searchError}</div>}
-      <p className="market-help" role="status">{didSearch && !searchError ? (storedInstruments.length ? `${storedInstruments.length} locally stored symbols matched.` : "No locally stored symbols matched this search.") : ""}</p>
+      <p className="market-help" role="status">{didSearch && !searchError ? (storedInstruments.length === 1 ? "1 locally stored symbol matched." : storedInstruments.length ? `${storedInstruments.length} locally stored symbols matched.` : "No locally stored symbols matched this search.") : ""}</p>
       {storedInstruments.length > 0 && <div className="table-scroll" role="region" aria-label="Stored symbols matching search" tabIndex={0}><table><caption>Locally stored symbols matching the search</caption><thead><tr><th scope="col">SYMBOL</th><th scope="col">FIRST SESSION</th><th scope="col">LAST SESSION</th><th scope="col">STORED BARS</th><th scope="col" aria-label="ACTIONS"></th></tr></thead><tbody>{storedInstruments.map((instrument) => <tr key={instrument.symbol}><td>{instrument.symbol}</td><td>{instrument.first_session}</td><td>{instrument.last_session}</td><td>{instrument.bar_count}</td><td><button className="market-button secondary" type="button" aria-label={`Use ${instrument.symbol} as instrument symbol`} disabled={!!busy} onClick={() => { clearLoadedData(); setSymbol(instrument.symbol); }}>Use symbol</button></td></tr>)}</tbody></table></div>}
         </section>
       </div>
