@@ -4,6 +4,16 @@ This tracker preserves the original 92 task IDs and requirements. Check a task o
 
 **Execution allocation (D-001):** Write and manage code and Git on the Mac. Use free Colab for substantial compute, Linux integration/browser checks, and compatible production builds. The production application runs fully locally on the Mac; macOS ARM64 CI and targeted Mac acceptance verify compatibility. Do not use paid infrastructure. This supersedes only the brief's earlier Colab-only development allocation; the 92 task requirements remain in force.
 
+## Verification checkpoint — 2026-11-28 focused local corrections
+
+Exact committed source SHA `7fa10b0f1b17db2e598d2ebba9e36847d456c70b`; macOS ARM64, Python 3.12.10, Node 24.6.0.
+
+- Corrected the Alpaca v2 review fixtures in API tests; Market Data selection now clears stale results/status while retaining active-job status; fixed the dashboard's final-cell mobile separator; cleaned notebook Ruff findings and clarified the downloaded training archive in README.
+- Local focused checks passed: API review tests (**3**), Colab notebook setup tests (**56**), frontend Node suites (**58**), changed browser-contract tests (**2**), `pnpm web:typecheck`, scoped Ruff, and `git diff --check`. These are focused checks, not release gates.
+- The user-supplied historical archive is preserved at [the evidence ZIP](artifacts/colab/verification/893032c413ec691fa7b2f8c91974562d41006cea-20261108T021653Z-d518f5d7/quantlab-verification-evidence-20261108T021653Z-d518f5d7-82c65dbe.zip), SHA-256 `128df2176754973ef4d203000615301821b7d1ebd17994b457dab31ffd90052c`. Its manifest pins source SHA `893032c413ec691fa7b2f8c91974562d41006cea` and declares seven focused passes; log headings and outputs are misaligned, so those named outcomes remain unconfirmed and do not apply to this source SHA.
+
+**Pending:** Current-SHA D-077 Colab/Linux fixture revalidation and frontend static build/browser check after source sync; full serial `pytest --durations=20` profiling, full Ruff, full browser smoke, deterministic synthetic historical backtest, separate clean-runtime setup, included-quota ARM64 CI, and packaged Mac browser acceptance. No task is marked complete.
+
 ## Verification checkpoint — 2026-11-28 Strategies and Market Data correction
 
 Exact committed source SHA `d0458f9886e36fad20d5eca8e36658cdb1e923c2`; macOS 26.5.1 ARM64, Python 3.12.10, Node 24.6.0.
