@@ -142,13 +142,15 @@ def test_alpaca_action_without_matching_bar_preserves_existing_snapshot(tmp_path
             "quantlab_core.market_data.urlopen",
             side_effect=[
                 Response({
+                    "symbol": "SPY",
                     "bars": [{"t": "2024-01-02T05:00:00Z", "o": 100, "h": 102,
-                             "l": 99, "c": 101, "v": 10}],
+                             "l": 99, "c": 101, "v": 10, "n": 1, "vw": 101}],
                     "next_page_token": None,
                 }),
                 Response({
+                    "symbol": "SPY",
                     "bars": [{"t": "2024-01-02T05:00:00Z", "o": 99, "h": 101,
-                             "l": 98, "c": 100, "v": 11}],
+                             "l": 98, "c": 100, "v": 11, "n": 1, "vw": 100}],
                     "next_page_token": None,
                 }),
                 Response({
@@ -197,13 +199,15 @@ def test_alpaca_adjusted_session_mismatch_preserves_existing_snapshot(tmp_path):
                 "quantlab_core.market_data.urlopen",
                 side_effect=[
                     Response({
+                        "symbol": "SPY",
                         "bars": [{"t": "2024-01-02T05:00:00Z", "o": 100, "h": 102,
-                                 "l": 99, "c": 101, "v": 10}],
+                                 "l": 99, "c": 101, "v": 10, "n": 1, "vw": 101}],
                         "next_page_token": None,
                     }),
                     Response({
+                        "symbol": "SPY",
                         "bars": [{"t": "2024-01-03T05:00:00Z", "o": 99, "h": 101,
-                                 "l": 98, "c": 100, "v": 11}],
+                                 "l": 98, "c": 100, "v": 11, "n": 1, "vw": 100}],
                         "next_page_token": None,
                     }),
                 ],
@@ -389,6 +393,7 @@ def test_invalid_alpaca_actions_preserve_existing_snapshot(tmp_path, scenario):
                 "quantlab_core.market_data.urlopen",
                 side_effect=[
                     Response({
+                        "symbol": "SPY",
                         "bars": [{
                             "t": f"{session.isoformat()}T05:00:00Z",
                             "o": 100,
@@ -396,10 +401,13 @@ def test_invalid_alpaca_actions_preserve_existing_snapshot(tmp_path, scenario):
                             "l": 99,
                             "c": 101,
                             "v": 10,
+                            "n": 1,
+                            "vw": 101,
                         }],
                         "next_page_token": None,
                     }),
                     Response({
+                        "symbol": "SPY",
                         "bars": [{
                             "t": f"{session.isoformat()}T05:00:00Z",
                             "o": 99,
@@ -407,6 +415,8 @@ def test_invalid_alpaca_actions_preserve_existing_snapshot(tmp_path, scenario):
                             "l": 98,
                             "c": 100,
                             "v": 11,
+                            "n": 1,
+                            "vw": 100,
                         }],
                         "next_page_token": None,
                     }),

@@ -305,9 +305,9 @@ class BacktestArtifactStoreTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             store = BacktestArtifactStore(temporary)
             license_label = (
-                "Alpaca historical bars feed=overnight; adjustment=all; rights unverified"
+                "Alpaca historical bars feed=otc; adjustment=all; rights unverified"
             )
-            review = review_json_v2(provider="Alpaca", feed="overnight")
+            review = review_json_v2(provider="Alpaca", feed="otc")
             run_id = store.write(
                 result(),
                 performance(),
@@ -330,7 +330,7 @@ class BacktestArtifactStoreTests(unittest.TestCase):
         review = review_json_v2(provider="Alpaca", feed="iex")
         input_bar = bar(
             provider="Alpaca",
-            license="Alpaca historical bars feed=overnight; adjustment=all; rights unverified",
+            license="Alpaca historical bars feed=otc; adjustment=all; rights unverified",
             data_origin="provider_api",
             rights_review_json=review,
         )
@@ -591,6 +591,7 @@ class BacktestArtifactStoreTests(unittest.TestCase):
                 review_json_v2(provider="Tiingo", local_visualization_allowed=False),
             ),
             ("Alpaca", review_json_v2(provider="Alpaca", feed="invalid")),
+            ("Alpaca", review_json_v2(provider="Alpaca", feed="overnight")),
             ("Alpaca", missing_alpaca_feed_json),
             ("Tiingo", review_json_v2(provider="Tiingo", feed="iex")),
             ("Tiingo", "null"),
@@ -619,7 +620,7 @@ class BacktestArtifactStoreTests(unittest.TestCase):
                 ):
                     review_fields = json.loads(review_json)
                     feed = review_fields.get("feed") if isinstance(review_fields, dict) else None
-                    if isinstance(feed, str) and feed in {"iex", "sip", "boats", "overnight"}:
+                    if isinstance(feed, str) and feed in {"iex", "otc", "sip", "boats"}:
                         license_label = (
                             f"Alpaca historical bars feed={feed}; adjustment=all; rights unverified"
                         )

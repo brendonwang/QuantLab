@@ -6118,16 +6118,18 @@ class ApiTest(unittest.TestCase):
 
         responses = [
             Response({
+                "symbol": "SPY",
                 "bars": [{
                     "t": "2024-01-03T05:00:00Z", "o": 100, "h": 102, "l": 99,
-                    "c": 101, "v": 10,
+                    "c": 101, "v": 10, "n": 1, "vw": 101,
                 }],
                 "next_page_token": None,
             }),
             Response({
+                "symbol": "SPY",
                 "bars": [{
                     "t": "2024-01-03T05:00:00Z", "o": 99, "h": 101, "l": 98,
-                    "c": 100, "v": 11,
+                    "c": 100, "v": 11, "n": 1, "vw": 100,
                 }],
                 "next_page_token": None,
             }),
@@ -6277,6 +6279,7 @@ class ApiTest(unittest.TestCase):
 
         responses = [
             Response({
+                "symbol": "SPY",
                 "bars": [
                     {
                         "t": f"{session.isoformat()}T05:00:00Z",
@@ -6285,12 +6288,15 @@ class ApiTest(unittest.TestCase):
                         "l": 99 + index,
                         "c": 101 + index,
                         "v": 20,
+                        "n": 1,
+                        "vw": 101 + index,
                     }
                     for index, session in enumerate(sessions)
                 ],
                 "next_page_token": None,
             }),
             Response({
+                "symbol": "SPY",
                 "bars": [
                     {
                         "t": f"{session.isoformat()}T05:00:00Z",
@@ -6299,6 +6305,8 @@ class ApiTest(unittest.TestCase):
                         "l": 98 + index,
                         "c": 100 + index,
                         "v": 18,
+                        "n": 1,
+                        "vw": 100 + index,
                     }
                     for index, session in enumerate(sessions)
                 ],
@@ -6417,16 +6425,18 @@ class ApiTest(unittest.TestCase):
 
         responses = [
             Response({
+                "symbol": "SPY",
                 "bars": [{
                     "t": "2024-01-02T05:00:00Z", "o": 100, "h": 102,
-                    "l": 99, "c": 101, "v": 10,
+                    "l": 99, "c": 101, "v": 10, "n": 1, "vw": 101,
                 }],
                 "next_page_token": None,
             }),
             Response({
+                "symbol": "SPY",
                 "bars": [{
                     "t": "2024-01-02T05:00:00Z", "o": 99, "h": 101, "l": 98,
-                    "c": 100, "v": 11,
+                    "c": 100, "v": 11, "n": 1, "vw": 100,
                 }],
                 "next_page_token": None,
             }),

@@ -93,6 +93,7 @@ def provider_fixtures() -> list[FixtureResponse]:
         {
             "t": f"{day.isoformat()}T05:00:00Z", "o": 99 + index,
             "h": 101 + index, "l": 98 + index, "c": 100 + index, "v": 10 + index,
+            "n": 1, "vw": 100 + index,
         }
         for index, day in enumerate(SESSIONS)
     ][1:]
@@ -100,6 +101,7 @@ def provider_fixtures() -> list[FixtureResponse]:
         {
             "t": f"{day.isoformat()}T05:00:00Z", "o": 89 + index,
             "h": 91 + index, "l": 88 + index, "c": 90 + index, "v": 20 + index,
+            "n": 1, "vw": 90 + index,
         }
         for index, day in enumerate(SESSIONS)
     ][1:]
@@ -135,16 +137,16 @@ def provider_fixtures() -> list[FixtureResponse]:
     }
     return [
         FixtureResponse({
-            "bars": bars[:1], "next_page_token": "bars-page-2",
+            "symbol": "SPY", "bars": bars[:1], "next_page_token": "bars-page-2",
         }),
         FixtureResponse({
-            "bars": bars[1:], "next_page_token": None,
+            "symbol": "SPY", "bars": bars[1:], "next_page_token": None,
         }),
         FixtureResponse({
-            "bars": adjusted_bars[:1], "next_page_token": "adjusted-page-2",
+            "symbol": "SPY", "bars": adjusted_bars[:1], "next_page_token": "adjusted-page-2",
         }),
         FixtureResponse({
-            "bars": adjusted_bars[1:], "next_page_token": None,
+            "symbol": "SPY", "bars": adjusted_bars[1:], "next_page_token": None,
         }),
         FixtureResponse({
             "corporate_actions": {

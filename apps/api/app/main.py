@@ -3018,7 +3018,7 @@ def _tiingo_rights_review_is_current(review: Any) -> bool:
     )
 
 
-_ALPACA_MARKET_DATA_FEEDS = frozenset({"iex", "sip", "boats", "overnight"})
+_ALPACA_MARKET_DATA_FEEDS = frozenset({"iex", "otc", "sip", "boats"})
 
 
 def _alpaca_rights_review() -> dict[str, Any] | None:

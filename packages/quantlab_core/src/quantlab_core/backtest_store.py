@@ -592,7 +592,7 @@ class BacktestArtifactStore:
             "local_visualization_allowed",
             "redistribution_allowed",
         }
-        alpaca_feeds = {"iex", "sip", "boats", "overnight"}
+        alpaca_feeds = {"iex", "otc", "sip", "boats"}
         for bar in bars:
             if bar.provider == "synthetic" and bar.data_origin == "synthetic_generated":
                 if not is_verified_synthetic_bar(bar):
@@ -606,7 +606,7 @@ class BacktestArtifactStore:
             bar_feed = None
             if is_alpaca and isinstance(bar.license, str):
                 feed_match = re.fullmatch(
-                    r"Alpaca historical bars feed=(iex|sip|boats|overnight); "
+                    r"Alpaca historical bars feed=(iex|otc|sip|boats); "
                     r"adjustment=(?:raw|all); rights unverified",
                     bar.license,
                 )

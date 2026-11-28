@@ -468,7 +468,7 @@ class AlpacaMarketDataProvider:
     """
 
     _ENDPOINT = "https://data.alpaca.markets/v2/stocks/{symbol}/bars"
-    _FEEDS = frozenset({"iex", "sip", "boats", "overnight"})
+    _FEEDS = frozenset({"iex", "otc", "sip", "boats"})
     _BAR_FIELDS = frozenset({"t", "o", "h", "l", "c", "v", "n", "vw"})
     _ACTIONS_ENDPOINT = "https://data.alpaca.markets/v1/corporate-actions"
     requires_full_range_refresh = True
@@ -623,6 +623,7 @@ class AlpacaMarketDataProvider:
                 "end": f"{end.isoformat()}T23:59:59Z",
                 "adjustment": adjustment,
                 "feed": self._feed,
+                "currency": "USD",
                 "limit": "10000",
             }
             if page_token is not None:
@@ -639,7 +640,10 @@ class AlpacaMarketDataProvider:
                 raise RuntimeError("Alpaca market-data request failed") from None
             if (
                 not isinstance(payload, dict)
-                or set(payload) != {"bars", "next_page_token"}
+                or set(payload) - {"bars", "next_page_token", "symbol", "currency"}
+                or not {"bars", "next_page_token", "symbol"}.issubset(payload)
+                or payload["symbol"] != ticker
+                or ("currency" in payload and payload["currency"] != "USD")
                 or not isinstance(payload["bars"], list)
             ):
                 raise ValueError("invalid Alpaca response")
@@ -647,7 +651,7 @@ class AlpacaMarketDataProvider:
                 for record in payload["bars"]:
                     if (
                         not isinstance(record, dict)
-                        or not {"t", "o", "h", "l", "c", "v"}.issubset(record)
+                        or not self._BAR_FIELDS.issubset(record)
                         or set(record) - self._BAR_FIELDS
                     ):
                         raise ValueError
@@ -674,11 +678,14 @@ class AlpacaMarketDataProvider:
                         for value in values
                     ):
                         raise ValueError
-                    if "n" in record and (
-                        not isinstance(record["n"], int) or isinstance(record["n"], bool)
+                    if any(
+                        not isinstance(record[name], int)
+                        or isinstance(record[name], bool)
+                        or not 0 <= record[name] <= 2**63 - 1
+                        for name in ("v", "n")
                     ):
                         raise ValueError
-                    if "vw" in record and not _finite_number(record["vw"]):
+                    if not _finite_number(record["vw"]):
                         raise ValueError
                     bars[session] = DailyOHLCV(
                         ticker,

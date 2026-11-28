@@ -291,6 +291,14 @@ class MarketDataTests(unittest.TestCase):
                 now=datetime(2026, 11, 18, 0, 0, 1, tzinfo=timezone.utc),
             )
         )
+        self.assertIsNone(
+            AlpacaMarketDataProvider.validate_request_window(
+                end, "otc",
+                now=datetime(2026, 11, 18, 0, 0, 1, tzinfo=timezone.utc),
+            )
+        )
+        with self.assertRaisesRegex(ValueError, "unsupported Alpaca"):
+            AlpacaMarketDataProvider("key", "secret", feed="overnight")
 
     def test_alpaca_uses_trading_headers_explicit_feed_and_validates_pagination(self):
         class Response:
@@ -308,26 +316,43 @@ class MarketDataTests(unittest.TestCase):
 
         pages = [
             {
+                "symbol": "SPY",
+                "currency": "USD",
                 "bars": [
-                    {"t": "2024-01-03T05:00:00Z", "o": 101, "h": 103, "l": 100, "c": 102, "v": 12}
+                    {
+                        "t": "2024-01-03T05:00:00Z", "o": 101, "h": 103,
+                        "l": 100, "c": 102, "v": 12, "n": 1, "vw": 102,
+                    }
                 ],
                 "next_page_token": "page-2",
             },
             {
+                "symbol": "SPY",
                 "bars": [
-                    {"t": "2024-01-02T05:00:00Z", "o": 99, "h": 102, "l": 98, "c": 101, "v": 10}
+                    {
+                        "t": "2024-01-02T05:00:00Z", "o": 99, "h": 102,
+                        "l": 98, "c": 101, "v": 10, "n": 1, "vw": 101,
+                    }
                 ],
                 "next_page_token": None,
             },
             {
+                "symbol": "SPY",
                 "bars": [
-                    {"t": "2024-01-02T05:00:00Z", "o": 98, "h": 101, "l": 97, "c": 100, "v": 11}
+                    {
+                        "t": "2024-01-02T05:00:00Z", "o": 98, "h": 101,
+                        "l": 97, "c": 100, "v": 11, "n": 1, "vw": 100,
+                    }
                 ],
                 "next_page_token": "adjusted-page-2",
             },
             {
+                "symbol": "SPY",
                 "bars": [
-                    {"t": "2024-01-03T05:00:00Z", "o": 100, "h": 102, "l": 99, "c": 101, "v": 12}
+                    {
+                        "t": "2024-01-03T05:00:00Z", "o": 100, "h": 102,
+                        "l": 99, "c": 101, "v": 12, "n": 1, "vw": 101,
+                    }
                 ],
                 "next_page_token": None,
             },
@@ -337,7 +362,7 @@ class MarketDataTests(unittest.TestCase):
             "quantlab_core.market_data.urlopen",
             side_effect=[Response(page) for page in pages],
         ) as fetch:
-            result = AlpacaMarketDataProvider("key", "secret").get_daily(
+            result = AlpacaMarketDataProvider("key", "secret", feed="otc").get_daily(
                 "spy", date(2024, 1, 2), date(2024, 1, 3)
             )
         self.assertEqual([bar.session for bar in result], [date(2024, 1, 2), date(2024, 1, 3)])
@@ -345,7 +370,7 @@ class MarketDataTests(unittest.TestCase):
             (result[0].provider, result[0].license),
             (
                 "Alpaca",
-                "Alpaca historical bars feed=iex; adjustment=all; rights unverified",
+                "Alpaca historical bars feed=otc; adjustment=all; rights unverified",
             ),
         )
         self.assertEqual(
@@ -359,7 +384,8 @@ class MarketDataTests(unittest.TestCase):
         self.assertNotIn("secret", first.full_url)
         first_query = parse_qs(urlparse(first.full_url).query)
         second_query = parse_qs(urlparse(second.full_url).query)
-        self.assertEqual(first_query["feed"], ["iex"])
+        self.assertEqual(first_query["feed"], ["otc"])
+        self.assertEqual(first_query["currency"], ["USD"])
         self.assertEqual(first_query["adjustment"], ["raw"])
         self.assertEqual(second_query["page_token"], ["page-2"])
         adjusted_first, adjusted_second = (
@@ -368,7 +394,8 @@ class MarketDataTests(unittest.TestCase):
         self.assertEqual(parse_qs(urlparse(adjusted_first.full_url).query)["adjustment"], ["all"])
         adjusted_first_query = parse_qs(urlparse(adjusted_first.full_url).query)
         adjusted_second_query = parse_qs(urlparse(adjusted_second.full_url).query)
-        self.assertEqual(adjusted_first_query["feed"], ["iex"])
+        self.assertEqual(adjusted_first_query["feed"], ["otc"])
+        self.assertEqual(adjusted_first_query["currency"], ["USD"])
         self.assertEqual(adjusted_first_query["start"], ["2024-01-02T00:00:00Z"])
         self.assertEqual(adjusted_first_query["end"], ["2024-01-03T23:59:59Z"])
         self.assertEqual(adjusted_first_query["adjustment"], ["all"])
@@ -393,13 +420,15 @@ class MarketDataTests(unittest.TestCase):
             "quantlab_core.market_data.urlopen",
             side_effect=[
                 Response({
+                    "symbol": "SPY",
                     "bars": [{"t": "2024-01-02T05:00:00Z", "o": 100, "h": 102,
-                              "l": 99, "c": 101, "v": 10}],
+                              "l": 99, "c": 101, "v": 10, "n": 1, "vw": 101}],
                     "next_page_token": None,
                 }),
                 Response({
+                    "symbol": "SPY",
                     "bars": [{"t": "2024-01-03T05:00:00Z", "o": 100, "h": 102,
-                              "l": 99, "c": 101, "v": 10}],
+                              "l": 99, "c": 101, "v": 10, "n": 1, "vw": 101}],
                     "next_page_token": None,
                 }),
             ],
@@ -433,6 +462,7 @@ class MarketDataTests(unittest.TestCase):
                 "quantlab_core.market_data.urlopen",
                 return_value=Response(
                     {
+                        "symbol": "SPY",
                         "bars": [
                             {
                                 "t": timestamp,
@@ -441,6 +471,8 @@ class MarketDataTests(unittest.TestCase):
                                 "l": 99,
                                 "c": 101,
                                 "v": 10,
+                                "n": 1,
+                                "vw": 101,
                             }
                         ],
                         "next_page_token": None,
@@ -464,6 +496,7 @@ class MarketDataTests(unittest.TestCase):
             def read(self):
                 return json.dumps(
                     {
+                        "symbol": "SPY",
                         "bars": [
                             {
                                 "t": self.timestamp,
@@ -472,6 +505,8 @@ class MarketDataTests(unittest.TestCase):
                                 "l": 99,
                                 "c": 101,
                                 "v": 10,
+                                "n": 1,
+                                "vw": 101,
                             }
                         ],
                         "next_page_token": None,
@@ -511,6 +546,7 @@ class MarketDataTests(unittest.TestCase):
             "quantlab_core.market_data.urlopen",
             return_value=Response(
                 {
+                    "symbol": "SPY",
                     "bars": [{"t": "2024-01-02T00:00:00Z", "o": 1}],
                     "next_page_token": None,
                 }
@@ -524,19 +560,97 @@ class MarketDataTests(unittest.TestCase):
                 patch(
                     "quantlab_core.market_data.urlopen",
                     return_value=Response({
+                        "symbol": "SPY",
                         "bars": [{"t": "2024-01-02T05:00:00Z", "o": 100, "h": 102,
-                                  "l": 99, "c": 101, "v": 10, "vw": vwap}],
+                                  "l": 99, "c": 101, "v": 10, "n": 1, "vw": vwap}],
                         "next_page_token": None,
                     }),
                 ),
                 self.assertRaisesRegex(ValueError, "invalid Alpaca daily record"),
             ):
                 provider.get_daily("SPY", date(2024, 1, 2), date(2024, 1, 2))
+
+        valid_record = {
+            "t": "2024-01-02T05:00:00Z",
+            "o": 100,
+            "h": 102,
+            "l": 99,
+            "c": 101,
+            "v": 10,
+            "n": 1,
+            "vw": 101,
+        }
+        valid_payload = {
+            "symbol": "SPY", "currency": "USD", "bars": [valid_record],
+            "next_page_token": None,
+        }
+        with patch(
+            "quantlab_core.market_data.urlopen", return_value=Response(valid_payload)
+        ):
+            self.assertEqual(
+                tuple(provider._get_daily_bars("SPY", date(2024, 1, 2), date(2024, 1, 2), "raw")),
+                (date(2024, 1, 2),),
+            )
+
+        without_n = {key: value for key, value in valid_record.items() if key != "n"}
+        without_vw = {key: value for key, value in valid_record.items() if key != "vw"}
+        schema_cases = [
+            (
+                "missing symbol",
+                {key: value for key, value in valid_payload.items() if key != "symbol"},
+                "invalid Alpaca response",
+            ),
+            ("wrong symbol", {**valid_payload, "symbol": "QQQ"}, "invalid Alpaca response"),
+            (
+                "non-USD currency", {**valid_payload, "currency": "EUR"},
+                "invalid Alpaca response",
+            ),
+            (
+                "missing n", {**valid_payload, "bars": [without_n]},
+                "invalid Alpaca daily record",
+            ),
+            (
+                "missing vw", {**valid_payload, "bars": [without_vw]},
+                "invalid Alpaca daily record",
+            ),
+            (
+                "non-integer n", {**valid_payload, "bars": [{**valid_record, "n": 1.5}]},
+                "invalid Alpaca daily record",
+            ),
+            (
+                "boolean n", {**valid_payload, "bars": [{**valid_record, "n": True}]},
+                "invalid Alpaca daily record",
+            ),
+            (
+                "negative n", {**valid_payload, "bars": [{**valid_record, "n": -1}]},
+                "invalid Alpaca daily record",
+            ),
+            (
+                "out-of-range n", {**valid_payload, "bars": [{**valid_record, "n": 2**63}]},
+                "invalid Alpaca daily record",
+            ),
+            (
+                "negative volume count", {**valid_payload, "bars": [{**valid_record, "v": -1}]},
+                "invalid Alpaca daily record",
+            ),
+            (
+                "out-of-range volume count",
+                {**valid_payload, "bars": [{**valid_record, "v": 2**63}]},
+                "invalid Alpaca daily record",
+            ),
+        ]
+        for label, payload, error in schema_cases:
+            with (
+                self.subTest(schema=label),
+                patch("quantlab_core.market_data.urlopen", return_value=Response(payload)),
+                self.assertRaisesRegex(ValueError, error),
+            ):
+                provider._get_daily_bars("SPY", date(2024, 1, 2), date(2024, 1, 2), "raw")
         with patch(
             "quantlab_core.market_data.urlopen",
             side_effect=[
-                Response({"bars": [], "next_page_token": "same"}),
-                Response({"bars": [], "next_page_token": "same"}),
+                Response({"symbol": "SPY", "bars": [], "next_page_token": "same"}),
+                Response({"symbol": "SPY", "bars": [], "next_page_token": "same"}),
             ],
         ):
             with self.assertRaisesRegex(ValueError, "pagination token"):
@@ -546,8 +660,8 @@ class MarketDataTests(unittest.TestCase):
         api_key, secret_key = "sentinel-api-key", "sentinel-secret-key"
         with patch("quantlab_core.market_data.urlopen") as fetch:
             fetch.return_value.__enter__.return_value.read.side_effect = [
-                b'{"bars": [], "next_page_token": null}',
-                b'{"bars": [], "next_page_token": null}',
+                b'{"symbol": "SPY", "bars": [], "next_page_token": null}',
+                b'{"symbol": "SPY", "bars": [], "next_page_token": null}',
                 b'{"corporate_actions": {}, "next_page_token": null}',
             ]
             AlpacaMarketDataProvider(api_key, secret_key).get_daily(
@@ -673,6 +787,7 @@ class MarketDataTests(unittest.TestCase):
         responses = [
             Response(
                 {
+                    "symbol": "SPY",
                     "bars": [
                         {
                             "t": "2024-01-03T05:00:00Z",
@@ -681,6 +796,8 @@ class MarketDataTests(unittest.TestCase):
                             "l": 99,
                             "c": 101,
                             "v": 10,
+                            "n": 1,
+                            "vw": 101,
                         }
                     ],
                     "next_page_token": None,
@@ -688,9 +805,10 @@ class MarketDataTests(unittest.TestCase):
             ),
             Response(
                 {
+                    "symbol": "SPY",
                     "bars": [
                         {"t": "2024-01-03T05:00:00Z", "o": 99, "h": 101,
-                         "l": 98, "c": 100, "v": 11}
+                         "l": 98, "c": 100, "v": 11, "n": 1, "vw": 100}
                     ],
                     "next_page_token": None,
                 }
@@ -841,8 +959,9 @@ class MarketDataTests(unittest.TestCase):
                 return json.dumps(self.payload).encode()
 
         bar_page = {
+            "symbol": "SPY",
             "bars": [{"t": "2024-01-03T05:00:00Z", "o": 100, "h": 102,
-                      "l": 99, "c": 101, "v": 10}],
+                      "l": 99, "c": 101, "v": 10, "n": 1, "vw": 101}],
             "next_page_token": None,
         }
         incomplete_actions = {
@@ -890,13 +1009,15 @@ class MarketDataTests(unittest.TestCase):
             "quantlab_core.market_data.urlopen",
             side_effect=[
                 Response({
+                    "symbol": "SPY",
                     "bars": [{"t": "2024-01-03T05:00:00Z", "o": 100, "h": 102,
-                             "l": 99, "c": 101, "v": 10}],
+                             "l": 99, "c": 101, "v": 10, "n": 1, "vw": 101}],
                     "next_page_token": None,
                 }),
                 Response({
+                    "symbol": "SPY",
                     "bars": [{"t": "2024-01-03T05:00:00Z", "o": 99, "h": 101,
-                             "l": 98, "c": 100, "v": 11}],
+                             "l": 98, "c": 100, "v": 11, "n": 1, "vw": 100}],
                     "next_page_token": None,
                 }),
                 Response({
@@ -975,13 +1096,15 @@ class MarketDataTests(unittest.TestCase):
             "quantlab_core.market_data.urlopen",
             side_effect=[
                 Response({
+                    "symbol": "SPY",
                     "bars": [{"t": "2024-01-03T05:00:00Z", "o": 100, "h": 102,
-                              "l": 99, "c": 101, "v": 10}],
+                              "l": 99, "c": 101, "v": 10, "n": 1, "vw": 101}],
                     "next_page_token": None,
                 }),
                 Response({
+                    "symbol": "SPY",
                     "bars": [{"t": "2024-01-03T05:00:00Z", "o": 99, "h": 101,
-                              "l": 98, "c": 100, "v": 11}],
+                              "l": 98, "c": 100, "v": 11, "n": 1, "vw": 100}],
                     "next_page_token": None,
                 }),
                 Response({
@@ -1092,16 +1215,24 @@ class MarketDataTests(unittest.TestCase):
 
         raw_bars = Response(
             {
+                "symbol": "SPY",
                 "bars": [
-                    {"t": "2024-01-03T05:00:00Z", "o": 100, "h": 102, "l": 99, "c": 101, "v": 10}
+                    {
+                        "t": "2024-01-03T05:00:00Z", "o": 100, "h": 102,
+                        "l": 99, "c": 101, "v": 10, "n": 1, "vw": 101,
+                    }
                 ],
                 "next_page_token": None,
             }
         )
         adjusted_bars = Response(
             {
+                "symbol": "SPY",
                 "bars": [
-                    {"t": "2024-01-03T05:00:00Z", "o": 99, "h": 101, "l": 98, "c": 100, "v": 11}
+                    {
+                        "t": "2024-01-03T05:00:00Z", "o": 99, "h": 101,
+                        "l": 98, "c": 100, "v": 11, "n": 1, "vw": 100,
+                    }
                 ],
                 "next_page_token": None,
             }
@@ -1168,16 +1299,24 @@ class MarketDataTests(unittest.TestCase):
         }
         bars = Response(
             {
+                "symbol": "SPY",
                 "bars": [
-                    {"t": "2024-01-03T05:00:00Z", "o": 100, "h": 102, "l": 99, "c": 101, "v": 10}
+                    {
+                        "t": "2024-01-03T05:00:00Z", "o": 100, "h": 102,
+                        "l": 99, "c": 101, "v": 10, "n": 1, "vw": 101,
+                    }
                 ],
                 "next_page_token": None,
             }
         )
         adjusted_bars = Response(
             {
+                "symbol": "SPY",
                 "bars": [
-                    {"t": "2024-01-03T05:00:00Z", "o": 99, "h": 101, "l": 98, "c": 100, "v": 11}
+                    {
+                        "t": "2024-01-03T05:00:00Z", "o": 99, "h": 101,
+                        "l": 98, "c": 100, "v": 11, "n": 1, "vw": 100,
+                    }
                 ],
                 "next_page_token": None,
             }
@@ -1219,6 +1358,7 @@ class MarketDataTests(unittest.TestCase):
             side_effect=[
                 Response(
                     {
+                        "symbol": "SPY",
                         "bars": [
                             {
                                 "t": "2024-01-03T05:00:00Z",
@@ -1227,6 +1367,8 @@ class MarketDataTests(unittest.TestCase):
                                 "l": 99,
                                 "c": 101,
                                 "v": 10,
+                                "n": 1,
+                                "vw": 101,
                             }
                         ],
                         "next_page_token": None,
@@ -1262,6 +1404,7 @@ class MarketDataTests(unittest.TestCase):
                 side_effect=[
                     Response(
                         {
+                            "symbol": "SPY",
                             "bars": [
                                 {
                                     "t": "2024-01-03T05:00:00Z",
@@ -1270,6 +1413,8 @@ class MarketDataTests(unittest.TestCase):
                                     "l": 99,
                                     "c": 101,
                                     "v": 10,
+                                    "n": 1,
+                                    "vw": 101,
                                 }
                             ],
                             "next_page_token": None,
@@ -1308,6 +1453,7 @@ class MarketDataTests(unittest.TestCase):
             side_effect=[
                 Response(
                     {
+                        "symbol": "SPY",
                         "bars": [
                             {
                                 "t": "2024-01-03T05:00:00Z",
@@ -1316,6 +1462,8 @@ class MarketDataTests(unittest.TestCase):
                                 "l": 99,
                                 "c": 101,
                                 "v": 10,
+                                "n": 1,
+                                "vw": 101,
                             }
                         ],
                         "next_page_token": None,
@@ -1341,6 +1489,7 @@ class MarketDataTests(unittest.TestCase):
             side_effect=[
                 Response(
                     {
+                        "symbol": "SPY",
                         "bars": [
                             {
                                 "t": "2024-01-03T05:00:00Z",
@@ -1349,6 +1498,8 @@ class MarketDataTests(unittest.TestCase):
                                 "l": 99,
                                 "c": 101,
                                 "v": 10,
+                                "n": 1,
+                                "vw": 101,
                             }
                         ],
                         "next_page_token": None,
