@@ -193,11 +193,12 @@ test("decorative strategy glyphs are hidden from assistive technology", () => {
   assert.match(page, /<span className="plus" aria-hidden="true">\{editingId === null \? "\+" : "✎"\}<\/span>/);
 });
 
-test("strategy model selector uses the dark form and focus styles", () => {
+test("strategy editor controls use a dark form and visible keyboard focus styles", () => {
   const css = readFileSync(new URL("./globals.css", import.meta.url), "utf8");
 
   assert.match(css, /\.form-panel input,\.form-panel select,\.form-panel textarea\{[^}]*color-scheme:dark/);
   assert.match(css, /\.form-panel input:focus,\.form-panel select:focus,\.form-panel textarea:focus\{border-color:#52735b\}/);
+  assert.match(css, /\.form-panel input:focus-visible,\.form-panel select:focus-visible,\.form-panel textarea:focus-visible\{outline:2px solid var\(--green\);outline-offset:1px\}/);
 });
 
 test("strategy model catalog loading is announced only in the Strategies section", () => {

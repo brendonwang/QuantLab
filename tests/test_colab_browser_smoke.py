@@ -15,6 +15,7 @@ from pathlib import Path
 from types import ModuleType, SimpleNamespace
 from unittest.mock import patch
 
+import quantlab_core
 from quantlab_core import (
     FEATURE_COLUMNS,
     DailyOHLCV,
@@ -30,7 +31,6 @@ from quantlab_core import (
     build_point_in_time_features,
     estimate_5d_covariance_with_inputs,
     input_bars_sha256,
-    load_model_bundle,
     make_training_job_bundle,
     momentum_baseline_predictions,
     next_xnys_session,
@@ -2357,17 +2357,27 @@ class ColabBrowserSmokeTests(unittest.TestCase):
             spec.loader.exec_module(exporter)
 
         revision = "a" * 40
+        class StopBeforeTraining(Exception):
+            pass
+
+        def inspect_training_handoff(job_bundle, dataset_manifest, _directory, *, source_revision):
+            job = json.loads(job_bundle)
+            sessions = json.loads(dataset_manifest)["generator"]["sessions"]
+            self.assertEqual(sessions[-1], job["dataset"]["development_end"])
+            self.assertLess(sessions[-1], job["dataset"]["holdout_start"])
+            self.assertEqual(source_revision, revision)
+            raise StopBeforeTraining
+
         with tempfile.TemporaryDirectory() as temporary:
             output = Path(temporary) / "synthetic-smoke"
-            with patch.object(exporter, "checked_out_source_revision", return_value=revision):
-                exporter.export_smoke(revision, output)
-
-            dataset_manifest = json.loads((output / "dataset-manifest.json").read_text())
-            _, bundle_metadata = load_model_bundle((output / "model.qmodel").read_bytes())
-            self.assertEqual(
-                dataset_manifest["generator"]["sessions"][-1],
-                bundle_metadata["training_job"]["dataset"]["development_end"],
-            )
+            with (
+                patch.object(exporter, "checked_out_source_revision", return_value=revision),
+                patch.object(
+                    quantlab_core, "run_training_job", side_effect=inspect_training_handoff
+                ),
+            ):
+                with self.assertRaises(StopBeforeTraining):
+                    exporter.export_smoke(revision, output)
 
     def test_targeted_backtest_mock_lists_jobs_before_any_submission(self):
         routes = {}

@@ -708,7 +708,7 @@ class AlpacaMarketDataProvider:
             "symbols": ticker,
             # Fetch all process dates; the API interval is not the requested ex-date interval.
             "start": date.min.isoformat(),
-            "end": date.today().isoformat(),
+            "end": datetime.now(timezone.utc).date().isoformat(),
             "data_quality": "complete",
             "sort": "asc",
             "limit": "1000",

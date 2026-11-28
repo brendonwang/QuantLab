@@ -238,6 +238,21 @@ class ColabNotebookSetupTests(unittest.TestCase):
             {"quantlab_core", "fastapi", "duckdb", "cvxpy", "lightgbm", "pytest"}, imports
         )
 
+    def test_recorder_restores_locked_tool_paths_after_kernel_restart(self):
+        source = notebook_cell_source("0371f3240d314d0e")
+        uv_path = Path("/content/quantlab-tools/uv-0.11.14/local/bin/uv")
+        tool_paths = (str(uv_path.parent), "/content/nodeenv/bin")
+        with patch.dict(os.environ, {"PATH": os.pathsep.join(("/usr/bin", *tool_paths))}):
+            namespace = {}
+            exec(compile(source, "<recorder restart harness>", "exec"), namespace)
+            self.assertEqual(namespace["uv"], uv_path)
+            for tool_path in tool_paths:
+                self.assertEqual(os.environ["PATH"].split(os.pathsep).count(tool_path), 1)
+
+            exec(compile(source, "<recorder repeat harness>", "exec"), namespace)
+            for tool_path in tool_paths:
+                self.assertEqual(os.environ["PATH"].split(os.pathsep).count(tool_path), 1)
+
     def test_stage_only_failure_is_exported_without_recorder_globals(self):
         export = notebook_cell_source("persist-verification-evidence")
         sha = "b" * 40

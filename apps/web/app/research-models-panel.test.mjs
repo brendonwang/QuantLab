@@ -72,6 +72,41 @@ test("historical models with incomplete rights stay out of new local-use actions
   assert.match(panel, /disabled=\{model\.rights_status !== "affirmative" && model\.rights_status !== "synthetic_only_not_market_evidence"\}/);
 });
 
+test("inference model choices explain why local use is unavailable", async () => {
+  const models = ["incomplete", "nonaffirmative", "affirmative", "synthetic_only_not_market_evidence"].map((rights_status, index) => ({
+    artifact_id: `artifact-${index}`,
+    model_type: "ridge",
+    target: "absolute_five_session_open_to_open_return",
+    bundle_version: "1",
+    feature_columns: [],
+    validation_mse: null,
+    registry_version: 1,
+    provenance_verified: false,
+    rights_status,
+    created_at: "2026-01-01T00:00:00Z",
+  }));
+  const render = createPanelRenderer({
+    listExperiments: async () => [],
+    listModels: async () => models,
+    listActiveModels: async () => [],
+    listModelComparisons: async () => ({ reports: [] }),
+    listTrainingResults: async () => [],
+  });
+  findPanelElement(render(), element => element.props.className === "bt-refresh").props.onClick();
+  await settlePanel();
+
+  const select = findPanelElement(render(), element => element.props.id === "inference-model");
+  const options = [select.props.children].flat(Infinity);
+  const option = artifactId => options.find(element => element.props.value === artifactId);
+
+  assert.equal(option("artifact-0").props.disabled, true);
+  assert.match(renderToStaticMarkup(option("artifact-0")), /rights review incomplete/);
+  assert.equal(option("artifact-1").props.disabled, true);
+  assert.match(renderToStaticMarkup(option("artifact-1")), /local use not affirmed/);
+  assert.equal(option("artifact-2").props.disabled, false);
+  assert.equal(option("artifact-3").props.disabled, false);
+});
+
 test("refreshed rights withhold cached and late-arriving feature importance", async () => {
   for (const deniedStatus of ["incomplete", "nonaffirmative"]) {
     for (const lateResponse of [false, true]) {

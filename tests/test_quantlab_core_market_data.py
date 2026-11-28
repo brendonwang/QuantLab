@@ -576,6 +576,42 @@ class MarketDataTests(unittest.TestCase):
                 )
         self.assertNotIn("secret", str(error.exception))
 
+    def test_alpaca_action_query_uses_utc_date_not_host_local_date(self):
+        class LocalDate(date):
+            @classmethod
+            def today(cls):
+                return cls(2024, 7, 2)
+
+        class FrozenDateTime(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                current = datetime(2024, 7, 3, 4, 30, tzinfo=timezone.utc)
+                return current if tz is None else current.astimezone(tz)
+
+        class Response:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                pass
+
+            def read(self):
+                return b'{"corporate_actions": {}, "next_page_token": null}'
+
+        with (
+            patch("quantlab_core.market_data.date", LocalDate),
+            patch("quantlab_core.market_data.datetime", FrozenDateTime),
+            patch("quantlab_core.market_data.urlopen", return_value=Response()) as fetch,
+        ):
+            AlpacaMarketDataProvider("key", "secret")._get_corporate_actions(
+                "SPY", date(2024, 7, 1), date(2024, 7, 2)
+            )
+
+        request = fetch.call_args.args[0]
+        self.assertEqual(
+            parse_qs(urlparse(request.full_url).query)["end"], ["2024-07-03"]
+        )
+
     def test_alpaca_maps_raw_corporate_actions_and_paginates(self):
         class Response:
             def __init__(self, payload):
@@ -720,7 +756,7 @@ class MarketDataTests(unittest.TestCase):
         second_query = parse_qs(urlparse(action_requests[1].full_url).query)
         self.assertEqual(first_query["data_quality"], ["complete"])
         self.assertEqual(first_query["start"], ["0001-01-01"])
-        self.assertEqual(first_query["end"], [date.today().isoformat()])
+        self.assertEqual(first_query["end"], [datetime.now(timezone.utc).date().isoformat()])
         self.assertNotIn("types", first_query)
         self.assertEqual(second_query["page_token"], ["actions-page-2"])
         self.assertNotIn("secret", action_requests[0].full_url)

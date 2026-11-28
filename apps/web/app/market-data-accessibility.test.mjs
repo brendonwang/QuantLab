@@ -281,6 +281,16 @@ test("CSV import exposes provenance labels and the local retention boundary", ()
   assert.match(apiClient, /importMarketDataCsv:[\s\S]*feed\?: AlpacaMarketDataFeed[\s\S]*provider === "alpaca" && feed/);
 });
 
+test("changing the CSV provider or Alpaca feed clears the prior plan-tier label", () => {
+  const providerSelect = source.match(/<select aria-label="CSV provider"[\s\S]*?<\/select>/)?.[0];
+  const feedSelect = source.match(/<select aria-label="Alpaca CSV feed"[\s\S]*?<\/select>/)?.[0];
+
+  assert.ok(providerSelect);
+  assert.ok(feedSelect);
+  assert.match(providerSelect, /setCsvProvider\(event\.target\.value as HistoricalDataProvider\); setCsvLicense\(""\);/);
+  assert.match(feedSelect, /setCsvFeed\(event\.target\.value as AlpacaMarketDataFeed\); setCsvLicense\(""\);/);
+});
+
 test("data origin uses persisted path metadata rather than operator labels", () => {
   assert.match(source, /if \(bar\.data_origin === "operator_csv"\) return "Operator-supplied CSV \(unverified\)"/);
   assert.match(source, /if \(bar\.data_origin === "provider_api"\) return "Provider API path \(source and rights not independently validated\)"/);

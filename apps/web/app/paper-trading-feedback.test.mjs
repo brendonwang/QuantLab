@@ -89,3 +89,9 @@ test("Paper Trading tables have accessible captions and column headers", () => {
     assert.ok(headers.every(([, attributes]) => /\bscope="col"/.test(attributes)));
   }
 });
+
+test("Paper Trading table scroll regions show keyboard focus", () => {
+  const styles = readFileSync(new URL("./globals.css", import.meta.url), "utf8");
+
+  assert.match(styles, /\.paper-section \.table-scroll:focus-visible\{outline:2px solid var\(--green\);outline-offset:2px\}/);
+});

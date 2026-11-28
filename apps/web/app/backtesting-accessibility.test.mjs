@@ -36,6 +36,7 @@ test("equity and drawdown charts support keyboard session navigation", () => {
   assert.match(source, /function nextChartSessionIndex[\s\S]*?key === "Home"\) return 0[\s\S]*?key === "End"\) return count - 1[\s\S]*?key !== "ArrowLeft" && key !== "ArrowRight"/);
   assert.equal((source.match(/onBlur=\{\(\) => \{ setHoverIndex\(null\); setKeyboardIndex\(null\); \}\}/g) ?? []).length, 2);
   assert.match(styles, /\.backtesting-section \.backtest-chart:focus-visible\{outline:2px solid var\(--green\);outline-offset:2px\}/);
+  assert.match(styles, /\.dashboard-panel \.table-scroll:focus-visible,\.dashboard-panel \.backtest-chart:focus-visible\{outline:2px solid var\(--green\);outline-offset:2px\}/);
   for (const chart of [drawdown, equity]) {
     assert.match(chart, /role="status" aria-live="polite" aria-atomic="true">\{keyboardIndex === null \? "" : `\$\{/);
     assert.match(chart, /onKeyDown=\{event => \{[\s\S]*?setKeyboardIndex\(next\)/);

@@ -21,14 +21,13 @@ export function backtestExportAvailable(manifest) {
     const rawProviders = providers.filter(provider => provider !== "synthetic");
     if (!rawProviders.length || new Set(rawProviders).size !== rawProviders.length
       || (providers.includes("synthetic") && !origins.includes("synthetic_generated"))
-      || attestations.length !== rawProviders.length) return false;
+    ) return false;
     const reviewedProviders = new Set();
     for (const attestation of attestations) {
       const review = attestation?.review;
       if (attestation?.status !== "unverified" || !isRecord(review)
         || review.rights_review_version !== 2 || review.redistribution_allowed !== true
-        || typeof review.provider !== "string" || !rawProviders.includes(review.provider)
-        || reviewedProviders.has(review.provider)) return false;
+        || typeof review.provider !== "string" || !rawProviders.includes(review.provider)) return false;
       reviewedProviders.add(review.provider);
     }
     if (reviewedProviders.size !== rawProviders.length) return false;

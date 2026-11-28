@@ -34,7 +34,9 @@ class MacOSEntrypointTests(unittest.TestCase):
             )
 
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual(result.stdout.splitlines(), [str(environment), "['status']"])
+            self.assertEqual(
+                result.stdout.splitlines(), [str(environment.resolve()), "['status']"]
+            )
 
     def test_entrypoints_forward_arguments_and_exit_status_from_paths_with_spaces(self):
         wrappers = {

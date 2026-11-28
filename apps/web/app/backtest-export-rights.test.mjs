@@ -21,6 +21,31 @@ test("provider backtest exports follow the persisted redistribution review", () 
   assert.equal(backtestExportAvailable(providerManifest(true)), true);
 });
 
+test("provider backtest exports allow multiple affirmative reviews for one provider", () => {
+  const manifest = providerManifest(true);
+  manifest.operator_rights_attestations.push({
+    status: "unverified",
+    review: { ...review("Tiingo", true), reviewed_on: "2026-11-26" },
+  });
+  assert.equal(backtestExportAvailable(manifest), true);
+});
+
+test("duplicate provider snapshots with denied rights or a wrong status remain blocked", () => {
+  const denied = providerManifest(true);
+  denied.operator_rights_attestations.push({
+    status: "unverified",
+    review: review("Tiingo", false),
+  });
+  assert.equal(backtestExportAvailable(denied), false);
+
+  const wrongStatus = providerManifest(true);
+  wrongStatus.operator_rights_attestations.push({
+    status: "affirmative",
+    review: review("Tiingo", true),
+  });
+  assert.equal(backtestExportAvailable(wrongStatus), false);
+});
+
 test("provider model data needs its own affirmative redistribution review", () => {
   const manifest = providerManifest(true);
   manifest.parameters = {
