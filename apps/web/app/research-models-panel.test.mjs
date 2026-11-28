@@ -461,11 +461,25 @@ test("the inference form rejects invalid eligibility sources before calling the 
 
 test("default ETF eligibility fills inference inputs only after a valid response", async () => {
   const calls = [];
+  const forecasts = [];
   let fail = false;
   let version = 1;
   const render = createPanelRenderer({
-    listExperiments: async () => [], listModels: async () => [], listActiveModels: async () => [],
+    listExperiments: async () => [],
+    listModels: async () => [{ artifact_id: "artifact", model_type: "ridge", rights_status: "affirmative", feature_columns: [], validation_mse: null }],
+    listActiveModels: async () => [],
     listModelComparisons: async () => ({ reports: [] }), listTrainingResults: async () => [],
+    predictWithModel: async (artifactId, payload) => {
+      forecasts.push({ artifactId, payload });
+      return {
+        artifact_id: artifactId, model_type: "ridge", model_version: "1",
+        target: "absolute_five_session_open_to_open_return", signal_session: payload.as_of,
+        eligibility_source: "QuantLab core ETF universe v1", eligibility_source_verified: false,
+        data_freshness_verified: false, provenance_verified: false, forecast_only: true,
+        orders_created: false, predictions: [],
+        ...(payload.universe_id ? { universe_snapshot: { universe_id: "core-etfs-v1", version: 1, note: "Fixed curated ETF set." } } : {}),
+      };
+    },
     getDefaultETFEligibility: async asOf => {
       calls.push(asOf);
       if (fail) throw new Error("Eligibility unavailable");
@@ -478,6 +492,10 @@ test("default ETF eligibility fills inference inputs only after a valid response
   const section = () => findPanelElement(render(), element => element.props["aria-label"] === "Local model inference");
   const field = id => findPanelElement(section(), element => element.props.id === id);
   const load = () => findPanelElement(section(), element => element.type === "button" && element.props.children === "Load default ETF universe").props.onClick();
+  const run = () => findPanelElement(section(), element => element.type === "button" && element.props.children === "Run local forecast").props.onClick();
+  findPanelElement(render(), element => element.props.className === "bt-refresh").props.onClick();
+  await settlePanel();
+  field("inference-model").props.onChange({ target: { value: "artifact" } });
   field("inference-date").props.onChange({ target: { value: "2024-01-02" } });
   field("inference-symbols").props.onChange({ target: { value: "CUSTOM" } });
   field("eligibility-source").props.onChange({ target: { value: "Existing custom source" } });
@@ -488,19 +506,39 @@ test("default ETF eligibility fills inference inputs only after a valid response
   assert.equal(field("inference-symbols").props.value, "SPY, IWM");
   assert.equal(field("eligibility-source").props.value, "QuantLab core ETF universe v1");
   assert.match(renderToStaticMarkup(section()), /Missing data bars still block inference/);
+  run();
+  await settlePanel();
+  assert.deepEqual(forecasts[0], {
+    artifactId: "artifact",
+    payload: { as_of: "2024-01-02", universe_id: "core-etfs-v1", universe_version: 1 },
+  });
+  assert.match(renderToStaticMarkup(section()), /Universe snapshot: core-etfs-v1 v1/);
 
-  field("inference-symbols").props.onChange({ target: { value: "KEEP ME" } });
+  field("inference-symbols").props.onChange({ target: { value: "AAA" } });
   field("eligibility-source").props.onChange({ target: { value: "Keep this source" } });
+  run();
+  await settlePanel();
+  assert.deepEqual(forecasts[1], {
+    artifactId: "artifact",
+    payload: { as_of: "2024-01-02", eligible_symbols: ["AAA"], eligibility_source: "Keep this source" },
+  });
+  field("inference-date").props.onChange({ target: { value: "2024-01-03" } });
+  run();
+  await settlePanel();
+  assert.deepEqual(forecasts[2], {
+    artifactId: "artifact",
+    payload: { as_of: "2024-01-03", eligible_symbols: ["AAA"], eligibility_source: "Keep this source" },
+  });
   version = 2;
   load();
   await settlePanel();
-  assert.equal(field("inference-symbols").props.value, "KEEP ME");
+  assert.equal(field("inference-symbols").props.value, "AAA");
   assert.equal(field("eligibility-source").props.value, "Keep this source");
   assert.match(renderToStaticMarkup(section()), /valid default ETF membership/);
   fail = true;
   load();
   await settlePanel();
-  assert.equal(field("inference-symbols").props.value, "KEEP ME");
+  assert.equal(field("inference-symbols").props.value, "AAA");
   assert.equal(field("eligibility-source").props.value, "Keep this source");
   assert.match(renderToStaticMarkup(section()), /Eligibility unavailable/);
 });

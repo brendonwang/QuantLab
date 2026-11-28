@@ -1,7 +1,7 @@
 "use client";
 
 import { ChangeEvent, useCallback, useEffect, useRef, useState } from "react";
-import { ActiveModel, api, Experiment, ImportedModel, ImportedModelComparison, ImportedTrainingResult, ModelComparisonLicenseReview, ModelImportance, ModelInference, RegisteredModel, RightsDisplayStatus, TrainingDatasetManifest } from "./api-client";
+import { ActiveModel, api, DefaultETFEligibility, Experiment, ImportedModel, ImportedModelComparison, ImportedTrainingResult, ModelComparisonLicenseReview, ModelImportance, ModelInference, RegisteredModel, RightsDisplayStatus, TrainingDatasetManifest } from "./api-client";
 import { hasInvalidInferenceSymbols } from "./inference-symbols.mjs";
 import { hasInvalidInferenceSource } from "./inference-source.mjs";
 import { parseDatasetManifestBytes } from "./training-dataset-manifest.mjs";
@@ -189,6 +189,7 @@ export default function ResearchModelsPanel() {
   const [inferenceBusy, setInferenceBusy] = useState(false);
   const [universeBusy, setUniverseBusy] = useState(false);
   const [universeNotice, setUniverseNotice] = useState("");
+  const [defaultETFEligibility, setDefaultETFEligibility] = useState<DefaultETFEligibility | null>(null);
   const [jobFields, setJobFields] = useState({ jobId: "quantlab-job", developmentStart: "", developmentEnd: "", holdoutStart: "", holdoutEnd: "", trainStart: "", trainEnd: "", validationStart: "", validationEnd: "", seed: "42", model: "ridge", alpha: "1", learningRate: "0.05", numLeaves: "31", rounds: "100" });
 
   async function exportTrainingJob() {
@@ -345,6 +346,7 @@ export default function ResearchModelsPanel() {
       setInference(null);
       setInferenceSymbols(eligibility.symbols.join(", "));
       setEligibilitySource(eligibility.eligibility_source);
+      setDefaultETFEligibility(eligibility);
       setUniverseNotice(`Loaded ${eligibility.symbols.length} eligible symbols for ${eligibility.as_of}. Missing data bars still block inference.`);
     } catch (err) {
       setInferenceError(err instanceof Error ? err.message : "Could not load the default ETF universe.");
@@ -366,7 +368,17 @@ export default function ResearchModelsPanel() {
     }
     setInferenceBusy(true);
     try {
-      const result = await api.predictWithModel(inferenceArtifactId, { as_of: inferenceDate, eligible_symbols: symbols, eligibility_source: eligibilitySource.trim() });
+      const selectedDefaultUniverse = defaultETFEligibility
+        && defaultETFEligibility.as_of === inferenceDate
+        && defaultETFEligibility.eligibility_source === eligibilitySource.trim()
+        && defaultETFEligibility.symbols.length === symbols.length
+        && defaultETFEligibility.symbols.every((symbol, index) => symbol === symbols[index])
+        ? defaultETFEligibility
+        : null;
+      const request = selectedDefaultUniverse
+        ? { as_of: inferenceDate, universe_id: selectedDefaultUniverse.universe_id, universe_version: selectedDefaultUniverse.version }
+        : { as_of: inferenceDate, eligible_symbols: symbols, eligibility_source: eligibilitySource.trim() };
+      const result = await api.predictWithModel(inferenceArtifactId, request);
       if (result.artifact_id !== inferenceArtifactId || !localModelUseAllowed(modelCatalogRef.current.find(model => model.artifact_id === inferenceArtifactId)?.rights_status)) {
         setInferenceError("The selected model is no longer available for local inference.");
         return;
@@ -465,16 +477,16 @@ export default function ResearchModelsPanel() {
     <section className="bt-results bt-form" aria-label="Local model inference"><h3>Forecast with a registered model</h3>
       <p className="market-help">Forecast only. This uses local point-in-time data and creates no orders. Data freshness, eligibility, and model provenance remain unverified.</p>
       <label htmlFor="inference-model">REGISTERED MODEL</label><select id="inference-model" value={inferenceArtifactId} onChange={event => { clearInference(); setInferenceArtifactId(event.target.value); }} disabled={inferenceBusy || universeBusy}><option value="">Choose a model</option>{models.map(model => <option key={model.artifact_id} value={model.artifact_id} disabled={model.rights_status !== "affirmative" && model.rights_status !== "synthetic_only_not_market_evidence"}>{model.model_type} · v{model.registry_version} · {model.artifact_id.slice(0, 12)}{model.rights_status === "incomplete" ? " · rights review incomplete" : model.rights_status === "nonaffirmative" ? " · local use not affirmed" : ""}</option>)}</select>
-      <label htmlFor="inference-date">SIGNAL SESSION (XNYS)</label><input id="inference-date" type="date" value={inferenceDate} onChange={event => { clearInference(); setUniverseNotice(""); setInferenceDate(event.target.value); }} disabled={inferenceBusy || universeBusy} />
+      <label htmlFor="inference-date">SIGNAL SESSION (XNYS)</label><input id="inference-date" type="date" value={inferenceDate} onChange={event => { clearInference(); setDefaultETFEligibility(null); setUniverseNotice(""); setInferenceDate(event.target.value); }} disabled={inferenceBusy || universeBusy} />
       <button type="button" className="market-button secondary" onClick={() => void loadDefaultETFEligibility()} disabled={inferenceBusy || universeBusy || !inferenceDate}>{universeBusy ? "Loading universe…" : "Load default ETF universe"}</button>
       <p className="market-help">Loads point-in-time members from issuer inception dates. The fixed curated set does not claim survivorship-free ETF history; missing local bars block inference.</p>
       {universeNotice && <p className="market-help" role="status" aria-live="polite">{universeNotice}</p>}
-      <label htmlFor="inference-symbols">ELIGIBLE SYMBOLS (comma or space separated)</label><textarea id="inference-symbols" value={inferenceSymbols} onChange={event => { clearInference(); setUniverseNotice(""); setInferenceSymbols(event.target.value); }} disabled={inferenceBusy || universeBusy} rows={3} />
-      <label htmlFor="eligibility-source">ELIGIBILITY SOURCE</label><input id="eligibility-source" value={eligibilitySource} onChange={event => { clearInference(); setUniverseNotice(""); setEligibilitySource(event.target.value); }} disabled={inferenceBusy || universeBusy} maxLength={64} />
+      <label htmlFor="inference-symbols">ELIGIBLE SYMBOLS (comma or space separated)</label><textarea id="inference-symbols" value={inferenceSymbols} onChange={event => { clearInference(); setDefaultETFEligibility(null); setUniverseNotice(""); setInferenceSymbols(event.target.value); }} disabled={inferenceBusy || universeBusy} rows={3} />
+      <label htmlFor="eligibility-source">ELIGIBILITY SOURCE</label><input id="eligibility-source" value={eligibilitySource} onChange={event => { clearInference(); setDefaultETFEligibility(null); setUniverseNotice(""); setEligibilitySource(event.target.value); }} disabled={inferenceBusy || universeBusy} maxLength={64} />
       <button type="button" className="market-button" onClick={() => void runInference()} disabled={inferenceBusy || universeBusy || !models.some(model => model.artifact_id === inferenceArtifactId && (model.rights_status === "affirmative" || model.rights_status === "synthetic_only_not_market_evidence"))}>{inferenceBusy ? "Forecasting…" : "Run local forecast"}</button>
       {inferenceError && <p className="bt-error" role="alert">{inferenceError}</p>}
       <p role="status" aria-live="polite" aria-atomic="true">{inferenceBusy ? "Forecasting with the selected model…" : inference ? `Forecast ready · ${inference.predictions.length} predictions · provenance, eligibility, and freshness unverified · no orders created.` : ""}</p>
-      {inference && <div className="bt-status"><strong>Forecast only · provenance, eligibility, and freshness unverified</strong><span>Signal session {inference.signal_session} · {inference.model_type} {inference.model_version} · target {inference.target}</span><span>Artifact ID: <code>{inference.artifact_id}</code></span><span>Eligibility source: {inference.eligibility_source} · no orders created</span><div className="table-scroll" role="region" aria-label="Local forecast prediction table" tabIndex={0}><table><thead><tr><th scope="col">SYMBOL</th><th scope="col">EXPECTED ABSOLUTE RETURN · 5 SESSIONS</th></tr></thead><tbody>{inference.predictions.map(row => <tr key={row.symbol}><td>{row.symbol}</td><td>{(row.expected_absolute_return_5d * 100).toFixed(3)}%</td></tr>)}</tbody></table></div></div>}
+      {inference && <div className="bt-status"><strong>Forecast only · provenance, eligibility, and freshness unverified</strong><span>Signal session {inference.signal_session} · {inference.model_type} {inference.model_version} · target {inference.target}</span>{inference.universe_snapshot && <span>Universe snapshot: {inference.universe_snapshot.universe_id} v{inference.universe_snapshot.version} · {inference.universe_snapshot.note}</span>}<span>Artifact ID: <code>{inference.artifact_id}</code></span><span>Eligibility source: {inference.eligibility_source} · no orders created</span><div className="table-scroll" role="region" aria-label="Local forecast prediction table" tabIndex={0}><table><thead><tr><th scope="col">SYMBOL</th><th scope="col">EXPECTED ABSOLUTE RETURN · 5 SESSIONS</th></tr></thead><tbody>{inference.predictions.map(row => <tr key={row.symbol}><td>{row.symbol}</td><td>{(row.expected_absolute_return_5d * 100).toFixed(3)}%</td></tr>)}</tbody></table></div></div>}
     </section>
     <section className="bt-results" aria-label="Experiment history"><h3>Experiment history</h3>{loading ? <p className="state">Loading experiments…</p> : providerExperiments.length ? providerExperiments.map(experimentCard) : researchDataEmptyState(hasLoadedData, loadError, "No provider-backed experiments.")}</section>
     <section className="bt-results" aria-label="Generated synthetic diagnostics"><h3>Generated synthetic diagnostics</h3><p className="market-help">These runs are labeled <code>synthetic_only_not_market_evidence</code> and are kept separate from provider-backed experiment history.</p>{loading ? <p className="state">Loading experiments…</p> : syntheticExperiments.length ? syntheticExperiments.map(experimentCard) : researchDataEmptyState(hasLoadedData, loadError, "No generated synthetic diagnostics.")}</section>

@@ -770,29 +770,46 @@ class InferenceRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     as_of: date
-    eligible_symbols: list[str] = Field(min_length=1, max_length=500)
-    eligibility_source: str = Field(
+    eligible_symbols: list[str] | None = Field(default=None, min_length=1, max_length=500)
+    eligibility_source: str | None = Field(
+        default=None,
         min_length=1,
         max_length=64,
         pattern=r"^[A-Za-z0-9][A-Za-z0-9 ./_—-]{0,63}$",
     )
+    universe_id: str | None = None
+    universe_version: int | None = Field(default=None, strict=True, ge=1)
 
     @model_validator(mode="after")
     def validate_inference_request(self):
         if not is_xnys_session(self.as_of):
             raise ValueError("as_of must be an XNYS session")
-        try:
-            symbols = [_symbol(symbol) for symbol in self.eligible_symbols]
-            if len(set(symbols)) != len(symbols):
-                raise ValueError
-        except (TypeError, ValueError):
-            raise ValueError("eligible_symbols must be unique valid tickers") from None
-        if re.search(
-            r"(?i)(?:^|[^a-z0-9])(?:token|secret|password|credential|key)(?:$|[^a-z0-9])",
-            self.eligibility_source,
+        manual = self.eligible_symbols is not None and self.eligibility_source is not None
+        default = self.universe_id is not None and self.universe_version is not None
+        if manual == default:
+            raise ValueError("provide either manual eligibility or a versioned default universe")
+        if manual:
+            if self.universe_id is not None or self.universe_version is not None:
+                raise ValueError("manual eligibility cannot include default-universe metadata")
+            try:
+                symbols = [_symbol(symbol) for symbol in self.eligible_symbols]
+                if len(set(symbols)) != len(symbols):
+                    raise ValueError
+            except (TypeError, ValueError):
+                raise ValueError("eligible_symbols must be unique valid tickers") from None
+            if re.search(
+                r"(?i)(?:^|[^a-z0-9])(?:token|secret|password|credential|key)(?:$|[^a-z0-9])",
+                self.eligibility_source,
+            ):
+                raise ValueError("eligibility_source must not contain credentials")
+            self.eligible_symbols = sorted(symbols)
+        elif self.eligible_symbols is not None or self.eligibility_source is not None:
+            raise ValueError("default-universe requests cannot include manual eligibility")
+        elif (
+            self.universe_id != DEFAULT_ETF_UNIVERSE_ID
+            or self.universe_version != DEFAULT_ETF_UNIVERSE_VERSION
         ):
-            raise ValueError("eligibility_source must not contain credentials")
-        self.eligible_symbols = sorted(symbols)
+            raise ValueError("unsupported default ETF universe version")
         return self
 
 
@@ -8206,6 +8223,14 @@ def predict_with_model(
         "derived_artifacts_allowed",
         "local_visualization_allowed",
     )
+    if payload.universe_id is None:
+        eligible_symbols = payload.eligible_symbols or []
+        eligibility_source = payload.eligibility_source or ""
+        universe_snapshot = None
+    else:
+        eligible_symbols = list(default_etf_symbols_for_session(payload.as_of))
+        eligibility_source = DEFAULT_ETF_ELIGIBILITY_SOURCE
+        universe_snapshot = default_etf_universe_snapshot()
 
     try:
         market_symbol = _symbol(manifest["training_job"]["strategy"]["market_symbol"])
@@ -8214,7 +8239,7 @@ def predict_with_model(
             raise ValueError("insufficient calendar history")
         history_start = sessions[-200]
         bars = []
-        symbols = sorted(set(payload.eligible_symbols) | {market_symbol})
+        symbols = sorted(set(eligible_symbols) | {market_symbol})
         with ParquetMarketDataStore(Settings.from_env().market_data_dir / "market.duckdb") as store:
             for symbol in symbols:
                 bars.extend(store.get_daily(symbol, history_start, payload.as_of))
@@ -8236,7 +8261,7 @@ def predict_with_model(
             model,
             bars,
             payload.as_of,
-            payload.eligible_symbols,
+            eligible_symbols,
             market_symbol,
         )
     except (OSError, ValueError, TypeError, KeyError):
@@ -8245,14 +8270,14 @@ def predict_with_model(
             detail="complete point-in-time data is unavailable for the requested universe",
         ) from None
 
-    return {
+    result = {
         "artifact_id": artifact_id,
         "model_type": manifest["model_type"],
         "model_version": manifest["model_version"],
         "target": manifest["target"],
         "signal_session": payload.as_of,
         "market_symbol": market_symbol,
-        "eligibility_source": payload.eligibility_source,
+        "eligibility_source": eligibility_source,
         "eligibility_source_verified": False,
         "data_freshness_verified": False,
         "provenance_verified": False,
@@ -8266,6 +8291,9 @@ def predict_with_model(
             for row in predictions.iter_rows(named=True)
         ],
     }
+    if universe_snapshot is not None:
+        result["universe_snapshot"] = universe_snapshot
+    return result
 
 
 STATIC_DIR = (

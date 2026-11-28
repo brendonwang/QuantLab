@@ -115,7 +115,10 @@ export type ImportedModel = { artifact_id: string; model_type: string; model_ver
 export type RegisteredModel = { artifact_id: string; target: string; model_type: string; bundle_version: string; feature_columns: string[]; validation_mse: number | null; registry_version: number; provenance_verified: false; rights_status: RightsDisplayStatus; created_at: string };
 export type ModelImportance = { artifact_id: string; target: string; model_type: string; provenance_verified: false; method: "ridge_standardized_coefficient" | "lightgbm_gain"; features: { feature: string; value: number; importance: number; share: number }[] };
 export type ActiveModel = { target: string; artifact_id: string; registry_version: number; model_type: string; bundle_version: string; provenance_verified: false; rights_status: RightsDisplayStatus; activated_at: string };
-export type ModelInference = { artifact_id: string; model_type: string; model_version: string; target: string; signal_session: string; market_symbol: string; eligibility_source: string; eligibility_source_verified: false; data_freshness_verified: false; provenance_verified: false; forecast_only: true; orders_created: false; predictions: { symbol: string; expected_absolute_return_5d: number }[] };
+export type ModelInferenceRequest =
+  | { as_of: string; eligible_symbols: string[]; eligibility_source: string; universe_id?: never; universe_version?: never }
+  | { as_of: string; universe_id: string; universe_version: number; eligible_symbols?: never; eligibility_source?: never };
+export type ModelInference = { artifact_id: string; model_type: string; model_version: string; target: string; signal_session: string; market_symbol: string; eligibility_source: string; eligibility_source_verified: false; data_freshness_verified: false; provenance_verified: false; forecast_only: true; orders_created: false; predictions: { symbol: string; expected_absolute_return_5d: number }[]; universe_snapshot?: DefaultETFUniverse };
 export type DefaultETFUniverse = { universe_id: string; version: number; name: string; eligibility_source: string; eligibility_rule: string; default_max_weight: number; instruments: { symbol: string; name: string; inception_date: string; source_url: string }[]; note: string };
 export type DefaultETFEligibility = { universe_id: string; version: number; as_of: string; eligibility_source: string; symbols: string[] };
 export type ModelComparisonFold = { fold: number; validation_start: string; validation_end: string; sample_count: number; mse: number; mae: number; mse_delta_vs_momentum_baseline: number };
@@ -230,7 +233,7 @@ export const api = {
   listModels: () => request<RegisteredModel[]>("/api/models"),
   modelImportance: (artifactId: string) => request<ModelImportance>(`/api/models/${encodeURIComponent(artifactId)}/importance`),
   activateModel: (artifactId: string) => request<ActiveModel>(`/api/models/${encodeURIComponent(artifactId)}/activate`, { method: "POST" }),
-  predictWithModel: (artifactId: string, payload: { as_of: string; eligible_symbols: string[]; eligibility_source: string }) => request<ModelInference>(`/api/models/${encodeURIComponent(artifactId)}/predict`, { method: "POST", body: JSON.stringify(payload) }),
+  predictWithModel: (artifactId: string, payload: ModelInferenceRequest) => request<ModelInference>(`/api/models/${encodeURIComponent(artifactId)}/predict`, { method: "POST", body: JSON.stringify(payload) }),
   listModelComparisons: () => request<{ reports: ImportedModelComparison[] }>("/api/model-comparisons"),
   importModelComparison: (bytes: ArrayBuffer) => request<ImportedModelComparison>("/api/model-comparisons/import", { method: "POST", headers: { "Content-Type": "application/json" }, body: bytes }),
   listActiveModels: () => request<ActiveModel[]>("/api/models/active"),

@@ -10032,7 +10032,15 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(registration.status_code, 201, registration.text)
 
         sessions = xnys_sessions(date(2024, 1, 2), date(2025, 2, 1))[-220:]
-        bars = verifiable_synthetic_daily_bars(("SPY", "AAA", "BBB"), sessions, seed=12)
+        default_eligibility = self.client.get(
+            "/api/universes/default/eligibility",
+            params={"as_of": sessions[-1].isoformat()},
+        ).json()
+        bars = verifiable_synthetic_daily_bars(
+            tuple(sorted({"SPY", "AAA", "BBB", *default_eligibility["symbols"]})),
+            sessions,
+            seed=12,
+        )
         database = Path(self.temp_dir.name) / "market-data" / "market.duckdb"
         with ParquetMarketDataStore(database) as store:
             store.put(bars)
@@ -10054,6 +10062,47 @@ class ApiTest(unittest.TestCase):
         self.assertFalse(result["data_freshness_verified"])
         self.assertFalse(result["eligibility_source_verified"])
         self.assertNotIn("weights", result)
+        self.assertNotIn("universe_snapshot", result)
+
+        default_payload = {
+            "as_of": sessions[-1].isoformat(),
+            "universe_id": default_eligibility["universe_id"],
+            "universe_version": default_eligibility["version"],
+        }
+        default_response = self.client.post(
+            f"/api/models/{artifact_id}/predict", json=default_payload
+        )
+        self.assertEqual(default_response.status_code, 200, default_response.text)
+        default_result = default_response.json()
+        self.assertEqual(
+            default_result["universe_snapshot"], default_etf_universe_snapshot()
+        )
+        self.assertEqual(
+            default_result["eligibility_source"], default_eligibility["eligibility_source"]
+        )
+        self.assertEqual(
+            [row["symbol"] for row in default_result["predictions"]],
+            default_eligibility["symbols"],
+        )
+        self.assertFalse(default_result["eligibility_source_verified"])
+        self.assertFalse(default_result["data_freshness_verified"])
+        self.assertFalse(default_result["provenance_verified"])
+        self.assertTrue(default_result["forecast_only"])
+        self.assertFalse(default_result["orders_created"])
+        for invalid_payload in (
+            {**default_payload, "universe_version": 2},
+            {**default_payload, "universe_id": "unknown-v1"},
+            {**default_payload, "universe_version": True},
+            {
+                **default_payload,
+                "eligible_symbols": default_eligibility["symbols"],
+                "eligibility_source": default_eligibility["eligibility_source"],
+            },
+        ):
+            invalid = self.client.post(
+                f"/api/models/{artifact_id}/predict", json=invalid_payload
+            )
+            self.assertEqual(invalid.status_code, 422, invalid.text)
 
         engine = _engines[str((Path(self.temp_dir.name) / "quantlab.db").resolve())]
         with Session(engine) as session:
