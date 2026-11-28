@@ -33,11 +33,8 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 from quantlab_core import (
     DEFAULT_ETF_ELIGIBILITY_SOURCE,
-    DEFAULT_ETF_INSTRUMENTS,
-    DEFAULT_ETF_MAX_WEIGHT,
     DEFAULT_ETF_UNIVERSE_ID,
-    DEFAULT_ETF_UNIVERSE_NAME,
-    DEFAULT_ETF_UNIVERSE_NOTE,
+    DEFAULT_ETF_UNIVERSE_VERSION,
     FEATURE_COLUMNS,
     MAX_MODEL_BUNDLE_BYTES,
     MIN_TRAIN_TO_VALIDATION_SIGNAL_INDEX_DISTANCE,
@@ -64,6 +61,7 @@ from quantlab_core import (
     build_rebalance_events,
     check_daily_data_quality,
     default_etf_symbols_for_session,
+    default_etf_universe_snapshot,
     estimate_5d_covariance_with_inputs,
     evaluate_pretrade_risk,
     infer_five_session_return_series,
@@ -2539,6 +2537,8 @@ def _execute_backtest(
             json.dumps(config, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
         ).hexdigest(),
     )
+    if config.get("universe_id") == DEFAULT_ETF_UNIVERSE_ID:
+        artifact_parameters["universe_snapshot"] = default_etf_universe_snapshot()
     if selected_model is not None:
         artifact_parameters.update(
             prediction_model="registered",
@@ -6313,22 +6313,7 @@ def paper_clear_stop(account_id: str, session: Session = Depends(get_session)):
 
 @app.get("/api/universes/default")
 def get_default_etf_universe():
-    return {
-        "universe_id": DEFAULT_ETF_UNIVERSE_ID,
-        "name": DEFAULT_ETF_UNIVERSE_NAME,
-        "eligibility_source": DEFAULT_ETF_ELIGIBILITY_SOURCE,
-        "default_max_weight": DEFAULT_ETF_MAX_WEIGHT,
-        "instruments": [
-            {
-                "symbol": instrument.symbol,
-                "name": instrument.name,
-                "inception_date": instrument.inception_date.isoformat(),
-                "source_url": instrument.source_url,
-            }
-            for instrument in DEFAULT_ETF_INSTRUMENTS
-        ],
-        "note": DEFAULT_ETF_UNIVERSE_NOTE,
-    }
+    return default_etf_universe_snapshot()
 
 
 @app.get("/api/universes/default/eligibility")
@@ -6337,6 +6322,7 @@ def get_default_etf_eligibility(as_of: date = Query(...)):
         raise HTTPException(status_code=422, detail="as_of must be an XNYS session")
     return {
         "universe_id": DEFAULT_ETF_UNIVERSE_ID,
+        "version": DEFAULT_ETF_UNIVERSE_VERSION,
         "as_of": as_of.isoformat(),
         "eligibility_source": DEFAULT_ETF_ELIGIBILITY_SOURCE,
         "symbols": default_etf_symbols_for_session(as_of),

@@ -6,8 +6,10 @@ from datetime import date, datetime
 from .calendar import is_xnys_session
 
 DEFAULT_ETF_UNIVERSE_ID = "core-etfs-v1"
+DEFAULT_ETF_UNIVERSE_VERSION = 1
 DEFAULT_ETF_UNIVERSE_NAME = "QuantLab Core ETF Universe v1"
 DEFAULT_ETF_ELIGIBILITY_SOURCE = "QuantLab core ETFs v1 issuer inception dates"
+DEFAULT_ETF_ELIGIBILITY_RULE = "XNYS sessions on or after each issuer-reported inception date"
 DEFAULT_ETF_UNIVERSE_NOTE = (
     "Fixed curated ETF set; no claim of delisted-ETF history or survivorship-free coverage."
 )
@@ -48,6 +50,28 @@ DEFAULT_ETF_INSTRUMENTS = (
         "https://www.ishares.com/us/products/239458/ishares-core-u-s-aggregate-bond-etf-agg",
     ),
 )
+
+
+def default_etf_universe_snapshot() -> dict[str, object]:
+    """Return the canonical, auditable metadata for the versioned default universe."""
+    return {
+        "universe_id": DEFAULT_ETF_UNIVERSE_ID,
+        "version": DEFAULT_ETF_UNIVERSE_VERSION,
+        "name": DEFAULT_ETF_UNIVERSE_NAME,
+        "eligibility_source": DEFAULT_ETF_ELIGIBILITY_SOURCE,
+        "eligibility_rule": DEFAULT_ETF_ELIGIBILITY_RULE,
+        "default_max_weight": DEFAULT_ETF_MAX_WEIGHT,
+        "instruments": [
+            {
+                "symbol": instrument.symbol,
+                "name": instrument.name,
+                "inception_date": instrument.inception_date.isoformat(),
+                "source_url": instrument.source_url,
+            }
+            for instrument in DEFAULT_ETF_INSTRUMENTS
+        ],
+        "note": DEFAULT_ETF_UNIVERSE_NOTE,
+    }
 
 
 def default_etf_symbols_for_session(session: date) -> tuple[str, ...]:

@@ -333,7 +333,8 @@ export default function ResearchModelsPanel() {
     setUniverseBusy(true);
     try {
       const eligibility = await api.getDefaultETFEligibility(inferenceDate);
-      if (eligibility.universe_id !== "core-etfs-v1" || eligibility.as_of !== inferenceDate
+      if (eligibility.universe_id !== "core-etfs-v1" || eligibility.version !== 1
+        || eligibility.as_of !== inferenceDate
         || !Array.isArray(eligibility.symbols) || eligibility.symbols.length < 1
         || eligibility.symbols.length > 500 || eligibility.symbols.some(symbol => typeof symbol !== "string")
         || hasInvalidInferenceSymbols(eligibility.symbols)

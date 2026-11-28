@@ -23,6 +23,7 @@ from quantlab_core import (
     SimulatedOrderFill,
     SymbolSignal,
     analyze_backtest,
+    default_etf_universe_snapshot,
     input_bars_sha256,
     is_verified_synthetic_bar,
     verifiable_synthetic_daily_bars,
@@ -623,7 +624,7 @@ class BacktestArtifactStoreTests(unittest.TestCase):
                             f"Alpaca historical bars feed={feed}; adjustment=all; rights unverified"
                         )
                 input_bar = bar(
-                    provider=provider,
+                    provider=provider or "Tiingo",
                     license=license_label,
                     data_origin="operator_csv",
                     rights_review_json=(
@@ -775,6 +776,53 @@ class BacktestArtifactStoreTests(unittest.TestCase):
             self.assertEqual(store.read(run_id, bars=bars)["run_id"], run_id)
             with self.assertRaisesRegex(ValueError, "fingerprint"):
                 store.read(run_id, bars=[bar(close=1234.6)])
+
+    def test_universe_snapshot_is_canonical_and_rejects_tampered_sources(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            store = BacktestArtifactStore(temporary)
+            snapshot = default_etf_universe_snapshot()
+            parameters = {**PARAMETERS, "universe_snapshot": snapshot}
+            run_id = store.write(
+                result(), performance(), code_revision=REVISION,
+                parameters=parameters, events=(), bars=[bar()],
+            )
+            persisted = store.read(run_id)
+            self.assertEqual(
+                persisted["manifest"]["parameters"]["universe_snapshot"], snapshot
+            )
+            reordered = dict(reversed(list(snapshot.items())))
+            reordered["instruments"] = [
+                dict(reversed(list(item.items()))) for item in snapshot["instruments"]
+            ]
+            self.assertEqual(
+                store.write(
+                    result(), performance(), code_revision=REVISION,
+                    parameters={**PARAMETERS, "universe_snapshot": reordered},
+                    events=(), bars=[bar()],
+                ),
+                run_id,
+            )
+            for tampered in (
+                {
+                    **json.loads(json.dumps(snapshot)),
+                    "instruments": [
+                        {
+                            **snapshot["instruments"][0],
+                            "source_url": "https://example.invalid/changed",
+                        },
+                        *snapshot["instruments"][1:],
+                    ],
+                },
+                {**snapshot, "version": True},
+            ):
+                with self.subTest(snapshot=tampered), self.assertRaisesRegex(
+                    ValueError, "universe snapshot"
+                ):
+                    store.write(
+                        result(), performance(), code_revision=REVISION,
+                        parameters={**PARAMETERS, "universe_snapshot": tampered},
+                        events=(), bars=[bar()],
+                    )
 
     def test_fingerprint_omits_absent_synthetic_provenance_for_legacy_bars(self):
         ordinary_bar = bar()

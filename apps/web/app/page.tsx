@@ -251,7 +251,9 @@ export default function Home() {
           }
         })
         && new Set(universe.instruments.map(item => item.symbol)).size === universe.instruments.length;
-      if (universe.universe_id !== "core-etfs-v1" || !Number.isFinite(universe.default_max_weight)
+      if (universe.universe_id !== "core-etfs-v1" || universe.version !== 1
+        || universe.eligibility_rule !== "XNYS sessions on or after each issuer-reported inception date"
+        || !Number.isFinite(universe.default_max_weight)
         || universe.default_max_weight <= 0 || universe.default_max_weight > 0.2
         || typeof universe.name !== "string" || !universe.name.trim()
         || typeof universe.eligibility_source !== "string" || !universe.eligibility_source.trim()

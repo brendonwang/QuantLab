@@ -2,16 +2,32 @@ import unittest
 from datetime import date
 
 from quantlab_core import (
+    DEFAULT_ETF_ELIGIBILITY_RULE,
     DEFAULT_ETF_INSTRUMENTS,
     DEFAULT_ETF_UNIVERSE_ID,
+    DEFAULT_ETF_UNIVERSE_VERSION,
     DailyOHLCV,
     build_point_in_time_features,
     default_etf_symbols_for_session,
+    default_etf_universe_snapshot,
     previous_xnys_session,
 )
 
 
 class DefaultETFUniverseTests(unittest.TestCase):
+    def test_snapshot_records_fixed_version_rule_and_issuer_sources(self):
+        snapshot = default_etf_universe_snapshot()
+        self.assertEqual(snapshot["universe_id"], DEFAULT_ETF_UNIVERSE_ID)
+        self.assertEqual(snapshot["version"], DEFAULT_ETF_UNIVERSE_VERSION)
+        self.assertEqual(snapshot["eligibility_rule"], DEFAULT_ETF_ELIGIBILITY_RULE)
+        self.assertEqual(
+            {item["symbol"] for item in snapshot["instruments"]},
+            {instrument.symbol for instrument in DEFAULT_ETF_INSTRUMENTS},
+        )
+        self.assertTrue(
+            all(item["source_url"].startswith("https://") for item in snapshot["instruments"])
+        )
+
     def test_default_membership_begins_on_issuer_inception_session(self):
         self.assertEqual(DEFAULT_ETF_UNIVERSE_ID, "core-etfs-v1")
         for instrument in DEFAULT_ETF_INSTRUMENTS:

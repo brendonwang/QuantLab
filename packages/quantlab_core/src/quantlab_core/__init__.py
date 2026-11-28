@@ -97,13 +97,16 @@ from .training_run import (
 )
 from .transaction_costs import TransactionCostEstimate, TransactionCostModel
 from .universes import (
+    DEFAULT_ETF_ELIGIBILITY_RULE,
     DEFAULT_ETF_ELIGIBILITY_SOURCE,
     DEFAULT_ETF_INSTRUMENTS,
     DEFAULT_ETF_MAX_WEIGHT,
     DEFAULT_ETF_UNIVERSE_ID,
     DEFAULT_ETF_UNIVERSE_NAME,
     DEFAULT_ETF_UNIVERSE_NOTE,
+    DEFAULT_ETF_UNIVERSE_VERSION,
     default_etf_symbols_for_session,
+    default_etf_universe_snapshot,
 )
 
 __all__ = [
@@ -203,10 +206,13 @@ __all__ = [
     "run_training_job",
     "run_walk_forward_comparison",
     "DEFAULT_ETF_ELIGIBILITY_SOURCE",
+    "DEFAULT_ETF_ELIGIBILITY_RULE",
     "DEFAULT_ETF_INSTRUMENTS",
     "DEFAULT_ETF_MAX_WEIGHT",
     "DEFAULT_ETF_UNIVERSE_ID",
     "DEFAULT_ETF_UNIVERSE_NAME",
     "DEFAULT_ETF_UNIVERSE_NOTE",
+    "DEFAULT_ETF_UNIVERSE_VERSION",
+    "default_etf_universe_snapshot",
     "default_etf_symbols_for_session",
 ]

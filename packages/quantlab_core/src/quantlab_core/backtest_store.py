@@ -22,6 +22,7 @@ from .features import FEATURE_COLUMNS
 from .market_data import DailyOHLCV, _symbol
 from .performance import BacktestPerformance, analyze_backtest
 from .synthetic import is_verified_synthetic_bar
+from .universes import default_etf_universe_snapshot
 
 
 def _canonical(value: object) -> bytes:
@@ -78,9 +79,20 @@ def _run_parameters(parameters: Mapping[str, object]) -> dict[str, object]:
         "max_sector_exposure",
         "symbol_max_weights",
         "strategy_config_sha256",
+        "universe_snapshot",
     } | model_fields
     if not required <= set(parameters) or set(parameters) - required - optional:
         raise ValueError("parameters must contain exactly the T037 backtest fields")
+    if "universe_snapshot" in parameters:
+        try:
+            canonical_snapshot = _canonical(parameters["universe_snapshot"])
+        except (TypeError, ValueError):
+            raise ValueError("universe snapshot is invalid") from None
+        if canonical_snapshot != _canonical(default_etf_universe_snapshot()):
+            raise ValueError("universe snapshot is not a supported immutable universe")
+        snapshot = json.loads(canonical_snapshot)
+    else:
+        snapshot = None
     output: dict[str, object] = {}
     for key in required:
         value = parameters[key]
@@ -243,6 +255,8 @@ def _run_parameters(parameters: Mapping[str, object]) -> dict[str, object]:
             if not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{64}", value):
                 raise ValueError("strategy_config_sha256 must be a SHA-256 hex digest")
             output[key] = value
+        elif key == "universe_snapshot":
+            output[key] = snapshot
         elif key == "symbol_max_weights":
             if not isinstance(value, Mapping):
                 raise ValueError("symbol_max_weights must be a mapping")

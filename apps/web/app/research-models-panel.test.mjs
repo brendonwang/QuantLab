@@ -462,6 +462,7 @@ test("the inference form rejects invalid eligibility sources before calling the 
 test("default ETF eligibility fills inference inputs only after a valid response", async () => {
   const calls = [];
   let fail = false;
+  let version = 1;
   const render = createPanelRenderer({
     listExperiments: async () => [], listModels: async () => [], listActiveModels: async () => [],
     listModelComparisons: async () => ({ reports: [] }), listTrainingResults: async () => [],
@@ -469,7 +470,7 @@ test("default ETF eligibility fills inference inputs only after a valid response
       calls.push(asOf);
       if (fail) throw new Error("Eligibility unavailable");
       return {
-        universe_id: "core-etfs-v1", as_of: asOf,
+        universe_id: "core-etfs-v1", version, as_of: asOf,
         eligibility_source: "QuantLab core ETF universe v1", symbols: ["SPY", "IWM"],
       };
     },
@@ -490,6 +491,12 @@ test("default ETF eligibility fills inference inputs only after a valid response
 
   field("inference-symbols").props.onChange({ target: { value: "KEEP ME" } });
   field("eligibility-source").props.onChange({ target: { value: "Keep this source" } });
+  version = 2;
+  load();
+  await settlePanel();
+  assert.equal(field("inference-symbols").props.value, "KEEP ME");
+  assert.equal(field("eligibility-source").props.value, "Keep this source");
+  assert.match(renderToStaticMarkup(section()), /valid default ETF membership/);
   fail = true;
   load();
   await settlePanel();

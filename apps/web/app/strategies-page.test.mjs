@@ -279,7 +279,8 @@ test("Strategies preset is loaded from the API and clearly labels its eligibilit
 
   const state = { configText: "", universe: null, error: "", activity: "", importing: false };
   const response = {
-    universe_id: "core-etfs-v1", name: "Core ETF set", eligibility_source: "QuantLab core ETF universe v1",
+    universe_id: "core-etfs-v1", version: 1, name: "Core ETF set", eligibility_source: "QuantLab core ETF universe v1",
+    eligibility_rule: "XNYS sessions on or after each issuer-reported inception date",
     default_max_weight: 0.2, instruments: [{ symbol: "SPY", name: "Large cap", inception_date: "1993-01-22", source_url: "https://example.test/spy" }],
     note: "Fixed selected ETF set.",
   };
@@ -328,15 +329,17 @@ test("invalid default ETF metadata preserves the current strategy draft", async 
   const load = new Function("saving", "actionBusy", "eligibilityImportBusy", "configText", "window", "api", "setFormError", "setEligibilityImporting", "setEligibilityActivity", "setEligibilityError", "setConfigText", "setEligibilityPreview", "setDefaultUniverse", compiled);
   const valid = { symbol: "SPY", name: "Large cap", inception_date: "1993-01-22", source_url: "https://example.test/spy" };
 
-  for (const instrument of [
-    { ...valid, inception_date: "2024-02-30" },
-    { ...valid, source_url: "http://example.test/spy" },
-    { symbol: "SPY", name: "Large cap", inception_date: "1993-01-22" },
+  for (const [instrument, version] of [
+    [{ ...valid, inception_date: "2024-02-30" }, 1],
+    [{ ...valid, source_url: "http://example.test/spy" }, 1],
+    [{ symbol: "SPY", name: "Large cap", inception_date: "1993-01-22" }, 1],
+    [valid, 2],
   ]) {
     const state = { configText: JSON.stringify({ eligibility_source: "Keep me", eligible_symbols_by_session: { "2024-01-02": ["OLD"] } }), universe: null, error: "", importing: false };
     const originalConfig = state.configText;
     const response = {
-      universe_id: "core-etfs-v1", name: "Core ETF set", eligibility_source: "QuantLab core ETF universe v1",
+      universe_id: "core-etfs-v1", version, name: "Core ETF set", eligibility_source: "QuantLab core ETF universe v1",
+      eligibility_rule: "XNYS sessions on or after each issuer-reported inception date",
       default_max_weight: 0.2, instruments: [instrument], note: "Fixed selected ETF set.",
     };
     await load(false, false, { current: false }, originalConfig, { confirm: () => true }, { getDefaultETFUniverse: async () => response }, () => {}, value => { state.importing = value; }, () => {}, value => { state.error = value; }, value => { state.configText = value; }, () => {}, value => { state.universe = value; });

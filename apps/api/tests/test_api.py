@@ -35,6 +35,8 @@ from app.config import Settings
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 from quantlab_core import (
+    DEFAULT_ETF_INSTRUMENTS,
+    DEFAULT_ETF_UNIVERSE_ID,
     FEATURE_COLUMNS,
     BacktestArtifactStore,
     CorporateActionEvent,
@@ -44,6 +46,7 @@ from quantlab_core import (
     ParquetMarketDataStore,
     PreTradeRiskContext,
     RidgeRegressor,
+    default_etf_universe_snapshot,
     export_model_bundle,
     input_bars_sha256,
     load_model_bundle,
@@ -6934,7 +6937,9 @@ class ApiTest(unittest.TestCase):
         metadata = self.client.get("/api/universes/default")
         self.assertEqual(metadata.status_code, 200, metadata.text)
         body = metadata.json()
-        self.assertEqual(body["universe_id"], "core-etfs-v1")
+        self.assertEqual(body, default_etf_universe_snapshot())
+        self.assertEqual(body["universe_id"], DEFAULT_ETF_UNIVERSE_ID)
+        self.assertEqual(body["version"], 1)
         self.assertEqual(body["default_max_weight"], 0.20)
         self.assertIn("no claim", body["note"])
         self.assertEqual(
@@ -6957,6 +6962,7 @@ class ApiTest(unittest.TestCase):
         )
         self.assertEqual(before.status_code, 200, before.text)
         self.assertEqual(after.status_code, 200, after.text)
+        self.assertEqual(after.json()["version"], 1)
         self.assertEqual(before.json()["symbols"], ["EFA", "IWM", "SPY"])
         self.assertEqual(after.json()["symbols"], ["EFA", "IWM", "SPY", "TLT"])
         self.assertEqual(
@@ -7008,6 +7014,58 @@ class ApiTest(unittest.TestCase):
             manual["eligible_symbols_by_session"], {"2024-01-02": ["AAA", "BBB"]}
         )
         self.assertEqual(manual["eligibility_source"], "fixture")
+
+    def test_default_etf_backtest_result_records_versioned_universe_snapshot(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            settings = Settings(Path(temporary))
+            start, end = date(2024, 4, 1), date(2024, 4, 11)
+            feature_sessions = (
+                *xnys_sessions(
+                    previous_xnys_session(start) - timedelta(days=365), start - timedelta(days=1)
+                )[-200:],
+                *xnys_sessions(start, end),
+            )
+            all_sessions = xnys_sessions(min(feature_sessions), next_xnys_session(end))
+            symbols = tuple(instrument.symbol for instrument in DEFAULT_ETF_INSTRUMENTS)
+            bars = tuple(
+                replace(
+                    bar,
+                    adjusted_open=bar.open,
+                    adjusted_high=bar.high,
+                    adjusted_low=bar.low,
+                    adjusted_close=bar.close,
+                    adjusted_volume=bar.volume,
+                )
+                for bar in verifiable_synthetic_daily_bars(symbols, all_sessions, seed=12)
+            )
+            with ParquetMarketDataStore(settings.market_data_dir / "market.duckdb") as store:
+                store.put(bars)
+
+            strategy_config = main._validated_strategy_config(
+                {"universe_id": DEFAULT_ETF_UNIVERSE_ID, "threshold": -1}
+            )
+            artifact_id = _execute_backtest(
+                {
+                    "parameters": {
+                        "start": start.isoformat(),
+                        "end": end.isoformat(),
+                        "initial_cash": 10_000,
+                        "participation_rate": 0.01,
+                        "commission_bps": 0,
+                        "slippage_bps": 0,
+                    },
+                    "strategy_config": strategy_config,
+                },
+                settings,
+            )
+            artifact = BacktestArtifactStore(settings.backtests_dir).read(artifact_id)
+
+        self.assertEqual(artifact["run_id"], artifact_id)
+        self.assertTrue(artifact["result"]["daily"])
+        self.assertEqual(
+            artifact["manifest"]["parameters"]["universe_snapshot"],
+            default_etf_universe_snapshot(),
+        )
 
     def test_backtest_and_supervised_session_share_point_in_time_membership_resolver(self):
         default = main._validated_strategy_config({"universe_id": "core-etfs-v1"})
