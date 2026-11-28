@@ -4,6 +4,15 @@ This tracker preserves the original 92 task IDs and requirements. Check a task o
 
 **Execution allocation (D-001):** Write and manage code and Git on the Mac. Use free Colab for substantial compute, Linux integration/browser checks, and compatible production builds. The production application runs fully locally on the Mac; macOS ARM64 CI and targeted Mac acceptance verify compatibility. Do not use paid infrastructure. This supersedes only the brief's earlier Colab-only development allocation; the 92 task requirements remain in force.
 
+## Verification checkpoint — 2026-11-28 exact latest-source checks
+
+Exact pushed source SHA `6390d2dd9ddfb4f656357fc14b3d79143320c25c`; macOS ARM64, Python 3.12.10.
+
+- Full repository `ruff check .` passed. Focused D-077 local fixture/API tests passed **10 tests** for visibility, fixture-only rows, review-gated ingestion, corporate-action mapping, interval reconciliation, and notebook action mapping.
+- `scripts/verify_macos_arm64.py --source-sha 6390d2dd9ddfb4f656357fc14b3d79143320c25c` passed the simulated-paper risk lifecycle, optimizer, model load/inference, shared-core imports, SQLite, DuckDB/Parquet, stored-market search, API startup, restart persistence, and shutdown. Synthetic/local fixtures only.
+
+**Pending:** Current-SHA free-Colab D-077/Linux browser/API run and static build/browser check, full serial `pytest --durations=20` profile, full browser smoke, deterministic synthetic historical backtest, separate clean-runtime setup, included-quota ARM64 CI, and packaged Mac browser acceptance. Provider rights remain separately unresolved; no task is marked complete.
+
 ## Verification checkpoint — 2026-11-28 D-077 local fixture/API slice
 
 Exact source SHA `18987d39af73c796120436a2f57d1d3c6d28dbcc`.
