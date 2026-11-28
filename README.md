@@ -107,7 +107,7 @@ Before the walkthrough, build the static export from the exact app source SHA be
 
 Record the package source SHA, export content SHA, model archive SHA, model bundle SHA, app status, before/after forecast, no-order result, and any failed step. Keep T090 open until this walkthrough passes against the current-revision Colab export and matching synthetic Ridge bundle; a fixture-based release smoke or Linux browser run alone is not packaged Mac acceptance.
 
-The GitHub token used during initial setup was exposed. The old token has since been revoked, and the user confirmed a replacement with repository-only `Contents: Read-only` access was saved as the Colab Secret `QUANTLAB_GITHUB_TOKEN` with Notebook access. Its value has not been inspected. Never print or copy the value into the notebook, source, or chat. If a future rotation is needed, follow the steps in [`colab/README.md`](colab/README.md#private-source-sync-and-secret-rotation).
+The GitHub token used during initial setup was exposed and has since been revoked. The replacement token's repository scope and Colab Notebook access have not been reverified, so keep source-sync checks pending. Never inspect, print, or copy its value into the notebook, source, or chat. See [`colab/README.md`](colab/README.md#private-source-sync-and-secret-rotation) for the required Secret settings.
 
 ## Alpaca paper snapshot
 
