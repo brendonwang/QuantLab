@@ -1,13 +1,14 @@
 """Local Parquet persistence and DuckDB queries for daily bars."""
 
 import fcntl
+import hashlib
 import json
 import os
 import shutil
 import stat
 import tempfile
 from dataclasses import replace
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from pathlib import Path
 from threading import Lock, get_ident
 from typing import Iterable
@@ -64,6 +65,13 @@ def _bar_payload(bar: DailyOHLCV, *, include_retrieved_at: bool = True) -> dict[
 
 def _bar_json(bar: DailyOHLCV) -> str:
     return json.dumps(_bar_payload(bar), sort_keys=True, separators=(",", ":"))
+
+
+def _bar_content_sha256(bar: DailyOHLCV) -> str:
+    content = json.dumps(
+        _bar_payload(bar, include_retrieved_at=False), sort_keys=True, separators=(",", ":")
+    )
+    return hashlib.sha256(content.encode("utf-8")).hexdigest()
 
 
 def _bar_from_payload(payload: str) -> DailyOHLCV:
@@ -245,6 +253,24 @@ class ParquetMarketDataStore:
             self._connection.execute(
                 """CREATE INDEX IF NOT EXISTS daily_bar_revisions_symbol_session_revision_id
                    ON daily_bar_revisions(symbol, session, revision_id)"""
+            )
+            # shortcut: Parquet-only recovery loses observations because the append-only
+            # receipt log is DuckDB-only; retain this limitation until Parquet can carry it.
+            self._connection.execute(
+                """CREATE TABLE IF NOT EXISTS daily_bar_observations (
+                    observation_id BIGINT NOT NULL,
+                    symbol VARCHAR NOT NULL,
+                    session DATE NOT NULL,
+                    retrieved_at TIMESTAMPTZ NOT NULL,
+                    content_sha256 VARCHAR NOT NULL,
+                    bar_json VARCHAR NOT NULL,
+                    recorded_at TIMESTAMPTZ NOT NULL DEFAULT current_timestamp,
+                    PRIMARY KEY (observation_id)
+                )"""
+            )
+            self._connection.execute(
+                """CREATE INDEX IF NOT EXISTS daily_bar_observations_symbol_session_retrieved_at
+                   ON daily_bar_observations(symbol, session, retrieved_at, observation_id)"""
             )
             columns = {
                 row[1]
@@ -492,6 +518,41 @@ class ParquetMarketDataStore:
             ],
         )
 
+    def _record_observations(self, records: Iterable[DailyOHLCV]) -> None:
+        rows = [
+            (
+                0,
+                bar.symbol,
+                bar.session,
+                bar.retrieved_at,
+                _bar_content_sha256(bar),
+                _bar_json(bar),
+            )
+            for bar in records
+            if bar.retrieved_at is not None
+        ]
+        if not rows:
+            return
+        next_id = self._connection.execute(
+            "SELECT COALESCE(MAX(observation_id), 0) + 1 FROM daily_bar_observations"
+        ).fetchone()[0]
+        self._connection.executemany(
+            """INSERT INTO daily_bar_observations
+               (observation_id, symbol, session, retrieved_at, content_sha256, bar_json)
+               VALUES (?, ?, ?, ?, ?, ?)""",
+            [
+                (next_id + offset, symbol, session, retrieved_at, content_sha256, bar_json)
+                for offset, (
+                    _,
+                    symbol,
+                    session,
+                    retrieved_at,
+                    content_sha256,
+                    bar_json,
+                ) in enumerate(rows)
+            ],
+        )
+
     def get_daily_revisions(
         self, symbol: str, start: date, end: date
     ) -> tuple[dict[str, object], ...]:
@@ -522,6 +583,63 @@ class ParquetMarketDataStore:
             }
             for row in rows
         )
+
+    def get_daily_observations(
+        self, symbol: str, start: date, end: date
+    ) -> tuple[dict[str, object], ...]:
+        """Return timestamped provider receipts without changing the current-bar projection.
+
+        Results are ordered by ``retrieved_at`` and ``observation_id``. Each mapping contains
+        ``observation_id``, ``symbol``, ``session``, ``retrieved_at`` (provider receipt time),
+        ``content_sha256`` (the snapshot digest excluding ``retrieved_at``), ``bar`` (the full
+        snapshot), and ``recorded_at`` (the local append time).
+        """
+        ticker = _symbol(symbol)
+        if (
+            not isinstance(start, date)
+            or isinstance(start, datetime)
+            or not isinstance(end, date)
+            or isinstance(end, datetime)
+            or start > end
+        ):
+            raise ValueError("start and end must be dates with start <= end")
+        rows = self._connection.execute(
+            """SELECT observation_id, symbol, session, retrieved_at, content_sha256,
+                      bar_json, recorded_at
+               FROM daily_bar_observations
+               WHERE symbol = ? AND session BETWEEN ? AND ?
+               ORDER BY retrieved_at, observation_id""",
+            [ticker, start, end],
+        ).fetchall()
+        return tuple(
+            {
+                "observation_id": row[0],
+                "symbol": row[1],
+                "session": row[2],
+                "retrieved_at": row[3],
+                "content_sha256": row[4],
+                "bar": _bar_from_payload(row[5]),
+                "recorded_at": row[6],
+            }
+            for row in rows
+        )
+
+    def get_daily_observations_as_of(
+        self, symbol: str, start: date, end: date, cutoff: datetime
+    ) -> tuple[dict[str, object], ...]:
+        """Select the latest explicit receipt for each session no later than ``cutoff``."""
+        if (
+            not isinstance(cutoff, datetime)
+            or cutoff.tzinfo is None
+            or cutoff.utcoffset() is None
+        ):
+            raise ValueError("cutoff must be a timezone-aware datetime")
+        cutoff_utc = cutoff.astimezone(timezone.utc)
+        selected = {}
+        for item in self.get_daily_observations(symbol, start, end):
+            if item["retrieved_at"] <= cutoff_utc:
+                selected[item["session"]] = item
+        return tuple(selected[session] for session in sorted(selected))
 
     def replace_range(
         self,
@@ -565,6 +683,7 @@ class ParquetMarketDataStore:
             raise ValueError("bars must have unique symbol/session pairs")
         if not records and replacement is None:
             return
+        observation_keys = {key for key, bar in zip(keys, records) if bar.retrieved_at is not None}
         if self._journal_path.exists():
             self._recover_snapshot()
         previous = (
@@ -583,6 +702,7 @@ class ParquetMarketDataStore:
         )
         if replacement is None:
             records = tuple(current[key] for key in keys)
+        observation_records = tuple(current[key] for key in keys if key in observation_keys)
         rows = [
             (
                 b.symbol,
@@ -728,6 +848,7 @@ class ParquetMarketDataStore:
                     "DELETE FROM daily_bars WHERE symbol = ? AND session BETWEEN ? AND ?",
                     replacement,
                 )
+            self._record_observations(observation_records)
             self._record_revisions(previous, current)
             self._write_snapshot(commit_transaction=True)
         except BaseException as error:

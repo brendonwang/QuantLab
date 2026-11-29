@@ -215,6 +215,8 @@ class MarketDataTests(unittest.TestCase):
             )
 
     def test_tiingo_sends_token_in_header_and_preserves_raw_daily_fields(self):
+        events = []
+
         class Response:
             def __enter__(self):
                 return self
@@ -223,6 +225,7 @@ class MarketDataTests(unittest.TestCase):
                 pass
 
             def read(self):
+                events.append("payload")
                 return json.dumps(
                     [
                         {
@@ -243,10 +246,20 @@ class MarketDataTests(unittest.TestCase):
                     ]
                 ).encode()
 
-        with patch("quantlab_core.market_data.urlopen", return_value=Response()) as fetch:
+        receipt = datetime(2024, 1, 4, 15, 6, 7, tzinfo=timezone.utc)
+        with (
+            patch("quantlab_core.market_data.urlopen", return_value=Response()) as fetch,
+            patch(
+                "quantlab_core.market_data._utc_now",
+                side_effect=lambda: (events.append("receipt"), receipt)[1],
+            ),
+        ):
             result = TiingoMarketDataProvider("secret-token").get_daily(
                 "spy", date(2024, 1, 2), date(2024, 1, 3)
             )
+        self.assertEqual(events, ["payload", "receipt"])
+        self.assertEqual(result[0].retrieved_at, receipt)
+        self.assertEqual(result[0].retrieved_at.tzinfo, timezone.utc)
         request = fetch.call_args.args[0]
         self.assertEqual(request.get_header("Authorization"), "Token secret-token")
         self.assertNotIn("secret-token", request.full_url)
@@ -323,6 +336,8 @@ class MarketDataTests(unittest.TestCase):
             AlpacaMarketDataProvider("key", "secret", feed="overnight")
 
     def test_alpaca_uses_trading_headers_explicit_feed_and_validates_pagination(self):
+        events = []
+
         class Response:
             def __init__(self, payload):
                 self.payload = payload
@@ -334,6 +349,7 @@ class MarketDataTests(unittest.TestCase):
                 pass
 
             def read(self):
+                events.append("payload")
                 return json.dumps(self.payload).encode()
 
         pages = [
@@ -380,10 +396,17 @@ class MarketDataTests(unittest.TestCase):
             },
             {"corporate_actions": {}, "next_page_token": None},
         ]
-        with patch(
-            "quantlab_core.market_data.urlopen",
-            side_effect=[Response(page) for page in pages],
-        ) as fetch:
+        receipt = datetime(2024, 1, 4, 15, 6, 7, tzinfo=timezone.utc)
+        with (
+            patch(
+                "quantlab_core.market_data.urlopen",
+                side_effect=[Response(page) for page in pages],
+            ) as fetch,
+            patch(
+                "quantlab_core.market_data._utc_now",
+                side_effect=lambda: (events.append("receipt"), receipt)[1],
+            ),
+        ):
             result = AlpacaMarketDataProvider("key", "secret", feed="otc").get_daily(
                 "spy", date(2024, 1, 2), date(2024, 1, 3)
             )
@@ -400,9 +423,9 @@ class MarketDataTests(unittest.TestCase):
             (99, 98, 11),
         )
         self.assertEqual((result[1].open, result[1].adjusted_open), (101, 100))
-        self.assertIsNotNone(result[0].retrieved_at)
+        self.assertEqual(events, ["payload"] * 5 + ["receipt"])
+        self.assertEqual({bar.retrieved_at for bar in result}, {receipt})
         self.assertEqual(result[0].retrieved_at.tzinfo, timezone.utc)
-        self.assertNotEqual(result[0].retrieved_at, datetime(2024, 1, 2, 5, tzinfo=timezone.utc))
         first, second = (call.args[0] for call in fetch.call_args_list[:2])
         self.assertEqual(first.get_header("Apca-api-key-id"), "key")
         self.assertEqual(first.get_header("Apca-api-secret-key"), "secret")

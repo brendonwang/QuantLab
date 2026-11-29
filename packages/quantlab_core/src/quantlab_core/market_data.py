@@ -43,6 +43,10 @@ def _alpaca_provenance_label(feed: str, adjustment: str) -> str:
     return f"Alpaca historical bars feed={feed}; adjustment={adjustment}; rights unverified"
 
 
+def _utc_now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
 def _validate_rights_review_json(value: str | None) -> str | None:
     if value is None:
         return None
@@ -419,6 +423,7 @@ class TiingoMarketDataProvider:
         try:
             with urlopen(request, timeout=30) as response:
                 payload = json.loads(response.read())
+            retrieved_at = _utc_now()
         except Exception:
             # Never include the request or upstream exception, either can contain secrets.
             raise RuntimeError("Tiingo market-data request failed") from None
@@ -461,6 +466,7 @@ class TiingoMarketDataProvider:
                     float(record.get("splitFactor", 1)),
                     data_origin="provider_api",
                     corporate_actions_status="snapshot",
+                    retrieved_at=retrieved_at,
                 )
                 bars.append(bar)
         except (KeyError, TypeError, ValueError, OverflowError):
@@ -618,7 +624,13 @@ class AlpacaMarketDataProvider:
                 bars[session], dividend_cash=dividend_cash, split_factor=split_factor,
                 corporate_action_events=events,
             )
-        return tuple(sorted(bars.values(), key=lambda bar: bar.session))
+        retrieved_at = _utc_now()
+        return tuple(
+            sorted(
+                (replace(bar, retrieved_at=retrieved_at) for bar in bars.values()),
+                key=lambda bar: bar.session,
+            )
+        )
 
     def _get_daily_bars(
         self, ticker: str, start: date, end: date, adjustment: str
@@ -705,7 +717,6 @@ class AlpacaMarketDataProvider:
                         license=_alpaca_provenance_label(self._feed, adjustment),
                         data_origin="provider_api",
                         corporate_actions_status="snapshot",
-                        retrieved_at=datetime.now(timezone.utc),
                     )
             except (TypeError, ValueError, OverflowError):
                 raise ValueError("invalid Alpaca daily record") from None

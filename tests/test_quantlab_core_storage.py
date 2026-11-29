@@ -219,6 +219,188 @@ def test_provider_revision_history_preserves_correction_and_skips_receipt_only_r
         assert revisions[0]["bar"].retrieved_at == receipt_only.retrieved_at
 
 
+def test_observation_history_records_same_content_for_multiple_receipts(tmp_path):
+    database = tmp_path / "market.duckdb"
+    first = DailyOHLCV(
+        "SPY",
+        date(2024, 1, 2),
+        100,
+        102,
+        99,
+        101,
+        50,
+        "p",
+        "l",
+        retrieved_at=datetime(2024, 1, 2, 23, tzinfo=timezone.utc),
+    )
+    second_receipt = replace(first, retrieved_at=datetime(2024, 1, 3, 23, tzinfo=timezone.utc))
+    without_receipt = replace(first, retrieved_at=None)
+
+    with ParquetMarketDataStore(database) as store:
+        store.put([without_receipt])
+        store.put([first])
+        store.put([second_receipt])
+        observations = store.get_daily_observations("SPY", first.session, first.session)
+
+    assert [item["retrieved_at"] for item in observations] == [
+        first.retrieved_at,
+        second_receipt.retrieved_at,
+    ]
+    assert [item["bar"].retrieved_at for item in observations] == [
+        first.retrieved_at,
+        second_receipt.retrieved_at,
+    ]
+    assert observations[0]["content_sha256"] == observations[1]["content_sha256"]
+    assert len(observations[0]["content_sha256"]) == 64
+
+
+def test_observation_history_digest_changes_for_distinct_content(tmp_path):
+    database = tmp_path / "market.duckdb"
+    first = DailyOHLCV(
+        "SPY",
+        date(2024, 1, 2),
+        100,
+        102,
+        99,
+        101,
+        50,
+        "p",
+        "l",
+        retrieved_at=datetime(2024, 1, 2, 23, tzinfo=timezone.utc),
+    )
+    corrected = replace(
+        first,
+        high=103,
+        close=102,
+        retrieved_at=datetime(2024, 1, 4, 23, tzinfo=timezone.utc),
+    )
+
+    with ParquetMarketDataStore(database) as store:
+        store.put([first])
+        store.put([corrected])
+        observations = store.get_daily_observations("SPY", first.session, first.session)
+
+    assert len(observations) == 2
+    assert observations[0]["content_sha256"] != observations[1]["content_sha256"]
+    assert observations[1]["bar"].high == corrected.high
+
+
+def test_observation_as_of_selects_latest_receipt_not_local_record_time(tmp_path):
+    database = tmp_path / "market.duckdb"
+    first = DailyOHLCV(
+        "SPY",
+        date(2024, 1, 2),
+        100,
+        102,
+        99,
+        101,
+        50,
+        "p",
+        "l",
+        retrieved_at=datetime(2024, 1, 2, 23, tzinfo=timezone.utc),
+    )
+    same_content = replace(first, retrieved_at=datetime(2024, 1, 3, 23, tzinfo=timezone.utc))
+    corrected = replace(
+        first,
+        close=102,
+        high=103,
+        retrieved_at=datetime(2024, 1, 4, 23, tzinfo=timezone.utc),
+    )
+
+    with ParquetMarketDataStore(database) as store:
+        store.put([first])
+        store.put([same_content])
+        store.put([corrected])
+
+        assert store.get_daily_observations_as_of(
+            "SPY", first.session, first.session,
+            datetime(2024, 1, 2, 22, tzinfo=timezone.utc),
+        ) == ()
+        before_refresh = store.get_daily_observations_as_of(
+            "SPY", first.session, first.session,
+            datetime(2024, 1, 3, 22, tzinfo=timezone.utc),
+        )
+        after_refresh = store.get_daily_observations_as_of(
+            "SPY", first.session, first.session,
+            datetime(2024, 1, 4, 22, tzinfo=timezone.utc),
+        )
+        after_correction = store.get_daily_observations_as_of(
+            "SPY", first.session, first.session,
+            datetime(2024, 1, 5, 22, tzinfo=timezone.utc),
+        )
+
+    assert before_refresh[0]["bar"] == first
+    assert after_refresh[0]["bar"] == same_content
+    assert after_correction[0]["bar"] == corrected
+
+    with ParquetMarketDataStore(database) as store, pytest.raises(
+        ValueError, match="cutoff must be a timezone-aware datetime"
+    ):
+        store.get_daily_observations_as_of(
+            "SPY", first.session, first.session, datetime(2024, 1, 5)
+        )
+
+
+def test_observation_history_rolls_back_with_snapshot_publication_failure(tmp_path):
+    database = tmp_path / "market.duckdb"
+    parquet = database.with_suffix(".parquet")
+    original = DailyOHLCV(
+        "SPY",
+        date(2024, 1, 2),
+        100,
+        102,
+        99,
+        101,
+        50,
+        "p",
+        "l",
+        retrieved_at=datetime(2024, 1, 2, 23, tzinfo=timezone.utc),
+    )
+    revised = replace(
+        original,
+        high=103,
+        close=102,
+        retrieved_at=datetime(2024, 1, 3, 23, tzinfo=timezone.utc),
+    )
+
+    with ParquetMarketDataStore(database) as store:
+        store.put([original])
+        with (
+            _fail_snapshot_publication(parquet),
+            pytest.raises(RuntimeError, match="previous snapshot was preserved"),
+        ):
+            store.put([revised])
+        observations = store.get_daily_observations("SPY", original.session, original.session)
+
+    assert len(observations) == 1
+    assert observations[0]["bar"] == original
+    assert observations[0]["retrieved_at"] == original.retrieved_at
+
+
+def test_observation_history_reopens_from_duckdb_log(tmp_path):
+    database = tmp_path / "market.duckdb"
+    first = DailyOHLCV(
+        "SPY",
+        date(2024, 1, 2),
+        100,
+        102,
+        99,
+        101,
+        50,
+        "p",
+        "l",
+        retrieved_at=datetime(2024, 1, 2, 23, tzinfo=timezone.utc),
+    )
+    second = replace(first, retrieved_at=datetime(2024, 1, 3, 23, tzinfo=timezone.utc))
+    with ParquetMarketDataStore(database) as store:
+        store.put([first])
+        store.put([second])
+        expected = store.get_daily_observations("SPY", first.session, first.session)
+
+    with ParquetMarketDataStore(database) as store:
+        assert store.get_daily_observations("SPY", first.session, first.session) == expected
+
+
 def test_corrected_content_without_new_retrieval_time_clears_old_timestamp(tmp_path):
     database = tmp_path / "market.duckdb"
     first = DailyOHLCV(
