@@ -74,7 +74,15 @@ class MacOSInstallerTests(unittest.TestCase):
             )
             rsync.chmod(0o755)
             uv = bin_dir / "uv"
-            uv.write_text("#!/bin/sh\nexit 17\n", encoding="utf-8")
+            uv.write_text(
+                f"#!{sys.executable}\n"
+                "import os, pathlib, sys\n"
+                "if sys.argv[1] == 'sync':\n"
+                "    pathlib.Path(os.environ['UV_ENV_CAPTURE']).write_text("
+                "os.environ.get('UV_PROJECT_ENVIRONMENT', 'missing'))\n"
+                "raise SystemExit(17)\n",
+                encoding="utf-8",
+            )
             uv.chmod(0o755)
 
             result = subprocess.run(
@@ -89,10 +97,17 @@ class MacOSInstallerTests(unittest.TestCase):
                 ],
                 capture_output=True,
                 text=True,
-                env={**os.environ, "HOME": str(home), "PATH": f"{bin_dir}:{os.environ['PATH']}"},
+                env={
+                    **os.environ,
+                    "HOME": str(home),
+                    "PATH": f"{bin_dir}:{os.environ['PATH']}",
+                    "UV_ENV_CAPTURE": str(root / "uv-environment"),
+                    "UV_PROJECT_ENVIRONMENT": str(root / "external-venv"),
+                },
             )
 
             self.assertNotEqual(result.returncode, 0)
+            self.assertEqual((root / "uv-environment").read_text(), "missing")
             self.assertEqual((app_dir / "keep.txt").read_text(), "previous app")
             self.assertFalse(list(app_dir.parent.glob(".app-install-*")))
             self.assertFalse(list(app_dir.parent.glob(".app-previous-*")))

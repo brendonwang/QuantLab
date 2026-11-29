@@ -2478,10 +2478,12 @@ class ColabNotebookSetupTests(unittest.TestCase):
         ):
             source = notebook_cell_source(cell_id)
             copy = f"{env_name} = os.environ.copy()"
+            copy_index = source.index(copy)
+            indent = source[source.rfind("\n", 0, copy_index) + 1 : copy_index]
             sanitize = (
-                f"for name in tuple({env_name}):\n"
-                f'        if name.startswith("GIT_TRACE") or name == "GIT_CURL_VERBOSE":\n'
-                f"            {env_name}.pop(name, None)"
+                f"{indent}for name in tuple({env_name}):\n"
+                f'{indent}    if name.startswith("GIT_TRACE") or name == "GIT_CURL_VERBOSE":\n'
+                f"{indent}        {env_name}.pop(name, None)"
             )
             with self.subTest(cell_id=cell_id):
                 self.assertIn(copy, source)
@@ -2524,18 +2526,118 @@ class ColabNotebookSetupTests(unittest.TestCase):
                     returncode=128, stderr=message
                 )
             )
-            with self.subTest(category=category), self.assertRaises(RuntimeError) as raised:
-                namespace["run_git_safely"](["git", "clone"], "clone", authenticated=True)
+            with self.subTest(category=category):
+                try:
+                    namespace["run_git_safely"](["git", "clone"], "clone", authenticated=True)
+                except RuntimeError as error:
+                    raised = error
+                else:
+                    self.fail("run_git_safely unexpectedly succeeded")
 
-            message = str(raised.exception)
-            self.assertIn(f"category: {category}", message)
-            self.assertNotIn(diagnostic, message)
-            self.assertNotIn("https://", message)
-            self.assertNotIn("canary.invalid", message)
-            self.assertNotIn("ghp_", message)
-            self.assertNotIn(secret, message)
-            self.assertNotIn(str(len(secret)), message)
-            self.assertNotIn(environment_value, message)
+                message = str(raised)
+                self.assertIn(f"category: {category}", message)
+                self.assertNotIn(diagnostic, message)
+                self.assertNotIn("https://", message)
+                self.assertNotIn("canary.invalid", message)
+                self.assertNotIn("ghp_", message)
+                self.assertNotIn(secret, message)
+                self.assertNotIn(str(len(secret)), message)
+                self.assertNotIn(environment_value, message)
+                traceback = raised.__traceback__
+                while traceback and traceback.tb_frame.f_code.co_name != "run_git_safely":
+                    traceback = traceback.tb_next
+                self.assertIsNotNone(traceback)
+                self.assertIsNone(traceback.tb_frame.f_locals["result"])
+
+    def test_active_checkout_advance_discards_authenticated_fetch_output(self):
+        advance = notebook_cell_source("a1f58cdbff034a5f")
+
+        self.assertIn("fetch_returncode = fetched.returncode", advance)
+        self.assertIn("fetched = None", advance)
+        self.assertLess(
+            advance.index("fetched = None"), advance.index("if fetch_returncode:")
+        )
+
+    def test_active_checkout_fetch_failure_does_not_retain_output(self):
+        advance = notebook_cell_source("a1f58cdbff034a5f")
+        tree = ast.parse(advance)
+
+        def is_fetch_assignment(statement):
+            return (
+                isinstance(statement, ast.Assign)
+                and any(
+                    isinstance(target, ast.Name) and target.id == "fetched"
+                    for target in statement.targets
+                )
+                and isinstance(statement.value, ast.Call)
+                and isinstance(statement.value.func, ast.Attribute)
+                and isinstance(statement.value.func.value, ast.Name)
+                and statement.value.func.value.id == "sp"
+                and statement.value.func.attr == "run"
+            )
+
+        fetch_try = next(
+            node
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Try)
+            and any(is_fetch_assignment(statement) for statement in node.body)
+        )
+        module = ast.fix_missing_locations(ast.Module(body=[fetch_try], type_ignores=[]))
+        stdout_canary = "stdout-token-canary"
+        stderr_canary = "stderr-token-canary"
+
+        with tempfile.TemporaryDirectory() as directory:
+            askpass = Path(directory) / "askpass"
+            namespace = {
+                "approved_url": "https://github.com/brendonwang/QuantLab.git",
+                "colab_userdata": SimpleNamespace(
+                    get=lambda _name: "token-canary"
+                ),
+                "DEST": Path(directory),
+                "git_env": None,
+                "next_sha": "a" * 40,
+                "os": SimpleNamespace(
+                    close=lambda _fd: None,
+                    environ={"GIT_TRACE": "trace-canary"},
+                ),
+                "Path": Path,
+                "sp": SimpleNamespace(
+                    run=lambda *args, **kwargs: SimpleNamespace(
+                        returncode=128,
+                        stdout=stdout_canary,
+                        stderr=stderr_canary,
+                    )
+                ),
+                "tempfile": SimpleNamespace(
+                    mkstemp=lambda **kwargs: (7, str(askpass))
+                ),
+                "token": None,
+                "askpass": None,
+            }
+
+            try:
+                exec(
+                    compile(module, "<active checkout fetch harness>", "exec"),
+                    namespace,
+                )
+            except RuntimeError as error:
+                raised = error
+            else:
+                self.fail("active checkout fetch unexpectedly succeeded")
+
+            self.assertIsNone(namespace["token"])
+            self.assertFalse(askpass.exists())
+            self.assertNotIn("GITHUB_TOKEN", namespace["git_env"])
+            self.assertNotIn("GIT_ASKPASS", namespace["git_env"])
+
+        traceback = raised.__traceback__
+        while traceback and "fetched" not in traceback.tb_frame.f_locals:
+            traceback = traceback.tb_next
+        self.assertIsNotNone(traceback)
+        self.assertIsNone(traceback.tb_frame.f_locals["fetched"])
+        rendered = str(raised)
+        self.assertNotIn(stdout_canary, rendered)
+        self.assertNotIn(stderr_canary, rendered)
 
     def test_source_sync_prompts_for_ref_only_when_environment_override_is_empty(self):
         notebook = json.loads(NOTEBOOK.read_text(encoding="utf-8"))

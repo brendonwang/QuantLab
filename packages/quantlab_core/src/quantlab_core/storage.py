@@ -107,6 +107,7 @@ class ParquetMarketDataStore:
                     corporate_actions_status VARCHAR NOT NULL DEFAULT 'unknown',
                     corporate_action_events VARCHAR NOT NULL DEFAULT '[]',
                     synthetic_provenance_json VARCHAR,
+                    retrieved_at TIMESTAMPTZ,
                     PRIMARY KEY (symbol, session)
                 )"""
             )
@@ -127,6 +128,7 @@ class ParquetMarketDataStore:
                 ("corporate_actions_status", "VARCHAR", "DEFAULT 'unknown'"),
                 ("corporate_action_events", "VARCHAR", "DEFAULT '[]'"),
                 ("synthetic_provenance_json", "VARCHAR", ""),
+                ("retrieved_at", "TIMESTAMPTZ", ""),
             ):
                 if name not in columns:
                     self._connection.execute(
@@ -166,6 +168,7 @@ class ParquetMarketDataStore:
                     "corporate_actions_status",
                     "corporate_action_events",
                     "synthetic_provenance_json",
+                    "retrieved_at",
                 )
                 defaults = {
                     "adjusted_open": "NULL",
@@ -180,6 +183,7 @@ class ParquetMarketDataStore:
                     "corporate_actions_status": "'unknown'",
                     "corporate_action_events": "'[]'",
                     "synthetic_provenance_json": "NULL",
+                    "retrieved_at": "NULL",
                 }
                 select_fields = ", ".join(
                     field if field in snapshot_columns else defaults[field] for field in fields
@@ -315,6 +319,7 @@ class ParquetMarketDataStore:
                     separators=(",", ":"),
                 ),
                 b.synthetic_provenance_json,
+                b.retrieved_at,
             )
             for b in records
         ]
@@ -359,7 +364,7 @@ class ParquetMarketDataStore:
                 try:
                     self._connection.executemany(
                         "INSERT INTO incoming VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, "
-                        "?, ?, ?, ?, ?, ?, ?)",
+                        "?, ?, ?, ?, ?, ?, ?, ?)",
                         rows,
                     )
                     if replacement is None or require_matching_provenance:
@@ -417,7 +422,9 @@ class ParquetMarketDataStore:
                                               ELSE excluded.data_origin END,
                            corporate_actions_status = excluded.corporate_actions_status,
                            corporate_action_events = excluded.corporate_action_events,
-                           synthetic_provenance_json = excluded.synthetic_provenance_json"""
+                           synthetic_provenance_json = excluded.synthetic_provenance_json,
+                           retrieved_at = COALESCE(excluded.retrieved_at,
+                                                   daily_bars.retrieved_at)"""
                     )
                 finally:
                     self._connection.execute("DROP TABLE incoming")
@@ -548,14 +555,15 @@ class ParquetMarketDataStore:
             """SELECT symbol, session, open, high, low, close, volume, provider, license,
                       adjusted_open, adjusted_high, adjusted_low, adjusted_close, adjusted_volume,
                       dividend_cash, split_factor, rights_review_json, data_origin,
-                      corporate_actions_status, corporate_action_events,
+                      corporate_actions_status, retrieved_at, corporate_action_events,
                       synthetic_provenance_json
                FROM daily_bars WHERE symbol = ? AND session BETWEEN ? AND ? ORDER BY session""",
             [ticker, start, end],
         ).fetchall()
         return tuple(
             DailyOHLCV(
-                *row[:-2],
+                *row[:-3],
+                retrieved_at=row[-3],
                 corporate_action_events=tuple(
                     CorporateActionEvent(
                         event["event_id"],

@@ -1,6 +1,6 @@
 import os
 from dataclasses import replace
-from datetime import date
+from datetime import date, datetime, timezone
 from multiprocessing import get_context
 from threading import Event, Thread, current_thread
 from unittest.mock import patch
@@ -47,19 +47,24 @@ def test_parquet_store_round_trips_metadata_and_rejects_provenance_conflicts(tmp
         rights_review,
         corporate_actions_status="snapshot",
         corporate_action_events=(action,),
+        retrieved_at=datetime(2024, 1, 2, 23, tzinfo=timezone.utc),
     )
 
     with ParquetMarketDataStore(database) as store:
         store.put([bar])
         store.put([bar])
-        assert store.get_daily("SPY", date(2024, 1, 1), date(2024, 1, 3)) == (bar,)
+        recovered = store.get_daily("SPY", date(2024, 1, 1), date(2024, 1, 3))
+        assert recovered == (bar,)
+        assert recovered[0].retrieved_at == bar.retrieved_at
         with pytest.raises(ValueError, match="conflicts"):
             store.put([DailyOHLCV("SPY", bar.session, 100, 103, 99, 101, 50, "provider", "other")])
     parquet = database.with_suffix(".parquet")
     assert parquet.exists()
     database.unlink()
     with ParquetMarketDataStore(database) as store:
-        assert store.get_daily("SPY", bar.session, bar.session) == (bar,)
+        recovered = store.get_daily("SPY", bar.session, bar.session)
+        assert recovered == (bar,)
+        assert recovered[0].retrieved_at == bar.retrieved_at
 
 
 def test_search_instruments_paginates_and_validates_offset(tmp_path):
@@ -291,6 +296,7 @@ def test_migrates_legacy_database_and_parquet_snapshot(tmp_path):
         assert recovered.corporate_actions_status == "unknown"
         assert recovered.corporate_action_events == ()
         assert recovered.synthetic_provenance_json is None
+        assert recovered.retrieved_at is None
 
 
 def test_parquet_store_rejects_duplicate_batch_keys(tmp_path):

@@ -31,6 +31,11 @@ function pendingClientOrderId(fingerprint: string) {
 function clearPendingClientOrderId(storageKey: string) {
   try { localStorage.removeItem(storageKey); } catch { /* Keep the ID if browser storage cannot be updated. */ }
 }
+function isStaleAlpacaSignalDataError(error: unknown) {
+  if (!(error instanceof Error)) return false;
+  try { return (JSON.parse(error.message) as { detail?: unknown }).detail === "stale_signal_data"; }
+  catch { return false; }
+}
 
 export default function PaperTradingPanel({ strategies }: { strategies: Strategy[] }) {
   const [accounts, setAccounts] = useState<PaperTradingAccount[]>([]);
@@ -195,6 +200,7 @@ export default function PaperTradingPanel({ strategies }: { strategies: Strategy
             clearPendingClientOrderId(pending.storageKey);
           }
         } catch { /* Keep the ID unless a fresh persisted rejection is confirmed. */ }
+        if (isStaleAlpacaSignalDataError(error)) throw new Error("Alpaca bar needs a verified refresh after 7 p.m. ET before retrying this order.");
         throw error;
       }
     }, "Alpaca paper order submitted.");

@@ -2,7 +2,8 @@ import hashlib
 import json
 import tempfile
 import unittest
-from datetime import date, datetime, timezone
+from dataclasses import replace
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlparse
@@ -61,6 +62,8 @@ class MarketDataTests(unittest.TestCase):
             {"data_origin": "provider-label-is-not-origin"},
             {"corporate_actions_status": "incomplete"},
             {"close": 10**1000},
+            {"retrieved_at": datetime(2024, 1, 2, 19)},
+            {"retrieved_at": "2024-01-02T19:00:00Z"},
         ):
             values = dict(
                 symbol="SPY",
@@ -74,6 +77,22 @@ class MarketDataTests(unittest.TestCase):
             values.update(kwargs)
             with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):
                 DailyOHLCV(**values)
+
+        normalized = DailyOHLCV(
+            "SPY",
+            date(2024, 1, 2),
+            100,
+            102,
+            99,
+            101,
+            5,
+            retrieved_at=datetime(2024, 1, 2, 19, tzinfo=timezone(timedelta(hours=-5))),
+        )
+        self.assertEqual(normalized.retrieved_at, datetime(2024, 1, 3, 0, tzinfo=timezone.utc))
+        self.assertEqual(
+            normalized,
+            replace(normalized, retrieved_at=datetime(2024, 1, 3, 1, tzinfo=timezone.utc)),
+        )
 
     def test_known_data_origins_require_nonblank_provider_and_license(self):
         for origin in ("provider_api", "operator_csv", "synthetic_generated"):
@@ -381,6 +400,9 @@ class MarketDataTests(unittest.TestCase):
             (99, 98, 11),
         )
         self.assertEqual((result[1].open, result[1].adjusted_open), (101, 100))
+        self.assertIsNotNone(result[0].retrieved_at)
+        self.assertEqual(result[0].retrieved_at.tzinfo, timezone.utc)
+        self.assertNotEqual(result[0].retrieved_at, datetime(2024, 1, 2, 5, tzinfo=timezone.utc))
         first, second = (call.args[0] for call in fetch.call_args_list[:2])
         self.assertEqual(first.get_header("Apca-api-key-id"), "key")
         self.assertEqual(first.get_header("Apca-api-secret-key"), "secret")

@@ -4,7 +4,7 @@ import csv
 import hashlib
 import json
 import re
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta, timezone
 from datetime import time as datetime_time
 from decimal import Decimal, InvalidOperation
@@ -161,6 +161,7 @@ class DailyOHLCV:
     corporate_actions_status: str = "unknown"
     corporate_action_events: tuple[CorporateActionEvent, ...] = ()
     synthetic_provenance_json: str | None = None
+    retrieved_at: datetime | None = field(default=None, compare=False)
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "symbol", _symbol(self.symbol))
@@ -215,6 +216,15 @@ class DailyOHLCV:
         if any(event.effective_date != self.session for event in self.corporate_action_events):
             raise ValueError("corporate action events must match the bar session")
         _validate_synthetic_provenance_json(self.synthetic_provenance_json)
+        if self.retrieved_at is not None:
+            if not isinstance(self.retrieved_at, datetime):
+                raise ValueError("retrieved_at must be a timezone-aware datetime")
+            if self.retrieved_at.tzinfo is None or self.retrieved_at.utcoffset() is None:
+                raise ValueError("retrieved_at must be a timezone-aware datetime")
+            try:
+                object.__setattr__(self, "retrieved_at", self.retrieved_at.astimezone(timezone.utc))
+            except (OverflowError, ValueError):
+                raise ValueError("retrieved_at must be a timezone-aware datetime") from None
         event_ids = [event.event_id for event in self.corporate_action_events]
         if len(event_ids) != len(set(event_ids)):
             raise ValueError("corporate action event ids must be unique per bar")
@@ -695,6 +705,7 @@ class AlpacaMarketDataProvider:
                         license=_alpaca_provenance_label(self._feed, adjustment),
                         data_origin="provider_api",
                         corporate_actions_status="snapshot",
+                        retrieved_at=datetime.now(timezone.utc),
                     )
             except (TypeError, ValueError, OverflowError):
                 raise ValueError("invalid Alpaca daily record") from None

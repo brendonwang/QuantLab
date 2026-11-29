@@ -110,7 +110,7 @@ class TrainingRunTests(unittest.TestCase):
                 {
                     name: value
                     for name, value in asdict(bar).items()
-                    if name != "corporate_action_events"
+                    if name not in {"corporate_action_events", "retrieved_at"}
                 }
                 for bar in bars
             ]
@@ -461,7 +461,7 @@ class TrainingRunTests(unittest.TestCase):
                 {
                     name: value
                     for name, value in asdict(bar).items()
-                    if name != "corporate_action_events"
+                    if name not in {"corporate_action_events", "retrieved_at"}
                 }
                 for bar in bars
             ]
@@ -1336,7 +1336,7 @@ class TrainingRunTests(unittest.TestCase):
                         {
                             name: value
                             for name, value in asdict(bar).items()
-                            if name != "corporate_action_events"
+                            if name not in {"corporate_action_events", "retrieved_at"}
                         }
                         for bar in extra
                     ]

@@ -143,6 +143,8 @@ def main() -> None:
             publication_started = False
             app_published = False
             try:
+                uv_environment = os.environ.copy()
+                uv_environment.pop("UV_PROJECT_ENVIRONMENT", None)
                 subprocess.run(
                     [
                         "rsync",
@@ -179,6 +181,7 @@ def main() -> None:
                     [uv_bin, "sync", "--locked", "--all-packages", "--no-dev"],
                     cwd=stage_dir,
                     check=True,
+                    env=uv_environment,
                 )
                 if release_manifest_required:
                     subprocess.run(

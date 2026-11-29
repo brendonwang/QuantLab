@@ -66,6 +66,7 @@ _SYNTHETIC_GENERATOR = "quantlab_core.synthetic_daily_bars"
 _BAR_FIELDS = {field.name for field in fields(DailyOHLCV)} - {
     "corporate_action_events",
     "synthetic_provenance_json",
+    "retrieved_at",
 }
 _BAR_OPTIONAL_FIELDS = {"synthetic_provenance_json"}
 _BAR_METADATA_DEFAULTS = {

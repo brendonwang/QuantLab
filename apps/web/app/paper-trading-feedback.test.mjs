@@ -75,6 +75,14 @@ test("Alpaca emergency stop reports when its follow-up snapshot cannot be verifi
   assert.match(stop, /setAlpacaNotice\(refreshed \? success : `\$\{success\} The snapshot refresh failed; use Refresh account to verify the latest state\.`\)/);
 });
 
+test("stale Alpaca signal data tells the operator to refresh the bar before retrying", () => {
+  const source = readFileSync(new URL("./paper-trading-panel.tsx", import.meta.url), "utf8");
+  const order = source.slice(source.indexOf("async function submitAlpacaOrder"), source.indexOf("\n  const refresh = useCallback"));
+
+  assert.match(order, /isStaleAlpacaSignalDataError\(error\)/);
+  assert.match(order, /Alpaca bar needs a verified refresh after 7 p\.m\. ET before retrying this order\./);
+});
+
 test("Paper Trading tables have accessible captions and column headers", () => {
   const source = readFileSync(new URL("./paper-trading-panel.tsx", import.meta.url), "utf8");
   const tables = [...source.matchAll(/<table>([\s\S]*?)<\/table>/g)].map(([, table]) => table);

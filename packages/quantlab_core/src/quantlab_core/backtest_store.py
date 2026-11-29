@@ -322,6 +322,8 @@ def _safe_label(value: object, name: str) -> str:
 def _bar_data(bar: DailyOHLCV) -> dict[str, object]:
     result = {}
     for item in fields(DailyOHLCV):
+        if item.name == "retrieved_at":
+            continue
         value = getattr(bar, item.name)
         if item.name == "session":
             value = value.isoformat()

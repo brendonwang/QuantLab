@@ -2436,7 +2436,7 @@ class ApiTest(unittest.TestCase):
                 {
                     name: value
                     for name, value in asdict(bar).items()
-                    if name != "corporate_action_events"
+                    if name not in {"corporate_action_events", "retrieved_at"}
                 }
                 for bar in bars
             ]
@@ -3367,7 +3367,11 @@ class ApiTest(unittest.TestCase):
 
     def test_alpaca_order_submit_is_idempotent_and_uses_shared_risk_checks(self):
         broker = FakeBroker()
-        signal = DailyOHLCV("AAA", date(2025, 1, 2), 100, 100, 100, 100, 10000)
+        signal = DailyOHLCV(
+            "AAA", date(2025, 1, 2), 100, 100, 100, 100, 10000,
+            provider="Alpaca", license="fixture", data_origin="provider_api",
+            retrieved_at=datetime(2025, 1, 2, 19, tzinfo=ZoneInfo("America/New_York")),
+        )
         payload = {
             "client_order_id": "alpaca-submit-once",
             "symbol": "AAA",
@@ -3437,7 +3441,11 @@ class ApiTest(unittest.TestCase):
 
     def test_alpaca_submission_window_and_whole_share_rules_fail_closed(self):
         broker = FakeBroker()
-        signal = DailyOHLCV("AAA", date(2025, 1, 2), 100, 100, 100, 100, 10000)
+        signal = DailyOHLCV(
+            "AAA", date(2025, 1, 2), 100, 100, 100, 100, 10000,
+            provider="Alpaca", license="fixture", data_origin="provider_api",
+            retrieved_at=datetime(2025, 1, 2, 19, tzinfo=ZoneInfo("America/New_York")),
+        )
         requests = [
             ({"client_order_id": "alpaca-too-early", "quantity": 1.0}, "outside_signal_window"),
             ({"client_order_id": "alpaca-fractional", "quantity": 1.5}, "whole_shares_required"),
@@ -3477,10 +3485,131 @@ class ApiTest(unittest.TestCase):
                 self.assertEqual((response.status_code, response.json()["detail"]), (409, expected))
         self.assertEqual(broker.submits, 0)
 
+    def test_alpaca_order_rejects_missing_or_stale_reference_metadata_without_submit(self):
+        broker = FakeBroker()
+        et = ZoneInfo("America/New_York")
+
+        def reference(**overrides):
+            values = {
+                "provider": "Alpaca",
+                "license": "fixture",
+                "data_origin": "provider_api",
+                "retrieved_at": datetime(2025, 1, 2, 19, tzinfo=et),
+            }
+            values.update(overrides)
+            return DailyOHLCV("AAA", date(2025, 1, 2), 100, 100, 100, 100, 10000, **values)
+
+        cases = (
+            ("missing", reference(retrieved_at=None)),
+            ("legacy", DailyOHLCV("AAA", date(2025, 1, 2), 100, 100, 100, 100, 10000)),
+            ("early", reference(retrieved_at=datetime(2025, 1, 2, 18, 59, tzinfo=et))),
+            ("future", reference(retrieved_at=datetime(2025, 1, 2, 19, 0, 1, tzinfo=et))),
+            ("wrong-provider", reference(provider="Tiingo")),
+            ("wrong-origin", reference(data_origin="operator_csv")),
+        )
+        for suffix, signal in cases:
+            with self.subTest(case=suffix):
+                payload = {
+                    "client_order_id": f"alpaca-stale-{suffix}",
+                    "symbol": "AAA",
+                    "side": "buy",
+                    "quantity": 1.0,
+                    "signal_session": "2025-01-02",
+                }
+                with (
+                    patch.dict(
+                        os.environ,
+                        {
+                            "QUANTLAB_DATA_DIR": self.temp_dir.name,
+                            "ALPACA_PAPER_API_KEY": "paper-key",
+                            "ALPACA_PAPER_SECRET_KEY": "paper-secret",
+                        },
+                        clear=True,
+                    ),
+                    patch("app.main.AlpacaPaperBroker", return_value=broker),
+                    patch("app.main._paper_market_bars", return_value=(signal,)),
+                ):
+                    response = self.client.post(
+                        "/api/paper-trading/alpaca/accounts/account-1/orders", json=payload
+                    )
+                self.assertEqual(
+                    (response.status_code, response.json()["detail"]),
+                    (409, "stale_signal_data"),
+                )
+        self.assertEqual(broker.submits, 0)
+
+    def test_alpaca_order_accepts_a_refreshed_reference_bar(self):
+        broker = FakeBroker()
+        et = ZoneInfo("America/New_York")
+        stale = DailyOHLCV(
+            "AAA",
+            date(2025, 1, 2),
+            100,
+            100,
+            100,
+            100,
+            10000,
+            provider="Alpaca",
+            license="fixture",
+            data_origin="provider_api",
+            retrieved_at=datetime(2025, 1, 2, 18, 59, tzinfo=et),
+        )
+        refreshed = replace(stale, retrieved_at=datetime(2025, 1, 2, 19, tzinfo=et))
+        payload = {
+            "client_order_id": "alpaca-refreshed",
+            "symbol": "AAA",
+            "side": "buy",
+            "quantity": 1.0,
+            "signal_session": "2025-01-02",
+        }
+        with (
+            patch.dict(
+                os.environ,
+                {
+                    "QUANTLAB_DATA_DIR": self.temp_dir.name,
+                    "ALPACA_PAPER_API_KEY": "paper-key",
+                    "ALPACA_PAPER_SECRET_KEY": "paper-secret",
+                },
+                clear=True,
+            ),
+            patch("app.main.AlpacaPaperBroker", return_value=broker),
+            patch("app.main._paper_market_bars", return_value=(stale,)),
+        ):
+            rejected = self.client.post(
+                "/api/paper-trading/alpaca/accounts/account-1/orders", json=payload
+            )
+        self.assertEqual(
+            (rejected.status_code, rejected.json()["detail"]),
+            (409, "stale_signal_data"),
+        )
+        with (
+            patch.dict(
+                os.environ,
+                {
+                    "QUANTLAB_DATA_DIR": self.temp_dir.name,
+                    "ALPACA_PAPER_API_KEY": "paper-key",
+                    "ALPACA_PAPER_SECRET_KEY": "paper-secret",
+                },
+                clear=True,
+            ),
+            patch("app.main.AlpacaPaperBroker", return_value=broker),
+            patch("app.main._paper_market_bars", return_value=(refreshed,)),
+        ):
+            accepted = self.client.post(
+                "/api/paper-trading/alpaca/accounts/account-1/orders",
+                json={**payload, "client_order_id": "alpaca-refreshed-ok"},
+            )
+        self.assertEqual(accepted.status_code, 200, accepted.text)
+        self.assertEqual(broker.submits, 1)
+
     def test_alpaca_unknown_order_outcome_is_never_blindly_resubmitted(self):
         broker = FakeBroker()
         broker.raise_submit = True
-        signal = DailyOHLCV("AAA", date(2025, 1, 2), 100, 100, 100, 100, 10000)
+        signal = DailyOHLCV(
+            "AAA", date(2025, 1, 2), 100, 100, 100, 100, 10000,
+            provider="Alpaca", license="fixture", data_origin="provider_api",
+            retrieved_at=datetime(2025, 1, 2, 19, tzinfo=ZoneInfo("America/New_York")),
+        )
         payload = {
             "client_order_id": "alpaca-unknown",
             "symbol": "AAA",

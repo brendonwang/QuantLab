@@ -856,7 +856,6 @@ class SupervisedPaperSessionTest(unittest.TestCase):
         )
         self.assertEqual(response.status_code, 200, response.text)
         supervised = self.start_session()
-        engine = _engines[str((Path(self.temp_dir.name) / "quantlab.db").resolve())]
         bar = DailyOHLCV(
             "AAA",
             SIGNAL_SESSION,

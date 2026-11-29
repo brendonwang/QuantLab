@@ -13,6 +13,7 @@ import traceback
 from contextlib import asynccontextmanager
 from dataclasses import replace
 from datetime import date, datetime, timedelta, timezone
+from datetime import time as datetime_time
 from functools import wraps
 from importlib.metadata import version
 from math import floor, fsum, isclose, isfinite, nextafter, sqrt
@@ -4365,6 +4366,31 @@ def _alpaca_risk_context(
     now = broker._now()
     if now.date() != request.signal_session or now.hour < 19:
         return None, "outside_signal_window"
+    if now.tzinfo is None or now.utcoffset() is None:
+        return None, "stale_signal_data"
+    now_utc = now.astimezone(timezone.utc)
+
+    def is_fresh_reference_bar(bar: Any) -> bool:
+        if (
+            bar.provider != "Alpaca"
+            or bar.data_origin != "provider_api"
+            or bar.retrieved_at is None
+            or not isinstance(bar.retrieved_at, datetime)
+            or bar.retrieved_at.tzinfo is None
+            or bar.retrieved_at.utcoffset() is None
+        ):
+            return False
+        try:
+            retrieved_utc = bar.retrieved_at.astimezone(timezone.utc)
+        except (OverflowError, ValueError):
+            return False
+        retrieved_et = retrieved_utc.astimezone(_NEW_YORK)
+        return (
+            retrieved_et.date() == request.signal_session
+            and retrieved_et.time() >= datetime_time(19)
+            and retrieved_utc <= now_utc
+        )
+
     if not request.quantity.is_integer():
         return None, "whole_shares_required"
     intents = list(
@@ -4407,6 +4433,8 @@ def _alpaca_risk_context(
                 if symbol == request.symbol
                 else "missing_exact_pending_symbol_bar"
             )
+        if not is_fresh_reference_bar(bar):
+            return None, "stale_signal_data"
         reference_bars.append(bar)
     return (
         PreTradeRiskContext(

@@ -4,7 +4,7 @@ import os
 import tempfile
 import unittest
 from dataclasses import replace
-from datetime import date
+from datetime import date, datetime, timezone
 from pathlib import Path
 
 from quantlab_core import (
@@ -171,6 +171,12 @@ class BacktestArtifactStoreTests(unittest.TestCase):
         self.assertEqual(first.corporate_action_events, reordered.corporate_action_events)
         self.assertEqual(input_bars_sha256([first]), input_bars_sha256([reordered]))
         self.assertNotEqual(input_bars_sha256([first]), input_bars_sha256([bar()]))
+
+    def test_retrieval_metadata_does_not_change_input_fingerprint(self):
+        first = bar()
+        refreshed = replace(first, retrieved_at=datetime(2024, 4, 1, 23, tzinfo=timezone.utc))
+        self.assertEqual(input_bars_sha256([first]), input_bars_sha256([refreshed]))
+        self.assertNotIn("retrieved_at", _bar_data(refreshed))
 
     def test_read_and_idempotent_write_reject_symlinked_artifact(self):
         with tempfile.TemporaryDirectory() as temporary:
