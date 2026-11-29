@@ -186,6 +186,110 @@ def test_provider_revisions_replace_snapshot_but_missing_adjusted_fields_are_pre
             store.put([DailyOHLCV("SPY", raw.session, 100, 102, 99, 101, 50, "other", "l")])
 
 
+def test_provider_revision_history_preserves_correction_and_skips_receipt_only_refresh(tmp_path):
+    database = tmp_path / "market.duckdb"
+    first = DailyOHLCV(
+        "SPY",
+        date(2024, 1, 2),
+        100,
+        102,
+        99,
+        101,
+        50,
+        "p",
+        "l",
+        retrieved_at=datetime(2024, 1, 2, 23, tzinfo=timezone.utc),
+    )
+    receipt_only = replace(first, retrieved_at=datetime(2024, 1, 3, tzinfo=timezone.utc))
+    corrected = replace(
+        receipt_only,
+        high=103,
+        close=102,
+        retrieved_at=datetime(2024, 1, 4, tzinfo=timezone.utc),
+    )
+    with ParquetMarketDataStore(database) as store:
+        store.put([first])
+        store.put([receipt_only])
+        assert store.get_daily_revisions("SPY", first.session, first.session) == ()
+        store.put([corrected])
+        revisions = store.get_daily_revisions("SPY", first.session, first.session)
+        assert len(revisions) == 1
+        assert revisions[0]["revision_type"] == "superseded"
+        assert revisions[0]["bar"] == first
+        assert revisions[0]["bar"].retrieved_at == receipt_only.retrieved_at
+
+
+def test_corrected_content_without_new_retrieval_time_clears_old_timestamp(tmp_path):
+    database = tmp_path / "market.duckdb"
+    first = DailyOHLCV(
+        "SPY",
+        date(2024, 1, 2),
+        100,
+        102,
+        99,
+        101,
+        50,
+        "p",
+        "l",
+        retrieved_at=datetime(2024, 1, 2, 23, tzinfo=timezone.utc),
+    )
+    corrected = replace(first, high=103, close=102, retrieved_at=None)
+    with ParquetMarketDataStore(database) as store:
+        store.put([first])
+        store.put([corrected])
+        current = store.get_daily("SPY", first.session, first.session)[0]
+        revisions = store.get_daily_revisions("SPY", first.session, first.session)
+        assert current == corrected
+        assert current.retrieved_at is None
+        assert revisions[0]["bar"] == first
+
+
+def test_revision_key_lookup_handles_large_batches(tmp_path):
+    database = tmp_path / "market.duckdb"
+    session = date(2024, 1, 2)
+    bars = tuple(
+        DailyOHLCV(f"AA{index:04d}", session, 100, 102, 99, 101, 50, "p", "l")
+        for index in range(1001)
+    )
+    with ParquetMarketDataStore(database) as store:
+        store.put(bars)
+        stored = store._load_bars_for_keys((bar.symbol, bar.session) for bar in bars)
+        assert len(stored) == len(bars)
+
+
+def test_range_replacement_records_deleted_tombstone_and_reopens(tmp_path):
+    database = tmp_path / "market.duckdb"
+    first = DailyOHLCV("SPY", date(2024, 1, 2), 100, 102, 99, 101, 50, "p", "l")
+    second = DailyOHLCV("SPY", date(2024, 1, 3), 101, 103, 100, 102, 50, "p", "l")
+    replacement = replace(first, high=104, close=103)
+    with ParquetMarketDataStore(database) as store:
+        store.put([first, second])
+        store.replace_range("SPY", first.session, second.session, [replacement])
+        revisions = store.get_daily_revisions("SPY", first.session, second.session)
+        assert [item["revision_type"] for item in revisions] == ["superseded", "deleted"]
+        assert revisions[0]["bar"] == first
+        assert revisions[1]["bar"] == second
+    with ParquetMarketDataStore(database) as store:
+        revisions = store.get_daily_revisions("SPY", first.session, second.session)
+        assert [item["revision_type"] for item in revisions] == ["superseded", "deleted"]
+        assert store.get_daily("SPY", first.session, second.session) == (replacement,)
+
+
+def test_revision_history_rolls_back_with_snapshot_publication_failure(tmp_path):
+    database = tmp_path / "market.duckdb"
+    parquet = database.with_suffix(".parquet")
+    original = DailyOHLCV("SPY", date(2024, 1, 2), 100, 102, 99, 101, 50, "p", "l")
+    revised = replace(original, high=103, close=102)
+    with ParquetMarketDataStore(database) as store:
+        store.put([original])
+        with (
+            _fail_snapshot_publication(parquet),
+            pytest.raises(RuntimeError, match="previous snapshot was preserved"),
+        ):
+            store.put([revised])
+        assert store.get_daily_revisions("SPY", original.session, original.session) == ()
+
+
 def test_data_origin_upgrades_from_unspecified_and_unspecified_updates_do_not_downgrade(tmp_path):
     database = tmp_path / "market.duckdb"
     session = date(2024, 1, 2)

@@ -6,6 +6,7 @@ import os
 import shutil
 import stat
 import tempfile
+from dataclasses import replace
 from datetime import date, datetime
 from pathlib import Path
 from threading import Lock, get_ident
@@ -17,6 +18,124 @@ from .market_data import CorporateActionEvent, DailyOHLCV, _symbol
 
 _active_market_data_stores: set[tuple[int, Path]] = set()
 _active_market_data_stores_lock = Lock()
+_REVISION_KEY_BATCH_SIZE = 500
+
+
+def _bar_payload(bar: DailyOHLCV, *, include_retrieved_at: bool = True) -> dict[str, object]:
+    """Serialize a bar without changing the deterministic backtest fingerprint."""
+    payload: dict[str, object] = {
+        "symbol": bar.symbol,
+        "session": bar.session.isoformat(),
+        "open": bar.open,
+        "high": bar.high,
+        "low": bar.low,
+        "close": bar.close,
+        "volume": bar.volume,
+        "provider": bar.provider,
+        "license": bar.license,
+        "adjusted_open": bar.adjusted_open,
+        "adjusted_high": bar.adjusted_high,
+        "adjusted_low": bar.adjusted_low,
+        "adjusted_close": bar.adjusted_close,
+        "adjusted_volume": bar.adjusted_volume,
+        "dividend_cash": bar.dividend_cash,
+        "split_factor": bar.split_factor,
+        "rights_review_json": bar.rights_review_json,
+        "data_origin": bar.data_origin,
+        "corporate_actions_status": bar.corporate_actions_status,
+        "corporate_action_events": [
+            {
+                "event_id": event.event_id,
+                "action_type": event.action_type,
+                "process_date": event.process_date.isoformat(),
+                "effective_date": event.effective_date.isoformat(),
+                "record_sha256": event.record_sha256,
+            }
+            for event in bar.corporate_action_events
+        ],
+        "synthetic_provenance_json": bar.synthetic_provenance_json,
+    }
+    if include_retrieved_at:
+        payload["retrieved_at"] = (
+            bar.retrieved_at.isoformat() if bar.retrieved_at is not None else None
+        )
+    return payload
+
+
+def _bar_json(bar: DailyOHLCV) -> str:
+    return json.dumps(_bar_payload(bar), sort_keys=True, separators=(",", ":"))
+
+
+def _bar_from_payload(payload: str) -> DailyOHLCV:
+    try:
+        values = json.loads(payload)
+        if not isinstance(values, dict):
+            raise ValueError
+        retrieved_at = values.get("retrieved_at")
+        events = values.get("corporate_action_events", [])
+        if not isinstance(events, list):
+            raise ValueError
+        corporate_action_events = tuple(
+            CorporateActionEvent(
+                event["event_id"],
+                event["action_type"],
+                date.fromisoformat(event["process_date"]),
+                date.fromisoformat(event["effective_date"]),
+                event["record_sha256"],
+            )
+            for event in events
+        )
+        return DailyOHLCV(
+            symbol=values["symbol"],
+            session=date.fromisoformat(values["session"]),
+            open=values["open"],
+            high=values["high"],
+            low=values["low"],
+            close=values["close"],
+            volume=values["volume"],
+            provider=values["provider"],
+            license=values["license"],
+            adjusted_open=values.get("adjusted_open"),
+            adjusted_high=values.get("adjusted_high"),
+            adjusted_low=values.get("adjusted_low"),
+            adjusted_close=values.get("adjusted_close"),
+            adjusted_volume=values.get("adjusted_volume"),
+            dividend_cash=values.get("dividend_cash", 0),
+            split_factor=values.get("split_factor", 1),
+            rights_review_json=values.get("rights_review_json"),
+            data_origin=values.get("data_origin", "unspecified"),
+            corporate_actions_status=values.get("corporate_actions_status", "unknown"),
+            corporate_action_events=corporate_action_events,
+            synthetic_provenance_json=values.get("synthetic_provenance_json"),
+            retrieved_at=(datetime.fromisoformat(retrieved_at) if retrieved_at else None),
+        )
+    except (KeyError, TypeError, ValueError, OverflowError) as error:
+        raise ValueError("invalid daily bar revision payload") from error
+
+
+def _bar_from_row(row: tuple[object, ...]) -> DailyOHLCV:
+    return DailyOHLCV(
+        *row[:-3],
+        retrieved_at=row[-3],
+        corporate_action_events=tuple(
+            CorporateActionEvent(
+                event["event_id"],
+                event["action_type"],
+                date.fromisoformat(event["process_date"]),
+                date.fromisoformat(event["effective_date"]),
+                event["record_sha256"],
+            )
+            for event in json.loads(row[-2] or "[]")
+        ),
+        synthetic_provenance_json=row[-1],
+    )
+
+
+_DAILY_BAR_COLUMNS = """symbol, session, open, high, low, close, volume, provider, license,
+    adjusted_open, adjusted_high, adjusted_low, adjusted_close, adjusted_volume,
+    dividend_cash, split_factor, rights_review_json, data_origin,
+    corporate_actions_status, retrieved_at, corporate_action_events,
+    synthetic_provenance_json"""
 
 
 def _sync_path(path: Path) -> None:
@@ -110,6 +229,22 @@ class ParquetMarketDataStore:
                     retrieved_at TIMESTAMPTZ,
                     PRIMARY KEY (symbol, session)
                 )"""
+            )
+            self._connection.execute(
+                """CREATE TABLE IF NOT EXISTS daily_bar_revisions (
+                    revision_id BIGINT NOT NULL,
+                    symbol VARCHAR NOT NULL,
+                    session DATE NOT NULL,
+                    revision_type VARCHAR NOT NULL,
+                    bar_json VARCHAR NOT NULL,
+                    recorded_at TIMESTAMPTZ NOT NULL DEFAULT current_timestamp,
+                    PRIMARY KEY (revision_id)
+                )"""
+            )
+            # shortcut: Parquet-only recovery loses revisions; mirror this if that becomes required.
+            self._connection.execute(
+                """CREATE INDEX IF NOT EXISTS daily_bar_revisions_symbol_session_revision_id
+                   ON daily_bar_revisions(symbol, session, revision_id)"""
             )
             columns = {
                 row[1]
@@ -243,6 +378,151 @@ class ParquetMarketDataStore:
     def put(self, bars: Iterable[DailyOHLCV]) -> None:
         self._put(tuple(bars))
 
+    def _load_bars_for_keys(
+        self, keys: Iterable[tuple[str, date]]
+    ) -> dict[tuple[str, date], DailyOHLCV]:
+        normalized = tuple(keys)
+        if not normalized:
+            return {}
+        rows = []
+        for offset in range(0, len(normalized), _REVISION_KEY_BATCH_SIZE):
+            batch = normalized[offset : offset + _REVISION_KEY_BATCH_SIZE]
+            predicate = " OR ".join("(symbol = ? AND session = ?)" for _ in batch)
+            parameters = [value for key in batch for value in key]
+            rows.extend(
+                self._connection.execute(
+                    f"SELECT {_DAILY_BAR_COLUMNS} FROM daily_bars WHERE {predicate}", parameters
+                ).fetchall()
+            )
+        bars = (_bar_from_row(row) for row in rows)
+        return {(bar.symbol, bar.session): bar for bar in bars}
+
+    def _load_bars_for_range(
+        self, replacement: tuple[str, date, date]
+    ) -> dict[tuple[str, date], DailyOHLCV]:
+        rows = self._connection.execute(
+            f"""SELECT {_DAILY_BAR_COLUMNS} FROM daily_bars
+                WHERE symbol = ? AND session BETWEEN ? AND ?""",
+            replacement,
+        ).fetchall()
+        bars = (_bar_from_row(row) for row in rows)
+        return {(bar.symbol, bar.session): bar for bar in bars}
+
+    @staticmethod
+    def _merged_bar(existing: DailyOHLCV, incoming: DailyOHLCV) -> DailyOHLCV:
+        merged = replace(
+            incoming,
+            adjusted_open=(
+                incoming.adjusted_open
+                if incoming.adjusted_open is not None
+                else existing.adjusted_open
+            ),
+            adjusted_high=(
+                incoming.adjusted_high
+                if incoming.adjusted_high is not None
+                else existing.adjusted_high
+            ),
+            adjusted_low=(
+                incoming.adjusted_low
+                if incoming.adjusted_low is not None
+                else existing.adjusted_low
+            ),
+            adjusted_close=(
+                incoming.adjusted_close
+                if incoming.adjusted_close is not None
+                else existing.adjusted_close
+            ),
+            adjusted_volume=(
+                incoming.adjusted_volume
+                if incoming.adjusted_volume is not None
+                else existing.adjusted_volume
+            ),
+            rights_review_json=(
+                incoming.rights_review_json
+                if incoming.rights_review_json is not None
+                else existing.rights_review_json
+            ),
+            data_origin=(
+                existing.data_origin
+                if incoming.data_origin == "unspecified"
+                else incoming.data_origin
+            ),
+            retrieved_at=None,
+        )
+        changed = _bar_payload(existing, include_retrieved_at=False) != _bar_payload(
+            merged, include_retrieved_at=False
+        )
+        return replace(
+            merged,
+            retrieved_at=(
+                incoming.retrieved_at
+                if incoming.retrieved_at is not None or changed
+                else existing.retrieved_at
+            ),
+        )
+
+    def _record_revisions(
+        self,
+        previous: dict[tuple[str, date], DailyOHLCV],
+        current: dict[tuple[str, date], DailyOHLCV],
+    ) -> None:
+        rows: list[tuple[int, str, date, str, str]] = []
+        for key, old_bar in sorted(previous.items()):
+            new_bar = current.get(key)
+            old_content = _bar_payload(old_bar, include_retrieved_at=False)
+            new_content = (
+                _bar_payload(new_bar, include_retrieved_at=False) if new_bar is not None else None
+            )
+            if new_content is not None and old_content == new_content:
+                continue
+            revision_type = "superseded" if new_bar is not None else "deleted"
+            rows.append((0, old_bar.symbol, old_bar.session, revision_type, _bar_json(old_bar)))
+        if not rows:
+            return
+        next_id = self._connection.execute(
+            "SELECT COALESCE(MAX(revision_id), 0) + 1 FROM daily_bar_revisions"
+        ).fetchone()[0]
+        self._connection.executemany(
+            """INSERT INTO daily_bar_revisions
+               (revision_id, symbol, session, revision_type, bar_json)
+               VALUES (?, ?, ?, ?, ?)""",
+            [
+                (next_id + offset, symbol, session, revision_type, bar_json)
+                for offset, (_, symbol, session, revision_type, bar_json) in enumerate(rows)
+            ],
+        )
+
+    def get_daily_revisions(
+        self, symbol: str, start: date, end: date
+    ) -> tuple[dict[str, object], ...]:
+        ticker = _symbol(symbol)
+        if (
+            not isinstance(start, date)
+            or isinstance(start, datetime)
+            or not isinstance(end, date)
+            or isinstance(end, datetime)
+            or start > end
+        ):
+            raise ValueError("start and end must be dates with start <= end")
+        rows = self._connection.execute(
+            """SELECT revision_id, symbol, session, revision_type, bar_json, recorded_at
+               FROM daily_bar_revisions
+               WHERE symbol = ? AND session BETWEEN ? AND ?
+               ORDER BY revision_id""",
+            [ticker, start, end],
+        ).fetchall()
+        return tuple(
+            {
+                "revision_id": row[0],
+                "symbol": row[1],
+                "session": row[2],
+                "revision_type": row[3],
+                "bar": _bar_from_payload(row[4]),
+                "recorded_at": row[5],
+            }
+            for row in rows
+        )
+
     def replace_range(
         self,
         symbol: str,
@@ -283,6 +563,26 @@ class ParquetMarketDataStore:
         keys = [(bar.symbol, bar.session) for bar in records]
         if len(keys) != len(set(keys)):
             raise ValueError("bars must have unique symbol/session pairs")
+        if not records and replacement is None:
+            return
+        if self._journal_path.exists():
+            self._recover_snapshot()
+        previous = (
+            self._load_bars_for_range(replacement)
+            if replacement is not None
+            else self._load_bars_for_keys((bar.symbol, bar.session) for bar in records)
+        )
+        incoming = {(bar.symbol, bar.session): bar for bar in records}
+        current = (
+            incoming
+            if replacement is not None
+            else {
+                key: self._merged_bar(previous[key], bar) if key in previous else bar
+                for key, bar in incoming.items()
+            }
+        )
+        if replacement is None:
+            records = tuple(current[key] for key in keys)
         rows = [
             (
                 b.symbol,
@@ -323,10 +623,6 @@ class ParquetMarketDataStore:
             )
             for b in records
         ]
-        if not rows and replacement is None:
-            return
-        if self._journal_path.exists():
-            self._recover_snapshot()
         self._connection.execute("BEGIN TRANSACTION")
         try:
             if require_matching_provenance:
@@ -423,8 +719,7 @@ class ParquetMarketDataStore:
                            corporate_actions_status = excluded.corporate_actions_status,
                            corporate_action_events = excluded.corporate_action_events,
                            synthetic_provenance_json = excluded.synthetic_provenance_json,
-                           retrieved_at = COALESCE(excluded.retrieved_at,
-                                                   daily_bars.retrieved_at)"""
+                           retrieved_at = excluded.retrieved_at"""
                     )
                 finally:
                     self._connection.execute("DROP TABLE incoming")
@@ -433,6 +728,7 @@ class ParquetMarketDataStore:
                     "DELETE FROM daily_bars WHERE symbol = ? AND session BETWEEN ? AND ?",
                     replacement,
                 )
+            self._record_revisions(previous, current)
             self._write_snapshot(commit_transaction=True)
         except BaseException as error:
             try:
