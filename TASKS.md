@@ -4,6 +4,14 @@ This tracker preserves the original 92 task IDs and requirements. Check a task o
 
 **Execution allocation (D-001):** Write and manage code and Git on the Mac. Use free Colab for substantial compute, Linux integration/browser checks, and compatible production builds. The production application runs fully locally on the Mac; macOS ARM64 CI and targeted Mac acceptance verify compatibility. Do not use paid infrastructure. This supersedes only the brief's earlier Colab-only development allocation; the 92 task requirements remain in force.
 
+## Verification checkpoint — 2026-11-28 model provenance and Mac release verifier
+
+- **T090, exact source SHA `40132b35421ca96024decb8b11f1eb8a32bcc70f`:** The Mac release verifier uses the selected isolated Python interpreter for the static assets check. The local installer suite passed **30 tests in 16.83s**. `bash -n scripts/verify_macos_release.sh` and `git show --check` passed.
+- **T057/T058, exact source SHA `be558d9706924407280201adf4d34c0af3836fbb`:** New shared-core training runs and model exports require a validated full Git object ID. Legacy bundles without a source revision can still load. The local serial model bundle and training run suites passed **49 tests in 56.71s**, with 1,501 existing `exchange_calendars` and NumPy timedelta deprecation warnings. Scoped Ruff and `git show --check` passed.
+- **macOS ARM64, exact source SHA `be558d9706924407280201adf4d34c0af3836fbb`:** The source verifier passed the synthetic local paper lifecycle, optimizer, model loading and inference, shared core, SQLite, DuckDB/Parquet, and API startup, persistence, and shutdown. The checks used local fixtures.
+
+**Pending:** Exact-SHA Colab/Linux integration, paired Colab training and export with Mac artifact import and inference, static export, targeted browser checks, and the release gates. The release gates include the full serial Python suite with `--durations=20`, full Ruff, full browser smoke, synthetic historical backtest, separate clean-runtime setup, included-quota macOS ARM64 CI, and packaged Mac browser acceptance. T057, T058, and T090 remain open.
+
 ## Verification checkpoint — 2026-11-28 Alpaca paper-order freshness
 
 Exact implementation SHA `92bea37e6add7879d0eb7b3dcdacc5fb462a96ae`.
@@ -888,10 +896,10 @@ Implement the following 92 tasks, splitting individual tasks further when approp
 - [x] **T028:** Implement exchange-calendar handling.
   - Allocation: Implement financial logic locally. Run large historical backtests and expensive quantitative suites in Colab; use small deterministic checks and ARM64 compatibility verification on Mac.
   - Progress: Shared-core XNYS helpers use `exchange_calendars` for inclusive sessions, membership, and strict neighbors; focused tests pass on macOS ARM64. exact-source Colab/Linux suite passed 417 tests with Ruff clean at `4ba664568df43ef4f7f25b3288e02de59f1e78bb`.
-- [x] **T029:** Implement point-in-time feature generation.
+- [ ] **T029:** Implement point-in-time feature generation.
   - Allocation: Implement financial logic locally. Run large historical backtests and expensive quantitative suites in Colab; use small deterministic checks and ARM64 compatibility verification on Mac.
   - Acceptance detail: Implement deterministic, point-in-time 5/20/60-day momentum, short-term reversal, rolling volatility, ATR, moving-average distance, relative volume, dollar volume, market-relative strength, SPY regime features, and cross-sectional ranks. Preserve observed data-availability timestamps, distinguish reconstructed availability assumptions, and record historical data revisions.
-  - Progress: Shared-core causal features, complete-row eligibility ranks, and exact rolling-formula coverage pass focused tests and Ruff on macOS ARM64. exact-source Colab/Linux suite passed 417 tests with Ruff clean at `4ba664568df43ef4f7f25b3288e02de59f1e78bb`.
+  - Progress: Shared-core causal features, complete-row eligibility ranks, and rolling formulas passed focused tests and Ruff on macOS ARM64. The Colab/Linux suite passed 417 tests with Ruff clean at `4ba664568df43ef4f7f25b3288e02de59f1e78bb`. At `be558d9706924407280201adf4d34c0af3836fbb`, the feature frame omits availability lineage and storage retains only the current per-session bar. Acceptance remains pending for observed availability, labeled reconstruction assumptions, and revision history.
 - [x] **T030:** Implement the momentum baseline strategy.
   - Allocation: Implement financial logic locally. Run large historical backtests and expensive quantitative suites in Colab; use small deterministic checks and ARM64 compatibility verification on Mac.
   - Progress: Shared-core five-session asset, SPY, and excess-return forecasts from 20-session momentum pass focused tests and Ruff on macOS ARM64. exact-source Colab/Linux suite passed 417 tests with Ruff clean at `4ba664568df43ef4f7f25b3288e02de59f1e78bb`.

@@ -35,6 +35,21 @@ class ServiceTests(unittest.TestCase):
             self.assertTrue(service._healthy())
         urlopen.assert_called_once_with("http://127.0.0.1:9011/api/health", timeout=1)
 
+    def test_health_probe_ignores_environment_proxy(self):
+        with (
+            patch.object(service, "PORT", 9011),
+            patch.dict(
+                os.environ,
+                {"http_proxy": "http://proxy.invalid:8123", "no_proxy": "example.invalid"},
+                clear=True,
+            ),
+            patch("urllib.request._opener", None),
+            patch("socket.create_connection", side_effect=OSError) as connect,
+        ):
+            self.assertFalse(service._healthy())
+        connect.assert_called_once()
+        self.assertEqual(connect.call_args.args[0], ("127.0.0.1", 9011))
+
     def test_pid_read_propagates_permission_errors(self):
         with patch.object(service.os, "open", side_effect=PermissionError("denied")):
             with self.assertRaisesRegex(PermissionError, "denied"):

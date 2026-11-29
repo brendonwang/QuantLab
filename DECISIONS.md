@@ -394,9 +394,9 @@ The latest [Customer Agreement linked by Alpaca](https://files.alpaca.markets/di
 ## D-054 — Training source revision metadata
 
 **Status:** Accepted
-**Decision:** When the Colab training wrapper supplies its validated full Git object ID, embed it in the portable model bundle manifest. Keep the training-result schema stable: it already carries the complete model-bundle SHA-256, which links the result to the bundle metadata. On local import, store and display the source revision from that content-addressed bundle. Continue marking imported provenance unverified. A matching Git SHA and bundle hash are consistency metadata; they do not prove authorship, execution, or that the identified code produced the model. Preserve compatibility with existing bundles that have no source revision.
+**Decision:** New shared-core training runs and portable model exports require a validated full lowercase Git object ID and embed it in the model bundle manifest. The training-result schema continues to link to the bundle through its SHA-256 digest. On local import, store and display the source revision when present and mark provenance unverified. The revision and bundle digest provide consistency metadata. Authorship, execution, and the relationship between the referenced source and model require independent verification. Existing bundles without a source revision remain importable.
 
-**Reason:** The prior sidecar-only revision could become separated from the model and result. Embedding the optional revision in the bundle makes it travel with the artifact without implying independent verification or breaking old bundle imports.
+**Reason:** The prior sidecar-only revision could become separated from the model and result. Requiring the revision on export keeps it with every new bundle while allowing older bundles to load.
 
 **Verification follow-up (2026-10-21):** Keep the app/release source SHA distinct from the bundle's training source SHA. Require the app SHA to match its checkout or release manifest, validate and report the bundle's own full revision, and permit a portable bundle from an earlier pinned training revision when its schema and reference predictions pass. The two hashes are separate consistency metadata, not provenance proof.
 

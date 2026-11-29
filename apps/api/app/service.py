@@ -11,13 +11,15 @@ import time
 import zipfile
 from pathlib import Path
 from urllib.error import URLError
-from urllib.request import urlopen
+from urllib.request import ProxyHandler, build_opener
 
 from app.config import Settings
 from app.instance_lock import advisory_lock
 
 HOST = "127.0.0.1"
 PORT = 8765
+# Lifecycle probes must go directly to the loopback listener.
+urlopen = build_opener(ProxyHandler({})).open
 
 
 def _configured_test_port() -> int:
