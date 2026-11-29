@@ -48,6 +48,7 @@ from quantlab_core import (
     xnys_sessions,
 )
 from quantlab_core.training_job import SYNTHETIC_RETRIEVAL
+from quantlab_core.training_run import _load_dataset_manifest
 
 _SHA = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})\Z")
 ROOT = Path(__file__).resolve().parents[1]
@@ -134,7 +135,9 @@ def _inputs(args: argparse.Namespace) -> tuple[bytes, bytes, dict[str, Any]]:
 
 
 def validate_training(args: argparse.Namespace) -> dict[str, Any]:
-    _, _, job = _inputs(args)
+    _, manifest, job = _inputs(args)
+    _load_dataset_manifest(manifest, job, allow_synthetic=True)
+    _require_colab_rights_review(job, manifest, "training")
     return job
 
 

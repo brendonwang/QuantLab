@@ -1202,6 +1202,15 @@ class ColabNotebookSetupTests(unittest.TestCase):
                 checkout, content_root, home
             )
             self.assertEqual(clean["classification"], "setup-state-clean")
+            prior_checkout = content_root / "prior-run"
+            (prior_checkout / ".git").mkdir(parents=True)
+            contaminated = helpers["classify_clean_runtime_state"](
+                checkout, content_root, home
+            )
+            self.assertEqual(contaminated["classification"], "existing-setup-state")
+            self.assertEqual(contaminated["other_checkouts"], [str(prior_checkout)])
+            (prior_checkout / ".git").rmdir()
+            prior_checkout.rmdir()
             (checkout / ".venv").mkdir()
             dirty = helpers["classify_clean_runtime_state"](
                 checkout, content_root, home

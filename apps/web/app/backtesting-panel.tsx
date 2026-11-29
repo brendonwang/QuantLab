@@ -8,7 +8,7 @@ import SectionHeading from "./section-heading";
 function safeMessage(value: unknown) {
   if (typeof value !== "string") return "The request could not be completed. Try again.";
   try { const parsed = JSON.parse(value); value = parsed.detail ?? parsed.message ?? ""; } catch { /* plain API text */ }
-  return typeof value === "string" && value.length < 220 && !/traceback|stack| at .*\(|\/Users\/|\/home\//i.test(value)
+  return typeof value === "string" && value.trim().length > 0 && value.length < 220 && !/traceback|stack| at .*\(|\/Users\/|\/home\//i.test(value)
     ? value : "The request could not be completed. Check the inputs and try again.";
 }
 

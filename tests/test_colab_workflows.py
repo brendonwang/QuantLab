@@ -59,6 +59,34 @@ def _v2_provider_rights_review(**updates):
 
 
 class ColabWorkflowValidationTests(unittest.TestCase):
+    def test_validate_training_rejects_manifest_not_bound_to_job(self):
+        job = {"dataset": {"provider": "synthetic", "manifest_sha256": "0" * 64}}
+        with patch.object(WORKFLOWS, "_inputs", return_value=(b"job", b"{}", job)):
+            with self.assertRaisesRegex(
+                ValueError, "dataset manifest does not match the training job"
+            ):
+                WORKFLOWS.validate_training(WORKFLOWS.argparse.Namespace())
+
+    def test_validate_training_rejects_unapproved_provider_rights(self):
+        manifest = json.dumps(
+            {"license_review": _v2_provider_rights_review(cloud_processing_allowed=False)}
+        ).encode()
+        job = {
+            "dataset": {
+                "provider": "tiingo",
+                "manifest_sha256": hashlib.sha256(manifest).hexdigest(),
+            }
+        }
+        with (
+            patch.object(WORKFLOWS, "_inputs", return_value=(b"job", manifest, job)),
+            patch.object(WORKFLOWS, "_load_dataset_manifest") as validate_manifest,
+        ):
+            with self.assertRaisesRegex(
+                ValueError, "Colab training requires rights_review_version=2"
+            ):
+                WORKFLOWS.validate_training(WORKFLOWS.argparse.Namespace())
+        validate_manifest.assert_called_once_with(manifest, job, allow_synthetic=True)
+
     def test_source_revision_requires_matching_clean_checkout(self):
         revision = "a" * 40
 

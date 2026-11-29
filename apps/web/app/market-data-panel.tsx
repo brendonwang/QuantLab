@@ -58,24 +58,25 @@ function rightsReviewSummary(review: RightsReview) {
 function priceChart(bars: DailyBar[]) {
   if (!bars.length) return null;
   const width = 760;
+  const plotLeft = 64;
   const volumeBottom = 292;
   const values = bars.flatMap((bar) => [bar.low, bar.high]);
   const min = Math.min(...values);
   const max = Math.max(...values);
   const span = max - min || 1;
   const maxVolume = Math.max(...bars.map((bar) => bar.volume), 1);
-  const step = width / bars.length;
+  const step = (width - plotLeft) / bars.length;
   const y = (value: number) => 18 + ((max - value) / span) * 194;
   return (
     <svg className="ohlcv-chart" viewBox={`0 0 ${width} 310`} role="img" aria-label={`Daily OHLC and volume for ${bars[0].symbol}`}>
       {[0, 1, 2, 3].map((line) => {
         const lineY = 18 + (194 * line) / 3;
         const value = max - (span * line) / 3;
-        return <g key={line}><line x1="0" x2={width} y1={lineY} y2={lineY} className="chart-grid" /><text x="4" y={lineY - 4} className="chart-label">{value.toFixed(2)}</text></g>;
+        return <g key={line}><line x1={plotLeft} x2={width} y1={lineY} y2={lineY} className="chart-grid" /><text x="4" y={lineY - 4} className="chart-label">{value.toFixed(2)}</text></g>;
       })}
-      <line x1="0" x2={width} y1="245" y2="245" className="chart-grid" />
+      <line x1={plotLeft} x2={width} y1="245" y2="245" className="chart-grid" />
       {bars.map((bar, index) => {
-        const x = (index + 0.5) * step;
+        const x = plotLeft + (index + 0.5) * step;
         const rising = bar.close >= bar.open;
         const top = y(Math.max(bar.open, bar.close));
         const bodyHeight = Math.max(1, Math.abs(y(bar.open) - y(bar.close)));

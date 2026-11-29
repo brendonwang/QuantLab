@@ -196,8 +196,52 @@ test("reported model evaluation metrics stay labeled as unverified diagnostics",
   assert.match(panel, /Selected validation MSE: \{validationMetric\(run\.selected_validation_mse, run\.rights_status\)\}/);
   assert.match(panel, /rightsReviewNote\(result\.rights_status\)/);
   assert.match(panel, /rightsReviewNote\(run\.rights_status\)/);
-  assert.match(panel, /model\.validation_mse === null \? `Withheld · \$\{model\.rights_status\}`/);
+  assert.match(panel, /model\.validation_mse === null \|\| !localModelUseAllowed\(model\.rights_status\) \? `Withheld · \$\{model\.rights_status \?\? "rights status unavailable"\}`/);
   assert.match(panel, /train rows \{result\.train_rows\} · validation rows \{result\.validation_rows\}/);
+});
+
+test("rights-gated validation metrics are withheld while affirmative diagnostics remain labeled", async () => {
+  const render = createPanelRenderer({
+    listExperiments: async () => [{
+      id: 1, status: "completed", model: "ridge", target: "absolute_five_session_open_to_open_return",
+      created_at: "2026-01-01T00:00:00Z", rights_status: "nonaffirmative", train_start: "2024-01-02",
+      train_end: "2024-01-03", validation_start: "2024-01-04", validation_end: "2024-01-05",
+      seed: 1, code_revision: "unverified", shared_core_version: "v1", training_job_sha256: null,
+      artifact_id: null, selected_validation_mse: 0.234567, model_settings: {}, trials: [],
+    }],
+    listModels: async () => [
+      { artifact_id: "restricted", model_type: "ridge", target: "absolute_five_session_open_to_open_return", bundle_version: "1", registry_version: 1, rights_status: "incomplete", feature_columns: [], validation_mse: 0.345678 },
+      { artifact_id: "unknown", model_type: "ridge", target: "absolute_five_session_open_to_open_return", bundle_version: "1", registry_version: 1, rights_status: "unknown", feature_columns: [], validation_mse: 0.567891 },
+      { artifact_id: "missing-rights", model_type: "ridge", target: "absolute_five_session_open_to_open_return", bundle_version: "1", registry_version: 1, feature_columns: [], validation_mse: 0.789123 },
+      { artifact_id: "allowed", model_type: "ridge", target: "absolute_five_session_open_to_open_return", bundle_version: "1", registry_version: 1, rights_status: "affirmative", feature_columns: [], validation_mse: 0.456789 },
+    ],
+    listActiveModels: async () => [],
+    listModelComparisons: async () => ({ reports: [] }),
+    listTrainingResults: async () => [{
+      artifact_id: "training-result", model_type: "ridge", target: "absolute_five_session_open_to_open_return",
+      job_id: "job", rights_status: "incomplete", train_start: "2024-01-02", train_end: "2024-01-03",
+      validation_start: "2024-01-04", validation_end: "2024-01-05", train_rows: 2, validation_rows: 1,
+      validation_mse: 0.123456, seed: 1, shared_core_version: "v1", source_revision: null,
+      dataset_manifest_sha256: "manifest", data_provider: "alpaca", imported_at: "2026-01-01T00:00:00Z",
+    }, {
+      artifact_id: "unknown-training-result", model_type: "ridge", target: "absolute_five_session_open_to_open_return",
+      job_id: "job", rights_status: "unknown", validation_mse: 0.678912, imported_at: "2026-01-01T00:00:00Z",
+    }, {
+      artifact_id: "missing-rights-training-result", model_type: "ridge", target: "absolute_five_session_open_to_open_return",
+      job_id: "job", validation_mse: 0.891234, imported_at: "2026-01-01T00:00:00Z",
+    }],
+  });
+
+  findPanelElement(render(), element => element.props.className === "bt-refresh").props.onClick();
+  await settlePanel();
+  const html = renderToStaticMarkup(render());
+
+  assert.doesNotMatch(html, /0\.123456|0\.234567|0\.345678|0\.567891|0\.678912|0\.789123|0\.891234/);
+  assert.match(html, /Withheld because the rights review is incomplete\./);
+  assert.match(html, /Withheld because the rights review is nonaffirmative\./);
+  assert.match(html, /Withheld because rights status is unavailable\./);
+  assert.match(html, /Withheld · rights status unavailable/);
+  assert.match(html, /0\.456789 · unverified diagnostic/);
 });
 
 test("historical reports with redacted metrics render without dereferencing a missing report", () => {
@@ -206,6 +250,53 @@ test("historical reports with redacted metrics render without dereferencing a mi
 
   assert.match(panel, /const report = record\.report;[\s\S]*?if \(!report\) return <article[\s\S]*?metrics withheld[\s\S]*?rightsReviewNote\(record\.rights_status\)/);
   assert.match(client, /export type ImportedModelComparison = \{[^}]*report: ModelComparisonEnvelope \| SyntheticModelComparisonEnvelope \| null/);
+});
+
+test("comparison metrics require affirmative provider rights while synthetic diagnostics remain visible", async () => {
+  const review = (derivedArtifacts, localVisualization, version = 2) => ({
+    ...(version === 2 ? { rights_review_version: 2, personal_research_allowed: true, local_visualization_allowed: localVisualization, redistribution_allowed: false } : {}),
+    provider_plan: "Fixture plan", reviewed_on: "2026-01-01", terms_url: "https://example.com/terms",
+    source_retention_allowed: true, derived_artifacts_allowed: derivedArtifacts, cloud_processing_allowed: true,
+  });
+  const comparison = (format, mse, licenseReview) => ({
+    format,
+    job_id: "fixture-job",
+    dataset_manifest_sha256: "a".repeat(64),
+    input_files_sha256: { "bars.parquet": "b".repeat(64), "eligibility.parquet": "c".repeat(64) },
+    ...(format === "quantlab-model-comparison-synthetic-v1" ? { data_status: "synthetic_only_not_market_evidence" } : { license_review: licenseReview }),
+    report: {
+      target: "absolute_five_session_open_to_open_return", verification_status: "unverified", baseline_model: "momentum_baseline",
+      models: [{
+        model: "momentum_baseline", sample_count: 5, pooled_mse: mse, pooled_mae: mse,
+        best_fold_mse: mse, median_fold_mse: mse, worst_fold_mse: mse, fold_mse_range: 0,
+        pooled_mse_delta_vs_momentum_baseline: 0,
+        folds: [{ fold: 1, validation_start: "2024-01-02", validation_end: "2024-01-08", sample_count: 5, mse, mae: mse, mse_delta_vs_momentum_baseline: 0 }],
+      }],
+    },
+  });
+  const render = createPanelRenderer({
+    listExperiments: async () => [],
+    listModels: async () => [],
+    listActiveModels: async () => [],
+    listTrainingResults: async () => [],
+    listModelComparisons: async () => ({ reports: [
+      { artifact_id: "nonaffirmative", imported_at: "2026-01-01T00:00:00Z", rights_status: "nonaffirmative", report: comparison("quantlab-model-comparison-v2", 0.111111, review(false, true)) },
+      { artifact_id: "incomplete", imported_at: "2026-01-01T00:00:00Z", rights_status: "incomplete", report: comparison("quantlab-model-comparison-v2", 0.444444, review(true, undefined, 1)) },
+      { artifact_id: "affirmative", imported_at: "2026-01-01T00:00:00Z", rights_status: "affirmative", report: comparison("quantlab-model-comparison-v2", 0.222222, review(true, true)) },
+      { artifact_id: "synthetic", imported_at: "2026-01-01T00:00:00Z", rights_status: "synthetic_only_not_market_evidence", report: comparison("quantlab-model-comparison-synthetic-v1", 0.333333) },
+    ] }),
+  });
+
+  findPanelElement(render(), element => element.props.className === "bt-refresh").props.onClick();
+  await settlePanel();
+  const html = renderToStaticMarkup(render());
+
+  assert.doesNotMatch(html, /0\.111111|0\.444444/);
+  assert.match(html, /Comparison metrics withheld\. Rights review does not affirm local use; derived metrics are hidden\./);
+  assert.match(html, /Comparison metrics withheld\. Rights review incomplete; derived metrics are hidden\./);
+  assert.match(html, /pooled MSE: 0\.222222/);
+  assert.match(html, /pooled MSE: 0\.333333/);
+  assert.match(html, /Generated synthetic report · diagnostics only · not market evidence/);
 });
 
 test("empty and oversized model bundles are rejected before import", () => {

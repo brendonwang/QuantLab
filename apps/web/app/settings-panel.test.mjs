@@ -26,6 +26,12 @@ test("failed diagnostics refresh labels the retained snapshot as stale", () => {
   assert.match(source, /\{logRefreshError && <p className="error-banner" role="alert">\{logRefreshError\} Showing the last successful diagnostics and service log; they may be stale\.<\/p>\}/);
 });
 
+test("clearing saved credentials also clears the matching password drafts", () => {
+  const clear = source.match(/async function clearCredentials[\s\S]*?\n  }\n/)?.[0];
+  assert.ok(clear, "credential clearing handler must exist");
+  assert.match(clear, /await api\.clearProviderCredentials\(provider\);\s*if \(provider === "tiingo"\) \{\s*setTiingoToken\(""\);\s*\} else \{\s*setAlpacaApiKey\(""\);\s*setAlpacaSecretKey\(""\);\s*\}/);
+});
+
 test("storage table has an accessible caption and column headers", () => {
   const wrapper = source.match(/<div className="table-scroll"([^>]*)><table>(.*?)<\/table><\/div>/s);
   assert.ok(wrapper, "storage table must have a scroll wrapper");

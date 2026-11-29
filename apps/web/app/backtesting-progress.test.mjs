@@ -6,6 +6,22 @@ import { runInNewContext } from "node:vm";
 import { renderToStaticMarkup } from "react-dom/server";
 import ts from "typescript";
 
+test("empty backtest error responses use the safe fallback message", () => {
+  const source = readFileSync(new URL("./backtesting-panel.tsx", import.meta.url), "utf8");
+  const messageSource = source.slice(source.indexOf("function safeMessage"), source.indexOf("\nfunction ChartDataTable"));
+  const compiled = ts.transpileModule(`${messageSource}\nexports.safeMessage = safeMessage;`, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS },
+  }).outputText;
+  const exports = {};
+  runInNewContext(compiled, { exports });
+  const fallback = "The request could not be completed. Check the inputs and try again.";
+
+  assert.equal(exports.safeMessage(""), fallback);
+  assert.equal(exports.safeMessage('{"detail":""}'), fallback);
+  assert.equal(exports.safeMessage('{"detail":"   "}'), fallback);
+  assert.equal(exports.safeMessage('{"detail":"Saved result not found."}'), "Saved result not found.");
+});
+
 test("unavailable performance metrics retain their labels alongside valid zero and numeric results", () => {
   const source = readFileSync(new URL("./backtesting-panel.tsx", import.meta.url), "utf8");
   const metricSource = source.slice(source.indexOf("const metricNames"), source.indexOf("function recordedNumber"));

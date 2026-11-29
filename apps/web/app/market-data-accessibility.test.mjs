@@ -45,6 +45,25 @@ test("default ingestion end date is the previous UTC calendar day", () => {
   assert.match(source, /const \[end, setEnd\] = useState\(yesterday\.toISOString\(\)\.slice\(0, 10\)\);/);
 });
 
+test("daily chart reserves room for price labels before plotting bars", () => {
+  const start = source.indexOf("function priceChart(");
+  const end = source.indexOf("\nexport default function MarketDataPanel", start);
+  assert.ok(start >= 0 && end > start);
+  const compiled = ts.transpileModule(`exports.priceChart = ${source.slice(start, end)};`, {
+    compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS },
+  }).outputText;
+  const exports = {};
+  runInNewContext(compiled, { exports, require: createRequire(import.meta.url) });
+  const bars = Array.from({ length: 250 }, (_, index) => ({
+    symbol: "SPY", session: new Date(Date.UTC(2026, 0, index + 1)).toISOString().slice(0, 10),
+    open: 99, high: 101, low: 98, close: 100, volume: 100,
+  }));
+  const chart = renderToStaticMarkup(exports.priceChart(bars));
+  const firstWickX = Number(chart.match(/<line x1="([\d.]+)" x2="\1" y1="/)?.[1]);
+
+  assert.ok(firstWickX > 60, `first candle x=${firstWickX} should clear the left price labels`);
+});
+
 test("a refreshed bar set does not retain its previous quality report", () => {
   const start = source.indexOf("async function loadStoredData(");
   const end = source.indexOf("async function pollIngestion(", start);

@@ -191,6 +191,12 @@ export default function SettingsPanel() {
     setCredentialMessage("");
     try {
       await api.clearProviderCredentials(provider);
+      if (provider === "tiingo") {
+        setTiingoToken("");
+      } else {
+        setAlpacaApiKey("");
+        setAlpacaSecretKey("");
+      }
       setCredentialMessage("Saved Keychain credentials removed.");
       try {
         setDiagnostics(await api.diagnostics());
