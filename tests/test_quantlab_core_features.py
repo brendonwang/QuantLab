@@ -1,10 +1,15 @@
 import unittest
 from datetime import date
-from math import sqrt
+from math import isnan, sqrt
 from statistics import mean, stdev
 
 import polars as pl
-from quantlab_core import DailyOHLCV, build_point_in_time_features, xnys_sessions
+from quantlab_core import (
+    FEATURE_COLUMNS,
+    DailyOHLCV,
+    build_point_in_time_features,
+    xnys_sessions,
+)
 
 
 class PointInTimeFeaturesTests(unittest.TestCase):
@@ -53,6 +58,30 @@ class PointInTimeFeaturesTests(unittest.TestCase):
         self.assertAlmostEqual(
             rows.filter(pl.col("symbol") == "BBB")["momentum_5_percentile_rank"][0], 0.5
         )
+
+    def test_appending_future_sessions_preserves_all_prior_features(self):
+        prior_sessions = self.sessions[:215]
+        prior_end = prior_sessions[-1]
+        bars = self.bars()
+        prior_bars = [bar for bar in bars if bar.session <= prior_end]
+        prior_membership = {session: ("AAA", "BBB") for session in prior_sessions}
+        full_membership = {session: ("AAA", "BBB") for session in self.sessions}
+
+        prior = build_point_in_time_features(prior_bars, prior_membership)
+        appended = build_point_in_time_features(bars, full_membership).filter(
+            pl.col("session") <= prior_end
+        )
+        prior_rows, appended_rows = prior.rows(named=True), appended.rows(named=True)
+        self.assertEqual(len(prior_rows), len(appended_rows))
+        for before, after in zip(prior_rows, appended_rows):
+            self.assertEqual(
+                (before["session"], before["symbol"]),
+                (after["session"], after["symbol"]),
+            )
+            for name in FEATURE_COLUMNS:
+                self.assertEqual(isnan(before[name]), isnan(after[name]))
+                if not isnan(before[name]):
+                    self.assertEqual(before[name], after[name], name)
 
     def test_rejects_missing_membership_session(self):
         membership = {session: ("AAA", "BBB") for session in self.sessions[1:]}

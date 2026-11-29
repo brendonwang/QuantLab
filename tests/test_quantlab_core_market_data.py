@@ -35,6 +35,9 @@ class MarketDataTests(unittest.TestCase):
         self.assertEqual(Universe("core", (Instrument("spy", "S&P 500"),)).name, "core")
         for kwargs in (
             {"open": 0},
+            {"open": None},
+            {"open": float("nan")},
+            {"open": float("inf")},
             {"high": 99},
             {"low": 104},
             {"close": float("nan")},

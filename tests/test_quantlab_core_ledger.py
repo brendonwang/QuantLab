@@ -49,6 +49,30 @@ class PortfolioLedgerTests(unittest.TestCase):
         self.assertEqual(sold.cash, 85.15)
         self.assertEqual(sold.positions["SPY"], 1.5)
 
+    def test_flat_and_ten_percent_price_scenarios_preserve_exact_equity(self):
+        initial_cash = 1000
+        invested = PortfolioLedger(initial_cash).apply_fill(
+            fill("fully-invested", quantity=10, price=100)
+        )
+
+        self.assertEqual(invested.cash, 0)
+        self.assertEqual(invested.equity({"SPY": 100}), initial_cash)
+        appreciated = invested.equity({"SPY": 110})
+        self.assertEqual(appreciated, 1100)
+        self.assertAlmostEqual(appreciated / initial_cash - 1, 0.10)
+
+    def test_unchanged_price_loss_equals_charged_execution_fee(self):
+        initial_cash = 1003.5
+        fee = 3.5
+        invested = PortfolioLedger(initial_cash).apply_fill(
+            fill("fee-bearing", quantity=10, price=100), fee=fee
+        )
+
+        final_equity = invested.equity({"SPY": 100})
+        self.assertEqual(invested.cash, 0)
+        self.assertEqual(final_equity, 1000)
+        self.assertEqual(initial_cash - final_equity, fee)
+
     def test_exact_replay_is_same_ledger_and_conflicting_reuse_fails(self):
         ledger = PortfolioLedger(100).apply_fill(fill())
         self.assertIs(ledger.apply_fill(fill()), ledger)
@@ -94,6 +118,18 @@ class PortfolioLedgerTests(unittest.TestCase):
         self.assertEqual(after.cash, 6)
         self.assertEqual(after.corporate_actions[0].cash_change, 6)
         self.assertEqual(after.equity({"SPY": 49}), before.equity({"SPY": 100}))
+
+    def test_split_only_and_dividend_only_preserve_raw_mark_equity(self):
+        before = PortfolioLedger(0, {"SPY": 3})
+        split = before.apply_corporate_action(action(split_factor=2, dividend_cash=0))
+        self.assertEqual(split.positions["SPY"], 6)
+        self.assertEqual(split.cash, 0)
+        self.assertEqual(split.equity({"SPY": 49}), before.equity({"SPY": 98}))
+
+        ex_dividend = before.apply_corporate_action(action(dividend_cash=1))
+        self.assertEqual(ex_dividend.cash, 3)
+        self.assertEqual(ex_dividend.positions["SPY"], 3)
+        self.assertEqual(ex_dividend.equity({"SPY": 49}), before.equity({"SPY": 50}))
 
     def test_ex_date_buy_is_excluded_after_prior_holdings_receive_split_dividend(self):
         before = PortfolioLedger(100, {"SPY": 2})

@@ -25,6 +25,7 @@ from app.main import (
 )
 from fastapi.testclient import TestClient
 from quantlab_core import (
+    CovarianceEstimate,
     DailyOHLCV,
     OptimizerDiagnostics,
     PreTradeRiskContext,
@@ -830,6 +831,120 @@ class SupervisedPaperSessionTest(unittest.TestCase):
         self.assertTrue(future_queries and historical_queries)
         self.assertTrue(all(end == SIGNAL_SESSION for _, _, end in future_queries))
         self.assertTrue(all(end == SIGNAL_SESSION for _, _, end in historical_queries))
+
+    def test_infeasible_optimizer_fails_closed_before_paper_broker_submission(self):
+        prior_session = previous_xnys_session(SIGNAL_SESSION)
+        warmup_sessions = xnys_sessions(
+            prior_session - timedelta(days=365), SIGNAL_SESSION - timedelta(days=1)
+        )[-200:]
+        membership = {
+            day.isoformat(): ["AAA"] for day in (*warmup_sessions, SIGNAL_SESSION)
+        }
+        response = self.client.patch(
+            f"/api/strategies/{self.strategy['id']}",
+            json={
+                "config": {
+                    "eligibility_source": "infeasible optimizer test universe",
+                    "eligible_symbols_by_session": membership,
+                    "threshold": 0.0,
+                    "max_weight": 0.2,
+                    "allocation_method": "mean_variance",
+                    "risk_aversion": 1.0,
+                    "turnover_penalty": 0.0,
+                }
+            },
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        supervised = self.start_session()
+        engine = _engines[str((Path(self.temp_dir.name) / "quantlab.db").resolve())]
+        bar = DailyOHLCV(
+            "AAA",
+            SIGNAL_SESSION,
+            10,
+            10,
+            10,
+            10,
+            100_000,
+            "Fixture",
+            "local only",
+            corporate_actions_status="verified",
+        )
+
+        class InMemoryMarketDataStore:
+            def __init__(self, _path):
+                pass
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, _exc_type, _exc, _traceback):
+                return False
+
+            def get_daily(self, symbol, start, end):
+                return (bar,) if symbol == "AAA" and start <= SIGNAL_SESSION <= end else ()
+
+        features = main.pl.DataFrame([{"session": SIGNAL_SESSION, "symbol": "AAA"}])
+        predictions = main.pl.DataFrame(
+            [
+                {
+                    "session": SIGNAL_SESSION,
+                    "symbol": "AAA",
+                    "expected_absolute_return_5d": 0.1,
+                    "expected_benchmark_return_5d": 0.01,
+                    "expected_excess_return_5d": 0.09,
+                }
+            ]
+        )
+        event = RebalanceEvent(
+            SIGNAL_SESSION,
+            next_xnys_session(SIGNAL_SESSION),
+            ("AAA",),
+            {"AAA": 0.2},
+            0.8,
+        )
+
+        with (
+            patch("app.main.ParquetMarketDataStore", InMemoryMarketDataStore),
+            patch("app.main.build_point_in_time_features", return_value=features),
+            patch("app.main.momentum_baseline_predictions", return_value=predictions),
+            patch("app.main.build_rebalance_events", return_value=[event]),
+            patch(
+                "app.main.estimate_5d_covariance_with_inputs",
+                return_value=(
+                    CovarianceEstimate(SIGNAL_SESSION, ("AAA",), ((0.01,),)),
+                    (),
+                ),
+            ),
+            patch("app.main.average_daily_dollar_volume", return_value={"AAA": 100_000.0}),
+            patch("app.main._stored_bar_allows_v2_scopes", return_value=True),
+            patch(
+                "app.main.optimize_portfolio",
+                side_effect=RuntimeError(
+                    "portfolio optimization did not reach optimal status: infeasible"
+                ),
+            ) as optimizer,
+            patch("app.main.submit_idempotent_order") as submit_order,
+        ):
+            queued = self.client.post(
+                f"/api/paper-trading/sessions/{supervised['id']}/signals",
+                json={"signal_session": SIGNAL_SESSION.isoformat()},
+            )
+            self.assertEqual(queued.status_code, 202, queued.text)
+            saved = self.wait_for_session(supervised["id"], {"failed"})
+
+        self.assertEqual(optimizer.call_count, 1)
+        submit_order.assert_not_called()
+        self.assertEqual(saved["last_signal_order_ids"], [])
+        target = self.client.get(
+            f"/api/paper-trading/accounts/{self.account['id']}/target"
+        ).json()
+        self.assertEqual(target["status"], "failed")
+        self.assertIsNone(target["weights"])
+        self.assertIsNone(target["cash_weight"])
+        self.assertEqual(target["planned_order_ids"], [])
+        self.assertEqual(target["durable_order_intent_ids"], [])
+        detail = self.client.get(f"/api/paper-trading/accounts/{self.account['id']}").json()
+        self.assertEqual(detail["orders"], [])
 
     def test_stop_cancels_queued_signal_and_rejects_future_signals(self):
         session = self.start_session()

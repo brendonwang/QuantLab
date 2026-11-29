@@ -47,6 +47,10 @@ class SimulatedOrderTests(unittest.TestCase):
     def test_partial_and_unfilled_remainders_respect_volume_cap(self):
         small = SimulatedMarketOrder("small", "SPY", date(2024, 3, 28), "sell", 2.25)
         self.assertEqual(simulate_market_order_fill(small, self.bar).filled_quantity, 2.25)
+        large_sell = SimulatedMarketOrder("large-sell", "SPY", date(2024, 3, 28), "sell", 20.5)
+        capped_sell = simulate_market_order_fill(large_sell, self.bar)
+        self.assertEqual(capped_sell.filled_quantity, 10)
+        self.assertEqual(capped_sell.unfilled_quantity, 10.5)
         zero_volume = DailyOHLCV(
             "SPY", self.bar.session, 101, 104, 100, 103, 0,
             corporate_actions_status="verified",

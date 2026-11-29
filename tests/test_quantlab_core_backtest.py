@@ -166,6 +166,16 @@ class HistoricalBacktestTests(unittest.TestCase):
                 TransactionCostModel(0, 0),
             )
 
+    def test_missing_execution_symbol_bar_cannot_fabricate_an_open_fill(self):
+        signal, execution = date(2024, 4, 1), date(2024, 4, 2)
+        with self.assertRaisesRegex(ValueError, "missing execution bar for SPY"):
+            run_historical_backtest(
+                [bar("SPY", signal), bar("QQQ", execution)],
+                [event(signal, {"SPY": 1})],
+                1000,
+                TransactionCostModel(0, 0),
+            )
+
     def test_volume_cap_and_missing_execution_or_held_bars(self):
         signal, execution, later = (
             date(2024, 4, 1),

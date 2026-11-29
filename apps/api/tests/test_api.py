@@ -9980,6 +9980,16 @@ class ApiTest(unittest.TestCase):
                 409,
                 field,
             )
+            if field == "feature_columns":
+                prediction = self.client.post(
+                    f"/api/models/{artifact_id}/predict",
+                    json={
+                        "as_of": "2025-01-31",
+                        "eligible_symbols": ["AAA"],
+                        "eligibility_source": "schema-mismatch fixture",
+                    },
+                )
+                self.assertEqual(prediction.status_code, 409, field)
 
             with Session(engine) as session:
                 registration = session.get(ModelRegistration, artifact_id)
@@ -10123,6 +10133,33 @@ class ApiTest(unittest.TestCase):
             json={**inference_payload, "as_of": sessions[-1].isoformat()},
         )
         self.assertEqual(mismatch.status_code, 409, mismatch.text)
+
+    def test_local_inference_with_empty_history_returns_clear_safe_error(self):
+        imported = self.client.post(
+            "/api/models/import",
+            content=_valid_model_bundle(),
+            headers={"Content-Type": "application/octet-stream"},
+        )
+        self.assertEqual(imported.status_code, 201, imported.text)
+        artifact_id = imported.json()["artifact_id"]
+        self.assertEqual(
+            self.client.post(f"/api/models/{artifact_id}/register").status_code, 201
+        )
+
+        response = self.client.post(
+            f"/api/models/{artifact_id}/predict",
+            json={
+                "as_of": "2025-01-31",
+                "eligible_symbols": ["AAA"],
+                "eligibility_source": "empty-history fixture",
+            },
+        )
+
+        self.assertEqual(response.status_code, 422, response.text)
+        self.assertEqual(
+            response.json(),
+            {"detail": "complete point-in-time data is unavailable for the requested universe"},
+        )
 
     def test_provider_inference_rejects_consumed_bars_without_v2_local_scopes(self):
         manifest = self._dataset_manifest_v2()
