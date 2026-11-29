@@ -68,7 +68,7 @@ _BAR_FIELDS = {field.name for field in fields(DailyOHLCV)} - {
     "synthetic_provenance_json",
     "retrieved_at",
 }
-_BAR_OPTIONAL_FIELDS = {"synthetic_provenance_json"}
+_BAR_OPTIONAL_FIELDS = {"synthetic_provenance_json", "retrieved_at"}
 _BAR_METADATA_DEFAULTS = {
     "rights_review_json": None,
     "data_origin": "unspecified",

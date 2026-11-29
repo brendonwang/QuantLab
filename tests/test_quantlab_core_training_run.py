@@ -6,7 +6,7 @@ import math
 import tempfile
 import unittest
 from dataclasses import asdict, replace
-from datetime import date
+from datetime import date, datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -559,7 +559,10 @@ class TrainingRunTests(unittest.TestCase):
 
     def test_training_accepts_legacy_bars_and_keeps_review_metadata_out_of_features(self):
         bars_path = self.directory / "bars.parquet"
-        current_bars = pl.read_parquet(bars_path)
+        audit_timestamp = datetime(2026, 11, 28, 19, tzinfo=timezone.utc)
+        current_bars = pl.read_parquet(bars_path).with_columns(
+            pl.lit(audit_timestamp).alias("retrieved_at")
+        )
         current_origin = current_bars["data_origin"][0]
         review = '{"provider":"Tiingo","reviewed_on":"2026-10-17"}'
         for dropped_fields, expected_review, expected_action_status, expected_origin in (
@@ -595,12 +598,14 @@ class TrainingRunTests(unittest.TestCase):
             )
             _, _, bars, _ = _load_training_inputs(_job(manifest), manifest, self.directory)
             self.assertTrue(bars)
+            self.assertTrue(all(bar.retrieved_at == audit_timestamp for bar in bars))
             self.assertTrue(all(bar.data_origin == expected_origin for bar in bars))
             self.assertTrue(all(bar.rights_review_json == expected_review for bar in bars))
             self.assertTrue(
                 all(bar.corporate_actions_status == expected_action_status for bar in bars)
             )
         self.assertNotIn("rights_review_json", FEATURE_COLUMNS)
+        self.assertNotIn("retrieved_at", FEATURE_COLUMNS)
 
     def test_training_validates_new_per_bar_review_metadata(self):
         review = '{"plan_tier":"Team","provider":"Tiingo","reviewed_on":"2026-10-17"}'
