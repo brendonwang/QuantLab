@@ -4,6 +4,14 @@ This tracker preserves the original 92 task IDs and requirements. Check a task o
 
 **Execution allocation (D-001):** Write and manage code and Git on the Mac. Use free Colab for substantial compute, Linux integration/browser checks, and compatible production builds. The production application runs fully locally on the Mac; macOS ARM64 CI and targeted Mac acceptance verify compatibility. Do not use paid infrastructure. This supersedes only the brief's earlier Colab-only development allocation; the 92 task requirements remain in force.
 
+## Documentation checkpoint — 2026-11-28 provider and release instructions
+
+Exact documentation SHAs: Alpaca feed clarification `881943e3871eb21c31adf3889e046fb01083fd97`; release instruction corrections `e4c248413cfb6aa5abc6ae3ecba7236acbb86dd8` (based on `881943e3871eb21c31adf3889e046fb01083fd97`). The change planner classified the README revision as docs-only; `git diff --check 881943e3871eb21c31adf3889e046fb01083fd97...e4c248413cfb6aa5abc6ae3ecba7236acbb86dd8` passed.
+
+- D-040 records that Alpaca's current historical-data guide and Market Data FAQ conflict on historical SIP availability; account entitlement, retention, derived-artifact, and Colab-processing rights remain unresolved.
+- The existing READMEs now invoke the Python validators/runners through `uv`, include the validator's export-directory argument, and state that the Mac release verifier needs a free `QUANTLAB_TEST_PORT` (default `8765`). No new architecture document was added.
+- All 92 task IDs and statuses are unchanged. The docs-only plan leaves other release gates pending.
+
 ## Verification checkpoint — 2026-11-28 focused frontend and workflow corrections
 
 Exact committed source SHA `6106ebbc8968a9926416955df7b8968194f8738b`; change plan from `d7cc103b57395217a1c3333487a04ae1a0005b4b` selected `frontend, backend`. Local macOS ARM64, Python 3.12.10, Node 24.6.0.
