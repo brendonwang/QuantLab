@@ -113,6 +113,57 @@ class ColabNotebookSetupTests(unittest.TestCase):
         )
         self.assertLess(advance.index("colab_userdata.get("), advance.index("fetched = sp.run("))
 
+    def test_checkout_advance_clears_token_when_askpass_setup_fails(self):
+        advance = notebook_cell_source("a1f58cdbff034a5f")
+        cleanup = next(
+            node
+            for node in ast.walk(ast.parse(advance))
+            if isinstance(node, ast.Try)
+            and any(
+                isinstance(child, ast.Call)
+                and isinstance(child.func, ast.Attribute)
+                and isinstance(child.func.value, ast.Name)
+                and child.func.value.id == "askpass"
+                and child.func.attr == "unlink"
+                for statement in node.finalbody
+                for child in ast.walk(statement)
+            )
+        )
+        module = ast.fix_missing_locations(ast.Module(body=[cleanup], type_ignores=[]))
+        token_value = "test-only-canary"
+
+        def namespace():
+            return {
+                "token": None,
+                "askpass": None,
+                "git_env": None,
+                "colab_userdata": SimpleNamespace(get=lambda _name: token_value),
+                "os": os,
+                "tempfile": tempfile,
+                "Path": Path,
+            }
+
+        with self.subTest(failure="temporary-file creation"):
+            values = namespace()
+            with patch.object(tempfile, "mkstemp", side_effect=OSError("create failed")):
+                with self.assertRaisesRegex(OSError, "create failed"):
+                    exec(compile(module, "<askpass cleanup harness>", "exec"), values)
+            self.assertIsNone(values["token"])
+
+        with tempfile.TemporaryDirectory() as directory:
+            askpass = Path(directory) / "askpass"
+            askpass.write_text("temporary helper", encoding="utf-8")
+            values = namespace()
+            with (
+                self.subTest(failure="descriptor close"),
+                patch.object(tempfile, "mkstemp", return_value=(7, str(askpass))),
+                patch.object(os, "close", side_effect=OSError("close failed")),
+            ):
+                with self.assertRaisesRegex(OSError, "close failed"):
+                    exec(compile(module, "<askpass cleanup harness>", "exec"), values)
+            self.assertIsNone(values["token"])
+            self.assertFalse(askpass.exists())
+
     def test_notebook_identity_rejects_invalid_sha_before_git(self):
         verify = runpy.run_path(str(NOTEBOOK.parents[1] / "scripts/colab_notebook_source.py"))[
             "verify_notebook_source"
