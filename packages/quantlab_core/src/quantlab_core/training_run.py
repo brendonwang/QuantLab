@@ -271,7 +271,7 @@ def run_training_job(
     dataset_manifest: bytes,
     dataset_directory: str | Path,
     *,
-    source_revision: str | None = None,
+    source_revision: str,
 ) -> tuple[bytes, bytes]:
     """Train on development data only and return a model bundle and result JSON."""
     source_revision = validate_source_revision(source_revision)

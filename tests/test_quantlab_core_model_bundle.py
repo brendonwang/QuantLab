@@ -6,6 +6,7 @@ import tempfile
 import unittest
 import zipfile
 from datetime import date
+from functools import partial
 from pathlib import Path
 from unittest.mock import patch
 
@@ -16,11 +17,13 @@ from quantlab_core import (
     LightGBMRegressor,
     ModelBundleStore,
     RidgeRegressor,
-    export_model_bundle,
     load_model_bundle,
     make_training_job_bundle,
 )
+from quantlab_core import export_model_bundle as _export_model_bundle
 from quantlab_core.calendar import xnys_sessions
+
+export_model_bundle = partial(_export_model_bundle, source_revision="a" * 40)
 
 
 def features(rows: int = 12) -> pl.DataFrame:
@@ -151,6 +154,16 @@ def training_job(model_config: dict) -> bytes:
 
 
 class ModelBundleTests(unittest.TestCase):
+    def test_export_requires_a_source_revision(self) -> None:
+        model = RidgeRegressor().fit(features(), np.linspace(-0.02, 0.03, 12))
+        with self.assertRaisesRegex(TypeError, "source_revision"):
+            _export_model_bundle(
+                model,
+                features().tail(2),
+                training_job=training_job({"type": "ridge", "alpha": 1.0}),
+                validation_mse=0.0,
+            )
+
     def test_rejects_excess_zip_members_before_zipfile_parsing(self) -> None:
         zip64_end = bytearray(56)
         zip64_end[:4] = b"PK\x06\x06"

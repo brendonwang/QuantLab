@@ -7,6 +7,7 @@ import tempfile
 import unittest
 from dataclasses import asdict, replace
 from datetime import date, datetime, timezone
+from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -21,17 +22,19 @@ from quantlab_core import (
     make_training_dataset_manifest,
     make_training_job_bundle,
     run_hyperparameter_search,
-    run_training_job,
     run_walk_forward_comparison,
     synthetic_daily_bars,
     xnys_sessions,
 )
+from quantlab_core import run_training_job as _run_training_job
 from quantlab_core.training_job import ALPACA_RETRIEVAL, SYNTHETIC_RETRIEVAL
 from quantlab_core.training_run import (
     _load_dataset_manifest,
     _load_training_inputs,
     _training_validation_partitions,
 )
+
+run_training_job = partial(_run_training_job, source_revision="a" * 40)
 
 WORKFLOWS_SPEC = importlib.util.spec_from_file_location(
     "colab_workflows", Path(__file__).resolve().parents[1] / "scripts" / "colab_workflows.py"
@@ -547,6 +550,10 @@ class TrainingRunTests(unittest.TestCase):
                 missing_adjustment_manifest,
                 self.directory,
             )
+
+    def test_training_requires_a_source_revision(self):
+        with self.assertRaisesRegex(TypeError, "source_revision"):
+            _run_training_job(_job(self.manifest), self.manifest, self.directory)
 
     def test_training_rejects_a_non_full_source_revision_before_reading_data(self):
         with self.assertRaisesRegex(ValueError, "full lowercase Git SHA"):

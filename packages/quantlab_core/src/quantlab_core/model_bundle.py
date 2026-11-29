@@ -37,10 +37,8 @@ _SHA256 = re.compile(r"^[0-9a-f]{64}$")
 _SOURCE_REVISION = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
 
 
-def validate_source_revision(source_revision: str | None) -> str | None:
-    """Validate an optional full Git object ID supplied by the execution wrapper."""
-    if source_revision is None:
-        return None
+def validate_source_revision(source_revision: str) -> str:
+    """Validate the full Git object ID bound to a newly exported model."""
     if not isinstance(source_revision, str) or not _SOURCE_REVISION.fullmatch(source_revision):
         raise ValueError("source_revision must be a full lowercase Git SHA")
     return source_revision
@@ -100,7 +98,7 @@ def export_model_bundle(
     training_job: bytes,
     validation_mse: float,
     model_version: str = "1",
-    source_revision: str | None = None,
+    source_revision: str,
 ) -> bytes:
     """Serialize a fitted model and a small prediction-parity sample."""
     if not isinstance(model, (RidgeRegressor, LightGBMRegressor)):
