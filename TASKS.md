@@ -4,6 +4,17 @@ This tracker preserves the original 92 task IDs and requirements. Check a task o
 
 **Execution allocation (D-001):** Write and manage code and Git on the Mac. Use free Colab for substantial compute, Linux integration/browser checks, and compatible production builds. The production application runs fully locally on the Mac; macOS ARM64 CI and targeted Mac acceptance verify compatibility. Do not use paid infrastructure. This supersedes only the brief's earlier Colab-only development allocation; the 92 task requirements remain in force.
 
+## Verification checkpoint — 2026-11-28 Alpaca paper-order freshness
+
+Exact implementation SHA `92bea37e6add7879d0eb7b3dcdacc5fb462a96ae`.
+
+- Serial focused Python checks passed **63 tests** (346 deselected). The existing `exchange_calendars` NumPy timedelta deprecation warning remains.
+- Focused stale-bar UI tests passed **9 tests**; `pnpm web:typecheck`, scoped Ruff, and `git show --check` passed.
+- `scripts/verify_macos_arm64.py --source-sha 92bea37e6add7879d0eb7b3dcdacc5fb462a96ae` passed model load/inference, optimizer, SQLite, DuckDB/Parquet, local API startup, persistence, and shutdown. Synthetic/local fixtures only; no provider calls or external orders.
+- This change requires verified same-session Alpaca reference bars before paper-order submission. The local simulated replay/backtest path is unchanged. No task ID or backlog status was changed.
+
+**Pending:** Current-SHA Colab/Linux checks and integration tests, static frontend build/export, targeted and full browser checks, the full serial pytest suite with `--durations=20`, full Ruff, synthetic historical backtest, separate clean-runtime setup, included-quota macOS ARM64 CI, and packaged Mac browser acceptance. Provider rights remain separately unresolved; this is not live-market or performance evidence.
+
 ## Documentation checkpoint — 2026-11-28 provider and release instructions
 
 Exact documentation SHAs: Alpaca feed clarification `881943e3871eb21c31adf3889e046fb01083fd97`; release instruction corrections `e4c248413cfb6aa5abc6ae3ecba7236acbb86dd8` (based on `881943e3871eb21c31adf3889e046fb01083fd97`). The change planner classified the README revision as docs-only; `git diff --check 881943e3871eb21c31adf3889e046fb01083fd97...e4c248413cfb6aa5abc6ae3ecba7236acbb86dd8` passed.
