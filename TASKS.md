@@ -11,6 +11,7 @@ Exact implementation SHA `92bea37e6add7879d0eb7b3dcdacc5fb462a96ae`.
 - Serial focused Python checks passed **63 tests** (346 deselected). The existing `exchange_calendars` NumPy timedelta deprecation warning remains.
 - Focused stale-bar UI tests passed **9 tests**; `pnpm web:typecheck`, scoped Ruff, and `git show --check` passed.
 - `scripts/verify_macos_arm64.py --source-sha 92bea37e6add7879d0eb7b3dcdacc5fb462a96ae` passed model load/inference, optimizer, SQLite, DuckDB/Parquet, local API startup, persistence, and shutdown. Synthetic/local fixtures only; no provider calls or external orders.
+- The fixture browser runner preflight at docs-only HEAD `36b239e08f663d3ea8396e99710e22d21537ffb5` stopped because the required matching static-export source marker was absent; it did not execute fixture tests. The matching Colab export/browser check remains pending.
 - This change requires verified same-session Alpaca reference bars before paper-order submission. The local simulated replay/backtest path is unchanged. No task ID or backlog status was changed.
 
 **Pending:** Current-SHA Colab/Linux checks and integration tests, static frontend build/export, targeted and full browser checks, the full serial pytest suite with `--durations=20`, full Ruff, synthetic historical backtest, separate clean-runtime setup, included-quota macOS ARM64 CI, and packaged Mac browser acceptance. Provider rights remain separately unresolved; this is not live-market or performance evidence.
