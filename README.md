@@ -60,6 +60,8 @@ Stopping waits for an active backtest or market-data ingestion to finish before 
 
 For staged Mac release checks, use the export produced from the same committed source revision. Download the ZIP and matching JSON receipt directly from Colab (or from Drive if you explicitly opted in), then verify and stage them together:
 
+The release verifier uses port `8765` by default and exits without starting or stopping any process if that port is occupied. Set `QUANTLAB_TEST_PORT` to a free port before the command if needed.
+
 ```sh
 export_dir="/tmp/quantlab-static-export-<source-sha>"
 python3 scripts/import_colab_static_export.py \
