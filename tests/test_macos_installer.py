@@ -244,9 +244,10 @@ class MacOSInstallerTests(unittest.TestCase):
             'if ! cmp -s "$STATIC_EXPORT/index.html" "$TEST_ROOT/index.html"; then'
         )
         asset_check = source.index(
-            'python3 "$ROOT/scripts/verify_macos_static_assets.py" '
+            '"$UV_PYTHON" "$ROOT/scripts/verify_macos_static_assets.py" '
         )
         self.assertLess(homepage, asset_check)
+        self.assertNotIn('python3 "$ROOT/scripts/verify_macos_static_assets.py" ', source)
 
     def test_release_acceptance_uses_a_validated_isolated_test_port(self):
         source = RELEASE_SCRIPT.read_text(encoding="utf-8")
