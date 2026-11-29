@@ -4,6 +4,16 @@ This tracker preserves the original 92 task IDs and requirements. Check a task o
 
 **Execution allocation (D-001):** Write and manage code and Git on the Mac. Use free Colab for substantial compute, Linux integration/browser checks, and compatible production builds. The production application runs fully locally on the Mac; macOS ARM64 CI and targeted Mac acceptance verify compatibility. Do not use paid infrastructure. This supersedes only the brief's earlier Colab-only development allocation; the 92 task requirements remain in force.
 
+## Verification checkpoint — 2026-11-28 focused frontend and workflow corrections
+
+Exact committed source SHA `6106ebbc8968a9926416955df7b8968194f8738b`; change plan from `d7cc103b57395217a1c3333487a04ae1a0005b4b` selected `frontend, backend`. Local macOS ARM64, Python 3.12.10, Node 24.6.0.
+
+- Fixed Market Data chart label overlap, blank Backtesting error messages, credentials remaining in Settings drafts after successful Keychain clear, Research / Models derived metrics shown with incomplete/nonaffirmative/unknown rights, clean-Colab preflight detection of sibling Git checkouts, and training-job validation that omitted manifest binding and Colab rights checks.
+- Focused local Node suites passed **106 tests** across Backtesting, Market Data, Research / Models, and Settings. Focused Colab workflow suites passed **87 tests** (`test_colab_notebook_setup.py` and `test_colab_workflows.py`). Web typecheck, scoped Ruff for the changed Colab script/notebook, and committed diff check passed. Pytest reported existing NumPy timedelta deprecation warnings from `exchange_calendars`.
+- `scripts/verify_macos_arm64.py --source-sha 6106ebbc8968a9926416955df7b8968194f8738b` passed the simulated-paper lifecycle, optimizer, model load/inference, shared core, SQLite, DuckDB/Parquet, stored-market search, API startup, persistence, and shutdown. Synthetic/local fixtures only; no provider calls or external orders.
+
+**Pending:** Current-SHA free-Colab Node 22.14/frontend/Linux workflow checks, static build/export, targeted and full browser checks, full serial `pytest --durations=20` profile, full Ruff, deterministic synthetic historical backtest, separate clean-runtime setup, included-quota ARM64 CI, and packaged Mac browser acceptance. Provider rights remain separately unresolved; no task is marked complete.
+
 ## Verification checkpoint — 2026-11-28 exact latest-source checks
 
 Exact pushed source SHA `6390d2dd9ddfb4f656357fc14b3d79143320c25c`; macOS ARM64, Python 3.12.10.
