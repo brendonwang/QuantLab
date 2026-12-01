@@ -500,6 +500,30 @@ class ColabBrowserSmokeTests(unittest.TestCase):
                     expected,
                 )
 
+    def test_synthetic_output_availability_tracks_manifest_generation(self):
+        for module in (SMOKE, TARGETED):
+            with self.subTest(module=module.__name__):
+                current = module._expected_synthetic_availability(
+                    {"availability": module._SYNTHETIC_AVAILABILITY}
+                )
+                module._validate_synthetic_output_availability(
+                    {"availability": current}, current, "synthetic training result"
+                )
+                with self.assertRaisesRegex(
+                    ValueError, "availability declaration is required"
+                ):
+                    module._validate_synthetic_output_availability(
+                        {}, current, "synthetic training result"
+                    )
+
+                legacy = module._expected_synthetic_availability({})
+                module._validate_synthetic_output_availability(
+                    {}, legacy, "legacy training result"
+                )
+                module._validate_synthetic_output_availability(
+                    {"availability": legacy}, legacy, "legacy training result"
+                )
+
     def test_synthetic_model_smoke_archive_loader_rejects_mismatches_and_malformed_members(self):
         source_revision = "b" * 40
         cases = (

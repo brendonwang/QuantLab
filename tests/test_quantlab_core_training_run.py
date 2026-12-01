@@ -197,6 +197,53 @@ class TrainingRunTests(unittest.TestCase):
             json.loads(manifest)["availability"],
         )
 
+    def test_reconstructed_availability_reaches_search_and_walk_forward_reports(self):
+        availability = {
+            "status": "reconstructed_assumption",
+            "basis": "caller_supplied_assumption",
+            "assumption": "bars assumed available at each signal close",
+        }
+        manifest = json.loads(self.manifest)
+        manifest["availability"] = availability
+        manifest_bytes = (
+            json.dumps(manifest, sort_keys=True, separators=(",", ":")) + "\n"
+        ).encode()
+        job_bundle = _job(manifest_bytes)
+
+        search = json.loads(
+            run_hyperparameter_search(
+                job_bundle, manifest_bytes, self.directory, [{"alpha": 1.0}]
+            )
+        )
+        comparison = json.loads(
+            run_walk_forward_comparison(job_bundle, manifest_bytes, self.directory)
+        )
+
+        self.assertEqual(search["availability"], availability)
+        self.assertEqual(comparison["availability"], availability)
+
+    def test_dataset_loader_rejects_malformed_or_provider_mismatched_availability(self):
+        for availability in (
+            {
+                "status": "reconstructed_assumption",
+                "basis": "caller_supplied_assumption",
+            },
+            {
+                "status": "unavailable",
+                "basis": "synthetic_data_has_no_provider_availability",
+            },
+        ):
+            with self.subTest(availability=availability):
+                manifest = json.loads(self.manifest)
+                manifest["availability"] = availability
+                manifest_bytes = (
+                    json.dumps(manifest, sort_keys=True, separators=(",", ":")) + "\n"
+                ).encode()
+                with self.assertRaisesRegex(
+                    ValueError, "tiingo dataset availability declaration is invalid"
+                ):
+                    _load_dataset_manifest(manifest_bytes, json.loads(_job(manifest_bytes)))
+
     def test_manifest_writer_rejects_non_boolean_new_rights_scopes(self):
         base = {
             "provider": "tiingo",

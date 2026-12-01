@@ -70,7 +70,9 @@ def _validate_synthetic_output_availability(
     payload: dict[str, object], expected: dict[str, str], label: str
 ) -> None:
     if "availability" not in payload:
-        return
+        if expected == _LEGACY_UNKNOWN_AVAILABILITY:
+            return
+        raise ValueError(f"{label} availability declaration is required")
     availability = payload["availability"]
     if availability not in (_LEGACY_UNKNOWN_AVAILABILITY, _SYNTHETIC_AVAILABILITY):
         raise ValueError(f"{label} availability declaration is invalid")

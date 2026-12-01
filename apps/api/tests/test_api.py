@@ -2095,7 +2095,7 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(missing_manifest.status_code, 409)
 
     def test_training_result_import_validates_linkage_and_is_idempotent(self):
-        _, bundle, result = self._training_result_fixture()
+        manifest, bundle, result = self._training_result_fixture()
         imported_bundle = self.client.post(
             "/api/models/import",
             content=bundle,
@@ -2106,6 +2106,7 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(first.status_code, 201, first.text)
         self.assertEqual(first.json()["verification_status"], "unverified")
         self.assertEqual(first.json()["data_provider"], "tiingo")
+        self.assertEqual(first.json()["availability"], manifest["availability"])
         self.assertEqual(first.json()["artifact_id"], imported_bundle.json()["artifact_id"])
         duplicate = self.client.post("/api/training-results/import", json=result)
         self.assertEqual(duplicate.status_code, 200)
