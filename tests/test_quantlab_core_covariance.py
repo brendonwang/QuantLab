@@ -129,7 +129,7 @@ def test_raw_fallback_requires_neutral_actions_and_mixed_prices_rejected():
         estimate_5d_covariance(mixed, expected)
 
 
-def test_unverified_snapshot_blocks_raw_covariance_but_not_fully_adjusted_prices():
+def test_unverified_snapshot_blocks_covariance_for_raw_and_adjusted_prices():
     sessions = xnys_sessions(date(2020, 1, 1), date(2026, 1, 1))
     as_of = sessions[-1]
     expected = ExpectedReturns(as_of, {"AAA": 0.01})
@@ -141,7 +141,8 @@ def test_unverified_snapshot_blocks_raw_covariance_but_not_fully_adjusted_prices
     adjusted_bars = [
         replace(bar, corporate_actions_status="snapshot") for bar in bars_for(sessions, ("AAA",))
     ]
-    assert estimate_5d_covariance(adjusted_bars, expected).symbols == ("AAA",)
+    with pytest.raises(ValueError, match="verified corporate actions"):
+        estimate_5d_covariance(adjusted_bars, expected)
 
 
 def test_single_symbol_oas_uses_population_variance_of_non_overlapping_returns():

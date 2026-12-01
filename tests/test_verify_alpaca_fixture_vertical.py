@@ -53,6 +53,31 @@ class AlpacaFixtureVerticalTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "clean tracked source checkout"):
                 RUNNER.require_clean_tracked_worktree()
 
+    def test_fixture_runner_binds_source_revision_to_full_checkout_head(self):
+        source_sha = "a" * 40
+        with patch.object(
+            RUNNER.subprocess,
+            "run",
+            return_value=SimpleNamespace(stdout=f"{source_sha}\n"),
+        ) as run:
+            self.assertEqual(RUNNER.checked_out_source_sha(), source_sha)
+
+        run.assert_called_once_with(
+            ["git", "rev-parse", "HEAD"],
+            cwd=RUNNER.ROOT,
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+
+        with patch.object(
+            RUNNER.subprocess,
+            "run",
+            return_value=SimpleNamespace(stdout="a" * 39),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "full Git SHA"):
+                RUNNER.checked_out_source_sha()
+
     def test_fixture_runner_requires_static_export_bound_to_checkout_sha(self):
         source_sha = "a" * 40
         with tempfile.TemporaryDirectory() as temporary:

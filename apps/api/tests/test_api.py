@@ -5593,45 +5593,64 @@ class ApiTest(unittest.TestCase):
             {"detail": "market-data review does not affirm local visualization"},
         )
 
-    def test_fixture_only_alpaca_v1_bars_stay_out_of_read_and_search_routes(self):
-        review = json.loads(ALPACA_REVIEW)
-        for field in (
-            "local_retention_allowed",
-            "derived_artifacts_allowed",
-            "cloud_processing_allowed",
-        ):
-            review[field] = False
-        bar = DailyOHLCV(
-            "FIXTURE",
-            date(2024, 1, 2),
-            10,
-            12,
-            9,
-            11,
-            100,
-            "Alpaca",
-            _alpaca_provenance_label("iex", "all"),
-            rights_review_json=json.dumps(review, sort_keys=True, separators=(",", ":")),
-            data_origin="provider_api",
+    def test_fixture_only_v1_bars_stay_out_of_read_and_search_routes(self):
+        rows = (
+            (
+                "FIXTUREA",
+                "Alpaca",
+                _alpaca_provenance_label("iex", "all"),
+                ALPACA_REVIEW,
+            ),
+            ("FIXTURET", "Tiingo", "fixture", TIINGO_REVIEW),
         )
+        bars = []
+        for symbol, provider, license_, review_json in rows:
+            review = json.loads(review_json)
+            for field in (
+                "local_retention_allowed",
+                "derived_artifacts_allowed",
+                "cloud_processing_allowed",
+            ):
+                review[field] = False
+            bars.append(
+                DailyOHLCV(
+                    symbol,
+                    date(2024, 1, 2),
+                    10,
+                    12,
+                    9,
+                    11,
+                    100,
+                    provider,
+                    license_,
+                    rights_review_json=json.dumps(
+                        review, sort_keys=True, separators=(",", ":")
+                    ),
+                    data_origin="provider_api",
+                )
+            )
+        bars = tuple(bars)
         database = Path(self.temp_dir.name) / "market-data" / "market.duckdb"
         with ParquetMarketDataStore(database) as store:
-            store.put((bar,))
+            store.put(bars)
 
-        history = self.client.get(
-            "/api/market-data/FIXTURE?start=2024-01-02&end=2024-01-02"
-        )
-        quality = self.client.get(
-            "/api/market-data/FIXTURE/quality?start=2024-01-02&end=2024-01-02"
-        )
-        self.assertEqual(history.status_code, 403, history.text)
-        self.assertEqual(quality.status_code, 403, quality.text)
+        for bar in bars:
+            with self.subTest(provider=bar.provider):
+                history = self.client.get(
+                    f"/api/market-data/{bar.symbol}?start=2024-01-02&end=2024-01-02"
+                )
+                quality = self.client.get(
+                    f"/api/market-data/{bar.symbol}/quality?start=2024-01-02&end=2024-01-02"
+                )
+                self.assertEqual(history.status_code, 403, history.text)
+                self.assertEqual(quality.status_code, 403, quality.text)
         self.assertEqual(self.client.get("/api/market-data/search?q=fixture").json(), [])
         with ParquetMarketDataStore(database) as store:
-            self.assertEqual(
-                store.get_daily("FIXTURE", date(2024, 1, 2), date(2024, 1, 2)),
-                (bar,),
-            )
+            for bar in bars:
+                self.assertEqual(
+                    store.get_daily(bar.symbol, date(2024, 1, 2), date(2024, 1, 2)),
+                    (bar,),
+                )
         engine = main._ensure_database(Settings(Path(self.temp_dir.name)))
         with Session(engine) as session:
             self.assertEqual(session.scalars(select(MarketDataIngestionJob)).all(), [])
@@ -5812,7 +5831,18 @@ class ApiTest(unittest.TestCase):
 
     def test_market_data_ingest_mocked_and_missing_token(self):
         token = "private-test-token"
-        bar = DailyOHLCV("SPY", date(2024, 1, 2), 10, 12, 9, 11, 100, "Mock", "local")
+        bar = DailyOHLCV(
+            "SPY",
+            date(2024, 1, 2),
+            10,
+            12,
+            9,
+            11,
+            100,
+            "Tiingo",
+            "Tiingo EOD API; rights depend on plan and remain unverified",
+            data_origin="provider_api",
+        )
         with patch.dict(os.environ, {"TIINGO_API_TOKEN": token}):
             os.environ.pop("TIINGO_RIGHTS_REVIEW_JSON", None)
             with (
@@ -5829,6 +5859,9 @@ class ApiTest(unittest.TestCase):
                 )
                 blocked_provider.assert_not_called()
                 get_credential.assert_not_called()
+                self.assertEqual(
+                    self.client.get("/api/market-data/ingestions/1").status_code, 404
+                )
             self.assertEqual(blocked.status_code, 503)
             self.assertIn("must permit persistent", blocked.text)
 
@@ -5925,10 +5958,22 @@ class ApiTest(unittest.TestCase):
 
         with patch.dict(os.environ, {}, clear=False):
             os.environ.pop("TIINGO_API_TOKEN", None)
-            os.environ["TIINGO_RIGHTS_REVIEW_JSON"] = TIINGO_REVIEW
-            missing = self.client.post(
-                "/api/market-data/SPY/ingest?start=2024-01-01&end=2024-01-03&provider=tiingo"
-            )
+            os.environ["TIINGO_RIGHTS_REVIEW_JSON"] = TIINGO_REVIEW_V2
+            with (
+                patch("app.main.get_credential", return_value=None) as get_credential,
+                patch("app.main.TiingoMarketDataProvider") as missing_provider,
+            ):
+                missing = self.client.post(
+                    "/api/market-data/SPY/ingest?start=2024-01-01&end=2024-01-03&provider=tiingo"
+                )
+                get_credential.assert_called_once_with("TIINGO_API_TOKEN")
+                missing_provider.assert_not_called()
+                self.assertEqual(
+                    self.client.get(
+                        f"/api/market-data/ingestions/{payload['id'] + 1}"
+                    ).status_code,
+                    404,
+                )
         self.assertEqual(missing.status_code, 503)
         self.assertNotIn(token, missing.text)
 
@@ -6122,14 +6167,58 @@ class ApiTest(unittest.TestCase):
             alpaca_provider.assert_not_called()
             tiingo_provider.assert_not_called()
 
-        with patch.dict(
-            os.environ,
-            {"ALPACA_MARKET_DATA_RIGHTS_REVIEW_JSON": ALPACA_REVIEW_V2},
-            clear=True,
-        ), patch("app.main.get_credential", return_value=None):
+        nonaffirmative_review = json.loads(ALPACA_REVIEW_V2)
+        nonaffirmative_review["local_retention_allowed"] = False
+        with (
+            patch.dict(
+                os.environ,
+                {
+                    "QUANTLAB_DATA_DIR": self.temp_dir.name,
+                    "ALPACA_MARKET_DATA_RIGHTS_REVIEW_JSON": json.dumps(
+                        nonaffirmative_review,
+                        sort_keys=True,
+                        separators=(",", ":"),
+                    ),
+                },
+                clear=True,
+            ),
+            patch("app.main.get_credential") as denied_credential,
+            patch("app.main.AlpacaMarketDataProvider") as denied_alpaca,
+            patch("app.main.TiingoMarketDataProvider") as denied_tiingo,
+        ):
+            nonaffirmative = self.client.post(
+                "/api/market-data/SPY/ingest?start=2024-01-01&end=2024-01-03"
+            )
+            self.assertEqual(nonaffirmative.status_code, 503)
+            denied_credential.assert_not_called()
+            denied_alpaca.assert_not_called()
+            denied_tiingo.assert_not_called()
+            self.assertEqual(
+                self.client.get("/api/market-data/ingestions/1").status_code, 404
+            )
+
+        with (
+            patch.dict(
+                os.environ,
+                {
+                    "QUANTLAB_DATA_DIR": self.temp_dir.name,
+                    "ALPACA_MARKET_DATA_RIGHTS_REVIEW_JSON": ALPACA_REVIEW_V2,
+                },
+                clear=True,
+            ),
+            patch("app.main.get_credential", return_value=None) as missing_credential,
+            patch("app.main.AlpacaMarketDataProvider") as missing_keys_alpaca,
+            patch("app.main.TiingoMarketDataProvider") as missing_keys_tiingo,
+        ):
             missing_keys = self.client.post(
                 "/api/market-data/SPY/ingest?start=2024-01-01&end=2024-01-03"
             )
+            self.assertEqual(missing_credential.call_count, 2)
+            self.assertEqual(
+                self.client.get("/api/market-data/ingestions/1").status_code, 404
+            )
+            missing_keys_alpaca.assert_not_called()
+            missing_keys_tiingo.assert_not_called()
         self.assertEqual(missing_keys.status_code, 503)
         self.assertIn("provider is not configured", missing_keys.text)
 

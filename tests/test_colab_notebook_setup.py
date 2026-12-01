@@ -492,6 +492,13 @@ class ColabNotebookSetupTests(unittest.TestCase):
                 index = json.loads(archive.read("index.json"))
                 archived_files = {record["file"] for record in index["records"]}
                 self.assertTrue({path.name for path in log_paths} <= archived_files)
+                for record in index["records"]:
+                    member = f"{record['source_sha']}/{record['file']}"
+                    with self.subTest(file=record["file"]):
+                        self.assertEqual(
+                            record["sha256"],
+                            hashlib.sha256(archive.read(member)).hexdigest(),
+                        )
                 self.assertIn(previous.name, archived_files)
                 self.assertEqual(index["run_ids"], [previous_id, run_id])
                 self.assertIsNone(index["run_id"])
@@ -2178,7 +2185,7 @@ class ColabNotebookSetupTests(unittest.TestCase):
             "tests/test_quantlab_core_features.py::PointInTimeFeaturesTests::"
             "test_raw_features_reject_unverified_action_snapshot",
             "tests/test_quantlab_core_covariance.py::"
-            "test_unverified_snapshot_blocks_raw_covariance_but_not_fully_adjusted_prices",
+            "test_unverified_snapshot_blocks_covariance_for_raw_and_adjusted_prices",
             "tests/test_quantlab_core_ingestion.py::"
             "test_alpaca_action_without_matching_bar_preserves_existing_snapshot",
             "tests/test_quantlab_core_ingestion.py::"
