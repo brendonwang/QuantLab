@@ -319,6 +319,101 @@ def _safe_label(value: object, name: str) -> str:
     return value
 
 
+def _is_aware_iso_datetime(value: str) -> bool:
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError:
+        return False
+    return parsed.tzinfo is not None and parsed.utcoffset() is not None
+
+
+def _normalize_data_availability(
+    value: Mapping[str, object] | None,
+) -> dict[str, object] | None:
+    if value is None:
+        return None
+    if not isinstance(value, Mapping) or any(not isinstance(key, str) for key in value):
+        raise ValueError("data_availability must be an object")
+    allowed_fields = {
+        "status",
+        "basis",
+        "signal_cutoff",
+        "receipt_lineage_sha256",
+        "assumption",
+    }
+    if not {"status", "basis"} <= set(value) or set(value) - allowed_fields:
+        raise ValueError("data_availability fields are invalid")
+    try:
+        normalized = json.loads(_canonical(value))
+    except (TypeError, ValueError):
+        raise ValueError("data_availability is not valid JSON") from None
+    if not isinstance(normalized, dict):
+        raise ValueError("data_availability must be an object")
+
+    statuses = {
+        "observed_receipt",
+        "reconstructed_assumption",
+        "unknown",
+        "synthetic_only_not_market_evidence",
+    }
+    status = normalized["status"]
+    if not isinstance(status, str) or status not in statuses:
+        raise ValueError("data_availability status is invalid")
+    try:
+        normalized["basis"] = _safe_label(normalized["basis"], "data availability basis")
+    except ValueError:
+        raise ValueError("data_availability basis is invalid") from None
+
+    if "signal_cutoff" in normalized:
+        cutoff = normalized["signal_cutoff"]
+        is_local_time = isinstance(cutoff, str) and re.fullmatch(
+            r"(?:[01]\d|2[0-3]):[0-5]\d America/New_York", cutoff
+        )
+        is_iso_datetime = isinstance(cutoff, str) and _is_aware_iso_datetime(
+            cutoff[:-1] + "+00:00" if cutoff.endswith("Z") else cutoff
+        )
+        if not is_local_time and not is_iso_datetime:
+            raise ValueError("data_availability signal_cutoff is invalid")
+    elif status in {"observed_receipt", "reconstructed_assumption"}:
+        raise ValueError("data_availability signal_cutoff is required")
+
+    if "receipt_lineage_sha256" in normalized and (
+        not isinstance(normalized["receipt_lineage_sha256"], str)
+        or not re.fullmatch(r"[0-9a-f]{64}", normalized["receipt_lineage_sha256"])
+    ):
+        raise ValueError("data_availability receipt_lineage_sha256 is invalid")
+    if "assumption" in normalized:
+        assumption = normalized["assumption"]
+        if (
+            not isinstance(assumption, str)
+            or not assumption.strip()
+            or len(assumption) > 256
+            or "\n" in assumption
+            or "\r" in assumption
+        ):
+            raise ValueError("data_availability assumption is invalid")
+        normalized["assumption"] = assumption.strip()
+
+    if status == "observed_receipt" and (
+        "receipt_lineage_sha256" not in normalized or "assumption" in normalized
+    ):
+        raise ValueError("data_availability status policy is contradictory")
+    if status == "reconstructed_assumption" and (
+        "assumption" not in normalized or "receipt_lineage_sha256" in normalized
+    ):
+        raise ValueError("data_availability status policy is contradictory")
+    if status == "unknown" and (
+        "receipt_lineage_sha256" in normalized or "assumption" in normalized
+    ):
+        raise ValueError("data_availability status policy is contradictory")
+    if status == "synthetic_only_not_market_evidence" and set(normalized) != {
+        "status",
+        "basis",
+    }:
+        raise ValueError("data_availability status policy is contradictory")
+    return normalized
+
+
 def _bar_data(bar: DailyOHLCV) -> dict[str, object]:
     result = {}
     for item in fields(DailyOHLCV):
@@ -544,6 +639,7 @@ class BacktestArtifactStore:
         parameters: Mapping[str, object],
         events: Iterable[RebalanceEvent],
         bars: Iterable[DailyOHLCV],
+        data_availability: Mapping[str, object] | None = None,
         on_run_id: Callable[[str], None] | None = None,
     ) -> str:
         if not isinstance(result, HistoricalBacktestResult):
@@ -557,6 +653,7 @@ class BacktestArtifactStore:
         if not isinstance(parameters, Mapping):
             raise ValueError("parameters must be a mapping")
         parameters = _run_parameters(parameters)
+        data_availability = _normalize_data_availability(data_availability)
         bars = tuple(bars)
         rights_reviews = sorted(
             {bar.rights_review_json for bar in bars if bar.rights_review_json is not None}
@@ -725,6 +822,8 @@ class BacktestArtifactStore:
                 _canonical({"result": result_data, "performance": performance_data})
             ).hexdigest(),
         }
+        if data_availability is not None:
+            manifest["data_availability"] = data_availability
         run_id = hashlib.sha256(_canonical(manifest)).hexdigest()
         if on_run_id is not None:
             on_run_id(run_id)
@@ -776,6 +875,8 @@ class BacktestArtifactStore:
             raise ValueError("artifact run ID does not match its filename")
         if hashlib.sha256(_canonical(payload["manifest"])).hexdigest() != run_id:
             raise ValueError("artifact manifest does not match its run ID")
+        if "data_availability" in payload["manifest"]:
+            _normalize_data_availability(payload["manifest"]["data_availability"])
         result_payload_sha256 = payload["manifest"].get("result_payload_sha256")
         if not isinstance(result_payload_sha256, str):
             raise ValueError("artifact manifest is missing its result payload digest")

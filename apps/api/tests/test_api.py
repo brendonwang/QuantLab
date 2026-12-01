@@ -13,6 +13,7 @@ import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, replace
 from datetime import date, datetime, timedelta, timezone
+from datetime import time as datetime_time
 from itertools import product
 from pathlib import Path
 from threading import Barrier, Event, Thread
@@ -176,7 +177,7 @@ ALPACA_REVIEW_V2 = json.dumps(_versioned_rights_review(json.loads(ALPACA_REVIEW)
 def _valid_model_bundle(
     dataset_manifest_sha256: str = "a" * 64,
     *,
-    source_revision: str | None = None,
+    source_revision: str = "a" * 40,
     provider: str = "synthetic",
     model_type: str = "ridge",
     ridge_alpha: float = 0.5,
@@ -2023,7 +2024,7 @@ class ApiTest(unittest.TestCase):
 
     def _training_result_fixture(
         self,
-        source_revision: str | None = None,
+        source_revision: str = "a" * 40,
         *,
         provider: str = "tiingo",
         model_type: str = "ridge",
@@ -7115,8 +7116,22 @@ class ApiTest(unittest.TestCase):
         default = main._validated_strategy_config({"universe_id": "core-etfs-v1"})
         self.assertEqual(default["universe_id"], "core-etfs-v1")
         self.assertEqual(default["max_weight"], 0.20)
+        self.assertEqual(default["availability_policy"], "reconstructed_assumption")
+        self.assertEqual(default["signal_cutoff_time"], "19:00")
         self.assertNotIn("eligible_symbols_by_session", default)
         self.assertEqual(main._validated_strategy_config(default), default)
+        for availability_config in (
+            {"availability_policy": "unknown"},
+            {"availability_policy": "observed_receipt", "signal_cutoff_time": "15:59"},
+            {"signal_cutoff_time": "19:0"},
+        ):
+            with (
+                self.subTest(availability_config=availability_config),
+                self.assertRaises(ValueError),
+            ):
+                main._validated_strategy_config(
+                    {"universe_id": "core-etfs-v1", **availability_config}
+                )
         with self.assertRaises(ValueError):
             main._validated_strategy_config({"universe_id": "unknown"})
         with self.assertRaises(ValueError):
@@ -7205,6 +7220,96 @@ class ApiTest(unittest.TestCase):
             artifact["manifest"]["parameters"]["universe_snapshot"],
             default_etf_universe_snapshot(),
         )
+        self.assertEqual(
+            artifact["manifest"]["data_availability"]["status"],
+            "synthetic_only_not_market_evidence",
+        )
+
+    def test_observed_backtest_sizes_from_receipt_before_late_correction(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            settings = Settings(Path(temporary))
+            start, end = date(2024, 4, 1), date(2024, 4, 5)
+            feature_sessions = (
+                *xnys_sessions(
+                    previous_xnys_session(start) - timedelta(days=365),
+                    start - timedelta(days=1),
+                )[-200:],
+                *xnys_sessions(start, end),
+            )
+            all_sessions = xnys_sessions(min(feature_sessions), next_xnys_session(end))
+            config = main._validated_strategy_config(
+                {
+                    "eligibility_source": "receipt cutoff fixture",
+                    "eligible_symbols_by_session": {
+                        session.isoformat(): ["AAA"] for session in feature_sessions
+                    },
+                    "availability_policy": "observed_receipt",
+                    "signal_cutoff_time": "19:00",
+                    "threshold": -1,
+                }
+            )
+            observed_bars = tuple(
+                replace(
+                    bar,
+                    provider="Tiingo",
+                    license="local fixture",
+                    rights_review_json=json.dumps(
+                        json.loads(TIINGO_REVIEW_V2), sort_keys=True, separators=(",", ":")
+                    ),
+                    data_origin="provider_api",
+                    retrieved_at=datetime.combine(
+                        bar.session, datetime_time(19), ZoneInfo("America/New_York")
+                    ),
+                )
+                for bar in verifiable_synthetic_daily_bars(
+                    ("AAA", "SPY"), all_sessions, seed=92
+                )
+            )
+            original = next(
+                bar
+                for bar in observed_bars
+                if bar.symbol == "AAA" and bar.session == end
+            )
+            corrected_close = original.close * 1.5
+            corrected = replace(
+                original,
+                close=corrected_close,
+                high=max(original.high, corrected_close),
+                adjusted_close=corrected_close,
+                adjusted_high=max(original.adjusted_high, corrected_close),
+                retrieved_at=datetime.combine(
+                    end, datetime_time(20), ZoneInfo("America/New_York")
+                ),
+            )
+            with ParquetMarketDataStore(settings.market_data_dir / "market.duckdb") as store:
+                store.put(observed_bars)
+                store.put((corrected,))
+            snapshot = {
+                "parameters": {
+                    "start": start.isoformat(),
+                    "end": end.isoformat(),
+                    "initial_cash": 10_000,
+                    "participation_rate": 0.01,
+                    "commission_bps": 0,
+                    "slippage_bps": 0,
+                },
+                "strategy_config": config,
+            }
+            with patch("app.main._stored_bar_allows_v2_scopes", return_value=True):
+                artifact_id = _execute_backtest(snapshot, settings)
+            artifact = BacktestArtifactStore(settings.backtests_dir).read(artifact_id)
+
+        self.assertEqual(
+            artifact["manifest"]["data_availability"]["status"], "observed_receipt"
+        )
+        self.assertEqual(
+            artifact["manifest"]["data_availability"]["signal_cutoff"],
+            "19:00 America/New_York",
+        )
+        self.assertAlmostEqual(
+            artifact["result"]["final_ledger"]["positions"]["AAA"],
+            2_000 / original.close,
+        )
 
     def test_backtest_and_supervised_session_share_point_in_time_membership_resolver(self):
         default = main._validated_strategy_config({"universe_id": "core-etfs-v1"})
@@ -7285,6 +7390,8 @@ class ApiTest(unittest.TestCase):
                     "threshold": 0.0,
                     "max_weight": 0.2,
                     "allocation_method": "mean_variance",
+                    "availability_policy": "reconstructed_assumption",
+                    "signal_cutoff_time": "19:00",
                     "risk_aversion": 2.0,
                     "turnover_penalty": 0.01,
                     "min_cash_weight": 0.0,
@@ -10209,10 +10316,13 @@ class ApiTest(unittest.TestCase):
         self.assertTrue(result["forecast_only"])
         self.assertFalse(result["orders_created"])
         self.assertFalse(result["data_freshness_verified"])
+        self.assertEqual(
+            result["data_availability"]["status"],
+            "synthetic_only_not_market_evidence",
+        )
         self.assertFalse(result["eligibility_source_verified"])
         self.assertNotIn("weights", result)
         self.assertNotIn("universe_snapshot", result)
-
         default_payload = {
             "as_of": sessions[-1].isoformat(),
             "universe_id": default_eligibility["universe_id"],
@@ -10262,6 +10372,151 @@ class ApiTest(unittest.TestCase):
             json={**inference_payload, "as_of": sessions[-1].isoformat()},
         )
         self.assertEqual(mismatch.status_code, 409, mismatch.text)
+
+    def test_observed_inference_ignores_corrections_received_after_cutoff(self):
+        imported = self.client.post(
+            "/api/models/import",
+            content=_valid_model_bundle(),
+            headers={"Content-Type": "application/octet-stream"},
+        )
+        self.assertEqual(imported.status_code, 201, imported.text)
+        artifact_id = imported.json()["artifact_id"]
+        self.assertEqual(
+            self.client.post(f"/api/models/{artifact_id}/register").status_code, 201
+        )
+        sessions = xnys_sessions(date(2024, 1, 2), date(2025, 2, 1))[-220:]
+        signal_session = sessions[-1]
+        universe = self.client.get(
+            "/api/universes/default/eligibility",
+            params={"as_of": signal_session.isoformat()},
+        ).json()
+        symbols = tuple(sorted({"SPY", "AAA", *universe["symbols"]}))
+        base_bars = verifiable_synthetic_daily_bars(symbols, sessions, seed=54)
+        observed_bars = tuple(
+            replace(
+                bar,
+                provider="Fixture",
+                license="local fixture",
+                data_origin="provider_api",
+                retrieved_at=datetime.combine(
+                    bar.session, datetime_time(19), ZoneInfo("America/New_York")
+                ),
+            )
+            for bar in base_bars
+        )
+        database = Path(self.temp_dir.name) / "market-data" / "market.duckdb"
+        with ParquetMarketDataStore(database) as store:
+            store.put(observed_bars)
+        original = next(
+            bar
+            for bar in observed_bars
+            if bar.symbol == "AAA" and bar.session == signal_session
+        )
+        corrected_close = original.close * 1.5
+        corrected = replace(
+            original,
+            close=corrected_close,
+            high=max(original.high, corrected_close),
+            adjusted_close=corrected_close,
+            adjusted_high=max(original.adjusted_high, corrected_close),
+            retrieved_at=datetime.combine(
+                signal_session, datetime_time(20), ZoneInfo("America/New_York")
+            ),
+        )
+        request = {
+            "as_of": signal_session.isoformat(),
+            "eligible_symbols": ["AAA"],
+            "eligibility_source": "receipt cutoff fixture",
+            "availability_policy": "observed_receipt",
+            "signal_cutoff_time": "19:00",
+        }
+
+        with patch("app.main._stored_bar_allows_v2_scopes", return_value=True):
+            response = self.client.post(
+                f"/api/models/{artifact_id}/predict", json=request
+            )
+            self.assertEqual(response.status_code, 200, response.text)
+            result = response.json()
+            self.assertEqual(result["data_availability"]["status"], "observed_receipt")
+            self.assertEqual(
+                result["data_availability"]["signal_cutoff"],
+                datetime.combine(
+                    signal_session, datetime_time(19), ZoneInfo("America/New_York")
+                ).isoformat(),
+            )
+            self.assertRegex(
+                result["data_availability"]["receipt_lineage_sha256"],
+                r"^[0-9a-f]{64}$",
+            )
+            self.assertFalse(result["data_freshness_verified"])
+
+        with ParquetMarketDataStore(database) as store:
+            store.put((corrected,))
+        with patch("app.main._stored_bar_allows_v2_scopes", return_value=True):
+            repeated = self.client.post(
+                f"/api/models/{artifact_id}/predict", json=request
+            )
+        self.assertEqual(repeated.status_code, 200, repeated.text)
+        repeated_result = repeated.json()
+        self.assertEqual(result["predictions"], repeated_result["predictions"])
+        self.assertEqual(
+            result["data_availability"]["receipt_lineage_sha256"],
+            repeated_result["data_availability"]["receipt_lineage_sha256"],
+        )
+
+    def test_observed_availability_rejects_mixed_synthetic_receipts(self):
+        previous_session, signal_session = xnys_sessions(
+            date(2025, 1, 2), date(2025, 1, 8)
+        )[-2:]
+        synthetic_bars = verifiable_synthetic_daily_bars(
+            ("AAA", "BBB"), (previous_session, signal_session), seed=91
+        )
+        synthetic = replace(
+            next(
+                bar
+                for bar in synthetic_bars
+                if bar.symbol == "AAA" and bar.session == previous_session
+            ),
+            retrieved_at=datetime.combine(
+                previous_session, datetime_time(19), ZoneInfo("America/New_York")
+            ),
+        )
+        provider = replace(
+            next(
+                bar
+                for bar in synthetic_bars
+                if bar.symbol == "BBB" and bar.session == signal_session
+            ),
+            provider="Fixture",
+            license="local fixture",
+            data_origin="provider_api",
+            retrieved_at=datetime.combine(
+                signal_session, datetime_time(19), ZoneInfo("America/New_York")
+            ),
+        )
+
+        def observation(observation_id, bar):
+            return {
+                "observation_id": observation_id,
+                "symbol": bar.symbol,
+                "session": bar.session,
+                "retrieved_at": bar.retrieved_at,
+                "content_sha256": "0" * 64,
+                "bar": bar,
+            }
+
+        with self.assertRaisesRegex(ValueError, "synthetic bars"):
+            main._select_observed_signal_history(
+                {
+                    "AAA": (observation(1, synthetic),),
+                    "BBB": (observation(2, provider),),
+                },
+                {"AAA", "BBB"},
+                previous_session,
+                signal_session,
+                signal_session,
+                "19:00",
+            )
 
     def test_local_inference_with_empty_history_returns_clear_safe_error(self):
         imported = self.client.post(

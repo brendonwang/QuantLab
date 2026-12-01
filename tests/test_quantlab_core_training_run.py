@@ -144,7 +144,12 @@ class TrainingRunTests(unittest.TestCase):
         self.temporary.cleanup()
 
     def test_manifest_writer_emits_rights_review_v2_with_explicit_scopes(self):
-        review = json.loads(self.manifest)["license_review"]
+        manifest = json.loads(self.manifest)
+        review = manifest["license_review"]
+        self.assertEqual(
+            manifest["availability"],
+            {"status": "unknown", "basis": "provider_publication_unverified"},
+        )
         self.assertEqual(
             {key: value for key, value in review.items() if key != "reviewed_on"},
             {
@@ -161,6 +166,35 @@ class TrainingRunTests(unittest.TestCase):
         )
         self.assertEqual(
             date.fromisoformat(review["reviewed_on"]).isoformat(), review["reviewed_on"]
+        )
+
+    def test_manifest_writer_labels_caller_supplied_reconstruction_assumption(self):
+        manifest = make_training_dataset_manifest(
+            self.directory,
+            provider="tiingo",
+            provider_plan="eligible test plan",
+            eligibility_source="point-in-time fixture membership",
+            terms_url="https://app.tiingo.com/tos/",
+            reviewed_on=date.today(),
+            source_retention_allowed=True,
+            derived_artifacts_allowed=True,
+            cloud_processing_allowed=True,
+            personal_research_allowed=True,
+            local_visualization_allowed=True,
+            redistribution_allowed=True,
+            availability_assumption="caller asserts bars were available at each signal close",
+        )
+        self.assertEqual(
+            json.loads(manifest)["availability"],
+            {
+                "status": "reconstructed_assumption",
+                "basis": "caller_supplied_assumption",
+                "assumption": "caller asserts bars were available at each signal close",
+            },
+        )
+        self.assertEqual(
+            _load_dataset_manifest(manifest, json.loads(_job(manifest)))["availability"],
+            json.loads(manifest)["availability"],
         )
 
     def test_manifest_writer_rejects_non_boolean_new_rights_scopes(self):
@@ -275,6 +309,23 @@ class TrainingRunTests(unittest.TestCase):
                 ValueError, "complete version 2 rights review"
             ):
                 operation(*arguments)
+
+    def test_legacy_manifest_results_are_explicitly_unknown(self):
+        manifest = json.loads(self.manifest)
+        manifest.pop("availability")
+        legacy_manifest = (
+            json.dumps(manifest, sort_keys=True, separators=(",", ":")) + "\n"
+        ).encode()
+        _, result_bytes = run_training_job(
+            _job(legacy_manifest),
+            legacy_manifest,
+            self.directory,
+            source_revision="a" * 40,
+        )
+        self.assertEqual(
+            json.loads(result_bytes)["availability"],
+            {"status": "unknown", "basis": "legacy_manifest_without_declaration"},
+        )
 
     def test_training_requires_personal_research_but_not_unused_local_scopes(self):
         manifest = json.loads(self.manifest)
@@ -397,6 +448,10 @@ class TrainingRunTests(unittest.TestCase):
         self.assertEqual(result["model_bundle_sha256"], hashlib.sha256(bundle).hexdigest())
         self.assertEqual(
             result["dataset_manifest_sha256"], hashlib.sha256(self.manifest).hexdigest()
+        )
+        self.assertEqual(
+            result["availability"],
+            {"status": "unknown", "basis": "provider_publication_unverified"},
         )
         self.assertEqual(
             result["input_files_sha256"],
@@ -614,6 +669,14 @@ class TrainingRunTests(unittest.TestCase):
         self.assertNotIn("rights_review_json", FEATURE_COLUMNS)
         self.assertNotIn("retrieved_at", FEATURE_COLUMNS)
 
+    def test_manifest_checksum_binds_retrieved_at_receipt_timestamps(self):
+        bars_path = self.directory / "bars.parquet"
+        pl.read_parquet(bars_path).with_columns(
+            pl.lit(datetime(2026, 11, 28, 19, tzinfo=timezone.utc)).alias("retrieved_at")
+        ).write_parquet(bars_path)
+        with self.assertRaisesRegex(ValueError, "checksum mismatch"):
+            _load_training_inputs(_job(self.manifest), self.manifest, self.directory)
+
     def test_training_validates_new_per_bar_review_metadata(self):
         review = '{"plan_tier":"Team","provider":"Tiingo","reviewed_on":"2026-10-17"}'
         bars_path = self.directory / "bars.parquet"
@@ -712,6 +775,13 @@ class TrainingRunTests(unittest.TestCase):
             model, metadata = load_model_bundle(bundle)
             self.assertEqual(metadata["source_revision"], source_revision)
             self.assertEqual(metadata["training_job"]["dataset"]["provider"], "synthetic")
+            self.assertEqual(
+                result["availability"],
+                {
+                    "status": "unavailable",
+                    "basis": "synthetic_data_has_no_provider_availability",
+                },
+            )
             self.assertTrue(math.isfinite(result["validation_mse"]))
             self.assertGreater(result["train_rows"], 0)
             self.assertGreater(result["validation_rows"], 0)

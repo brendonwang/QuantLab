@@ -66,6 +66,18 @@ _COLAB_REQUIRED_RIGHTS_REVIEW_FIELDS = (
     "derived_artifacts_allowed",
     "cloud_processing_allowed",
 )
+_UNKNOWN_AVAILABILITY = {
+    "status": "unknown",
+    "basis": "provider_publication_unverified",
+}
+_LEGACY_UNKNOWN_AVAILABILITY = {
+    "status": "unknown",
+    "basis": "legacy_manifest_without_declaration",
+}
+_SYNTHETIC_AVAILABILITY = {
+    "status": "unavailable",
+    "basis": "synthetic_data_has_no_provider_availability",
+}
 
 
 def _read(path: Path) -> bytes:
@@ -126,6 +138,50 @@ def _provider_review_is_readable(review: Any, manifest_review: Any) -> bool:
     if "rights_review_version" not in review:
         return True
     return _has_complete_colab_rights_review(review)
+
+
+def _validate_availability_declaration(
+    value: Any, *, synthetic: bool, legacy: bool, label: str
+) -> None:
+    if not isinstance(value, dict):
+        raise ValueError(f"{label} availability declaration is invalid")
+    if legacy:
+        valid = value == _LEGACY_UNKNOWN_AVAILABILITY
+    elif synthetic:
+        valid = value == _SYNTHETIC_AVAILABILITY
+    else:
+        valid = value == _UNKNOWN_AVAILABILITY or (
+            set(value) == {"status", "basis", "assumption"}
+            and value["status"] == "reconstructed_assumption"
+            and value["basis"] == "caller_supplied_assumption"
+            and isinstance(value["assumption"], str)
+            and bool(value["assumption"].strip())
+            and len(value["assumption"]) <= 256
+            and "\n" not in value["assumption"]
+            and "\r" not in value["assumption"]
+        )
+    if not valid:
+        raise ValueError(f"{label} availability declaration is invalid")
+
+
+def _validate_output_availability(
+    payload: dict[str, Any],
+    expected: dict[str, str],
+    *,
+    synthetic: bool,
+    legacy: bool,
+    label: str,
+) -> None:
+    if "availability" not in payload:
+        if legacy:
+            return
+        raise ValueError(f"{label} availability declaration is required")
+    availability = payload["availability"]
+    _validate_availability_declaration(
+        availability, synthetic=synthetic, legacy=legacy, label=label
+    )
+    if availability != expected:
+        raise ValueError(f"{label} availability declaration does not match the dataset manifest")
 
 
 def _inputs(args: argparse.Namespace) -> tuple[bytes, bytes, dict[str, Any]]:
@@ -276,9 +332,38 @@ def _validate_training_outputs(
     manifest = _load_json(dataset_manifest)
     manifest_sha256 = hashlib.sha256(dataset_manifest).hexdigest()
     input_files_sha256 = manifest["files"]
+    synthetic = job["dataset"]["provider"] == "synthetic"
+    legacy_availability = "availability" not in manifest
+    expected_availability = (
+        _LEGACY_UNKNOWN_AVAILABILITY
+        if legacy_availability
+        else manifest["availability"]
+    )
+    if not legacy_availability:
+        _validate_availability_declaration(
+            expected_availability,
+            synthetic=synthetic,
+            legacy=False,
+            label="dataset manifest",
+        )
     required = set(job["output_schema"]["required"])
-    if set(result) != required or result["job_id"] != job["job_id"]:
+    optional_fields = {"availability"} if legacy_availability else set()
+    if not legacy_availability:
+        required.add("availability")
+    result_fields = set(result)
+    if (
+        not required <= result_fields
+        or result_fields - required - optional_fields
+        or result["job_id"] != job["job_id"]
+    ):
         raise ValueError("training result does not match the declared output schema/job")
+    _validate_output_availability(
+        result,
+        expected_availability,
+        synthetic=synthetic,
+        legacy=legacy_availability,
+        label="training result",
+    )
     for field in ("train_rows", "validation_rows"):
         count = result.get(field)
         if type(count) is not int or not 1 <= count <= 2**31 - 1:
@@ -299,7 +384,6 @@ def _validate_training_outputs(
         or result["validation_mse"] < 0
     ):
         raise ValueError("training result failed provenance or metric validation")
-    synthetic = job["dataset"]["provider"] == "synthetic"
     expected_comparison_fields = {
         "format", "job_id", "dataset_manifest_sha256", "input_files_sha256", "report"
     }
@@ -307,9 +391,21 @@ def _validate_training_outputs(
         expected_comparison_fields.add("data_status")
     else:
         expected_comparison_fields.add("license_review")
+    comparison_optional_fields = {"availability"} if legacy_availability else set()
+    if not legacy_availability:
+        expected_comparison_fields.add("availability")
+    if not isinstance(comparison, dict):
+        raise ValueError("model comparison failed provenance or verification-status validation")
+    _validate_output_availability(
+        comparison,
+        expected_availability,
+        synthetic=synthetic,
+        legacy=legacy_availability,
+        label="model comparison",
+    )
     if (
-        not isinstance(comparison, dict)
-        or set(comparison) != expected_comparison_fields
+        not expected_comparison_fields <= set(comparison)
+        or set(comparison) - expected_comparison_fields - comparison_optional_fields
         or comparison["format"] != (
             "quantlab-model-comparison-synthetic-v1"
             if synthetic

@@ -4,6 +4,7 @@ import os
 import tempfile
 import time
 import unittest
+from dataclasses import replace
 from datetime import date, datetime, timedelta, timezone
 from math import fsum, sin
 from pathlib import Path
@@ -831,6 +832,133 @@ class SupervisedPaperSessionTest(unittest.TestCase):
         self.assertTrue(future_queries and historical_queries)
         self.assertTrue(all(end == SIGNAL_SESSION for _, _, end in future_queries))
         self.assertTrue(all(end == SIGNAL_SESSION for _, _, end in historical_queries))
+
+    def test_observed_receipt_session_ignores_late_correction_and_keeps_lineage_stable(self):
+        prior_session = previous_xnys_session(SIGNAL_SESSION)
+        warmup_sessions = xnys_sessions(
+            prior_session - timedelta(days=365), SIGNAL_SESSION - timedelta(days=1)
+        )[-200:]
+        feature_sessions = (*warmup_sessions, SIGNAL_SESSION)
+        updated = self.client.patch(
+            f"/api/strategies/{self.strategy['id']}",
+            json={
+                "config": {
+                    "eligibility_source": "observed receipt cutoff fixture",
+                    "eligible_symbols_by_session": {
+                        day.isoformat(): ["AAA"] for day in feature_sessions
+                    },
+                    "availability_policy": "observed_receipt",
+                    "signal_cutoff_time": "19:00",
+                }
+            },
+        )
+        self.assertEqual(updated.status_code, 200, updated.text)
+        supervised_payload = self.start_session()
+
+        eastern = ZoneInfo("America/New_York")
+        bars = []
+        for symbol, base, slope in (("AAA", 10.0, 0.01), ("SPY", 100.0, 0.05)):
+            for index, day in enumerate(feature_sessions):
+                close = base + index * slope
+                bars.append(
+                    DailyOHLCV(
+                        symbol,
+                        day,
+                        close,
+                        close,
+                        close,
+                        close,
+                        100_000,
+                        "Fixture",
+                        "local fixture",
+                        adjusted_open=close,
+                        adjusted_high=close,
+                        adjusted_low=close,
+                        adjusted_close=close,
+                        data_origin="provider_api",
+                        corporate_actions_status="verified",
+                        retrieved_at=datetime(day.year, day.month, day.day, 19, tzinfo=eastern),
+                    )
+                )
+        original = next(
+            bar for bar in bars if bar.symbol == "AAA" and bar.session == SIGNAL_SESSION
+        )
+        settings = main.Settings.from_env()
+        with main.ParquetMarketDataStore(settings.market_data_dir / "market.duckdb") as store:
+            store.put(bars)
+
+        engine = _engines[str((Path(self.temp_dir.name) / "quantlab.db").resolve())]
+        target_event = self.target_event({"AAA": 0.1}, 0.9)
+        with (
+            patch(
+                "app.main.build_point_in_time_features",
+                wraps=main.build_point_in_time_features,
+            ) as feature_builder,
+            patch("app.main.build_rebalance_events", return_value=[target_event]),
+            patch("app.main._stored_bar_allows_v2_scopes", return_value=True),
+            patch("app.main._paper_target_rights_status", return_value="affirmative"),
+            Session(engine) as db,
+        ):
+            supervised = db.get(SupervisedPaperSession, supervised_payload["id"])
+            before = main._build_supervised_session_orders(
+                db, supervised, SIGNAL_SESSION, settings
+            )
+
+            cutoff = datetime(
+                SIGNAL_SESSION.year,
+                SIGNAL_SESSION.month,
+                SIGNAL_SESSION.day,
+                19,
+                tzinfo=eastern,
+            )
+            corrected_close = original.close * 2
+            correction = replace(
+                original,
+                high=corrected_close,
+                close=corrected_close,
+                adjusted_high=corrected_close,
+                adjusted_close=corrected_close,
+                retrieved_at=cutoff + timedelta(hours=1),
+            )
+            with main.ParquetMarketDataStore(settings.market_data_dir / "market.duckdb") as store:
+                store.put((correction,))
+                self.assertEqual(
+                    store.get_daily("AAA", SIGNAL_SESSION, SIGNAL_SESSION)[0].close,
+                    corrected_close,
+                )
+                observations = store.get_daily_observations(
+                    "AAA", SIGNAL_SESSION, SIGNAL_SESSION
+                )
+                self.assertEqual(len(observations), 2)
+                self.assertEqual(observations[-1]["retrieved_at"], cutoff + timedelta(hours=1))
+
+            after = main._build_supervised_session_orders(
+                db, supervised, SIGNAL_SESSION, settings
+            )
+            repeated = main._build_supervised_session_orders(
+                db, supervised, SIGNAL_SESSION, settings
+            )
+
+        self.assertEqual([request.symbol for request in before[0]], ["AAA"])
+        expected_quantity = int(1000 / original.close * 1_000_000) / 1_000_000
+        self.assertEqual(before[0][0].quantity, expected_quantity)
+        self.assertEqual(before[0], after[0])
+        self.assertEqual(after[0], repeated[0])
+        self.assertEqual(before[2], after[2])
+        self.assertEqual(after[2], repeated[2])
+        availability = after[2]["data_availability"]
+        self.assertEqual(availability["status"], "observed_receipt")
+        self.assertEqual(availability["signal_cutoff"], cutoff.isoformat())
+        self.assertRegex(availability["receipt_lineage_sha256"], r"^[0-9a-f]{64}$")
+        selected_signal_closes = [
+            next(
+                bar.close
+                for bar in call.args[0]
+                if bar.symbol == "AAA" and bar.session == SIGNAL_SESSION
+            )
+            for call in feature_builder.call_args_list
+        ]
+        self.assertEqual(selected_signal_closes, [original.close] * 3)
 
     def test_infeasible_optimizer_fails_closed_before_paper_broker_submission(self):
         prior_session = previous_xnys_session(SIGNAL_SESSION)

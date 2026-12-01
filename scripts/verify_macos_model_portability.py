@@ -35,8 +35,36 @@ from quantlab_core import (
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE_SHA = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})\Z")
 MAX_TRAINING_ARTIFACT_BYTES = 64 * 1024
+_LEGACY_UNKNOWN_AVAILABILITY = {
+    "status": "unknown",
+    "basis": "legacy_manifest_without_declaration",
+}
+_SYNTHETIC_AVAILABILITY = {
+    "status": "unavailable",
+    "basis": "synthetic_data_has_no_provider_availability",
+}
 # These checks target loopback only; environment proxies must not redirect them.
 urlopen = build_opener(ProxyHandler({})).open
+
+
+def _expected_synthetic_availability(manifest: dict[str, object]) -> dict[str, str]:
+    if "availability" not in manifest:
+        return _LEGACY_UNKNOWN_AVAILABILITY
+    if manifest["availability"] != _SYNTHETIC_AVAILABILITY:
+        raise ValueError("dataset manifest availability declaration is invalid")
+    return _SYNTHETIC_AVAILABILITY
+
+
+def _validate_synthetic_output_availability(
+    payload: dict[str, object], expected: dict[str, str], label: str
+) -> None:
+    if "availability" not in payload:
+        return
+    availability = payload["availability"]
+    if availability not in (_LEGACY_UNKNOWN_AVAILABILITY, _SYNTHETIC_AVAILABILITY):
+        raise ValueError(f"{label} availability declaration is invalid")
+    if availability != expected:
+        raise ValueError(f"{label} availability declaration does not match the dataset manifest")
 
 
 def _request(

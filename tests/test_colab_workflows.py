@@ -379,6 +379,7 @@ class ColabWorkflowValidationTests(unittest.TestCase):
             "format": "quantlab-synthetic-training-dataset-v1",
             "provider": "synthetic",
             "files": {"bars.parquet": "b" * 64},
+            "availability": WORKFLOWS._SYNTHETIC_AVAILABILITY,
         }
         manifest_bytes = json.dumps(manifest, sort_keys=True).encode()
         bundle, revision = b"model bytes", "a" * 40
@@ -401,6 +402,7 @@ class ColabWorkflowValidationTests(unittest.TestCase):
             "validation_mse": 0.25, "model_bundle_sha256": hashlib.sha256(bundle).hexdigest(),
             "dataset_manifest_sha256": hashlib.sha256(manifest_bytes).hexdigest(),
             "input_files_sha256": manifest["files"],
+            "availability": manifest["availability"],
         }
         comparison = {
             "format": "quantlab-model-comparison-synthetic-v1",
@@ -409,6 +411,7 @@ class ColabWorkflowValidationTests(unittest.TestCase):
             "dataset_manifest_sha256": result["dataset_manifest_sha256"],
             "input_files_sha256": manifest["files"],
             "report": {"verification_status": "unverified"},
+            "availability": manifest["availability"],
         }
         metadata = {
             "training_job": job,
@@ -649,6 +652,22 @@ class ColabWorkflowValidationTests(unittest.TestCase):
             )
             self.assertEqual(validated_result, result)
             self.assertEqual(validated_comparison, comparison)
+            legacy_result = {**result, "availability": WORKFLOWS._LEGACY_UNKNOWN_AVAILABILITY}
+            legacy_comparison = {
+                **comparison,
+                "availability": WORKFLOWS._LEGACY_UNKNOWN_AVAILABILITY,
+            }
+            self.assertEqual(
+                WORKFLOWS._validate_training_outputs(
+                    manifest_bytes,
+                    job,
+                    bundle,
+                    json.dumps(legacy_result).encode(),
+                    json.dumps(legacy_comparison).encode(),
+                    revision,
+                ),
+                (legacy_result, legacy_comparison),
+            )
             for alpha in (True, 1):
                 settings = {**job["model"], "alpha": alpha}
                 with (
@@ -783,6 +802,94 @@ class ColabWorkflowValidationTests(unittest.TestCase):
                     json.dumps(comparison).encode(),
                     "c" * 40,
                 )
+
+    def test_training_outputs_require_declared_availability(self):
+        availability = {
+            "status": "reconstructed_assumption",
+            "basis": "caller_supplied_assumption",
+            "assumption": "caller asserts bars were available at each signal close",
+        }
+        manifest = {
+            "files": {"bars.parquet": "b" * 64},
+            "provider": "tiingo",
+            "availability": availability,
+            "license_review": _v2_provider_rights_review(),
+        }
+        manifest_bytes = json.dumps(manifest, sort_keys=True).encode()
+        bundle = b"model bytes"
+        revision = "a" * 40
+        job = {
+            "job_id": "run-1",
+            "dataset": {
+                "provider": "tiingo",
+                "manifest_sha256": hashlib.sha256(manifest_bytes).hexdigest(),
+            },
+            "model": {"type": "ridge", "alpha": 1.0},
+            "output_schema": {"required": [
+                "job_id", "model_type", "settings", "train_rows", "validation_rows",
+                "validation_mse", "model_bundle_sha256", "dataset_manifest_sha256",
+                "input_files_sha256",
+            ]},
+        }
+        result = {
+            "job_id": "run-1", "model_type": "ridge", "settings": job["model"],
+            "train_rows": 10, "validation_rows": 5, "validation_mse": 0.25,
+            "model_bundle_sha256": hashlib.sha256(bundle).hexdigest(),
+            "dataset_manifest_sha256": hashlib.sha256(manifest_bytes).hexdigest(),
+            "input_files_sha256": manifest["files"], "availability": availability,
+        }
+        comparison = {
+            "format": "quantlab-model-comparison-v2", "job_id": "run-1",
+            "dataset_manifest_sha256": result["dataset_manifest_sha256"],
+            "input_files_sha256": manifest["files"],
+            "license_review": manifest["license_review"],
+            "report": {"verification_status": "unverified"},
+            "availability": availability,
+        }
+        metadata = {
+            "training_job": job, "validation_mse": result["validation_mse"],
+            "source_revision": revision,
+        }
+
+        def validate(result_payload=result, comparison_payload=comparison):
+            return WORKFLOWS._validate_training_outputs(
+                manifest_bytes,
+                job,
+                bundle,
+                json.dumps(result_payload).encode(),
+                json.dumps(comparison_payload).encode(),
+                revision,
+            )
+
+        with patch.object(WORKFLOWS, "load_model_bundle", return_value=(None, metadata)):
+            self.assertEqual(validate(), (result, comparison))
+            result_without_availability = {
+                key: value for key, value in result.items() if key != "availability"
+            }
+            comparison_without_availability = {
+                key: value for key, value in comparison.items() if key != "availability"
+            }
+            with self.assertRaisesRegex(ValueError, "output schema/job"):
+                validate(result_without_availability, comparison_without_availability)
+            malformed = (
+                {"status": "unknown", "basis": "provider_publication_unverified"},
+                {**availability, "basis": "wrong_basis"},
+                {**availability, "assumption": ""},
+                {**availability, "assumption": "different assumption"},
+            )
+            for output_name in ("result", "comparison"):
+                for declaration in malformed:
+                    with (
+                        self.subTest(output=output_name, declaration=declaration),
+                        self.assertRaisesRegex(ValueError, "availability"),
+                    ):
+                        candidate_result = dict(result)
+                        candidate_comparison = dict(comparison)
+                        if output_name == "result":
+                            candidate_result["availability"] = declaration
+                        else:
+                            candidate_comparison["availability"] = declaration
+                        validate(candidate_result, candidate_comparison)
 
     def test_synthetic_training_output_archive_is_reproducible_and_binds_inputs(self):
         revision = "a" * 40

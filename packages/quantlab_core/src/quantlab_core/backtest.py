@@ -198,6 +198,7 @@ def run_historical_backtest(
     participation_rate: float = 0.01,
     target_allocator: TargetAllocator | None = None,
     progress_callback: Callable[[int, int], None] | None = None,
+    signal_bars_by_session: Mapping[date, Iterable[DailyOHLCV]] | None = None,
 ) -> HistoricalBacktestResult:
     """Execute close-sized target weights at next-session raw opens."""
     if not isinstance(cost_model, TransactionCostModel):
@@ -250,6 +251,26 @@ def run_historical_backtest(
 
     if target_allocator is not None and not callable(target_allocator):
         raise TypeError("target_allocator must be callable")
+    point_in_time_signal_bars: dict[date, dict[str, DailyOHLCV]] = {}
+    if signal_bars_by_session is not None:
+        if not isinstance(signal_bars_by_session, Mapping):
+            raise ValueError("signal bars must be a mapping by session")
+        for signal_session, supplied_bars in signal_bars_by_session.items():
+            if (
+                not isinstance(signal_session, date)
+                or isinstance(signal_session, datetime)
+                or signal_session not in valid_sessions
+                or not is_xnys_session(signal_session)
+            ):
+                raise ValueError("signal bar session is invalid")
+            selected: dict[str, DailyOHLCV] = {}
+            for bar in supplied_bars:
+                if not isinstance(bar, DailyOHLCV) or bar.session != signal_session:
+                    raise ValueError("signal bars must match their session")
+                if bar.symbol in selected:
+                    raise ValueError("signal bars must have unique symbols")
+                selected[bar.symbol] = bar
+            point_in_time_signal_bars[signal_session] = selected
     by_signal: dict[date, RebalanceEvent] = {}
     by_execution: dict[date, RebalanceEvent] = {}
     for event in events:
@@ -331,7 +352,7 @@ def run_historical_backtest(
 
         event = by_signal.get(session)
         if event is not None:
-            signal_bars = session_bars
+            signal_bars = point_in_time_signal_bars.get(session, session_bars)
             required_symbols = set(ledger.positions) | set(event.weights)
             missing = required_symbols - set(signal_bars)
             if missing:

@@ -33,6 +33,14 @@ SECTIONS = {
 }
 STATIC_SOURCE_REVISION_MARKER = "quantlab-source-revision.txt"
 FULL_GIT_SHA = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})\Z")
+_LEGACY_UNKNOWN_AVAILABILITY = {
+    "status": "unknown",
+    "basis": "legacy_manifest_without_declaration",
+}
+_SYNTHETIC_AVAILABILITY = {
+    "status": "unavailable",
+    "basis": "synthetic_data_has_no_provider_availability",
+}
 MANIFEST_FORMAT = "quantlab-t087-responsive-acceptance-v1"
 STATIC_COMPATIBILITY_PATHS = (
     "apps/web/",
@@ -42,6 +50,26 @@ STATIC_COMPATIBILITY_PATHS = (
     "pyproject.toml",
     "uv.lock",
 )
+
+
+def _expected_synthetic_availability(manifest: dict[str, object]) -> dict[str, str]:
+    if "availability" not in manifest:
+        return _LEGACY_UNKNOWN_AVAILABILITY
+    if manifest["availability"] != _SYNTHETIC_AVAILABILITY:
+        raise ValueError("dataset manifest availability declaration is invalid")
+    return _SYNTHETIC_AVAILABILITY
+
+
+def _validate_synthetic_output_availability(
+    payload: dict[str, object], expected: dict[str, str], label: str
+) -> None:
+    if "availability" not in payload:
+        return
+    availability = payload["availability"]
+    if availability not in (_LEGACY_UNKNOWN_AVAILABILITY, _SYNTHETIC_AVAILABILITY):
+        raise ValueError(f"{label} availability declaration is invalid")
+    if availability != expected:
+        raise ValueError(f"{label} availability declaration does not match the dataset manifest")
 
 
 class SourceRevisionMetaParser(HTMLParser):
@@ -4577,7 +4605,9 @@ def check_research_models(
         training_result_artifact_id = None
         if comparison_manifest is not None and training_result_bytes is not None:
             manifest_sha256 = hashlib.sha256(comparison_manifest).hexdigest()
-            manifest_files = json.loads(comparison_manifest).get("files")
+            manifest_payload = json.loads(comparison_manifest)
+            expected_availability = _expected_synthetic_availability(manifest_payload)
+            manifest_files = manifest_payload.get("files")
             manifest_path = Path(temporary) / "dataset-manifest.json"
             training_result_path = Path(temporary) / "training-result.json"
             manifest_path.write_bytes(comparison_manifest)
@@ -4628,6 +4658,11 @@ def check_research_models(
             training_result_payload = imported_training_result.value.json()
             imported_training_result_payload = training_result_payload
             training_result_artifact_id = training_result_payload.get("artifact_id")
+            _validate_synthetic_output_availability(
+                training_result_payload,
+                expected_availability,
+                "imported synthetic training result",
+            )
             if (
                 training_result_payload.get("verification_status") != "unverified"
                 or training_result_payload.get("data_provider") != "synthetic"
@@ -4773,6 +4808,12 @@ def check_research_models(
                     )
                 imported_payload = imported_comparison.value.json()
                 imported_report = imported_payload.get("report", {})
+                if isinstance(imported_report, dict):
+                    _validate_synthetic_output_availability(
+                        imported_report,
+                        expected_availability,
+                        "imported synthetic model comparison",
+                    )
                 if (
                     imported_report.get("format") != "quantlab-model-comparison-synthetic-v1"
                     or imported_report.get("data_status")
@@ -5013,8 +5054,12 @@ def load_synthetic_model_smoke_archive(
         json.dumps(manifest, sort_keys=True, separators=(",", ":"), allow_nan=False) + "\n"
     ).encode("utf-8"):
         raise ValueError("synthetic dataset manifest must be canonical JSON")
+    expected_availability = _expected_synthetic_availability(manifest)
 
     result = read_json_object(result_bytes, "training result")
+    _validate_synthetic_output_availability(
+        result, expected_availability, "synthetic training result"
+    )
     mse = result.get("validation_mse")
     bundle_mse = metadata.get("validation_mse")
     if (

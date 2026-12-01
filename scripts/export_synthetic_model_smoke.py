@@ -14,7 +14,12 @@ import tempfile
 from datetime import date
 from pathlib import Path
 
-from colab_browser_smoke import ROOT, checked_out_source_revision
+from colab_browser_smoke import (
+    ROOT,
+    _expected_synthetic_availability,
+    _validate_synthetic_output_availability,
+    checked_out_source_revision,
+)
 
 SHA = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})\Z")
 
@@ -126,14 +131,19 @@ def export_smoke(source_revision: str, output_directory: Path) -> dict[str, obje
 
     _, metadata = load_model_bundle(bundle)
     job = metadata["training_job"]
+    manifest = json.loads(dataset_manifest)
+    expected_availability = _expected_synthetic_availability(manifest)
     result = json.loads(training_result)
+    _validate_synthetic_output_availability(
+        result, expected_availability, "synthetic training result"
+    )
     bundle_sha256 = hashlib.sha256(bundle).hexdigest()
     if (
         result.get("job_id") != job["job_id"]
         or result.get("model_type") != "ridge"
         or result.get("model_bundle_sha256") != bundle_sha256
         or result.get("dataset_manifest_sha256") != job["dataset"]["manifest_sha256"]
-        or result.get("input_files_sha256") != json.loads(dataset_manifest)["files"]
+        or result.get("input_files_sha256") != manifest["files"]
         or any(
             isinstance(result.get(key), bool)
             or not isinstance(result.get(key), int)

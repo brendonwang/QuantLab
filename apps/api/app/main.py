@@ -771,6 +771,10 @@ class InferenceRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     as_of: date
+    availability_policy: Literal["observed_receipt", "reconstructed_assumption"] = (
+        "reconstructed_assumption"
+    )
+    signal_cutoff_time: str = Field(default="19:00", pattern=r"^(?:[01]\d|2[0-3]):[0-5]\d$")
     eligible_symbols: list[str] | None = Field(default=None, min_length=1, max_length=500)
     eligibility_source: str | None = Field(
         default=None,
@@ -785,6 +789,8 @@ class InferenceRequest(BaseModel):
     def validate_inference_request(self):
         if not is_xnys_session(self.as_of):
             raise ValueError("as_of must be an XNYS session")
+        if datetime_time.fromisoformat(self.signal_cutoff_time) < datetime_time(16):
+            raise ValueError("signal_cutoff_time must be at or after 16:00 ET")
         manual = self.eligible_symbols is not None and self.eligibility_source is not None
         default = self.universe_id is not None and self.universe_version is not None
         if manual == default:
@@ -1060,6 +1066,45 @@ class ImportedModelComparison(BaseModel):
         return self
 
 
+class TrainingResultAvailability(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    status: Literal["unknown", "unavailable", "reconstructed_assumption"]
+    basis: Literal[
+        "provider_publication_unverified",
+        "legacy_manifest_without_declaration",
+        "synthetic_data_has_no_provider_availability",
+        "caller_supplied_assumption",
+    ]
+    assumption: str | None = Field(default=None, min_length=1, max_length=256)
+
+    @model_validator(mode="after")
+    def validate_declaration(self):
+        assumption_supplied = "assumption" in self.model_fields_set
+        if self.status == "unknown":
+            valid = self.basis in {
+                "provider_publication_unverified",
+                "legacy_manifest_without_declaration",
+            } and not assumption_supplied
+        elif self.status == "unavailable":
+            valid = (
+                self.basis == "synthetic_data_has_no_provider_availability"
+                and not assumption_supplied
+            )
+        else:
+            valid = (
+                self.basis == "caller_supplied_assumption"
+                and assumption_supplied
+                and self.assumption is not None
+                and bool(self.assumption.strip())
+                and "\n" not in self.assumption
+                and "\r" not in self.assumption
+            )
+        if not valid:
+            raise ValueError("availability declaration is invalid")
+        return self
+
+
 class TrainingResultImport(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
@@ -1072,6 +1117,13 @@ class TrainingResultImport(BaseModel):
     model_bundle_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
     dataset_manifest_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
     input_files_sha256: dict[str, str]
+    availability: TrainingResultAvailability | None = None
+
+    @model_validator(mode="after")
+    def reject_null_availability(self):
+        if "availability" in self.model_fields_set and self.availability is None:
+            raise ValueError("availability must be an object when provided")
+        return self
 
     @model_validator(mode="after")
     def validate_file_hashes(self):
@@ -2050,6 +2102,8 @@ def _validated_strategy_config(config: object) -> dict[str, Any]:
         "max_weight",
         "allocation_method",
         "model_artifact_id",
+        "availability_policy",
+        "signal_cutoff_time",
         *optimizer_fields,
     }:
         raise ValueError("invalid baseline strategy configuration")
@@ -2098,6 +2152,15 @@ def _validated_strategy_config(config: object) -> dict[str, Any]:
         threshold = config.get("threshold", 0.0)
         max_weight = config.get("max_weight", 0.20)
         allocation_method = config.get("allocation_method", "equal_weight")
+        availability_policy = config.get("availability_policy", "reconstructed_assumption")
+        signal_cutoff_time = config.get("signal_cutoff_time", "19:00")
+        if (
+            availability_policy not in {"observed_receipt", "reconstructed_assumption"}
+            or not isinstance(signal_cutoff_time, str)
+            or not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", signal_cutoff_time)
+            or datetime_time.fromisoformat(signal_cutoff_time) < datetime_time(16)
+        ):
+            raise ValueError
         if (
             isinstance(threshold, bool)
             or not isinstance(threshold, (int, float))
@@ -2121,6 +2184,8 @@ def _validated_strategy_config(config: object) -> dict[str, Any]:
         "threshold": float(threshold),
         "max_weight": float(max_weight),
         "allocation_method": allocation_method,
+        "availability_policy": availability_policy,
+        "signal_cutoff_time": signal_cutoff_time,
     }
     artifact_id = config.get("model_artifact_id")
     if artifact_id is not None:
@@ -2231,6 +2296,129 @@ def _validated_strategy_config(config: object) -> dict[str, Any]:
     except (AttributeError, KeyError, TypeError, ValueError, OverflowError):
         raise ValueError("invalid baseline strategy configuration") from None
     return normalized
+
+
+def _signal_cutoff_datetime(signal_session: date, cutoff_time: str) -> datetime:
+    if (
+        not isinstance(signal_session, date)
+        or isinstance(signal_session, datetime)
+        or not isinstance(cutoff_time, str)
+        or not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", cutoff_time)
+    ):
+        raise ValueError("signal cutoff is invalid")
+    parsed_time = datetime_time.fromisoformat(cutoff_time)
+    if parsed_time < datetime_time(16):
+        raise ValueError("signal cutoff must be at or after 16:00 ET")
+    return datetime.combine(signal_session, parsed_time, tzinfo=ZoneInfo("America/New_York"))
+
+
+def _signal_data_availability(
+    bars: tuple[Any, ...],
+    signal_session: date,
+    cutoff_time: str,
+    *,
+    observations: tuple[dict[str, Any], ...] = (),
+) -> dict[str, str]:
+    if observations and any(is_verified_synthetic_bar(bar) for bar in bars):
+        raise ValueError("synthetic bars cannot establish provider receipt availability")
+    if bars and all(is_verified_synthetic_bar(bar) for bar in bars):
+        return {
+            "status": "synthetic_only_not_market_evidence",
+            "basis": "synthetic data has no provider availability",
+        }
+    cutoff = _signal_cutoff_datetime(signal_session, cutoff_time)
+    if observations:
+        lineage = [
+            {
+                "symbol": item["symbol"],
+                "session": item["session"].isoformat(),
+                "observation_id": item["observation_id"],
+                "retrieved_at": item["retrieved_at"].isoformat(),
+                "content_sha256": item["content_sha256"],
+            }
+            for item in sorted(
+                observations, key=lambda row: (row["symbol"], row["session"], row["observation_id"])
+            )
+        ]
+        lineage_sha256 = hashlib.sha256(
+            json.dumps(lineage, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
+        ).hexdigest()
+        return {
+            "status": "observed_receipt",
+            "basis": "explicit provider receipts no later than signal cutoff",
+            "signal_cutoff": cutoff.isoformat(),
+            "receipt_lineage_sha256": lineage_sha256,
+        }
+    return {
+        "status": "reconstructed_assumption",
+        "basis": "current snapshot assumed available after close",
+        "signal_cutoff": cutoff.isoformat(),
+        "assumption": (
+            "Current stored bars are treated as available by the signal cutoff; "
+            "provider publication and correction times are unverified."
+        ),
+    }
+
+
+def _select_signal_history(
+    store: ParquetMarketDataStore,
+    symbols: set[str],
+    start: date,
+    end: date,
+    signal_session: date,
+    availability_policy: str,
+    cutoff_time: str,
+) -> tuple[tuple[Any, ...], dict[str, str], tuple[dict[str, Any], ...]]:
+    if availability_policy not in {"observed_receipt", "reconstructed_assumption"}:
+        raise ValueError("availability policy is invalid")
+    if availability_policy == "observed_receipt":
+        return _select_observed_signal_history(
+            {
+                symbol: store.get_daily_observations(symbol, start, end)
+                for symbol in sorted(symbols)
+            },
+            symbols,
+            start,
+            end,
+            signal_session,
+            cutoff_time,
+        )
+    _signal_cutoff_datetime(signal_session, cutoff_time)
+    bars = tuple(
+        bar
+        for symbol in sorted(symbols)
+        for bar in store.get_daily(symbol, start, end)
+    )
+    return bars, _signal_data_availability(bars, signal_session, cutoff_time), ()
+
+
+def _select_observed_signal_history(
+    history_by_symbol: dict[str, tuple[dict[str, Any], ...]],
+    symbols: set[str],
+    start: date,
+    end: date,
+    signal_session: date,
+    cutoff_time: str,
+) -> tuple[tuple[Any, ...], dict[str, str], tuple[dict[str, Any], ...]]:
+    cutoff = _signal_cutoff_datetime(signal_session, cutoff_time)
+    selected_by_symbol: list[dict[str, Any]] = []
+    for symbol in sorted(symbols):
+        latest_by_session = {}
+        for observation in history_by_symbol.get(symbol, ()):
+            session = observation["session"]
+            if start <= session <= end and observation["retrieved_at"] <= cutoff:
+                latest_by_session[session] = observation
+        selected_by_symbol.extend(
+            latest_by_session[session] for session in sorted(latest_by_session)
+        )
+    observations = tuple(selected_by_symbol)
+    if not observations:
+        raise ValueError("provider receipts are unavailable before the signal cutoff")
+    bars = tuple(observation["bar"] for observation in observations)
+    availability = _signal_data_availability(
+        bars, signal_session, cutoff_time, observations=observations
+    )
+    return bars, availability, observations
 
 
 def _strategy_membership_by_session(
@@ -2358,9 +2546,14 @@ def _execute_backtest(
     )
     history_start = date(start.year - 7, 1, 1) if needs_optimizer_history else min(feature_sessions)
     bars = []
+    observation_history = {}
     with ParquetMarketDataStore(settings.market_data_dir / "market.duckdb") as store:
         for symbol in sorted(symbols):
             bars.extend(store.get_daily(symbol, history_start, data_end))
+            if config["availability_policy"] == "observed_receipt":
+                observation_history[symbol] = store.get_daily_observations(
+                    symbol, history_start, data_end
+                )
     if any(
         not _stored_bar_allows_v2_scopes(
             bar,
@@ -2382,7 +2575,75 @@ def _execute_backtest(
     if any(("SPY", session) not in by_symbol_session for session in feature_sessions):
         raise ValueError("SPY bars missing")
     feature_bars = tuple(bar for bar in bars if min(feature_sessions) <= bar.session <= end)
-    features = build_point_in_time_features(feature_bars, membership)
+    signal_bars_by_session = {}
+    optimizer_history_by_session = {}
+    optimizer_features_by_session = {}
+    availability_by_session = {}
+    if config["availability_policy"] == "observed_receipt":
+        signal_feature_frames = []
+        optimizer_sessions = set(weekly_rebalance_sessions(start, end))
+        snapshot_membership = {}
+        for signal_session in sessions:
+            snapshot_bars, availability, observations = _select_observed_signal_history(
+                observation_history,
+                symbols,
+                history_start,
+                signal_session,
+                signal_session,
+                config["signal_cutoff_time"],
+            )
+            if any(
+                not _stored_bar_allows_v2_scopes(
+                    bar,
+                    "personal_research_allowed",
+                    "source_retention_allowed",
+                    "derived_artifacts_allowed",
+                    "local_visualization_allowed",
+                )
+                for bar in snapshot_bars
+            ):
+                raise ValueError("backtest input data rights are not affirmative")
+            snapshot_by_key = {(bar.symbol, bar.session): bar for bar in snapshot_bars}
+            signal_feature_sessions = tuple(
+                session for session in feature_sessions if session <= signal_session
+            )
+            if any(
+                (symbol, session) not in snapshot_by_key
+                for session in signal_feature_sessions
+                for symbol in membership[session]
+            ):
+                raise ValueError("eligible symbol receipt history missing at signal cutoff")
+            if any(("SPY", session) not in snapshot_by_key for session in signal_feature_sessions):
+                raise ValueError("SPY receipt history missing at signal cutoff")
+            selected_feature_bars = tuple(
+                bar
+                for bar in snapshot_bars
+                if min(feature_sessions) <= bar.session <= signal_session
+            )
+            if not snapshot_membership:
+                snapshot_membership = {
+                    session: membership[session]
+                    for session in feature_sessions
+                    if session <= signal_session
+                }
+            else:
+                snapshot_membership[signal_session] = membership[signal_session]
+            session_features = build_point_in_time_features(
+                selected_feature_bars, snapshot_membership
+            ).filter(pl.col("session") == signal_session)
+            signal_feature_frames.append(session_features)
+            signal_bars_by_session[signal_session] = tuple(
+                bar for bar in selected_feature_bars if bar.session == signal_session
+            )
+            availability_by_session[signal_session] = availability
+            if signal_session in optimizer_sessions:
+                optimizer_history_by_session[signal_session] = tuple(
+                    bar for bar in snapshot_bars if bar.session <= signal_session
+                )
+                optimizer_features_by_session[signal_session] = selected_feature_bars
+        features = pl.concat(signal_feature_frames) if signal_feature_frames else pl.DataFrame()
+    else:
+        features = build_point_in_time_features(feature_bars, membership)
     benchmark_predictions = momentum_baseline_predictions(features)
     if selected_model is None:
         predictions = benchmark_predictions
@@ -2451,7 +2712,7 @@ def _execute_backtest(
             if set(expected.values) - set(signal_bars):
                 raise ValueError("optimizer universe lacks signal-session bars")
             covariance, used_covariance_bars = estimate_5d_covariance_with_inputs(
-                optimizer_bars, expected
+                optimizer_history_by_session.get(event.signal_session, optimizer_bars), expected
             )
             covariance_input_bars.update(
                 {(bar.symbol, bar.session): bar for bar in used_covariance_bars}
@@ -2485,7 +2746,11 @@ def _execute_backtest(
                 min_cash_weight=config["min_cash_weight"],
                 symbol_max_weights=symbol_max_weights,
                 average_daily_dollar_volume=average_daily_dollar_volume(
-                    feature_bars, tuple(expected.values), event.signal_session
+                    optimizer_features_by_session.get(
+                        event.signal_session, feature_bars
+                    ),
+                    tuple(expected.values),
+                    event.signal_session,
                 ),
                 portfolio_equity=equity,
                 participation_rate=params["participation_rate"],
@@ -2534,6 +2799,11 @@ def _execute_backtest(
         target_allocator,
         (lambda completed, total: progress_callback("simulating", completed, total))
         if progress_callback is not None else None,
+        signal_bars_by_session=(
+            signal_bars_by_session
+            if config["availability_policy"] == "observed_receipt"
+            else None
+        ),
     )
     if progress_callback is not None:
         progress_callback("finalizing", 0, None)
@@ -2591,6 +2861,41 @@ def _execute_backtest(
             for bar in (*feature_bars, *selected_bars, *covariance_input_bars.values())
         }.values()
     )
+    if config["availability_policy"] == "observed_receipt":
+        session_lineage = [
+            {
+                "signal_session": signal_session.isoformat(),
+                "receipt_lineage_sha256": availability_by_session[signal_session][
+                    "receipt_lineage_sha256"
+                ],
+            }
+            for signal_session in sessions
+        ]
+        data_availability = {
+            "status": "observed_receipt",
+            "basis": "explicit receipts selected at each signal cutoff",
+            "signal_cutoff": f"{config['signal_cutoff_time']} America/New_York",
+            "receipt_lineage_sha256": hashlib.sha256(
+                json.dumps(
+                    session_lineage, sort_keys=True, separators=(",", ":"), allow_nan=False
+                ).encode()
+            ).hexdigest(),
+        }
+    elif artifact_bars and all(is_verified_synthetic_bar(bar) for bar in artifact_bars):
+        data_availability = {
+            "status": "synthetic_only_not_market_evidence",
+            "basis": "synthetic data has no provider availability",
+        }
+    else:
+        data_availability = {
+            "status": "reconstructed_assumption",
+            "basis": "current snapshot assumed available after close",
+            "signal_cutoff": f"{config['signal_cutoff_time']} America/New_York",
+            "assumption": (
+                "Current stored bars are treated as available by the signal cutoff; "
+                "provider publication and correction times are unverified."
+            ),
+        }
     return BacktestArtifactStore(settings.backtests_dir).write(
         result,
         performance,
@@ -2598,6 +2903,7 @@ def _execute_backtest(
         parameters=artifact_parameters,
         events=result.events,
         bars=artifact_bars,
+        data_availability=data_availability,
         on_run_id=artifact_id_callback,
     )
 
@@ -4110,6 +4416,7 @@ def _paper_ledger(
     orders: list[BrokerOrderIntent],
     through: date | None = None,
     used_bars: dict[tuple[str, date], Any] | None = None,
+    market_bars_by_symbol: dict[str, tuple[Any, ...]] | None = None,
 ):
     cost_model = TransactionCostModel(0, 0)
     filled = sorted(
@@ -4124,7 +4431,18 @@ def _paper_ledger(
     start = min(order.signal_session for order in filled)
     last_completed = _paper_session_cutoff()
     requested_end = min(through or last_completed, last_completed)
-    histories = {symbol: _paper_market_bars(symbol, start, requested_end) for symbol in symbols}
+    histories = {
+        symbol: (
+            tuple(
+                bar
+                for bar in market_bars_by_symbol.get(symbol, ())
+                if start <= bar.session <= requested_end
+            )
+            if market_bars_by_symbol is not None
+            else _paper_market_bars(symbol, start, requested_end)
+        )
+        for symbol in symbols
+    }
     if any(not history for history in histories.values()):
         raise ValueError("missing_ledger_history")
     # These complete histories determine coherent sessions as well as the ledger's
@@ -4190,21 +4508,22 @@ def _paper_account_view(
     orders: list[BrokerOrderIntent],
     through: date | None = None,
     used_bars: dict[tuple[str, date], Any] | None = None,
+    market_bars_by_symbol: dict[str, tuple[Any, ...]] | None = None,
 ):
-    ledger, curve, data_session = _paper_ledger(account, orders, through, used_bars)
+    ledger, curve, data_session = _paper_ledger(
+        account, orders, through, used_bars, market_bars_by_symbol
+    )
     marks = {}
     if ledger.positions:
         if through is not None and data_session != through:
             raise ValueError("missing_exact_signal_session")
         for held_symbol in ledger.positions:
-            bar = next(
-                (
-                    b
-                    for b in _paper_market_bars(held_symbol, data_session, data_session)
-                    if b.session == data_session
-                ),
-                None,
+            mark_rows = (
+                market_bars_by_symbol.get(held_symbol, ())
+                if market_bars_by_symbol is not None
+                else _paper_market_bars(held_symbol, data_session, data_session)
             )
+            bar = next((b for b in mark_rows if b.session == data_session), None)
             if bar is None:
                 raise ValueError("missing_position_mark")
             _record_paper_ledger_bar(used_bars, bar)
@@ -5611,6 +5930,12 @@ def _build_supervised_session_orders(
         config, feature_sessions, "missing_eligibility_session"
     )
     symbols = {symbol for values in membership.values() for symbol in values} | {"SPY"}
+    filled_orders = [
+        _paper_snapshot(row)
+        for row in existing_orders
+        if _paper_snapshot(row).filled_quantity
+    ]
+    ledger_symbols = {order.symbol for order in filled_orders}
     needs_covariance = config["allocation_method"] == "mean_variance"
     history_start = (
         date(max(1900, signal_session.year - 7), 1, 1)
@@ -5618,9 +5943,38 @@ def _build_supervised_session_orders(
         else min(feature_sessions)
     )
     bars = []
+    availability_observations = ()
+    ledger_market_bars_by_symbol = None
+    ledger_observations = []
+    cutoff = _signal_cutoff_datetime(signal_session, config["signal_cutoff_time"])
     with ParquetMarketDataStore(settings.market_data_dir / "market.duckdb") as store:
-        for symbol in sorted(symbols):
-            bars.extend(store.get_daily(symbol, history_start, signal_session))
+        bars, data_availability, availability_observations = _select_signal_history(
+            store,
+            symbols,
+            history_start,
+            signal_session,
+            signal_session,
+            config["availability_policy"],
+            config["signal_cutoff_time"],
+        )
+        if config["availability_policy"] == "observed_receipt" and filled_orders:
+            ledger_start = min(order.signal_session for order in filled_orders)
+            ledger_market_bars_by_symbol = {}
+            for symbol in sorted(ledger_symbols):
+                observations = store.get_daily_observations_as_of(
+                    symbol, ledger_start, signal_session, cutoff
+                )
+                if not observations:
+                    raise ValueError("paper ledger receipt history is missing at signal cutoff")
+                ledger_observations.extend(observations)
+                ledger_market_bars_by_symbol[symbol] = tuple(
+                    item["bar"] for item in observations
+                )
+    all_input_bars = (*bars, *(
+        bar
+        for history in (ledger_market_bars_by_symbol or {}).values()
+        for bar in history
+    ))
     if any(
         not _stored_bar_allows_v2_scopes(
             bar,
@@ -5629,9 +5983,23 @@ def _build_supervised_session_orders(
             "derived_artifacts_allowed",
             "local_visualization_allowed",
         )
-        for bar in bars
+        for bar in all_input_bars
     ):
         raise ValueError("paper input market data rights are not affirmative")
+    if ledger_observations:
+        data_availability = _signal_data_availability(
+            tuple(all_input_bars),
+            signal_session,
+            config["signal_cutoff_time"],
+            observations=tuple((*availability_observations, *ledger_observations)),
+        )
+    elif config["availability_policy"] == "observed_receipt":
+        data_availability = _signal_data_availability(
+            bars,
+            signal_session,
+            config["signal_cutoff_time"],
+            observations=availability_observations,
+        )
     model_parameters = {}
     if supervised.model_registration is not None:
         _, model_manifest = ModelBundleStore(settings.models_dir).load(
@@ -5724,7 +6092,11 @@ def _build_supervised_session_orders(
     event = events[0]
     ledger_bars: dict[tuple[str, date], Any] = {}
     view, _, _ = _paper_account_view(
-        account, existing_orders, through=signal_session, used_bars=ledger_bars
+        account,
+        existing_orders,
+        through=signal_session,
+        used_bars=ledger_bars,
+        market_bars_by_symbol=ledger_market_bars_by_symbol,
     )
     equity = view["equity_usd"]
     if not isfinite(equity) or equity <= 0:
@@ -5844,6 +6216,8 @@ def _build_supervised_session_orders(
         bar.symbol: bar for bar in feature_bars if bar.session == signal_session
     }
     for symbol in sorted(target_symbols - set(signal_bars)):
+        if config["availability_policy"] == "observed_receipt":
+            raise ValueError("missing_exact_signal_bar_at_cutoff")
         exact = next(
             (
                 bar
@@ -5921,6 +6295,7 @@ def _build_supervised_session_orders(
             {"status": "unverified", "review": json.loads(review)} for review in reviews
         ],
         "parameters": model_parameters,
+        "data_availability": data_availability,
         "account_ledger_bar_inputs": ledger_bar_inputs,
         "account_ledger_bar_count": len(ledger_bar_inputs),
         "account_ledger_bar_inputs_sha256": _paper_target_ledger_lineage_digest(
@@ -6936,6 +7311,20 @@ async def import_training_result(
         )
     except (TypeError, ValueError):
         raise HTTPException(status_code=500, detail="stored dataset manifest is invalid") from None
+    manifest_availability = manifest.get(
+        "availability",
+        {"status": "unknown", "basis": "legacy_manifest_without_declaration"},
+    )
+    result_availability = (
+        result.availability.model_dump(mode="json", exclude_unset=True)
+        if result.availability is not None
+        else None
+    )
+    if result_availability is not None and result_availability != manifest_availability:
+        raise HTTPException(
+            status_code=422,
+            detail="training result availability does not match dataset manifest",
+        )
     if result.input_files_sha256 != manifest.get("files"):
         raise HTTPException(
             status_code=422, detail="training result file hashes do not match manifest"
@@ -6971,9 +7360,12 @@ async def import_training_result(
         "source_revision": bundle.get("source_revision"),
         "dataset_manifest_sha256": result.dataset_manifest_sha256,
         "input_files_sha256": result.input_files_sha256,
+        "availability": result_availability or manifest_availability,
         "result_sha256": hashlib.sha256(
             json.dumps(
-                result.model_dump(mode="json"), sort_keys=True, separators=(",", ":")
+                result.model_dump(mode="json", exclude_unset=True),
+                sort_keys=True,
+                separators=(",", ":"),
             ).encode("utf-8")
         ).hexdigest(),
     }
@@ -8269,8 +8661,15 @@ def predict_with_model(
         bars = []
         symbols = sorted(set(eligible_symbols) | {market_symbol})
         with ParquetMarketDataStore(Settings.from_env().market_data_dir / "market.duckdb") as store:
-            for symbol in symbols:
-                bars.extend(store.get_daily(symbol, history_start, payload.as_of))
+            bars, data_availability, _ = _select_signal_history(
+                store,
+                set(symbols),
+                history_start,
+                payload.as_of,
+                payload.as_of,
+                payload.availability_policy,
+                payload.signal_cutoff_time,
+            )
         if any(
             not _stored_bar_allows_v2_scopes(
                 bar,
@@ -8308,6 +8707,10 @@ def predict_with_model(
         "eligibility_source": eligibility_source,
         "eligibility_source_verified": False,
         "data_freshness_verified": False,
+        "data_availability": {
+            "policy": payload.availability_policy,
+            **data_availability,
+        },
         "provenance_verified": False,
         "forecast_only": True,
         "orders_created": False,

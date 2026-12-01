@@ -38,6 +38,14 @@ VERTICAL_MODEL_BUNDLE_SHA256 = "41a1321b961eaf0134b9d0f56ca79949a7f0f656c067c4ce
 T061_NATIVE_EXPORT_SHA256 = "cb55c4b19eae00a31ec1078ca54dcee476e661e3ad0770983d5d9d272fb684fd"
 SOURCE_BOUND_ARCHIVE_MAX_BYTES = 128 * 1024 * 1024
 _MODEL_BUNDLE_FORMATS = ("quantlab-model-bundle-v1", "quantlab-model-bundle-v2")
+_LEGACY_UNKNOWN_AVAILABILITY = {
+    "status": "unknown",
+    "basis": "legacy_manifest_without_declaration",
+}
+_SYNTHETIC_AVAILABILITY = {
+    "status": "unavailable",
+    "basis": "synthetic_data_has_no_provider_availability",
+}
 VERTICAL_MODEL_HOLDOUT_START = date(2023, 5, 9)
 VERTICAL_MODEL_HOLDOUT_END = date(2023, 6, 26)
 T048_BACKTEST_START = date(2020, 1, 2)
@@ -48,6 +56,26 @@ T048_SAFE_FAILURE = (
     "Add point-in-time eligibility snapshots for the run and required lookback sessions, "
     "then retry."
 )
+
+
+def _expected_synthetic_availability(manifest: dict[str, object]) -> dict[str, str]:
+    if "availability" not in manifest:
+        return _LEGACY_UNKNOWN_AVAILABILITY
+    if manifest["availability"] != _SYNTHETIC_AVAILABILITY:
+        raise ValueError("dataset manifest availability declaration is invalid")
+    return _SYNTHETIC_AVAILABILITY
+
+
+def _validate_synthetic_output_availability(
+    payload: dict[str, object], expected: dict[str, str], label: str
+) -> None:
+    if "availability" not in payload:
+        return
+    availability = payload["availability"]
+    if availability not in (_LEGACY_UNKNOWN_AVAILABILITY, _SYNTHETIC_AVAILABILITY):
+        raise ValueError(f"{label} availability declaration is invalid")
+    if availability != expected:
+        raise ValueError(f"{label} availability declaration does not match the dataset manifest")
 
 
 def response_matches(response, path: str, method: str) -> bool:
@@ -798,9 +826,17 @@ def _native_t061_model_evidence_from_archive(
         or dataset_manifest.get("files") != dataset_files
     ):
         raise ValueError("native T061 dataset manifest or dataset file hashes are invalid")
+    expected_availability = _expected_synthetic_availability(dataset_manifest)
 
     training_job = parse_object("training-job.json")
     training_result = parse_object("training-result.json")
+    comparison = parse_object("model-comparison.json")
+    _validate_synthetic_output_availability(
+        training_result, expected_availability, "native T061 training result"
+    )
+    _validate_synthetic_output_availability(
+        comparison, expected_availability, "native T061 model comparison"
+    )
     target = {
         "entry": "next_open",
         "exit": "open_after_five_sessions",
@@ -922,6 +958,7 @@ def source_bound_model_evidence_from_archive(
         )
     ):
         raise ValueError("source-bound dataset manifest canonical hash or provider is invalid")
+    _expected_synthetic_availability(expected_dataset_manifest)
 
     source_sha = smoke_result.get("source_sha")
     bundle_sha = smoke_result.get("model_bundle_sha256")

@@ -42,6 +42,18 @@ _HEX = re.compile(r"^[0-9a-f]{64}$")
 _MANIFEST_FORMAT = "quantlab-training-dataset-v2"
 _ALPACA_MANIFEST_FORMAT = "quantlab-training-dataset-v3"
 _SYNTHETIC_MANIFEST_FORMAT = "quantlab-synthetic-training-dataset-v1"
+_UNKNOWN_AVAILABILITY = {
+    "status": "unknown",
+    "basis": "provider_publication_unverified",
+}
+_LEGACY_UNKNOWN_AVAILABILITY = {
+    "status": "unknown",
+    "basis": "legacy_manifest_without_declaration",
+}
+_SYNTHETIC_AVAILABILITY = {
+    "status": "unavailable",
+    "basis": "synthetic_data_has_no_provider_availability",
+}
 _RIGHTS_REVIEW_VERSION = 2
 _LEGACY_RIGHTS_REVIEW_FIELDS = {
     "provider_plan",
@@ -127,6 +139,7 @@ def make_training_dataset_manifest(
     local_visualization_allowed: bool,
     redistribution_allowed: bool,
     feed: str | None = None,
+    availability_assumption: str | None = None,
 ) -> bytes:
     """Create a manifest for bars.parquet and eligibility.parquet.
 
@@ -145,6 +158,7 @@ def make_training_dataset_manifest(
         raise ValueError("feed is only supported for Alpaca training manifests")
     _validate_provider_plan(provider_name, provider_plan)
     _short_description(eligibility_source, "eligibility_source")
+    availability = _provider_availability(availability_assumption)
     if not isinstance(reviewed_on, date):
         raise ValueError("reviewed_on must be a date")
     if any(
@@ -168,6 +182,7 @@ def make_training_dataset_manifest(
         "format": _ALPACA_MANIFEST_FORMAT if provider_name == "alpaca" else _MANIFEST_FORMAT,
         "provider": provider.strip(),
         "eligibility_source": eligibility_source.strip(),
+        "availability": availability,
         "files": {
             name: _sha256_file(root / name) for name in ("bars.parquet", "eligibility.parquet")
         },
@@ -252,6 +267,7 @@ def make_synthetic_training_dataset_manifest(
         "format": _SYNTHETIC_MANIFEST_FORMAT,
         "provider": "synthetic",
         "eligibility_source": "all non-benchmark generated symbols per session",
+        "availability": dict(_SYNTHETIC_AVAILABILITY),
         "generator": {
             "name": _SYNTHETIC_GENERATOR,
             "seed": seed,
@@ -308,6 +324,7 @@ def run_training_job(
         "model_bundle_sha256": hashlib.sha256(model_bundle).hexdigest(),
         "dataset_manifest_sha256": hashlib.sha256(dataset_manifest).hexdigest(),
         "input_files_sha256": manifest["files"],
+        "availability": _manifest_availability(manifest),
     }
     return model_bundle, _canonical_json(result)
 
@@ -349,6 +366,7 @@ def run_hyperparameter_search(
         "best_validation_mse": result.best_validation_mse,
         "trials": [asdict(trial) for trial in result.trials],
         "verification_status": "unverified",
+        "availability": _manifest_availability(manifest),
     }
     if provider == "synthetic":
         report["data_status"] = "synthetic_only_not_market_evidence"
@@ -490,6 +508,7 @@ def run_walk_forward_comparison(
         "dataset_manifest_sha256": hashlib.sha256(dataset_manifest).hexdigest(),
         "input_files_sha256": manifest["files"],
         "report": report,
+        "availability": _manifest_availability(manifest),
     }
     if provider == "synthetic":
         payload["data_status"] = "synthetic_only_not_market_evidence"
@@ -690,6 +709,43 @@ def _dates_to_iso(value: Any) -> Any:
     return value
 
 
+def _provider_availability(assumption: str | None) -> dict[str, str]:
+    if assumption is None:
+        return dict(_UNKNOWN_AVAILABILITY)
+    _short_description(assumption, "availability_assumption")
+    return {
+        "status": "reconstructed_assumption",
+        "basis": "caller_supplied_assumption",
+        "assumption": assumption.strip(),
+    }
+
+
+def _manifest_availability(manifest: dict[str, Any]) -> dict[str, str]:
+    declaration = manifest.get("availability")
+    if declaration is None:
+        return dict(_LEGACY_UNKNOWN_AVAILABILITY)
+    return dict(declaration)
+
+
+def _validate_availability(value: Any, provider: str, *, synthetic: bool) -> None:
+    if not isinstance(value, dict):
+        raise ValueError("dataset availability declaration is invalid")
+    if synthetic:
+        if value != _SYNTHETIC_AVAILABILITY:
+            raise ValueError("synthetic dataset availability declaration is invalid")
+        return
+    if value == _UNKNOWN_AVAILABILITY:
+        return
+    if (
+        set(value) == {"status", "basis", "assumption"}
+        and value["status"] == "reconstructed_assumption"
+        and value["basis"] == "caller_supplied_assumption"
+    ):
+        _short_description(value["assumption"], "availability_assumption")
+        return
+    raise ValueError(f"{provider} dataset availability declaration is invalid")
+
+
 def _load_dataset_manifest(
     data: bytes, job: dict[str, Any], *, allow_synthetic: bool = False
 ) -> dict[str, Any]:
@@ -711,11 +767,18 @@ def _load_dataset_manifest(
     except (UnicodeDecodeError, json.JSONDecodeError, ValueError) as exc:
         raise ValueError("dataset manifest must be valid JSON") from exc
     if provider == "synthetic":
-        expected_fields = {"format", "provider", "eligibility_source", "generator", "files"}
+        expected_fields = {
+            "format",
+            "provider",
+            "eligibility_source",
+            "generator",
+            "files",
+        }
         generator = manifest.get("generator") if isinstance(manifest, dict) else None
         if (
             not isinstance(manifest, dict)
-            or set(manifest) != expected_fields
+            or set(manifest) - expected_fields - {"availability"}
+            or not expected_fields <= set(manifest)
             or manifest["format"] != _SYNTHETIC_MANIFEST_FORMAT
             or manifest["provider"] != "synthetic"
             or manifest["eligibility_source"] != "all non-benchmark generated symbols per session"
@@ -747,6 +810,8 @@ def _load_dataset_manifest(
             or any(not is_xnys_session(value) for value in sessions)
         ):
             raise ValueError("synthetic generator metadata is invalid")
+        if "availability" in manifest:
+            _validate_availability(manifest["availability"], provider, synthetic=True)
         _validate_manifest_file_hashes(manifest["files"])
         return manifest
     expected_fields = {
@@ -758,7 +823,11 @@ def _load_dataset_manifest(
     }
     if provider == "alpaca":
         expected_fields.add("market_data")
-    if not isinstance(manifest, dict) or set(manifest) != expected_fields:
+    if (
+        not isinstance(manifest, dict)
+        or set(manifest) - expected_fields - {"availability"}
+        or not expected_fields <= set(manifest)
+    ):
         raise ValueError("dataset manifest fields are invalid")
     if (
         manifest["format"]
@@ -808,6 +877,8 @@ def _load_dataset_manifest(
         _validate_provider_plan(provider, review["provider_plan"])
     else:
         _short_description(review["provider_plan"], "provider_plan")
+    if "availability" in manifest:
+        _validate_availability(manifest["availability"], provider, synthetic=False)
     return manifest
 
 

@@ -108,6 +108,32 @@ class HistoricalBacktestTests(unittest.TestCase):
         self.assertAlmostEqual(result.daily[-1].equity, result.final_ledger.equity({"SPY": 125}))
         self.assertGreater(result.daily[-1].equity, result.final_ledger.equity({"SPY": 1}))
 
+    def test_point_in_time_signal_bars_size_orders_without_changing_execution_marks(self):
+        signal, execution = date(2024, 4, 1), date(2024, 4, 2)
+        result = run_historical_backtest(
+            [bar("SPY", signal), bar("SPY", execution)],
+            [event(signal, {"SPY": 1})],
+            1000,
+            TransactionCostModel(0, 0),
+            signal_bars_by_session={signal: [bar("SPY", signal, close=50)]},
+        )
+        self.assertEqual(result.final_ledger.entries[0].fill.requested_quantity, 20)
+        self.assertEqual(result.daily[0].equity, 1000)
+        self.assertEqual(result.daily[1].equity, 1000)
+
+    def test_point_in_time_signal_bars_reject_duplicate_symbols(self):
+        signal = date(2024, 4, 1)
+        with self.assertRaisesRegex(ValueError, "unique symbols"):
+            run_historical_backtest(
+                [bar("SPY", signal)],
+                [],
+                1000,
+                TransactionCostModel(0, 0),
+                signal_bars_by_session={
+                    signal: [bar("SPY", signal), bar("SPY", signal, close=50)]
+                },
+            )
+
     def test_execution_split_adjusts_pending_shares_and_rotations_sell_first(self):
         first, second, third = date(2024, 4, 1), date(2024, 4, 2), date(2024, 4, 3)
         events = [

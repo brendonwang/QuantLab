@@ -127,6 +127,139 @@ REVISION = "a" * 40
 
 
 class BacktestArtifactStoreTests(unittest.TestCase):
+    def test_data_availability_statuses_are_persisted_and_canonical(self):
+        declarations = (
+            {
+                "status": "observed_receipt",
+                "basis": "provider receipt lineage",
+                "signal_cutoff": "2024-04-01T16:00:00-04:00",
+                "receipt_lineage_sha256": "a" * 64,
+            },
+            {
+                "status": "reconstructed_assumption",
+                "basis": "signal close policy",
+                "signal_cutoff": "16:00 America/New_York",
+                "assumption": "bars were available at each signal close",
+            },
+            {"status": "unknown", "basis": "provider publication unverified"},
+            {"status": "synthetic_only_not_market_evidence", "basis": "generated fixture"},
+        )
+        for declaration in declarations:
+            with (
+                self.subTest(status=declaration["status"]),
+                tempfile.TemporaryDirectory() as temporary,
+            ):
+                store = BacktestArtifactStore(temporary)
+                run_id = store.write(
+                    result(),
+                    performance(),
+                    code_revision=REVISION,
+                    parameters=PARAMETERS,
+                    events=(),
+                    bars=[bar()],
+                    data_availability=dict(reversed(list(declaration.items()))),
+                )
+                path = Path(temporary) / f"{run_id}.json"
+                artifact_bytes = path.read_bytes()
+                self.assertEqual(
+                    artifact_bytes,
+                    json.dumps(
+                        json.loads(artifact_bytes),
+                        sort_keys=True,
+                        separators=(",", ":"),
+                        ensure_ascii=True,
+                        allow_nan=False,
+                    ).encode(),
+                )
+                self.assertEqual(
+                    store.read(run_id)["manifest"]["data_availability"], declaration
+                )
+
+    def test_data_availability_rejects_malformed_and_contradictory_values(self):
+        invalid = (
+            {"status": "unknown", "basis": "x", "extra": True},
+            {"status": "not_a_status", "basis": "x"},
+            {"status": "unknown", "basis": "token=hidden"},
+            {
+                "status": "observed_receipt",
+                "basis": "x",
+                "receipt_lineage_sha256": "A" * 64,
+            },
+            {
+                "status": "observed_receipt",
+                "basis": "x",
+                "receipt_lineage_sha256": "a" * 64,
+            },
+            {
+                "status": "reconstructed_assumption",
+                "basis": "x",
+                "assumption": "claimed",
+            },
+            {
+                "status": "observed_receipt",
+                "basis": "x",
+                "assumption": "claimed",
+                "receipt_lineage_sha256": "a" * 64,
+            },
+            {
+                "status": "reconstructed_assumption",
+                "basis": "x",
+                "receipt_lineage_sha256": "a" * 64,
+                "assumption": "claimed",
+            },
+            {"status": "unknown", "basis": "x", "assumption": "claimed"},
+            {
+                "status": "observed_receipt",
+                "basis": "x",
+                "receipt_lineage_sha256": "a" * 63,
+            },
+            {
+                "status": "observed_receipt",
+                "basis": "x",
+                "receipt_lineage_sha256": "a" * 64,
+                "signal_cutoff": "2024-04-01T16:00:00",
+            },
+            {
+                "status": "unknown",
+                "basis": "x",
+                "signal_cutoff": "16:00 America/Chicago",
+            },
+            {
+                "status": "reconstructed_assumption",
+                "basis": "x",
+                "assumption": "a" * 257,
+            },
+        )
+        with tempfile.TemporaryDirectory() as temporary:
+            store = BacktestArtifactStore(temporary)
+            for declaration in invalid:
+                with self.subTest(declaration=declaration), self.assertRaisesRegex(
+                    ValueError, "data_availability"
+                ):
+                    store.write(
+                        result(),
+                        performance(),
+                        code_revision=REVISION,
+                        parameters=PARAMETERS,
+                        events=(),
+                        bars=[bar()],
+                        data_availability=declaration,
+                    )
+
+    def test_older_artifact_without_data_availability_remains_readable(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            store = BacktestArtifactStore(temporary)
+            run_id = store.write(
+                result(),
+                performance(),
+                code_revision=REVISION,
+                parameters=PARAMETERS,
+                events=(),
+                bars=[bar()],
+            )
+            artifact = store.read(run_id)
+            self.assertNotIn("data_availability", artifact["manifest"])
+
     def test_on_run_id_runs_before_artifact_write(self):
         with tempfile.TemporaryDirectory() as temporary:
             store = BacktestArtifactStore(temporary)
