@@ -2026,6 +2026,7 @@ class ApiTest(unittest.TestCase):
         self,
         source_revision: str = "a" * 40,
         *,
+        availability: dict[str, str] | None = None,
         provider: str = "tiingo",
         model_type: str = "ridge",
         ridge_alpha: float = 0.5,
@@ -2043,6 +2044,8 @@ class ApiTest(unittest.TestCase):
             if provider == "synthetic"
             else self._dataset_manifest()
         )
+        if availability is not None:
+            manifest["availability"] = availability
         if rights_review_v2 and provider != "synthetic":
             manifest["license_review"] = _versioned_rights_review(
                 manifest["license_review"],
@@ -2095,7 +2098,13 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(missing_manifest.status_code, 409)
 
     def test_training_result_import_validates_linkage_and_is_idempotent(self):
-        manifest, bundle, result = self._training_result_fixture()
+        availability = {
+            "status": "unknown",
+            "basis": "provider_publication_unverified",
+        }
+        manifest, bundle, result = self._training_result_fixture(
+            availability=availability
+        )
         imported_bundle = self.client.post(
             "/api/models/import",
             content=bundle,
