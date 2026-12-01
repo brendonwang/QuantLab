@@ -28,6 +28,12 @@ This tracker preserves the original 92 task IDs and requirements. Check a task o
 - On macOS ARM64 at this SHA, **13 focused Python tests passed** (346 deselected), scoped Ruff passed, and `npm run typecheck` passed. The synthetic fixture tests verify cutoff semantics only and make no market-performance claim.
 - **Pending:** T029 remains open for cutoff-aware training inputs, standalone portfolio consumers, and feature-frame lineage. Receipt time establishes when QuantLab obtained a snapshot, not provider publication time. Revisions before capture began remain unavailable, and DuckDB receipt/revision history is not recoverable from Parquet alone. Colab/Linux integration, full Python profile, full Ruff, static build/export, targeted/full browser checks, deterministic release backtest, separate clean-runtime setup, included-quota ARM64 CI, and packaged Mac acceptance remain pending.
 
+## Verification checkpoint — 2026-12-01 availability export validation
+
+- **Exact source SHA `63f63d103fb7e1560d54fb436e73051df97d2276`:** Synthetic Colab smoke and targeted archive validators now require output availability when the dataset manifest declares it, while legacy manifests may still omit it. The shared training-result importer and the native T061 archive remain readable.
+- On macOS ARM64 at this SHA, **18 focused Python tests passed** (463 deselected); scoped Ruff and `npm run typecheck` passed. Existing NumPy/exchange-calendar deprecation warnings remain.
+- These focused checks do not close T029 or any release gate. Colab/Linux, complete Python profiling, full Ruff and browser smoke, static production export, clean-runtime setup, deterministic release backtest, included-quota ARM64 CI, and packaged Mac browser acceptance remain pending.
+
 ## Verification checkpoint — 2026-11-28 Alpaca paper-order freshness
 
 Exact implementation SHA `92bea37e6add7879d0eb7b3dcdacc5fb462a96ae`.
