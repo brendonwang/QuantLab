@@ -414,7 +414,7 @@ def check_synthetic_market_data_after_restart(page, expected_bars, expected_fing
     page.goto(f"{BASE_URL}/#market-data", wait_until="domcontentloaded", timeout=30000)
     wait_for_main_heading(page, "Market Data")
     market_panel = page.get_by_role("region", name="Market data lookup")
-    market_panel.get_by_label("Instrument symbol").fill("QLSMOKE")
+    market_panel.get_by_label("Instrument symbol", exact=True).fill("QLSMOKE")
     fill_market_demo_date_range(page, market_data_range["start"], market_data_range["end"])
     with page.expect_response(
         lambda response: response_matches(response, market_data_path, "GET"), timeout=30000
@@ -3809,7 +3809,7 @@ def main() -> None:
                         page.locator("#market-data").get_by_role(
                             "heading", name="Market Data", exact=True
                         ).wait_for()
-                        page.get_by_label("Instrument symbol").fill("QLSMOKE")
+                        page.get_by_label("Instrument symbol", exact=True).fill("QLSMOKE")
                         fill_market_demo_date_range(
                             page,
                             "2019-10-01",
@@ -3958,7 +3958,12 @@ def main() -> None:
                         benchmark_symbol.get_by_role(
                             "button", name="Use SPY as instrument symbol"
                         ).click()
-                        if page.get_by_label("Instrument symbol").input_value() != "SPY":
+                        if (
+                            page.get_by_label(
+                                "Instrument symbol", exact=True
+                            ).input_value()
+                            != "SPY"
+                        ):
                             raise RuntimeError(
                                 "Stored-instrument search did not select the symbol."
                             )
@@ -3992,7 +3997,12 @@ def main() -> None:
                         smoke_symbol.get_by_role(
                             "button", name="Use QLSMOKE as instrument symbol"
                         ).click()
-                        if page.get_by_label("Instrument symbol").input_value() != "QLSMOKE":
+                        if (
+                            page.get_by_label(
+                                "Instrument symbol", exact=True
+                            ).input_value()
+                            != "QLSMOKE"
+                        ):
                             raise RuntimeError("Stored-instrument search did not restore QLSMOKE.")
                         if market_panel.locator("svg.ohlcv-chart").count():
                             raise RuntimeError(

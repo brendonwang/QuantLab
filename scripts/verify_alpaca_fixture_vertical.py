@@ -801,7 +801,7 @@ def main() -> None:
                             page.route("**/api/**", guard_target_write)
                             page.goto(f"{base_url}/#market-data", wait_until="domcontentloaded")
                             section = page.get_by_role("region", name="Market data lookup")
-                            section.get_by_label("Instrument symbol").fill("SPY")
+                            section.get_by_label("Instrument symbol", exact=True).fill("SPY")
                             section.get_by_label("Start date").fill(START.isoformat())
                             section.get_by_label("End date").fill(END.isoformat())
                             section.get_by_label("Historical data provider").select_option("alpaca")
@@ -1234,7 +1234,10 @@ def main() -> None:
                                 "button", name="Use SPY as instrument symbol"
                             ).click()
                             if (
-                                section.get_by_label("Instrument symbol").input_value() != "SPY"
+                                section.get_by_label(
+                                    "Instrument symbol", exact=True
+                                ).input_value()
+                                != "SPY"
                                 or section.locator(".chart-wrap").count()
                                 or section.locator(".market-facts strong").all_text_contents()
                                 != ["Not loaded"] * 3

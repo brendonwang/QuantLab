@@ -2520,7 +2520,7 @@ def check_strategy_model_error_retry(
 def check_strategy_list_race(page) -> None:
     page.wait_for_function("window.__quantlabInitialStrategiesPending === true", timeout=10000)
     market_data = page.get_by_role("region", name="Market data lookup")
-    market_data.get_by_label("Instrument symbol").fill("QLRACE")
+    market_data.get_by_label("Instrument symbol", exact=True).fill("QLRACE")
     market_data.get_by_label("Start date").fill("2024-01-02")
     market_data.get_by_label("End date").fill("2024-02-02")
     with page.expect_response(
@@ -2794,7 +2794,7 @@ def check_market_data_ingestion(page, base_url: str, persisted_bar) -> None:
     section.get_by_text(
         "Alpaca always refetches the selected raw-bar range and action snapshot", exact=False
     ).wait_for(timeout=10000)
-    section.get_by_label("Instrument symbol").fill("QLPOLL")
+    section.get_by_label("Instrument symbol", exact=True).fill("QLPOLL")
     section.get_by_label("Start date").fill("2024-01-02")
     section.get_by_label("End date").fill("2024-01-02")
     check_market_data_persisted_readback(page, base_url, persisted_bar)
@@ -2808,7 +2808,7 @@ def check_market_data_ingestion(page, base_url: str, persisted_bar) -> None:
         section.get_by_role("button", name="Search locally stored").click()
     stored_symbol = section.get_by_role("row").filter(has_text="QLPOLL")
     stored_symbol.get_by_role("button", name="Use QLPOLL as instrument symbol").click()
-    if section.get_by_label("Instrument symbol").input_value() != "QLPOLL":
+    if section.get_by_label("Instrument symbol", exact=True).input_value() != "QLPOLL":
         raise AssertionError("Stored-symbol selection did not update the instrument input")
     section.locator("svg.ohlcv-chart").wait_for(state="detached", timeout=10000)
     if (
@@ -3005,7 +3005,7 @@ def check_market_data_csv_import(page, base_url: str) -> None:
         "2024-01-02,QLCSV,10,12,9,11,100\n"
         "2024-01-03,QLCSV,11,13,10,12,120\n"
     )
-    section.get_by_label("Instrument symbol").fill(symbol)
+    section.get_by_label("Instrument symbol", exact=True).fill(symbol)
     section.get_by_label("Start date").fill(start)
     section.get_by_label("End date").fill(end)
     section.get_by_label("Daily market data CSV").set_input_files(
