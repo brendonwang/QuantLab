@@ -1845,6 +1845,20 @@ def check_portfolio_account_target(
             held_same_account_routes.pop().continue_()
         page.unroute("**/api/paper-trading/accounts/*/target", hold_first_account_target)
 
+    wait_for_refresh_enabled()
+    with page.expect_response(
+        lambda item: item.request.method == "GET"
+        and urlsplit(item.url).path == second_target_path
+        and item.status == 200,
+        timeout=10000,
+    ) as restored_second_target:
+        account_select.select_option(second_account_id)
+    if restored_second_target.value.json() is not None:
+        raise AssertionError("The second synthetic account unexpectedly had a target")
+    target_panel.get_by_text(
+        "No supervised target snapshot for this account yet.", exact=True
+    ).wait_for(timeout=10000)
+
     return check_synthetic_mean_variance_target(page, base_url, second_account_id)
 
 
