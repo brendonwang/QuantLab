@@ -3960,6 +3960,7 @@ def check_persisted_paper_portfolio_snapshot(
             raise AssertionError("Interrupted session exposed an active signal control")
 
     page.goto(f"{base_url}/#paper-trading", wait_until="domcontentloaded")
+    page.reload(wait_until="domcontentloaded")
     assert_interrupted_session_view()
     page.reload(wait_until="domcontentloaded")
     assert_interrupted_session_view()
