@@ -3808,6 +3808,17 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         self.assertIn("check_supervised_paper_lifecycle(", source)
         self.assertIn("page, base_url, uvicorn_log_path", source)
 
+    def test_targeted_route_wait_dispatches_and_times_out(self):
+        routes = []
+        page = SimpleNamespace(wait_for_timeout=lambda _: routes.append(object()))
+        TARGETED._wait_for_held_route(page, routes, "route not held")
+        self.assertEqual(len(routes), 1)
+
+        ticks = iter((0.0, 11.0))
+        with patch.object(TARGETED, "time", SimpleNamespace(monotonic=lambda: next(ticks))):
+            with self.assertRaisesRegex(AssertionError, "route not held"):
+                TARGETED._wait_for_held_route(page, [], "route not held")
+
     def test_targeted_supervised_signal_checks_portfolio_target_and_account_switch_race(self):
         source = TARGETED_SCRIPT.read_text(encoding="utf-8")
         lifecycle = source.split("def check_supervised_paper_lifecycle(", 1)[1].split(

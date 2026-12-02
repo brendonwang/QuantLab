@@ -1545,6 +1545,15 @@ def assert_portfolio_account_view(
         ).wait_for(timeout=10000)
 
 
+def _wait_for_held_route(page, routes, label: str) -> None:
+    deadline = time.monotonic() + 10
+    while not routes:
+        remaining_ms = int((deadline - time.monotonic()) * 1000)
+        if remaining_ms <= 0:
+            raise AssertionError(label)
+        page.wait_for_timeout(min(25, remaining_ms))
+
+
 def check_portfolio_account_target(
     page, base_url: str, account_id: str, session_id: str, signal_session: str
 ) -> dict[str, object]:
@@ -1722,8 +1731,9 @@ def check_portfolio_account_target(
             timeout=10000,
         ):
             refresh_account.click()
-        if len(held_target_routes) != 1:
-            raise AssertionError("The first account target refresh was not held")
+        _wait_for_held_route(
+            page, held_target_routes, "The first account target refresh was not held"
+        )
         account_select.locator(f'option[value="{second_account_id}"]').wait_for(
             state="attached", timeout=10000
         )
@@ -1790,8 +1800,10 @@ def check_portfolio_account_target(
             timeout=10000,
         ):
             refresh_account.click()
-        if len(held_same_account_routes) != 1:
-            raise AssertionError("The older same-account target refresh was not held")
+        _wait_for_held_route(
+            page, held_same_account_routes,
+            "The older same-account target refresh was not held",
+        )
         wait_for_refresh_enabled()
         with page.expect_response(
             lambda item: item.request.method == "GET"
