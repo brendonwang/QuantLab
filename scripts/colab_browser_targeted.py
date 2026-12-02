@@ -1342,20 +1342,27 @@ def assert_portfolio_account_view(
         or account.get("id") != target.get("account_id")
         or account.get("mode") != "local_simulated"
         or not isinstance(positions, list)
-        or not isinstance(weights, dict)
-        or isinstance(cash_weight, bool)
-        or not isinstance(cash_weight, (int, float))
-        or not isfinite(cash_weight)
-        or not 0 <= cash_weight <= 1
+        or (weights is None) != (cash_weight is None)
+        or (
+            weights is not None
+            and (
+                not isinstance(weights, dict)
+                or isinstance(cash_weight, bool)
+                or not isinstance(cash_weight, (int, float))
+                or not isfinite(cash_weight)
+                or not 0 <= cash_weight <= 1
+            )
+        )
         or any(
             isinstance(weight, bool)
             or not isinstance(weight, (int, float))
             or not isfinite(weight)
             or not 0 <= weight <= 1
-            for weight in weights.values()
+            for weight in (weights.values() if isinstance(weights, dict) else ())
         )
     ):
         raise AssertionError("Portfolio account or target response is incomplete")
+    target_available = isinstance(weights, dict) and cash_weight is not None
     cash = account.get("cash_usd")
     equity = account.get("equity_usd")
     if (
@@ -1451,7 +1458,7 @@ def assert_portfolio_account_view(
             raise AssertionError("Portfolio allocation row has an unexpected column count")
         rendered_rows.append([cell.strip() for cell in cells])
     rows = {cells[0]: cells for cells in rendered_rows}
-    expected_symbols = set(positions_by_symbol) | set(weights)
+    expected_symbols = set(positions_by_symbol) | set(weights or {})
     if len(rows) != len(rendered_rows) or set(rows) != expected_symbols | {"Cash"}:
         raise AssertionError("Portfolio allocation rows differ from API holdings and target")
     for symbol in expected_symbols:
@@ -1461,13 +1468,19 @@ def assert_portfolio_account_view(
             quantity_text(shares),
             money(market_value),
             percent(market_value / equity),
-            percent(weights.get(symbol, 0.0)),
+            percent(weights.get(symbol, 0.0)) if target_available else "Unavailable",
         ]
         if rows[symbol] != expected:
             raise AssertionError(
                 f"Portfolio actual/target allocation differs from the API: {symbol}"
             )
-    expected_cash = ["Cash", "—", money(cash), percent(cash / equity), percent(cash_weight)]
+    expected_cash = [
+        "Cash",
+        "—",
+        money(cash),
+        percent(cash / equity),
+        percent(cash_weight) if target_available else "Unavailable",
+    ]
     if rows["Cash"] != expected_cash:
         raise AssertionError("Portfolio cash row differs from the account and target APIs")
     target_panel = page.locator("#portfolio .portfolio-target")
@@ -1477,9 +1490,20 @@ def assert_portfolio_account_view(
     target_panel.get_by_text(
         f"Target signal session · {target['signal_session']}", exact=True
     ).wait_for(timeout=10000)
-    target_panel.get_by_text(
-        "Synthetic-only target · not market evidence.", exact=True
-    ).wait_for(timeout=10000)
+    if target_available:
+        target_panel.get_by_text(
+            "Synthetic-only target · not market evidence.", exact=True
+        ).wait_for(timeout=10000)
+    else:
+        if target.get("status") not in {"blocked", "failed"}:
+            raise AssertionError("Unavailable target weights do not have an unsuccessful status")
+        target_panel.get_by_text(
+            "Target weights are unavailable for this signal.", exact=True
+        ).wait_for(timeout=10000)
+        target_panel.get_by_text(
+            "Signal processing did not complete. See Paper Trading for session status.",
+            exact=True,
+        ).wait_for(timeout=10000)
     stale_copy = (
         "Snapshot belongs to the latest supervised session."
         if target["is_stale"] is False
@@ -1509,6 +1533,10 @@ def assert_portfolio_account_view(
                 raise AssertionError(
                     f"Portfolio optimizer diagnostic differs from the target API: {label}"
                 )
+    elif not target_available:
+        target_panel.get_by_text(
+            "Optimizer diagnostics are unavailable for this target.", exact=True
+        ).wait_for(timeout=10000)
 
 
 def check_portfolio_account_target(
@@ -1924,11 +1952,6 @@ def check_synthetic_mean_variance_target(
         time.sleep(0.1)
     else:
         raise AssertionError("Synthetic mean-variance signal did not complete within 30 seconds.")
-    stopped = page.request.post(f"{base_url}/api/paper-trading/sessions/{session_id}/stop")
-    if stopped.status != 200:
-        raise AssertionError(
-            f"Synthetic mean-variance session stop returned HTTP {stopped.status}."
-        )
 
     target_path = f"/api/paper-trading/accounts/{account_id}/target"
     target_response = page.request.get(f"{base_url}{target_path}")
@@ -2057,8 +2080,102 @@ def check_synthetic_mean_variance_target(
     target_panel.get_by_text(
         "They do not confirm that orders were accepted or filled.", exact=False
     ).wait_for(timeout=10000)
+
+    failed_signal_session = date(2025, 1, 17)
+    failed_signal_response = page.request.post(
+        f"{base_url}/api/paper-trading/sessions/{session_id}/signals",
+        data={"signal_session": failed_signal_session.isoformat()},
+    )
+    if failed_signal_response.status != 202:
+        raise AssertionError(
+            f"Synthetic failed latest signal returned HTTP {failed_signal_response.status}."
+        )
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline:
+        sessions_response = page.request.get(
+            f"{base_url}/api/paper-trading/sessions?account_id={account_id}"
+        )
+        if sessions_response.status != 200:
+            raise AssertionError(
+                f"Synthetic failed signal refresh returned HTTP {sessions_response.status}."
+            )
+        saved_session = next(
+            row for row in sessions_response.json() if row["id"] == session_id
+        )
+        if (
+            saved_session["last_signal_session"] == failed_signal_session.isoformat()
+            and saved_session["last_signal_status"] in {"blocked", "failed"}
+        ):
+            break
+        time.sleep(0.1)
+    else:
+        raise AssertionError("Synthetic latest signal did not fail within 30 seconds.")
+    if (
+        saved_session["status"] != "active"
+        or saved_session["pending_signal_session"] is not None
+        or saved_session["last_signal_status"] != "blocked"
+        or saved_session["last_signal_order_ids"]
+    ):
+        raise AssertionError(
+            "Synthetic latest signal did not fail without resuming or placing orders."
+        )
+
+    failed_target_response = page.request.get(f"{base_url}{target_path}")
+    if failed_target_response.status != 200:
+        raise AssertionError(
+            f"Synthetic failed target returned HTTP {failed_target_response.status}."
+        )
+    target = failed_target_response.json()
+    if (
+        target.get("account_id") != account_id
+        or target.get("session_id") != session_id
+        or target.get("signal_session") != failed_signal_session.isoformat()
+        or target.get("status") != "blocked"
+        or target.get("weights") is not None
+        or target.get("cash_weight") is not None
+    ):
+        raise AssertionError("The latest failed signal did not replace the earlier target.")
+    failed_account_response = page.request.get(f"{base_url}{account_path}")
+    if (
+        failed_account_response.status != 200
+        or failed_account_response.json() != account_detail
+    ):
+        raise AssertionError("The unsuccessful latest signal changed account holdings or cash.")
+
+    with page.expect_response(
+        lambda response: response.request.method == "GET"
+        and urlsplit(response.url).path == account_path
+        and response.status == 200,
+        timeout=10000,
+    ) as failed_account:
+        with page.expect_response(
+            lambda response: response.request.method == "GET"
+            and urlsplit(response.url).path == target_path
+            and response.status == 200,
+            timeout=10000,
+        ) as failed_target:
+            page.locator("#portfolio").get_by_role(
+                "button", name="Refresh account", exact=True
+            ).click()
+    if (
+        failed_account.value.json() != account_detail
+        or failed_target.value.json() != target
+    ):
+        raise AssertionError("Portfolio kept the earlier target after a later signal failed.")
+    assert_portfolio_account_view(page, account_detail, target)
+    target_panel.get_by_text("Signal status · BLOCKED", exact=True).wait_for(timeout=10000)
+    target_panel.get_by_text(
+        f"Target signal session · {failed_signal_session.isoformat()}", exact=True
+    ).wait_for(timeout=10000)
+    target_panel.get_by_text("Signal status · GENERATED", exact=True).wait_for(
+        state="detached", timeout=10000
+    )
+    if target_panel.locator(".portfolio-target-diagnostics").count():
+        raise AssertionError("The earlier optimizer diagnostics remained visible after failure.")
+
     return {
         "account_id": account_id,
+        "session_id": session_id,
         "account_detail": account_detail,
         "target": target,
     }
@@ -3676,16 +3793,38 @@ def check_persisted_paper_portfolio_snapshot(
     page, base_url: str, snapshot: dict[str, object]
 ) -> None:
     account_id = snapshot.get("account_id")
+    session_id = snapshot.get("session_id")
     account_detail = snapshot.get("account_detail")
     target = snapshot.get("target")
     if (
         not isinstance(account_id, str)
+        or not isinstance(session_id, str)
         or not isinstance(account_detail, dict)
         or not isinstance(target, dict)
     ):
         raise AssertionError("Portfolio paper snapshot is incomplete")
     account_path = f"/api/paper-trading/accounts/{account_id}"
     target_path = f"{account_path}/target"
+    sessions_path = f"/api/paper-trading/sessions?account_id={account_id}"
+
+    def assert_interrupted_session() -> dict[str, object]:
+        response = page.request.get(f"{base_url}{sessions_path}")
+        if response.status != 200:
+            raise AssertionError(f"Supervised session read returned HTTP {response.status}")
+        sessions = response.json()
+        persisted = next((row for row in sessions if row["id"] == session_id), None)
+        if (
+            persisted is None
+            or persisted["status"] != "interrupted"
+            or persisted["connection_state"] != "disconnected"
+            or persisted["process_id"] is not None
+            or persisted["last_signal_status"] != target.get("status")
+            or persisted["last_signal_session"] != target.get("signal_session")
+            or any(row["status"] == "active" for row in sessions)
+        ):
+            raise AssertionError("API restart resumed an active supervised session")
+        return persisted
+
     saved_account = page.request.get(f"{base_url}{account_path}")
     saved_target = page.request.get(f"{base_url}{target_path}")
     if (
@@ -3695,6 +3834,33 @@ def check_persisted_paper_portfolio_snapshot(
         or saved_target.json() != target
     ):
         raise AssertionError("Portfolio account or target snapshot changed after API restart")
+    persisted_session = assert_interrupted_session()
+
+    def assert_interrupted_session_view() -> None:
+        paper = page.locator("#paper-trading")
+        account_select = paper.locator(".paper-toolbar label").filter(
+            has_text="ACCOUNT"
+        ).locator("select")
+        account_select.locator(f'option[value="{account_id}"]').wait_for(
+            state="attached", timeout=10000
+        )
+        if account_select.input_value() != account_id:
+            account_select.select_option(account_id)
+        card = paper.locator(".paper-state").filter(
+            has_text=persisted_session["strategy_name"]
+        )
+        card.get_by_text("INTERRUPTED · DISCONNECTED", exact=True).wait_for(timeout=10000)
+        card.get_by_text(
+            f"Last signal · {target['status']} · {target['signal_session']}", exact=True
+        ).wait_for(timeout=10000)
+        if card.get_by_role("button", name="Generate signal", exact=True).count():
+            raise AssertionError("Interrupted session exposed an active signal control")
+
+    page.goto(f"{base_url}/#paper-trading", wait_until="domcontentloaded")
+    assert_interrupted_session_view()
+    page.reload(wait_until="domcontentloaded")
+    assert_interrupted_session_view()
+    assert_interrupted_session()
 
     page.goto(f"{base_url}/#portfolio", wait_until="domcontentloaded")
     portfolio = page.locator("#portfolio")
@@ -3707,6 +3873,10 @@ def check_persisted_paper_portfolio_snapshot(
         "() => !document.querySelector('#portfolio-paper-account')?.disabled",
         timeout=10000,
     )
+    if account_select.input_value() != account_id:
+        raise AssertionError(
+            "Portfolio did not retain the selected account after API restart and reload"
+        )
     account_button = portfolio.get_by_role("button", name="Refresh account", exact=True)
     page.wait_for_function(
         "() => { const button = document.querySelector("
@@ -3714,34 +3884,19 @@ def check_persisted_paper_portfolio_snapshot(
         "return button && !button.disabled; }",
         timeout=10000,
     )
-    if account_select.input_value() == account_id:
+    with page.expect_response(
+        lambda response: response.request.method == "GET"
+        and urlsplit(response.url).path == account_path
+        and response.status == 200,
+        timeout=10000,
+    ) as loaded_account:
         with page.expect_response(
             lambda response: response.request.method == "GET"
-            and urlsplit(response.url).path == account_path
+            and urlsplit(response.url).path == target_path
             and response.status == 200,
             timeout=10000,
-        ) as loaded_account:
-            with page.expect_response(
-                lambda response: response.request.method == "GET"
-                and urlsplit(response.url).path == target_path
-                and response.status == 200,
-                timeout=10000,
-            ) as loaded_target:
-                account_button.click()
-    else:
-        with page.expect_response(
-            lambda response: response.request.method == "GET"
-            and urlsplit(response.url).path == account_path
-            and response.status == 200,
-            timeout=10000,
-        ) as loaded_account:
-            with page.expect_response(
-                lambda response: response.request.method == "GET"
-                and urlsplit(response.url).path == target_path
-                and response.status == 200,
-                timeout=10000,
-            ) as loaded_target:
-                account_select.select_option(account_id)
+        ) as loaded_target:
+            account_button.click()
     if (
         account_select.input_value() != account_id
         or loaded_account.value.json() != account_detail

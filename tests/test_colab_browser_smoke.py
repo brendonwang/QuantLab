@@ -3988,6 +3988,67 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         )
         self.assertIn("paper_snapshot=paper_snapshot", dispatch)
 
+    def test_targeted_paper_runner_covers_failed_latest_signal_and_no_auto_resume(self):
+        source = TARGETED_SCRIPT.read_text(encoding="utf-8")
+        signal_flow = source.split("def check_synthetic_mean_variance_target(", 1)[1].split(
+            "\ndef check_supervised_paper_lifecycle(", 1
+        )[0]
+        persisted = source.split("def check_persisted_paper_portfolio_snapshot(", 1)[1].split(
+            "\ndef restart_portfolio_api(", 1
+        )[0]
+        account_view = source.split("def assert_portfolio_account_view(", 1)[1].split(
+            "\ndef check_portfolio_account_target(", 1
+        )[0]
+
+        self.assertEqual(
+            signal_flow.count("/api/paper-trading/sessions/{session_id}/signals"), 2
+        )
+        self.assertIn("signal_session = date(2025, 1, 10)", signal_flow)
+        self.assertIn(
+            "for session in xnys_sessions(warmup_start, signal_session)", signal_flow
+        )
+        self.assertLess(
+            signal_flow.index('target.get("status") != "generated"'),
+            signal_flow.index("failed_signal_session = date(2025, 1, 17)"),
+        )
+        for contract in (
+            'saved_session["last_signal_status"] != "blocked"',
+            'saved_session["status"] != "active"',
+            'saved_session["pending_signal_session"] is not None',
+            'target.get("status") != "blocked"',
+            'target.get("weights") is not None',
+            'target.get("cash_weight") is not None',
+            'failed_target.value.json() != target',
+            '"Signal status · BLOCKED"',
+            '"Target signal session · {failed_signal_session.isoformat()}"',
+            '"session_id": session_id',
+        ):
+            with self.subTest(contract=contract):
+                self.assertIn(contract, signal_flow)
+        self.assertNotIn("/sessions/{session_id}/stop", signal_flow)
+        self.assertIn('"Unavailable"', account_view)
+        self.assertIn('"Target weights are unavailable for this signal."', account_view)
+
+        for contract in (
+            '"status"] != "interrupted"',
+            '"connection_state"] != "disconnected"',
+            '"process_id"] is not None',
+            'persisted["last_signal_status"] != target.get("status")',
+            'persisted["last_signal_session"] != target.get("signal_session")',
+            'any(row["status"] == "active" for row in sessions)',
+            'page.goto(f"{base_url}/#paper-trading"',
+            'page.reload(wait_until="domcontentloaded")',
+            '"INTERRUPTED · DISCONNECTED"',
+            '"Last signal · {target[\'status\']} · {target[\'signal_session\']}"',
+            'name="Generate signal", exact=True).count()',
+            'if account_select.input_value() != account_id:',
+            '"Portfolio did not retain the selected account after API restart and reload"',
+        ):
+            with self.subTest(contract=contract):
+                self.assertIn(contract, persisted)
+        portfolio_reload = persisted.split('page.goto(f"{base_url}/#portfolio"', 1)[1]
+        self.assertNotIn("account_select.select_option(account_id)", portfolio_reload)
+
     def test_targeted_paper_fixture_has_minimum_covariance_history_and_execution_bar(self):
         from datetime import date
 

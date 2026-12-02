@@ -17,6 +17,30 @@ test("portfolio account and target regions expose their refresh state", () => {
   assert.match(source, /paperTargetLoading \? "Loading…" : percent\(row\.targetWeight\)/);
 });
 
+test("portfolio account switching and competing refreshes cannot reuse stale targets", () => {
+  const source = readFileSync(new URL("./portfolio-panel.tsx", import.meta.url), "utf8");
+  const targetLoader = source.split("const loadPaperTarget = useCallback(async (accountId: string) => {")[1]?.split("}, []);")[0] ?? "";
+  const selection = source.split("function selectPaperAccount(accountId: string)")[1]?.split("\n  useEffect(() => {")[0] ?? "";
+  const historyEffect = source.split("  useEffect(() => {\n    let cancelled = false;\n    setLoading(true);")[1]?.split("\n  }, [refreshKey, retryKey]);")[0] ?? "";
+
+  assert.match(selection, /paperAccountIdRef\.current = accountId/);
+  assert.match(selection, /setPaperDetail\(null\)/);
+  assert.match(selection, /const requestId = \+\+paperDetailRequestId\.current/);
+  assert.match(selection, /requestId !== paperDetailRequestId\.current/);
+  assert.match(selection, /void loadPaperTarget\(accountId\)/);
+  assert.match(targetLoader, /setPaperTarget\(null\)/);
+  assert.match(targetLoader, /requestId !== paperTargetRequestId\.current/);
+  assert.match(targetLoader, /requestId === paperTargetRequestId\.current/);
+  assert.match(historyEffect, /api\.listBacktests\("failed"\)[\s\S]*if \(!cancelled\) setLatestFailure/);
+  assert.match(historyEffect, /if \(!cancelled && result\) setArtifact\(result\)/);
+  assert.match(historyEffect, /if \(!cancelled\) setError/);
+  assert.match(historyEffect, /return \(\) => \{\s*cancelled = true;\s*\}/);
+  assert.match(source, /paperTarget\.status === "blocked" \|\| paperTarget\.status === "failed"/);
+  assert.match(source, /Signal processing did not complete/);
+  assert.match(source, /paperTargetError \? <p className="portfolio-muted" role="alert">/);
+  assert.match(source, /error \? <div className="state empty" role="alert">/);
+});
+
 test("retrying the account list preserves the preferred account after a temporary failure", () => {
   const source = readFileSync(new URL("./portfolio-panel.tsx", import.meta.url), "utf8");
   const listFailure = source.split("accounts = await api.listPaperAccountReferences();")[1]?.split("return;")[0] ?? "";

@@ -3225,6 +3225,11 @@ def parse_args(
         action="store_true",
         help="Run only generated-only Backtesting job acceptance.",
     )
+    parser.add_argument(
+        "--t068-packaged-portfolio-only",
+        action="store_true",
+        help="Run T068 against an installed package service and disposable data directory.",
+    )
     parser.add_argument("--base-url", help="Use an already running loopback QuantLab service.")
     parser.add_argument("--data-dir", help="Required disposable data directory for --base-url.")
     parser.add_argument(
@@ -3234,8 +3239,16 @@ def parse_args(
     args = parser.parse_args(argv)
     if bool(args.base_url) != bool(args.data_dir):
         parser.error("--base-url and --data-dir must be supplied together")
-    if args.registered_ridge_backtest_only and args.t048_backtest_job_lifecycle_only:
-        parser.error("choose only one focused backtest acceptance mode")
+    if sum((
+        args.registered_ridge_backtest_only,
+        args.t048_backtest_job_lifecycle_only,
+        args.t068_packaged_portfolio_only,
+    )) > 1:
+        parser.error("choose only one focused acceptance mode")
+    if args.t068_packaged_portfolio_only and (not args.base_url or not args.service_cli):
+        parser.error(
+            "--t068-packaged-portfolio-only requires --base-url, --data-dir, and --service-cli"
+        )
     if args.base_url:
         parsed = urlsplit(args.base_url)
         try:
@@ -3320,6 +3333,155 @@ def validate_external_diagnostics(
         )
 
 
+def validate_external_service(
+    base_url: str, data_dir: Path, source_revision: str
+) -> None:
+    with urlopen(f"{base_url}/api/settings/diagnostics", timeout=5) as response:
+        diagnostics = json.load(response)
+    validate_external_diagnostics(diagnostics, data_dir, source_revision)
+
+
+def run_packaged_service_cli(
+    service_cli: str, action: str, *, env: dict[str, str], log_path: Path
+) -> None:
+    command = [service_cli, action]
+    with log_path.open("ab") as log:
+        log.write(f"$ {shlex.join(command)}\n".encode())
+        log.flush()
+        result = subprocess.run(
+            command,
+            cwd=ROOT,
+            env=env,
+            stdin=subprocess.DEVNULL,
+            stdout=log,
+            stderr=subprocess.STDOUT,
+            check=False,
+        )
+    if result.returncode != 0:
+        raise RuntimeError(f"Packaged QuantLab {action} command failed; see {log_path}.")
+
+
+def prepare_isolated_t068_data_dir(data_dir: Path) -> None:
+    if data_dir.exists():
+        if not data_dir.is_dir() or any(data_dir.iterdir()):
+            raise ValueError("T068 --data-dir must be a new or empty directory under OS temp.")
+    else:
+        data_dir.mkdir(parents=True)
+
+
+def run_t068_packaged_portfolio(
+    page,
+    *,
+    source_revision: str,
+    base_url: str,
+    data_dir: Path,
+    service_cli: str,
+    log_path: Path,
+) -> None:
+    if __package__:
+        from . import colab_browser_targeted as targeted
+    else:
+        import colab_browser_targeted as targeted
+
+    cli_path = Path(service_cli).resolve(strict=True)
+    app_root = cli_path.parent.parent
+    if app_root.parts[-4:] != ("Library", "Application Support", "QuantLab", "app"):
+        raise ValueError("T068 packaged acceptance requires the isolated installed app path")
+    if app_root == data_dir or app_root in data_dir.parents or data_dir in app_root.parents:
+        raise ValueError("T068 data directory must be separate from the installed app")
+    home = app_root.parents[3]
+    env = os.environ.copy()
+    for name in (
+        "TIINGO_API_TOKEN",
+        "TIINGO_RIGHTS_REVIEW_JSON",
+        "ALPACA_PAPER_API_KEY",
+        "ALPACA_PAPER_SECRET_KEY",
+        "ALPACA_MARKET_DATA_RIGHTS_REVIEW_JSON",
+        "QUANTLAB_GITHUB_TOKEN",
+        "GITHUB_TOKEN",
+        "GH_TOKEN",
+    ):
+        env.pop(name, None)
+    env.update(
+        {
+            "HOME": str(home),
+            "QUANTLAB_CODE_REVISION": source_revision,
+            "QUANTLAB_DATA_DIR": str(data_dir),
+            "QUANTLAB_DEV_FRONTEND_ORIGIN": base_url,
+            "QUANTLAB_DISABLE_CREDENTIAL_LOOKUPS": "1",
+            "QUANTLAB_STATIC_DIR": str(app_root / "apps" / "web" / "out"),
+            "QUANTLAB_TEST_PORT": str(PORT),
+        }
+    )
+    prepare_isolated_t068_data_dir(data_dir)
+    service_started = True
+    try:
+        run_packaged_service_cli(service_cli, "start", env=env, log_path=log_path)
+        validate_external_service(base_url, data_dir, source_revision)
+
+        run_packaged_service_cli(service_cli, "stop", env=env, log_path=log_path)
+        targeted.seed_targeted_paper_data(data_dir)
+        restart_smoke_api(None, env=env, log_path=log_path, service_cli=service_cli)
+        validate_external_service(base_url, data_dir, source_revision)
+
+        page.goto(f"{base_url}/#paper-trading", wait_until="domcontentloaded")
+        targeted.check_navigation(page, "paper-trading", "Paper Trading", mobile=False)
+        targeted.check_paper_account_feedback_scope(page)
+        snapshot = targeted.check_supervised_paper_lifecycle(page, base_url, log_path)
+
+        restart_smoke_api(None, env=env, log_path=log_path, service_cli=service_cli)
+        validate_external_service(base_url, data_dir, source_revision)
+        account_id = snapshot.get("account_id")
+        target = snapshot.get("target")
+        session_id = target.get("session_id") if isinstance(target, dict) else None
+        if not isinstance(account_id, str) or not account_id or not isinstance(session_id, str):
+            raise RuntimeError(
+                "T068 packaged portfolio snapshot is missing its account or session."
+            )
+        sessions_response = page.request.get(
+            f"{base_url}/api/paper-trading/sessions",
+            params={"account_id": account_id},
+        )
+        sessions = sessions_response.json() if sessions_response.status == 200 else None
+        if (
+            not isinstance(sessions, list)
+            or not any(row.get("id") == session_id for row in sessions if isinstance(row, dict))
+            or any(row.get("status") == "active" for row in sessions if isinstance(row, dict))
+        ):
+            raise RuntimeError("T068 supervised session resumed after package restart.")
+
+        page.reload(wait_until="domcontentloaded", timeout=30000)
+        portfolio = page.locator("#portfolio")
+        portfolio.get_by_role("heading", name="Portfolio", exact=True).wait_for(timeout=10000)
+        account_select = portfolio.locator("#portfolio-paper-account")
+        account_select.locator(f'option[value="{account_id}"]').wait_for(
+            state="attached", timeout=10000
+        )
+        if account_select.input_value() != account_id:
+            raise RuntimeError(
+                "Selected T068 account did not persist through package restart and reload."
+            )
+        targeted.check_persisted_paper_portfolio_snapshot(page, base_url, snapshot)
+        print(
+            "T068 packaged browser check passed: account, supervised target, portfolio values, "
+            "and interrupted session persisted across installed-service restart."
+        )
+    finally:
+        if service_started:
+            run_packaged_service_cli(service_cli, "stop", env=env, log_path=log_path)
+            status = subprocess.run(
+                [service_cli, "status"],
+                cwd=ROOT,
+                env=env,
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            if status.returncode == 0 or status.stdout.strip() != "stopped":
+                raise RuntimeError("Packaged QuantLab service did not stop cleanly after T068.")
+
+
 def main() -> None:
     source_revision = checked_out_source_revision()
     args = parse_args(source_revision=source_revision)
@@ -3332,6 +3494,10 @@ def main() -> None:
             "This browser smoke is restricted to Linux/Colab; "
             "refusing to inspect local credentials."
         )
+    if args.t068_packaged_portfolio_only and (
+        platform.system() != "Darwin" or platform.machine() != "arm64"
+    ):
+        raise SystemExit("T068 packaged browser acceptance requires macOS ARM64.")
 
     from quantlab_core import next_xnys_session
 
@@ -3346,6 +3512,24 @@ def main() -> None:
     )
 
     from playwright.sync_api import expect, sync_playwright
+
+    if args.t068_packaged_portfolio_only:
+        with tempfile.TemporaryDirectory(prefix="quantlab-t068-packaged-browser-") as temporary:
+            log_path = Path(temporary) / "packaged-service.log"
+            with sync_playwright() as playwright:
+                browser = playwright.chromium.launch(headless=True)
+                try:
+                    run_t068_packaged_portfolio(
+                        browser.new_page(viewport={"width": 1280, "height": 900}),
+                        source_revision=source_revision,
+                        base_url=BASE_URL,
+                        data_dir=Path(args.data_dir),
+                        service_cli=args.service_cli,
+                        log_path=log_path,
+                    )
+                finally:
+                    browser.close()
+        return
 
     static_dir = ROOT / "apps" / "web" / "out"
     if not external and not (static_dir / "index.html").is_file():

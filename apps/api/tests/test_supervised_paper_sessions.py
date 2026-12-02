@@ -459,6 +459,16 @@ class SupervisedPaperSessionTest(unittest.TestCase):
         self.assertEqual([item.client_order_id for item in intents], ["session-order"])
         self.assertEqual(intents[0].snapshot["status"], "filled")
 
+        target_url = f"/api/paper-trading/accounts/{self.account['id']}/target"
+        self.client.__exit__(None, None, None)
+        self.client = TestClient(app)
+        self.client.__enter__()
+        self.assertEqual(self.client.get(target_url).json(), target)
+        sessions = self.client.get(
+            "/api/paper-trading/sessions", params={"account_id": self.account["id"]}
+        ).json()
+        self.assertEqual(sessions[0]["status"], "interrupted")
+
     def test_disconnected_worker_rejects_signal_without_queue_or_order_intent(self):
         supervised = self.start_session()
         with patch("app.main._supervised_session_worker", None):
