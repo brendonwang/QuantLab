@@ -550,6 +550,38 @@ test("the inference form rejects invalid eligibility sources before calling the 
   assert.match(panel.slice(validation, predict), /setInferenceError\([\s\S]*?\);\s*return;/);
 });
 
+test("local inference rejects invalid cutoffs and accepts 16:00 without bypassing the API", async () => {
+  for (const cutoff of ["", "invalid", "15:59"]) {
+    let requested = false;
+    const render = createPanelRenderer({ predictWithModel: async () => { requested = true; } });
+    const section = () => findPanelElement(render(), element => element.props["aria-label"] === "Local model inference");
+    const field = id => findPanelElement(section(), element => element.props.id === id);
+
+    for (const [id, value] of [["inference-model", "artifact"], ["inference-date", "2024-01-02"], ["inference-symbols", "SPY"], ["eligibility-source", "test universe"], ["inference-cutoff", cutoff]]) {
+      field(id).props.onChange({ target: { value } });
+    }
+    findPanelElement(section(), element => element.type === "button" && element.props.children === "Run local forecast").props.onClick();
+
+    assert.equal(requested, false, `cutoff ${JSON.stringify(cutoff)} must not reach the API`);
+    assert.match(renderToStaticMarkup(section()), /Signal cutoff must be a valid New York time at or after 16:00\./);
+  }
+
+  let acceptedPayload;
+  const render = createPanelRenderer({ predictWithModel: async (_artifactId, payload) => {
+    acceptedPayload = payload;
+    return { artifact_id: "artifact" };
+  } });
+  const section = () => findPanelElement(render(), element => element.props["aria-label"] === "Local model inference");
+  const field = id => findPanelElement(section(), element => element.props.id === id);
+  for (const [id, value] of [["inference-model", "artifact"], ["inference-date", "2024-01-02"], ["inference-symbols", "SPY"], ["eligibility-source", "test universe"], ["inference-cutoff", "16:00"]]) {
+    field(id).props.onChange({ target: { value } });
+  }
+  findPanelElement(section(), element => element.type === "button" && element.props.children === "Run local forecast").props.onClick();
+  await settlePanel();
+
+  assert.equal(acceptedPayload.signal_cutoff_time, "16:00");
+});
+
 test("default ETF eligibility fills inference inputs only after a valid response", async () => {
   const calls = [];
   const forecasts = [];
@@ -567,6 +599,7 @@ test("default ETF eligibility fills inference inputs only after a valid response
         target: "absolute_five_session_open_to_open_return", signal_session: payload.as_of,
         eligibility_source: "QuantLab core ETF universe v1", eligibility_source_verified: false,
         data_freshness_verified: false, provenance_verified: false, forecast_only: true,
+        data_availability: { policy: "reconstructed_assumption", status: "reconstructed_assumption", basis: "stored_snapshot", signal_cutoff: "2024-01-02T19:00:00-05:00", assumption: "existing stored bars" },
         orders_created: false, predictions: [],
         ...(payload.universe_id ? { universe_snapshot: { universe_id: "core-etfs-v1", version: 1, note: "Fixed curated ETF set." } } : {}),
       };
@@ -601,7 +634,10 @@ test("default ETF eligibility fills inference inputs only after a valid response
   await settlePanel();
   assert.deepEqual(forecasts[0], {
     artifactId: "artifact",
-    payload: { as_of: "2024-01-02", universe_id: "core-etfs-v1", universe_version: 1 },
+    payload: {
+      as_of: "2024-01-02", universe_id: "core-etfs-v1", universe_version: 1,
+      availability_policy: "reconstructed_assumption", signal_cutoff_time: "19:00",
+    },
   });
   assert.match(renderToStaticMarkup(section()), /Universe snapshot: core-etfs-v1 v1/);
 
@@ -611,14 +647,20 @@ test("default ETF eligibility fills inference inputs only after a valid response
   await settlePanel();
   assert.deepEqual(forecasts[1], {
     artifactId: "artifact",
-    payload: { as_of: "2024-01-02", eligible_symbols: ["AAA"], eligibility_source: "Keep this source" },
+    payload: {
+      as_of: "2024-01-02", eligible_symbols: ["AAA"], eligibility_source: "Keep this source",
+      availability_policy: "reconstructed_assumption", signal_cutoff_time: "19:00",
+    },
   });
   field("inference-date").props.onChange({ target: { value: "2024-01-03" } });
   run();
   await settlePanel();
   assert.deepEqual(forecasts[2], {
     artifactId: "artifact",
-    payload: { as_of: "2024-01-03", eligible_symbols: ["AAA"], eligibility_source: "Keep this source" },
+    payload: {
+      as_of: "2024-01-03", eligible_symbols: ["AAA"], eligibility_source: "Keep this source",
+      availability_policy: "reconstructed_assumption", signal_cutoff_time: "19:00",
+    },
   });
   version = 2;
   load();
@@ -659,7 +701,7 @@ test("inference keeps a polite status mounted through progress, results, and inp
   }
   findPanelElement(render(), element => element.type === "button" && element.props.children === "Run local forecast").props.onClick();
   assert.equal(status().props.children, "Forecasting with the selected model…");
-  resolveForecast({ artifact_id: "artifact", model_type: "ridge", model_version: "1", target: "absolute_five_session_open_to_open_return", signal_session: "2024-01-02", eligibility_source: "test universe", predictions: [{ symbol: "SPY", expected_absolute_return_5d: 0.01234 }] });
+  resolveForecast({ artifact_id: "artifact", model_type: "ridge", model_version: "1", target: "absolute_five_session_open_to_open_return", signal_session: "2024-01-02", eligibility_source: "test universe", data_availability: { policy: "reconstructed_assumption", status: "reconstructed_assumption", basis: "stored_snapshot", signal_cutoff: "2024-01-02T19:00:00-05:00", assumption: "existing stored bars" }, predictions: [{ symbol: "SPY", expected_absolute_return_5d: 0.01234 }] });
   await settlePanel();
   assert.match(status().props.children, /Forecast ready · 1 predictions/);
   assert.equal(findPanelElement(status(), element => element.type === "table"), undefined);
@@ -672,7 +714,7 @@ test("inference keeps a polite status mounted through progress, results, and inp
 
 test("refreshed rights clear cached forecasts and suppress pending responses", async () => {
   const allowedModel = { artifact_id: "artifact", model_type: "ridge", rights_status: "affirmative", feature_columns: [], validation_mse: null };
-  const forecast = { artifact_id: "artifact", model_type: "ridge", model_version: "1", target: "absolute_five_session_open_to_open_return", signal_session: "2024-01-02", eligibility_source: "test universe", predictions: [{ symbol: "SPY", expected_absolute_return_5d: 0.01234 }] };
+  const forecast = { artifact_id: "artifact", model_type: "ridge", model_version: "1", target: "absolute_five_session_open_to_open_return", signal_session: "2024-01-02", eligibility_source: "test universe", data_availability: { policy: "reconstructed_assumption", status: "reconstructed_assumption", basis: "stored_snapshot", signal_cutoff: "2024-01-02T19:00:00-05:00", assumption: "existing stored bars" }, predictions: [{ symbol: "SPY", expected_absolute_return_5d: 0.01234 }] };
 
   for (const ineligibleCatalog of [
     [],

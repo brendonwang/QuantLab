@@ -207,6 +207,12 @@ test("strategy editor controls use a dark form and visible keyboard focus styles
   assert.match(css, /\.form-panel input:focus-visible,\.form-panel select:focus-visible,\.form-panel textarea:focus-visible\{outline:2px solid var\(--green\);outline-offset:1px\}/);
 });
 
+test("strategy editor footer uses the accessible muted text token", () => {
+  const css = readFileSync(new URL("./globals.css", import.meta.url), "utf8");
+
+  assert.match(css, /\.form-foot\{[^}]*color:var\(--muted\)/);
+});
+
 test("strategy model catalog loading is announced only in the Strategies section", () => {
   const page = readFileSync(new URL("./page.tsx", import.meta.url), "utf8");
 

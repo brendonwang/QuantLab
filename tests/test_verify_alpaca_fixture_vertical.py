@@ -290,6 +290,8 @@ class AlpacaFixtureVerticalTests(unittest.TestCase):
         self.assertIn('== "/api/market-data/search"', source)
         for expected in (
             'name="Search locally stored"',
+            'section.get_by_role("status")',
+            'has_text="1 locally stored symbol matched."',
             'name="Use symbol"',
             'name="Retrieve history"',
             'ui_bars_response.value.json() != api_bars',
@@ -300,10 +302,13 @@ class AlpacaFixtureVerticalTests(unittest.TestCase):
             self.assertIn(expected, flow)
 
         search_position = flow.index('name="Search locally stored"')
+        status_position = flow.index('has_text="1 locally stored symbol matched."')
         select_position = flow.index('name="Use symbol"')
         retrieve_position = flow.index('name="Retrieve history"')
         compare_position = flow.index('ui_bars_response.value.json() != api_bars')
         self.assertLess(search_position, select_position)
+        self.assertLess(search_position, status_position)
+        self.assertLess(status_position, select_position)
         self.assertLess(select_position, retrieve_position)
         self.assertLess(retrieve_position, compare_position)
 

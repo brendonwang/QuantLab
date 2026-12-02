@@ -1218,6 +1218,9 @@ def main() -> None:
                                 raise AssertionError(
                                     "The generated synthetic symbol was missing from stored search."
                                 )
+                            section.get_by_role("status").filter(
+                                has_text="1 locally stored symbol matched."
+                            ).wait_for(timeout=15000)
                             stored_symbol = section.get_by_role(
                                 "region", name="Stored symbols matching search"
                             ).get_by_role("row").filter(has_text="SPY")

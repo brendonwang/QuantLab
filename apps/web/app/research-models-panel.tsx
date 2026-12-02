@@ -392,6 +392,10 @@ export default function ResearchModelsPanel() {
       setInferenceError("Eligible symbols must be unique valid ASCII tickers using letters, numbers, dots, or hyphens.");
       return;
     }
+    if (!/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(inferenceCutoffTime) || inferenceCutoffTime < "16:00") {
+      setInferenceError("Signal cutoff must be a valid New York time at or after 16:00.");
+      return;
+    }
     setInferenceBusy(true);
     try {
       const selectedDefaultUniverse = defaultETFEligibility
