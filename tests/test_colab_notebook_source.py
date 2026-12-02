@@ -139,6 +139,7 @@ class NotebookSourceVerificationTests(unittest.TestCase):
         matching = {"name": "00_setup.ipynb", "kernel": {"id": "current-123"}}
         cases = (
             (200, [], "172.28.0.12"),
+            (200, [{"name": "00_setup.ipynb", "kernel": {"id": "other"}}], "172.28.0.12"),
             (200, [matching, matching], "172.28.0.12"),
             (200, [{**matching, "name": "01_backend.ipynb"}], "172.28.0.12"),
             (200, [{**matching, "name": None}], "172.28.0.12"),
@@ -158,10 +159,42 @@ class NotebookSourceVerificationTests(unittest.TestCase):
                     patch("socket.gethostname", return_value="runtime"),
                     patch("socket.gethostbyname", return_value=host),
                     patch("socket.socket"),
+                    patch("http.client.HTTPConnection", return_value=connection) as http_connection,
+                    self.assertRaises(RuntimeError),
+                ):
+                    load_verifier()(self.checkout, self.source_sha)
+                if host != "172.28.0.12":
+                    http_connection.assert_not_called()
+
+    def test_invalid_session_payload_or_transport_failure_fails_closed(self):
+        source = "print('pinned')"
+        active = {
+            "metadata": {"colab": {"provenance": []}},
+            "cells": [{"cell_type": "code", "source": source}],
+        }
+        cases = (
+            ("json", b"{"),
+            ("shape", b"{}"),
+            ("size", b" " * (1024 * 1024 + 1)),
+            ("transport", b"[]"),
+        )
+        for case, payload in cases:
+            connection = Mock()
+            connection.getresponse.return_value.status = 200
+            connection.getresponse.return_value.read.return_value = payload
+            if case == "transport":
+                connection.request.side_effect = OSError("connection failed")
+            with self.subTest(case=case):
+                with (
+                    patch.dict(sys.modules, self._colab_session_modules(active, source)),
+                    patch("socket.gethostname", return_value="runtime"),
+                    patch("socket.gethostbyname", return_value="172.28.0.12"),
+                    patch("socket.socket"),
                     patch("http.client.HTTPConnection", return_value=connection),
                     self.assertRaises(RuntimeError),
                 ):
                     load_verifier()(self.checkout, self.source_sha)
+                connection.close.assert_called_once()
 
     def test_session_name_does_not_bypass_current_or_recorder_cell_checks(self):
         source = "print('pinned')"
