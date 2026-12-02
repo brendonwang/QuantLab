@@ -29,6 +29,7 @@ END = date(2024, 1, 4)
 SESSIONS = (START, SESSION, END)
 RETURNED_SESSIONS = SESSIONS[1:]
 STALE_ACTION_ID = "00000000-0000-0000-0000-000000000025"
+LOCAL_VISUALIZATION_DENIAL = "market-data review does not affirm local visualization"
 DAILY_BAR_TABLE_CAPTION = (
     "Persisted daily bars · raw and adjusted OHLCV · price currency unspecified · "
     "volume in shares"
@@ -804,13 +805,22 @@ def main() -> None:
                             section.get_by_label("Start date").fill(START.isoformat())
                             section.get_by_label("End date").fill(END.isoformat())
                             section.get_by_label("Historical data provider").select_option("alpaca")
-                            section.get_by_role("button", name="Retrieve history").click()
+                            with page.expect_response(
+                                lambda response: urlsplit(response.url).path
+                                == "/api/market-data/SPY"
+                                and response.request.method == "GET"
+                            ) as initial_read_info:
+                                section.get_by_role("button", name="Retrieve history").click()
+                            if initial_read_info.value.status != 403 or (
+                                initial_read_info.value.json()
+                                != {"detail": LOCAL_VISUALIZATION_DENIAL}
+                            ):
+                                raise AssertionError(
+                                    "Unattested stored bars did not return the expected HTTP 403."
+                                )
                             initial_alert = section.get_by_role("alert")
                             initial_alert.wait_for(timeout=15000)
-                            if initial_alert.inner_text() != (
-                                '{"detail":"market-data review does not affirm local '
-                                'visualization"}'
-                            ):
+                            if initial_alert.inner_text() != LOCAL_VISUALIZATION_DENIAL:
                                 raise AssertionError(
                                     "Unattested stored bars were not hidden behind the "
                                     "local-visualization gate."
@@ -923,11 +933,7 @@ def main() -> None:
                             if (
                                 nonaffirmative_response.status != 403
                                 or nonaffirmative_response.json()
-                                != {
-                                    "detail": (
-                                        "market-data review does not affirm local visualization"
-                                    )
-                                }
+                                != {"detail": LOCAL_VISUALIZATION_DENIAL}
                                 or nonaffirmative_quality_response.status != 403
                                 or nonaffirmative_quality_response.json()
                                 != {
@@ -1031,16 +1037,16 @@ def main() -> None:
                                 section.get_by_role(
                                     "button", name="Retrieve history"
                                 ).click()
-                            if gated_read_info.value.status != 403:
+                            if gated_read_info.value.status != 403 or (
+                                gated_read_info.value.json()
+                                != {"detail": LOCAL_VISUALIZATION_DENIAL}
+                            ):
                                 raise AssertionError(
                                     "Browser retrieval did not receive the expected HTTP 403."
                                 )
                             rights_alert = section.get_by_role("alert")
                             rights_alert.wait_for(timeout=15000)
-                            if rights_alert.inner_text() != (
-                                '{"detail":"market-data review does not affirm local '
-                                'visualization"}'
-                            ):
+                            if rights_alert.inner_text() != LOCAL_VISUALIZATION_DENIAL:
                                 raise AssertionError(
                                     "Browser retrieval did not render the local-visualization "
                                     "403 response."
