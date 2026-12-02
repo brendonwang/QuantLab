@@ -1765,7 +1765,8 @@ def check_portfolio_account_target(
             timeout=10000,
         ) as delayed_target:
             held_target_routes.pop().continue_()
-        delayed_target.value.finished()
+        if delayed_target.value.json() != target:
+            raise AssertionError("Delayed prior-account target response changed")
         page.evaluate(
             "() => new Promise(resolve => requestAnimationFrame("
             "() => requestAnimationFrame(resolve)))"
@@ -1826,7 +1827,8 @@ def check_portfolio_account_target(
             timeout=10000,
         ) as older_same_account_target:
             held_same_account_routes.pop().fulfill(status=200, json=stale_target)
-        older_same_account_target.value.finished()
+        if older_same_account_target.value.json() != stale_target:
+            raise AssertionError("Older same-account target response changed")
         page.evaluate(
             "() => new Promise(resolve => requestAnimationFrame("
             "() => requestAnimationFrame(resolve)))"

@@ -1,0 +1,13 @@
+Task exception was never retrieved
+future: <Task finished name='Task-202' coro=<Response.finished.<locals>.on_finished() done, defined at <PLAYWRIGHT_ROOT>/lib/python3.12/site-packages/playwright/_impl/_network.py:882> exception=Error('Target closed')>
+Traceback (most recent call last):
+  File "<PLAYWRIGHT_ROOT>/lib/python3.12/site-packages/playwright/_impl/_network.py", line 884, in on_finished
+    raise Error("Target closed")
+playwright._impl._errors.Error: Target closed
+Task exception was never retrieved
+future: <Task finished name='Task-231' coro=<Response.finished.<locals>.on_finished() done, defined at <PLAYWRIGHT_ROOT>/lib/python3.12/site-packages/playwright/_impl/_network.py:882> exception=Error('Target closed')>
+Traceback (most recent call last):
+  File "<PLAYWRIGHT_ROOT>/lib/python3.12/site-packages/playwright/_impl/_network.py", line 884, in on_finished
+    raise Error("Target closed")
+playwright._impl._errors.Error: Target closed
+T068 packaged browser check passed: account, supervised target, portfolio values, and interrupted session persisted across installed-service restart.

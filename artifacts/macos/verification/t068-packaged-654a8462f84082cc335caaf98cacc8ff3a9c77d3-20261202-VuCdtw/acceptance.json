@@ -1,0 +1,91 @@
+{
+  "accounts": [
+    {
+      "id": "00cbf243-8742-4c24-8942-43f59dcb82e3",
+      "initial_cash_usd": 10000.0
+    },
+    {
+      "id": "a3d98565-0214-4fc9-806d-cc8a625c06c3",
+      "initial_cash_usd": 1000.0
+    },
+    {
+      "id": "e40d97c8-07c7-4d80-afcf-9bd4268008cf",
+      "initial_cash_usd": 5000.0
+    }
+  ],
+  "architecture": "arm64",
+  "browser": "playwright 1.63.0 chromium-headless-shell 1243",
+  "check": "t068-packaged-portfolio-only",
+  "command": [
+    "<INSTALLED_APP>/.venv/bin/python",
+    "scripts/colab_browser_smoke.py",
+    "--t068-packaged-portfolio-only",
+    "--base-url",
+    "http://127.0.0.1:8765",
+    "--data-dir",
+    "<DATA_ROOT>",
+    "--service-cli",
+    "<INSTALLED_APP>/scripts/quantlab"
+  ],
+  "elapsed_seconds": null,
+  "exit_code": 0,
+  "log_sha256": "ce628cdf8bf5b6888adc5597b6b21a5b729ac98adb25a348cb88ef98e79ba6ca",
+  "order_intent_modes": [
+    {
+      "broker_mode": "local_simulated",
+      "count": 2,
+      "status": "submitted"
+    }
+  ],
+  "package_sha256": "b25f999d81567c56f351888e691c77cf726b629c899d167713ddb0aa23d38ba6",
+  "performance_claim": false,
+  "platform": "macOS-26.5.1-arm64-arm-64bit",
+  "playwright_target_closed_warnings": 2,
+  "provider_credentials_disabled": true,
+  "sessions": [
+    {
+      "account_id": "00cbf243-8742-4c24-8942-43f59dcb82e3",
+      "connection_state": "disconnected",
+      "data_source": "replayed_bars",
+      "id": "571d5725-9ea3-44d2-ba56-3be3ba1422e8",
+      "last_signal_session": "2025-01-03",
+      "last_signal_status": "generated",
+      "mode": "local_simulated",
+      "status": "stopped"
+    },
+    {
+      "account_id": "a3d98565-0214-4fc9-806d-cc8a625c06c3",
+      "connection_state": "disconnected",
+      "data_source": "replayed_bars",
+      "id": "6ea12e3f-9e13-42dd-ba31-50cbb0874d0b",
+      "last_signal_session": "2025-01-17",
+      "last_signal_status": "blocked",
+      "mode": "local_simulated",
+      "status": "interrupted"
+    }
+  ],
+  "source_sha": "654a8462f84082cc335caaf98cacc8ff3a9c77d3",
+  "static_handoff_sha256": "e9ae6b2432b64a782b712636abe664e6a066ec77661d1c22e8b3ec53e33a8357",
+  "status": "passed",
+  "synthetic_only": true,
+  "targets": [
+    {
+      "cash_weight": 0.8000000026718792,
+      "session_id": "6ea12e3f-9e13-42dd-ba31-50cbb0874d0b",
+      "signal_session": "2025-01-10",
+      "status": "generated"
+    },
+    {
+      "cash_weight": 0.8,
+      "session_id": "571d5725-9ea3-44d2-ba56-3be3ba1422e8",
+      "signal_session": "2025-01-03",
+      "status": "generated"
+    },
+    {
+      "cash_weight": null,
+      "session_id": "6ea12e3f-9e13-42dd-ba31-50cbb0874d0b",
+      "signal_session": "2025-01-17",
+      "status": "blocked"
+    }
+  ]
+}
