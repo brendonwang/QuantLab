@@ -533,10 +533,16 @@ def seed_targeted_market_data(data_dir: Path):
 def seed_targeted_model_data(data_dir: Path) -> str:
     from datetime import date
 
-    from quantlab_core import ParquetMarketDataStore, synthetic_daily_bars, xnys_sessions
+    from quantlab_core import (
+        ParquetMarketDataStore,
+        verifiable_synthetic_daily_bars,
+        xnys_sessions,
+    )
 
     sessions = xnys_sessions(date(2024, 1, 2), date(2024, 12, 31))
-    bars = synthetic_daily_bars(("SPY", "QLTARGET"), sessions, seed=20261020)
+    bars = verifiable_synthetic_daily_bars(
+        ("SPY", "QLTARGET"), sessions, seed=20261020
+    )
     with ParquetMarketDataStore(data_dir / "market-data" / "market.duckdb") as store:
         store.put(bars)
     return sessions[-1].isoformat()
@@ -1683,15 +1689,27 @@ def check_portfolio_account_target(
     second_account_id = second_account_response.json()["id"]
     second_target_path = f"/api/paper-trading/accounts/{second_account_id}/target"
     held_target_routes = []
+    held_initial_target = {"value": False}
+    held_same_account_routes = []
+    hold_same_account_refresh = {"value": False}
 
     def hold_first_account_target(route) -> None:
         request_path = urlsplit(route.request.url).path
         if (
             route.request.method == "GET"
             and request_path == target_path
-            and not held_target_routes
+            and not held_initial_target["value"]
         ):
+            held_initial_target["value"] = True
             held_target_routes.append(route)
+            return
+        if (
+            route.request.method == "GET"
+            and request_path == target_path
+            and hold_same_account_refresh["value"]
+            and not held_same_account_routes
+        ):
+            held_same_account_routes.append(route)
             return
         route.continue_()
 
@@ -1753,9 +1771,66 @@ def check_portfolio_account_target(
             ).count()
         ):
             raise AssertionError("A delayed prior-account target appeared after account switch")
+
+        with page.expect_response(
+            lambda item: item.request.method == "GET"
+            and urlsplit(item.url).path == target_path
+            and item.status == 200,
+            timeout=10000,
+        ) as first_account_target:
+            account_select.select_option(account_id)
+        if first_account_target.value.json() != target:
+            raise AssertionError("Portfolio did not restore the first account target")
+        wait_for_refresh_enabled()
+
+        hold_same_account_refresh["value"] = True
+        with page.expect_request(
+            lambda request: request.method == "GET"
+            and urlsplit(request.url).path == target_path,
+            timeout=10000,
+        ):
+            refresh_account.click()
+        if len(held_same_account_routes) != 1:
+            raise AssertionError("The older same-account target refresh was not held")
+        wait_for_refresh_enabled()
+        with page.expect_response(
+            lambda item: item.request.method == "GET"
+            and urlsplit(item.url).path == target_path
+            and item.status == 200,
+            timeout=10000,
+        ) as newer_same_account_target:
+            refresh_account.click()
+        if newer_same_account_target.value.json() != target:
+            raise AssertionError("The newer same-account target refresh returned unexpected data")
+        target_panel.get_by_text(
+            f"Target signal session · {target['signal_session']}", exact=True
+        ).wait_for(timeout=10000)
+
+        stale_target = {**target, "signal_session": "2000-01-03"}
+        with page.expect_response(
+            lambda item: item.request.method == "GET"
+            and urlsplit(item.url).path == target_path
+            and item.status == 200,
+            timeout=10000,
+        ) as older_same_account_target:
+            held_same_account_routes.pop().fulfill(status=200, json=stale_target)
+        older_same_account_target.value.finished()
+        page.evaluate(
+            "() => new Promise(resolve => requestAnimationFrame("
+            "() => requestAnimationFrame(resolve)))"
+        )
+        target_panel.get_by_text(
+            f"Target signal session · {target['signal_session']}", exact=True
+        ).wait_for(timeout=10000)
+        if target_panel.get_by_text(
+            f"Target signal session · {stale_target['signal_session']}", exact=True
+        ).count():
+            raise AssertionError("An older same-account target replaced the newer refresh")
     finally:
         if held_target_routes:
             held_target_routes.pop().continue_()
+        if held_same_account_routes:
+            held_same_account_routes.pop().continue_()
         page.unroute("**/api/paper-trading/accounts/*/target", hold_first_account_target)
 
     return check_synthetic_mean_variance_target(page, base_url, second_account_id)

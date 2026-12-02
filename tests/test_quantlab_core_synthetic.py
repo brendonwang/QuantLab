@@ -1,10 +1,25 @@
+import importlib.util
+import tempfile
 import unittest
 from dataclasses import replace
 from datetime import date, datetime
+from pathlib import Path
 
-from quantlab_core import is_verified_synthetic_bar, verifiable_synthetic_daily_bars
+from quantlab_core import (
+    ParquetMarketDataStore,
+    is_verified_synthetic_bar,
+    verifiable_synthetic_daily_bars,
+)
 from quantlab_core.market_data import DailyOHLCV
 from quantlab_core.synthetic import synthetic_daily_bars
+
+TARGETED_SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "colab_browser_targeted.py"
+TARGETED_SPEC = importlib.util.spec_from_file_location(
+    "colab_browser_targeted", TARGETED_SCRIPT
+)
+assert TARGETED_SPEC is not None and TARGETED_SPEC.loader is not None
+TARGETED = importlib.util.module_from_spec(TARGETED_SPEC)
+TARGETED_SPEC.loader.exec_module(TARGETED)
 
 
 class SyntheticDailyBarsTests(unittest.TestCase):
@@ -82,6 +97,29 @@ class SyntheticDailyBarsTests(unittest.TestCase):
         self.assertTrue(all(is_verified_synthetic_bar(bar) for bar in bars))
         self.assertTrue(any(value != 0 for value in returns))
         self.assertGreater(len(set(returns)), 1)
+
+    def test_research_model_fixture_persists_verified_synthetic_only_bars(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            data_dir = Path(temporary)
+            signal_date = TARGETED.seed_targeted_model_data(data_dir)
+            signal_session = date.fromisoformat(signal_date)
+            with ParquetMarketDataStore(
+                data_dir / "market-data" / "market.duckdb"
+            ) as store:
+                bars = tuple(
+                    bar
+                    for symbol in ("SPY", "QLTARGET")
+                    for bar in store.get_daily(
+                        symbol, date(2024, 1, 2), signal_session
+                    )
+                )
+
+        self.assertTrue(bars)
+        self.assertEqual({bar.symbol for bar in bars}, {"SPY", "QLTARGET"})
+        self.assertTrue(all(is_verified_synthetic_bar(bar) for bar in bars))
+        self.assertEqual({bar.provider for bar in bars}, {"synthetic"})
+        self.assertEqual({bar.license for bar in bars}, {"generated"})
+        self.assertEqual({bar.data_origin for bar in bars}, {"synthetic_generated"})
 
 
 if __name__ == "__main__":
