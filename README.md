@@ -24,14 +24,18 @@ The release workflow uses Colab to build the static frontend, then packages and 
 
 The supplied entrypoints are `scripts/install-mac.sh`, `scripts/start-mac.sh`, `scripts/stop-mac.sh`, and `scripts/QuantLab.command` (installed as `~/Applications/QuantLab.command`). Run the installer first; the start, stop, and `.command` entrypoints use the installed application. Reload any open QuantLab browser tab after installing an update.
 
-On Apple Silicon, install Homebrew `libomp` with `brew install libomp`. For packaging, ensure `uv --version` reports exactly 0.11.14 and that `uv` is an ARM64 macOS executable; the packager checks its architecture and bundles that binary. If that version is not already installed, install the pinned standalone executable and put it on the current shell's `PATH`:
+On Apple Silicon, install Homebrew `libomp` with `brew install libomp`. Local development requires uv 0.11.x; packaging requires exactly 0.11.14 as an ARM64 macOS executable. The packager checks its version and architecture and bundles that binary. From the repository root, install the pinned executable into an ignored, project-local directory so it does not replace another `uv` installation:
 
 ```sh
-curl -LsSf https://astral.sh/uv/0.11.14/install.sh | env \
-  UV_INSTALL_DIR="$HOME/.local/bin" UV_NO_MODIFY_PATH=1 sh
-export PATH="$HOME/.local/bin:$PATH"
+mkdir -p .quantlab-tools/uv-0.11.14
+curl -LsSf https://astral.sh/uv/0.11.14/install.sh -o .quantlab-tools/install-uv-0.11.14.sh && \
+  env UV_INSTALL_DIR="$PWD/.quantlab-tools/uv-0.11.14" UV_NO_MODIFY_PATH=1 \
+  sh .quantlab-tools/install-uv-0.11.14.sh
+export PATH="$PWD/.quantlab-tools/uv-0.11.14:$PATH"
 uv --version
 ```
+
+Add the same project-local directory to `PATH` in each development or packaging terminal.
 
 From the clean source checkout run:
 

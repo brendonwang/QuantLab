@@ -1,5 +1,6 @@
 .DS_Store
 .venv/
+/.quantlab-tools/
 .next/
 apps/web/out/
 .turbo/
