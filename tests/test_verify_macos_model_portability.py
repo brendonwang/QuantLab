@@ -29,6 +29,30 @@ SOURCE_SHA = MODULE.SOURCE_SHA
 _check_forecast = MODULE._check_forecast
 
 
+def write_installed_release_fixture(root: Path, revision: str) -> None:
+    export = root / "apps/web/out"
+    export.mkdir(parents=True)
+    (export / "index.html").write_text("<html>fixture</html>", encoding="utf-8")
+    (export / "quantlab-source-revision.txt").write_text(revision + "\n", encoding="ascii")
+    (root / ".venv/bin").mkdir(parents=True)
+    (root / ".venv/bin/python").write_text("generated interpreter fixture", encoding="utf-8")
+
+    digest = hashlib.sha256()
+    for path in sorted(export.rglob("*")):
+        if path.is_file():
+            digest.update(path.relative_to(export).as_posix().encode() + b"\0")
+            digest.update(hashlib.sha256(path.read_bytes()).digest())
+    manifest = {
+        "format": "quantlab-macos-arm64-v1",
+        "source_commit": revision,
+        "static_export_sha256": digest.hexdigest(),
+        "uv_version": "0.11.14",
+    }
+    (root / "release-manifest.json").write_text(
+        json.dumps(manifest), encoding="utf-8"
+    )
+
+
 def test_model_portability_market_bars_have_verified_synthetic_provenance() -> None:
     bars = MODULE._market_bars(MODULE.date.fromisoformat("2024-01-02"), "SPY")
 
@@ -189,9 +213,7 @@ def test_prepare_data_rejects_a_mismatched_bundle_before_seeding(
     app_sha, bundle_sha = "a" * 40, "b" * 40
     app_root = tmp_path / "packaged-app"
     app_root.mkdir()
-    (app_root / "release-manifest.json").write_text(
-        json.dumps({"source_commit": app_sha}), encoding="utf-8"
-    )
+    write_installed_release_fixture(app_root, app_sha)
     bundle = tmp_path / "model.qmodel"
     bundle.write_bytes(b"synthetic Ridge bundle fixture")
     data_dir = tmp_path / "data"
@@ -312,13 +334,50 @@ def test_model_portability_checks_forecast_and_no_order_flow() -> None:
         _check_forecast(forecast, "a" * 64, 0.05)
 
 
-def test_packaged_source_sha_requires_a_manifest_without_git_metadata(tmp_path: Path) -> None:
+def test_packaged_source_sha_requires_a_valid_installed_manifest_without_git_metadata(
+    tmp_path: Path,
+) -> None:
     revision = "b" * 40
-    manifest = tmp_path / "release-manifest.json"
-    manifest.write_text(json.dumps({"source_commit": revision}), encoding="utf-8")
+    write_installed_release_fixture(tmp_path, revision)
+    assert not (tmp_path / "tools/uv").exists()
+    assert (tmp_path / ".venv/bin/python").is_file()
     assert MODULE._packaged_source_sha(tmp_path) == revision
     (tmp_path / ".git").mkdir()
     with pytest.raises(ValueError, match="without Git metadata"):
+        MODULE._packaged_source_sha(tmp_path)
+
+
+@pytest.mark.parametrize("tamper", ["source-only", "marker", "static-export"])
+def test_packaged_source_sha_rejects_invalid_installed_manifest(
+    tmp_path: Path, tamper: str
+) -> None:
+    revision = "c" * 40
+    write_installed_release_fixture(tmp_path, revision)
+    if tamper == "source-only":
+        (tmp_path / "release-manifest.json").write_text(
+            json.dumps({"source_commit": revision}), encoding="utf-8"
+        )
+    elif tamper == "marker":
+        (tmp_path / "apps/web/out/quantlab-source-revision.txt").write_text(
+            "d" * 40 + "\n", encoding="ascii"
+        )
+        manifest_path = tmp_path / "release-manifest.json"
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        export = tmp_path / "apps/web/out"
+        digest = hashlib.sha256()
+        for path in sorted(export.rglob("*")):
+            if path.is_file():
+                digest.update(path.relative_to(export).as_posix().encode() + b"\0")
+                digest.update(hashlib.sha256(path.read_bytes()).digest())
+        manifest["static_export_sha256"] = digest.hexdigest()
+        manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+    else:
+        (tmp_path / "apps/web/out/index.html").write_text(
+            "<html>tampered</html>", encoding="utf-8"
+        )
+
+    expected_error = "source revision marker" if tamper == "marker" else None
+    with pytest.raises(ValueError, match=expected_error):
         MODULE._packaged_source_sha(tmp_path)
 
 
@@ -439,9 +498,7 @@ def test_packaged_import_and_restart_import_and_verify_receipted_training_result
     data_dir.mkdir()
     app_root = tmp_path / "packaged-app"
     app_root.mkdir()
-    (app_root / "release-manifest.json").write_text(
-        json.dumps({"source_commit": app_sha}), encoding="utf-8"
-    )
+    write_installed_release_fixture(app_root, app_sha)
     metadata = {
         "source_revision": app_sha,
         "model_type": "ridge",

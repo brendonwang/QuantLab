@@ -1,0 +1,14 @@
+{
+  "completed_at_utc": null,
+  "evidence": {
+    "notebook_source": null,
+    "requested_source_sha": "3b7a16d3cd85ca99a7695969f1e00a20f27898b9",
+    "runtime_session_id": "438ea64480be4dc38f37a8afcc81d3fd",
+    "runtime_session_id_source": "notebook-generated; not a Colab runtime ID"
+  },
+  "schema_version": 1,
+  "source_sha": "3b7a16d3cd85ca99a7695969f1e00a20f27898b9",
+  "stage": "source-sync",
+  "started_at_utc": "2026-12-02T03:08:14.236500+00:00",
+  "status": "pending"
+}

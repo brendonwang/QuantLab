@@ -10,6 +10,7 @@ import math
 import os
 import platform
 import re
+import runpy
 import socket
 import sqlite3
 import subprocess
@@ -157,16 +158,10 @@ def _synthetic_model_bundle_source_sha(metadata: dict) -> str:
 def _packaged_source_sha(root: Path) -> str:
     if (root / ".git").exists():
         raise ValueError("--packaged-app must target an installed package without Git metadata")
-    try:
-        manifest = json.loads((root / "release-manifest.json").read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
-        raise ValueError("installed release manifest is unavailable") from None
-    if not isinstance(manifest, dict):
-        raise ValueError("installed release manifest is unavailable")
-    source_sha = manifest.get("source_commit")
-    if not isinstance(source_sha, str) or not SOURCE_SHA.fullmatch(source_sha):
-        raise ValueError("installed release manifest has no full source SHA")
-    return source_sha
+    manifest = runpy.run_path(str(Path(__file__).with_name("validate_macos_release_manifest.py")))[
+        "validate_release_manifest"
+    ](root, installed_app=True)
+    return manifest["source_commit"]
 
 
 def _market_bars(signal_session: date, market_symbol: str):
