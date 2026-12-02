@@ -3955,7 +3955,9 @@ def main() -> None:
                             )
                         benchmark_symbol = market_panel.get_by_role("row").filter(has_text="SPY")
                         benchmark_symbol.wait_for(timeout=10000)
-                        benchmark_symbol.get_by_role("button", name="Use symbol").click()
+                        benchmark_symbol.get_by_role(
+                            "button", name="Use SPY as instrument symbol"
+                        ).click()
                         if page.get_by_label("Instrument symbol").input_value() != "SPY":
                             raise RuntimeError(
                                 "Stored-instrument search did not select the symbol."
@@ -3987,7 +3989,9 @@ def main() -> None:
                             raise RuntimeError("Could not restore the synthetic symbol search.")
                         smoke_symbol = market_panel.get_by_role("row").filter(has_text="QLSMOKE")
                         smoke_symbol.wait_for(timeout=10000)
-                        smoke_symbol.get_by_role("button", name="Use symbol").click()
+                        smoke_symbol.get_by_role(
+                            "button", name="Use QLSMOKE as instrument symbol"
+                        ).click()
                         if page.get_by_label("Instrument symbol").input_value() != "QLSMOKE":
                             raise RuntimeError("Stored-instrument search did not restore QLSMOKE.")
                         if market_panel.locator("svg.ohlcv-chart").count():

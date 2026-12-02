@@ -1231,7 +1231,7 @@ def main() -> None:
                                 "region", name="Stored symbols matching search"
                             ).get_by_role("row").filter(has_text="SPY")
                             stored_symbol.get_by_role(
-                                "button", name="Use symbol"
+                                "button", name="Use SPY as instrument symbol"
                             ).click()
                             if (
                                 section.get_by_label("Instrument symbol").input_value() != "SPY"

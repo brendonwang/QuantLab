@@ -2807,7 +2807,7 @@ def check_market_data_ingestion(page, base_url: str, persisted_bar) -> None:
     ):
         section.get_by_role("button", name="Search locally stored").click()
     stored_symbol = section.get_by_role("row").filter(has_text="QLPOLL")
-    stored_symbol.get_by_role("button", name="Use symbol").click()
+    stored_symbol.get_by_role("button", name="Use QLPOLL as instrument symbol").click()
     if section.get_by_label("Instrument symbol").input_value() != "QLPOLL":
         raise AssertionError("Stored-symbol selection did not update the instrument input")
     section.locator("svg.ohlcv-chart").wait_for(state="detached", timeout=10000)

@@ -292,7 +292,7 @@ class AlpacaFixtureVerticalTests(unittest.TestCase):
             'name="Search locally stored"',
             'section.get_by_role("status")',
             'has_text="1 locally stored symbol matched."',
-            'name="Use symbol"',
+            'name="Use SPY as instrument symbol"',
             'name="Retrieve history"',
             'ui_bars_response.value.json() != api_bars',
             'ui_quality_response.value.json() != quality',
@@ -303,7 +303,7 @@ class AlpacaFixtureVerticalTests(unittest.TestCase):
 
         search_position = flow.index('name="Search locally stored"')
         status_position = flow.index('has_text="1 locally stored symbol matched."')
-        select_position = flow.index('name="Use symbol"')
+        select_position = flow.index('name="Use SPY as instrument symbol"')
         retrieve_position = flow.index('name="Retrieve history"')
         compare_position = flow.index('ui_bars_response.value.json() != api_bars')
         self.assertLess(search_position, select_position)
