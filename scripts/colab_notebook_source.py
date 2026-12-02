@@ -1,9 +1,13 @@
 """Bind the active Colab workflow to one executable notebook in the pinned Git tree."""
 
 import hashlib
+import http.client
+import ipaddress
 import json
 import re
+import socket
 import subprocess
+from pathlib import Path
 
 NOTEBOOK_PATH_PATTERN = re.compile(r"colab/0[0-9]_[a-z0-9_-]+\.ipynb")
 
@@ -25,6 +29,57 @@ def _code_cells(notebook):
     return cells
 
 
+def _kernel_session_notebook_name():
+    from ipykernel.connect import get_connection_file
+
+    connection_name = Path(get_connection_file()).name
+    if not connection_name.endswith(".json"):
+        raise ValueError("Invalid kernel connection file.")
+    kernel_id = connection_name.removeprefix("kernel-").removesuffix(".json")
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", kernel_id):
+        raise ValueError("Invalid kernel identifier.")
+    host = socket.gethostbyname(socket.gethostname())
+    address = ipaddress.ip_address(host)
+    if (
+        not isinstance(address, ipaddress.IPv4Address)
+        or not address.is_private
+        or address.is_loopback
+        or address.is_link_local
+        or address.is_unspecified
+        or address.is_reserved
+    ):
+        raise ValueError("Invalid local runtime address.")
+    local_probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        local_probe.bind((host, 0))
+    finally:
+        local_probe.close()
+    connection = http.client.HTTPConnection(host, 9000, timeout=3)
+    try:
+        connection.request("GET", "/api/sessions", headers={"Accept": "application/json"})
+        response = connection.getresponse()
+        if response.status != 200:
+            raise ValueError("Runtime session metadata is unavailable.")
+        payload = response.read(1024 * 1024 + 1)
+        if len(payload) > 1024 * 1024:
+            raise ValueError("Runtime session metadata is too large.")
+        sessions = json.loads(payload)
+    finally:
+        connection.close()
+    if not isinstance(sessions, list):
+        raise ValueError("Invalid runtime session metadata.")
+    matches = [
+        session
+        for session in sessions
+        if isinstance(session, dict)
+        and isinstance(session.get("kernel"), dict)
+        and session["kernel"].get("id") == kernel_id
+    ]
+    if len(matches) != 1:
+        raise ValueError("Current kernel does not have a unique notebook session.")
+    return matches[0].get("name")
+
+
 def verify_notebook_source(checkout, source_sha, *, also_executed=()):
     if not isinstance(source_sha, str) or not re.fullmatch(
         r"[0-9a-f]{40}|[0-9a-f]{64}", source_sha
@@ -36,7 +91,15 @@ def verify_notebook_source(checkout, source_sha, *, also_executed=()):
 
         active = _message.blocking_request("get_ipynb", timeout_sec=30)["ipynb"]
         actual = _code_cells(active)
-        active_name = active["metadata"]["colab"]["name"]
+        colab_metadata = active["metadata"]["colab"]
+        if not isinstance(colab_metadata, dict):
+            raise ValueError("Invalid Colab metadata.")
+        if "name" in colab_metadata:
+            active_name = colab_metadata["name"]
+            name_source = "colab_metadata"
+        else:
+            active_name = _kernel_session_notebook_name()
+            name_source = "kernel_session"
         if not isinstance(active_name, str) or not active_name:
             raise ValueError("Invalid active notebook name.")
         while active_name.startswith("Copy of "):
@@ -91,6 +154,7 @@ def verify_notebook_source(checkout, source_sha, *, also_executed=()):
     return {
         "path": path,
         "source_sha": source_sha,
+        "notebook_name_source": name_source,
         "git_file_sha256": hashlib.sha256(pinned).hexdigest(),
         "code_cells_sha256": hashlib.sha256(
             json.dumps(actual, separators=(",", ":")).encode("utf-8")

@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "colab_notebook_source.py"
 
@@ -66,6 +66,15 @@ class NotebookSourceVerificationTests(unittest.TestCase):
         )
         return {"google": google, "google.colab": colab, "IPython": ipython}
 
+    def _colab_session_modules(self, active, executing):
+        modules = self._colab_modules(active, executing)
+        ipykernel = ModuleType("ipykernel")
+        connect = ModuleType("ipykernel.connect")
+        connect.get_connection_file = lambda: "/tmp/kernel-current-123.json"
+        ipykernel.connect = connect
+        modules.update({"ipykernel": ipykernel, "ipykernel.connect": connect})
+        return modules
+
     def test_uses_pinned_blob_and_emits_file_and_code_digests(self):
         verify = load_verifier()
         source = "print('pinned')"
@@ -81,6 +90,7 @@ class NotebookSourceVerificationTests(unittest.TestCase):
         )
         self.assertEqual(identity["source_sha"], self.source_sha)
         self.assertEqual(identity["path"], "colab/00_setup.ipynb")
+        self.assertEqual(identity["notebook_name_source"], "colab_metadata")
         self.assertEqual(identity["git_file_sha256"], hashlib.sha256(pinned).hexdigest())
         self.assertEqual(
             identity["code_cells_sha256"],
@@ -89,6 +99,127 @@ class NotebookSourceVerificationTests(unittest.TestCase):
         active["metadata"]["colab"]["name"] = "Copy of 00_setup.ipynb"
         with patch.dict(sys.modules, self._colab_modules(active, source)):
             self.assertEqual(verify(self.checkout, self.source_sha)["path"], "colab/00_setup.ipynb")
+
+    def test_missing_metadata_name_uses_the_unique_current_kernel_session(self):
+        source = "print('pinned')"
+        active = {
+            "metadata": {"colab": {"provenance": []}},
+            "cells": [{"cell_type": "code", "source": source}],
+        }
+        connection = Mock()
+        response = connection.getresponse.return_value
+        response.status = 200
+        response.read.return_value = json.dumps([
+            {"name": "unrelated.ipynb", "kernel": {"id": "other"}},
+            {"name": "00_setup.ipynb", "kernel": {"id": "current-123"}},
+        ]).encode()
+        with (
+            patch.dict(sys.modules, self._colab_session_modules(active, source)),
+            patch("socket.gethostname", return_value="runtime"),
+            patch("socket.gethostbyname", return_value="172.28.0.12"),
+            patch("socket.socket") as local_socket,
+            patch("http.client.HTTPConnection", return_value=connection),
+        ):
+            identity = load_verifier()(self.checkout, self.source_sha, also_executed=(source,))
+        self.assertEqual(identity["path"], "colab/00_setup.ipynb")
+        self.assertEqual(identity["notebook_name_source"], "kernel_session")
+        local_socket.return_value.bind.assert_called_once_with(("172.28.0.12", 0))
+        local_socket.return_value.close.assert_called_once()
+        connection.request.assert_called_once_with(
+            "GET", "/api/sessions", headers={"Accept": "application/json"}
+        )
+        connection.close.assert_called_once()
+
+    def test_missing_name_fails_closed_for_invalid_session_evidence(self):
+        source = "print('pinned')"
+        active = {
+            "metadata": {"colab": {"provenance": []}},
+            "cells": [{"cell_type": "code", "source": source}],
+        }
+        matching = {"name": "00_setup.ipynb", "kernel": {"id": "current-123"}}
+        cases = (
+            (200, [], "172.28.0.12"),
+            (200, [matching, matching], "172.28.0.12"),
+            (200, [{**matching, "name": "01_backend.ipynb"}], "172.28.0.12"),
+            (200, [{**matching, "name": None}], "172.28.0.12"),
+            (403, [matching], "172.28.0.12"),
+            (200, [matching], "8.8.8.8"),
+            (200, [matching], "169.254.169.254"),
+            (200, [matching], "0.0.0.0"),
+        )
+        for status, sessions, host in cases:
+            connection = Mock()
+            response = connection.getresponse.return_value
+            response.status = status
+            response.read.return_value = json.dumps(sessions).encode()
+            with self.subTest(status=status, sessions=sessions, host=host):
+                with (
+                    patch.dict(sys.modules, self._colab_session_modules(active, source)),
+                    patch("socket.gethostname", return_value="runtime"),
+                    patch("socket.gethostbyname", return_value=host),
+                    patch("socket.socket"),
+                    patch("http.client.HTTPConnection", return_value=connection),
+                    self.assertRaises(RuntimeError),
+                ):
+                    load_verifier()(self.checkout, self.source_sha)
+
+    def test_session_name_does_not_bypass_current_or_recorder_cell_checks(self):
+        source = "print('pinned')"
+        active = {
+            "metadata": {"colab": {"provenance": []}},
+            "cells": [{"cell_type": "code", "source": source}],
+        }
+        for executing, also_executed in (("stale", ()), (source, ("stale",))):
+            connection = Mock()
+            connection.getresponse.return_value.status = 200
+            connection.getresponse.return_value.read.return_value = json.dumps([
+                {"name": "00_setup.ipynb", "kernel": {"id": "current-123"}}
+            ]).encode()
+            with self.subTest(executing=executing, also_executed=also_executed):
+                with (
+                    patch.dict(sys.modules, self._colab_session_modules(active, executing)),
+                    patch("socket.gethostname", return_value="runtime"),
+                    patch("socket.gethostbyname", return_value="172.28.0.12"),
+                    patch("socket.socket"),
+                    patch("http.client.HTTPConnection", return_value=connection),
+                    self.assertRaisesRegex(RuntimeError, "name or code differs"),
+                ):
+                    load_verifier()(self.checkout, self.source_sha, also_executed=also_executed)
+
+    def test_present_invalid_name_never_falls_back_to_session(self):
+        source = "print('pinned')"
+        for name in (None, "", "01_backend.ipynb"):
+            active = {
+                "metadata": {"colab": {"name": name}},
+                "cells": [{"cell_type": "code", "source": source}],
+            }
+            with self.subTest(name=name):
+                with (
+                    patch.dict(sys.modules, self._colab_session_modules(active, source)),
+                    patch("http.client.HTTPConnection") as connection,
+                    self.assertRaises(RuntimeError),
+                ):
+                    load_verifier()(self.checkout, self.source_sha)
+                connection.assert_not_called()
+
+    def test_session_endpoint_must_be_on_a_local_interface(self):
+        source = "print('pinned')"
+        active = {
+            "metadata": {"colab": {"provenance": []}},
+            "cells": [{"cell_type": "code", "source": source}],
+        }
+        with (
+            patch.dict(sys.modules, self._colab_session_modules(active, source)),
+            patch("socket.gethostname", return_value="runtime"),
+            patch("socket.gethostbyname", return_value="172.28.0.12"),
+            patch("socket.socket") as local_socket,
+            patch("http.client.HTTPConnection") as connection,
+            self.assertRaises(RuntimeError),
+        ):
+            local_socket.return_value.bind.side_effect = OSError("not a local address")
+            load_verifier()(self.checkout, self.source_sha)
+        local_socket.return_value.close.assert_called_once()
+        connection.assert_not_called()
 
     def test_rejects_invalid_sha_and_active_or_executed_mismatches(self):
         verify = load_verifier()
