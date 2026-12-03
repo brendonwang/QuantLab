@@ -5832,6 +5832,7 @@ def main() -> None:
                                 None,
                                 paper_snapshot=paper_snapshot,
                             )
+                            page.goto(f"{base_url}/#paper-trading", wait_until="domcontentloaded")
                             check_paper_trading_mobile_layout(page)
                         if args.section == "settings":
                             check_settings_worker_liveness(page, base_url)
