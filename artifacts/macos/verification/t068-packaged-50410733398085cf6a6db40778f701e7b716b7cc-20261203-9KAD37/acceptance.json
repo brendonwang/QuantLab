@@ -1,0 +1,53 @@
+{
+  "architecture": "arm64",
+  "browser": "playwright 1.63.0 chromium-headless-shell 1243",
+  "check": "t068-packaged-portfolio-only",
+  "exit_code": 0,
+  "initial_attempt": "failed before service startup because the harness invocation omitted packaged source paths; retried with the packaged launcher paths",
+  "log_sha256": "57df61675adc8a3107d6bd173ee89a7a1a8869710547b22f441cf18d2c7026ad",
+  "order_intents": [
+    {
+      "broker_mode": "local_simulated",
+      "count": 2,
+      "status": "submitted"
+    }
+  ],
+  "package_sha256": "61d2f0d2cdd4c7a3f43581876939a09c8df2fbd67330fd352617de3369a17261",
+  "performance_claim": false,
+  "platform": "macOS-26.5.1-arm64-arm-64bit",
+  "playwright_target_closed_warnings": 0,
+  "provider_credentials_disabled": true,
+  "sessions": [
+    {
+      "connection_state": "disconnected",
+      "count": 1,
+      "data_source": "replayed_bars",
+      "last_signal_status": "blocked",
+      "mode": "local_simulated",
+      "status": "interrupted"
+    },
+    {
+      "connection_state": "disconnected",
+      "count": 1,
+      "data_source": "replayed_bars",
+      "last_signal_status": "generated",
+      "mode": "local_simulated",
+      "status": "stopped"
+    }
+  ],
+  "simulated_account_count": 3,
+  "source_sha": "50410733398085cf6a6db40778f701e7b716b7cc",
+  "static_handoff_sha256": "f73f1883f3e222a504357b7d81f069c3cadccee59f332e65162564da5d332ac1",
+  "status": "passed",
+  "synthetic_only": true,
+  "targets": [
+    {
+      "count": 1,
+      "status": "blocked"
+    },
+    {
+      "count": 2,
+      "status": "generated"
+    }
+  ]
+}
