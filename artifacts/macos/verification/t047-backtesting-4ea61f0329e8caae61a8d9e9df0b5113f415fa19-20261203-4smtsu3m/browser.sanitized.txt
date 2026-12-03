@@ -1,0 +1,5 @@
+T047_DATA_DIR=/private/tmp/quantlab-t047-4ea61f0-4smtsu3m
+running
+{"backtest_submissions":2,"completed_job_id":1,"completed_sessions":1207,"export_sha256":"1c0185b628d16b79574b3ea649b15a460e3b5ad71e703f9384169e0495ae602c","failed_job_id":2,"restart_persistence":true,"result_sha256":"1c0185b628d16b79574b3ea649b15a460e3b5ad71e703f9384169e0495ae602c","safe_failure":"Add point-in-time eligibility snapshots for the run and required lookback sessions, then retry.","source_sha":"4ea61f0329e8caae61a8d9e9df0b5113f415fa19","synthetic_only":true,"total_sessions":1207}
+stopped
+SERVICE_STOPPED
