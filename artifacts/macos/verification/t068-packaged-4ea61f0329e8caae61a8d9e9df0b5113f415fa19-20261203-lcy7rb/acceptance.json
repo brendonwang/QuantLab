@@ -1,0 +1,52 @@
+{
+  "architecture": "arm64",
+  "browser": "playwright 1.63.0 chromium-headless-shell 1243",
+  "check": "t068-packaged-portfolio-only",
+  "exit_code": 0,
+  "log_sha256": "57df61675adc8a3107d6bd173ee89a7a1a8869710547b22f441cf18d2c7026ad",
+  "order_intents": [
+    {
+      "broker_mode": "local_simulated",
+      "count": 2,
+      "status": "submitted"
+    }
+  ],
+  "package_sha256": "01c54e01af6ff1daddd94e20c6c23dca2b600049f7e5832da31ad915e8151100",
+  "performance_claim": false,
+  "platform": "macOS-26.5.1-arm64-arm-64bit",
+  "playwright_target_closed_warnings": 0,
+  "provider_credentials_disabled": true,
+  "sessions": [
+    {
+      "connection_state": "disconnected",
+      "count": 1,
+      "data_source": "replayed_bars",
+      "last_signal_status": "blocked",
+      "mode": "local_simulated",
+      "status": "interrupted"
+    },
+    {
+      "connection_state": "disconnected",
+      "count": 1,
+      "data_source": "replayed_bars",
+      "last_signal_status": "generated",
+      "mode": "local_simulated",
+      "status": "stopped"
+    }
+  ],
+  "simulated_account_count": 3,
+  "source_sha": "4ea61f0329e8caae61a8d9e9df0b5113f415fa19",
+  "static_handoff_sha256": "14a503d722f99e7c1ee4b241a6ad2f65c67f5b8fa58d59bfbe13c95a93967fe8",
+  "status": "passed",
+  "synthetic_only": true,
+  "targets": [
+    {
+      "count": 1,
+      "status": "blocked"
+    },
+    {
+      "count": 2,
+      "status": "generated"
+    }
+  ]
+}
