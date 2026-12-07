@@ -214,6 +214,35 @@ class MacOSInstallerTests(unittest.TestCase):
         self.assertIn('ln -s "$UV_PYTHON" "$TEST_TOOLS/python3.12"', source)
         self.assertIn('"$ROOT"/*|*/.venv/*|*/venv/*)', source)
 
+    def test_release_service_starts_without_provider_or_github_credentials(self):
+        source = RELEASE_SCRIPT.read_text(encoding="utf-8")
+        safety_options_end = source.index("set -eu") + len("set -eu")
+        sanitize_start = source.index("export QUANTLAB_DISABLE_CREDENTIAL_LOOKUPS=1")
+        self.assertEqual(source[safety_options_end:sanitize_start], "\n\n")
+        unset_start = source.index("unset", sanitize_start)
+        unset_end = source.index("\n\n", unset_start)
+        unset_command = source[unset_start:unset_end].replace("\\\n", " ")
+        for boundary in (
+            "run_packaged_model_check() {",
+            "cleanup() {",
+            "run_packaged_model_check --mode prepare-data",
+            '"$APP/scripts/quantlab" start',
+        ):
+            with self.subTest(boundary=boundary):
+                self.assertLess(unset_end, source.index(boundary))
+        for name in (
+            "TIINGO_API_TOKEN",
+            "TIINGO_RIGHTS_REVIEW_JSON",
+            "ALPACA_PAPER_API_KEY",
+            "ALPACA_PAPER_SECRET_KEY",
+            "ALPACA_MARKET_DATA_RIGHTS_REVIEW_JSON",
+            "QUANTLAB_GITHUB_TOKEN",
+            "GITHUB_TOKEN",
+            "GH_TOKEN",
+        ):
+            with self.subTest(name=name):
+                self.assertIn(name, unset_command.split())
+
     def test_release_acceptance_hides_extracted_package_before_launch(self):
         source = RELEASE_SCRIPT.read_text(encoding="utf-8")
         hide_package = source.index('mv "$TEST_ROOT/package" "$TEST_ROOT/package-unavailable"')

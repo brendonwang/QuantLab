@@ -1,6 +1,13 @@
 #!/bin/sh
 set -eu
 
+export QUANTLAB_DISABLE_CREDENTIAL_LOOKUPS=1
+unset \
+  TIINGO_API_TOKEN TIINGO_RIGHTS_REVIEW_JSON \
+  ALPACA_PAPER_API_KEY ALPACA_PAPER_SECRET_KEY \
+  ALPACA_MARKET_DATA_RIGHTS_REVIEW_JSON \
+  QUANTLAB_GITHUB_TOKEN GITHUB_TOKEN GH_TOKEN
+
 # Keep interpreter discovery isolated from an activated development environment.
 unset VIRTUAL_ENV
 
