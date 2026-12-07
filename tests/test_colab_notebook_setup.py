@@ -2283,7 +2283,10 @@ class ColabNotebookSetupTests(unittest.TestCase):
             'nonaffirmative_parquet_fingerprint = input_bars_sha256(',
             'nonaffirmative_parquet_fingerprint',
             '"nonaffirmative_fixture_snapshot_sha256"',
-            'rights_alert.inner_text() != (',
+            'gated_read_info.value.status != 403',
+            'LOCAL_VISUALIZATION_DENIAL = "market-data review does not affirm local visualization"',
+            '{"detail": LOCAL_VISUALIZATION_DENIAL}',
+            'rights_alert.inner_text() != LOCAL_VISUALIZATION_DENIAL',
             'section.locator(".chart-wrap").count()',
             'table", name=DAILY_BAR_TABLE_CAPTION',
             # Full-range replacement removes the omitted Jan 2 bar and its stale action.
