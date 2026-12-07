@@ -3892,6 +3892,7 @@ class ApiTest(unittest.TestCase):
             signal_session,
         )
         config = {
+            "eligibility_source": "fixture",
             "eligible_symbols_by_session": {day.isoformat(): [] for day in feature_sessions},
             "allocation_method": "equal_weight",
         }
@@ -3909,12 +3910,11 @@ class ApiTest(unittest.TestCase):
 
         supervised = SimpleNamespace(
             account_id="baseline-account",
-            strategy_config={},
+            strategy_config=config,
             model_registration=None,
         )
         with (
             patch("app.main._paper_orders", return_value=[]),
-            patch("app.main._validated_strategy_config", return_value=config),
             patch("app.main.build_point_in_time_features") as build_features,
             self.assertRaisesRegex(
                 ValueError, "paper input market data rights are not affirmative"
@@ -7788,7 +7788,6 @@ class ApiTest(unittest.TestCase):
             "strategy_config": config,
         }
         with (
-            patch("app.main._validated_strategy_config", return_value=config),
             patch("app.main.build_point_in_time_features") as build_features,
             self.assertRaisesRegex(
                 ValueError, "backtest input data rights are not affirmative"
@@ -10188,10 +10187,10 @@ class ApiTest(unittest.TestCase):
     def test_model_registry_versions_are_immutable_and_activation_is_audited(self):
         artifact_ids = []
         registered = []
-        for _ in range(2):
+        for ridge_alpha in (0.5, 0.6):
             imported = self.client.post(
                 "/api/models/import",
-                content=_valid_model_bundle(),
+                content=_valid_model_bundle(ridge_alpha=ridge_alpha),
                 headers={"Content-Type": "application/octet-stream"},
             )
             self.assertEqual(imported.status_code, 201, imported.text)
@@ -10646,6 +10645,7 @@ class ApiTest(unittest.TestCase):
 
     def test_provider_inference_rejects_consumed_bars_without_v2_local_scopes(self):
         manifest = self._dataset_manifest_v2()
+        manifest["license_review"]["local_visualization_allowed"] = True
         registered_manifest = self.client.post(
             "/api/training-dataset-manifests", json=manifest
         )
