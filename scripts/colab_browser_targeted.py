@@ -13,6 +13,7 @@ import sys
 import tempfile
 import time
 import zipfile
+from datetime import datetime
 from html.parser import HTMLParser
 from pathlib import Path
 from urllib.error import URLError
@@ -869,7 +870,7 @@ def check_dashboard_alerts(page) -> None:
 
 def check_dashboard_completed_backtest(
     page, base_url: str, fixture: tuple[int, dict], network_events: list[str]
-) -> None:
+) -> dict[str, object]:
     import math
 
     job_id, artifact = fixture
@@ -944,6 +945,7 @@ def check_dashboard_completed_backtest(
         "Run-period strategy maximum drawdown": display(strategy.get("max_drawdown"), True),
         "Run-period benchmark maximum drawdown": display(benchmark.get("max_drawdown"), True),
     }
+    displayed_metrics = {}
     for label, value in expected.items():
         row = summary.locator(".metrics-grid > div").filter(has_text=label)
         actual = row.locator("dd").inner_text() if row.count() == 1 else "missing"
@@ -957,6 +959,7 @@ def check_dashboard_completed_backtest(
             )
         ):
             raise AssertionError(f"Dashboard metric {label!r} was {actual!r}; expected {value!r}.")
+        displayed_metrics[label] = actual
 
     attribution = page.get_by_role(
         "heading", name="Strategy used"
@@ -967,6 +970,214 @@ def check_dashboard_completed_backtest(
     )
     if expected_attribution not in attribution:
         raise AssertionError("Dashboard strategy attribution differs from the persisted job.")
+    return {
+        "job_id": job_id,
+        "run_id": artifact["run_id"],
+        "displayed_status": status.inner_text(),
+        "period": {
+            "first_session": first_session,
+            "last_session": last_session,
+            "displayed": f"Persisted sessions: {first_session} to {last_session}.",
+        },
+        "final_equity_usd": {"expected": last_equity, "displayed": rendered_equity},
+        "kpis": {
+            label: {"expected": value, "displayed": displayed_metrics[label]}
+            for label, value in expected.items()
+        },
+        "strategy": {
+            "strategy_id": job["strategy_id"],
+            "strategy_version": job.get("strategy_version"),
+            "displayed": attribution,
+        },
+    }
+
+
+T042_DASHBOARD_HISTORY_ERROR = "Could not load saved backtests. Refresh to try again."
+
+
+def check_t042_dashboard_persistence(
+    page,
+    base_url: str,
+    fixture: tuple[int, dict],
+    failed_job_id: int,
+    safe_failure: str,
+    history_failures: list[dict[str, object]],
+    network_events: list[str],
+) -> dict[str, object]:
+    job_id, artifact = fixture
+    completed_url = f"{base_url}/api/backtests/{job_id}"
+    failed_url = f"{base_url}/api/backtests/{failed_job_id}"
+    completed_response = page.request.get(completed_url)
+    failed_response = page.request.get(failed_url)
+    network_events.extend((
+        f"APIRequestContext response GET {completed_url} HTTP {completed_response.status}",
+        f"APIRequestContext response GET {failed_url} HTTP {failed_response.status}",
+    ))
+    if completed_response.status != 200 or failed_response.status != 200:
+        raise AssertionError("Persisted Dashboard backtest jobs are unavailable.")
+    completed_job, failed_job = completed_response.json(), failed_response.json()
+    if (
+        completed_job.get("status") != "completed"
+        or completed_job.get("artifact_id") != artifact.get("run_id")
+        or failed_job.get("id") != failed_job_id
+        or failed_job.get("status") != "failed"
+        or failed_job.get("error") != safe_failure
+        or failed_job_id <= job_id
+    ):
+        raise AssertionError("Dashboard jobs do not contain the expected newer failed run.")
+    try:
+        completed_at = datetime.fromisoformat(completed_job["created_at"].replace("Z", "+00:00"))
+        failed_at = datetime.fromisoformat(failed_job["created_at"].replace("Z", "+00:00"))
+    except (AttributeError, KeyError, TypeError, ValueError) as error:
+        raise AssertionError("Persisted Dashboard jobs lack valid creation times.") from error
+    if failed_at <= completed_at:
+        raise AssertionError("The safely failed backtest is not newer than the completed run.")
+
+    if not history_failures or any(
+        failure != {
+            "method": "GET",
+            "path": "/api/backtests",
+            "query": "",
+            "status": 503,
+        }
+        for failure in history_failures
+    ):
+        raise AssertionError("T042 did not fail only unfiltered recent-backtest history GETs.")
+    recent_backtests = page.get_by_role("heading", name="Recent backtests", exact=True).locator(
+        "xpath=.."
+    )
+    activity_error = recent_backtests.get_by_role("alert")
+    activity_error.wait_for(state="visible", timeout=10000)
+    if activity_error.inner_text() != T042_DASHBOARD_HISTORY_ERROR:
+        raise AssertionError("Recent backtests did not show its expected history error.")
+
+    dashboard = check_dashboard_completed_backtest(
+        page, base_url, fixture, network_events
+    )
+    return {
+        "completed_run": dashboard,
+        "newer_failed_run": {
+            "job_id": failed_job_id,
+            "created_at": failed_job["created_at"],
+            "status": failed_job["status"],
+            "error": failed_job["error"],
+        },
+        "recent_backtest_history": {
+            "visible_error": activity_error.inner_text(),
+            "failed_request_count": len(history_failures),
+            "summary_preserved": True,
+        },
+    }
+
+
+def check_t042_mobile_keyboard_navigation(page, base_url: str, width: int) -> dict[str, object]:
+    if width not in {320, 390}:
+        raise ValueError("T042 mobile keyboard acceptance requires 320px or 390px.")
+    page.set_viewport_size({"width": width, "height": 844})
+    page.goto(f"{base_url}/#overview", wait_until="domcontentloaded", timeout=30000)
+    page.get_by_role("heading", name="Overview", exact=True, level=1).wait_for(timeout=10000)
+    nav = page.get_by_role("navigation", name="Mobile navigation")
+    nav.wait_for(state="visible", timeout=10000)
+    clipped = page.evaluate(
+        """() => {
+          const nav = document.querySelector('.mobile-nav');
+          const target = nav?.querySelector('a[href="#settings"]');
+          const navRect = nav?.getBoundingClientRect();
+          const targetRect = target?.getBoundingClientRect();
+          return Boolean(nav && target && nav.scrollWidth > nav.clientWidth &&
+            (targetRect.left < navRect.left || targetRect.right > navRect.right));
+        }"""
+    )
+    if not clipped:
+        raise AssertionError(f"Settings navigation is not clipped at {width}px.")
+
+    page.evaluate("document.activeElement?.blur()")
+    focus = None
+    steps = 0
+    for steps in range(1, 41):
+        page.keyboard.press("Tab")
+        focus = page.evaluate(
+            """() => {
+              const active = document.activeElement;
+              const nav = active?.closest('.mobile-nav');
+              return {
+                href: active?.getAttribute('href'),
+                navigation: nav?.getAttribute('aria-label'),
+              };
+            }"""
+        )
+        if focus["href"] == "#settings" and focus["navigation"] == "Mobile navigation":
+            break
+    if (
+        focus is None
+        or focus.get("href") != "#settings"
+        or focus.get("navigation") != "Mobile navigation"
+    ):
+        raise AssertionError(f"Tab did not reach the clipped mobile Settings link at {width}px.")
+    page.wait_for_function(
+        """() => {
+          const active = document.activeElement;
+          const navRect = active?.closest('.mobile-nav')?.getBoundingClientRect();
+          const rect = active?.getBoundingClientRect();
+          return active?.getAttribute('href') === '#settings' && navRect && rect &&
+            rect.left >= navRect.left && rect.right <= navRect.right &&
+            rect.top >= navRect.top && rect.bottom <= navRect.bottom;
+        }""",
+        timeout=10000,
+    )
+    focus = page.evaluate(
+        """() => {
+          const active = document.activeElement;
+          const navRect = active?.closest('.mobile-nav')?.getBoundingClientRect();
+          const rect = active?.getBoundingClientRect();
+          const style = getComputedStyle(active);
+          return {
+            visible: Boolean(rect && rect.width > 0 && rect.height > 0 &&
+              style.display !== 'none' && style.visibility !== 'hidden'),
+            withinNavigation: Boolean(navRect && rect && rect.left >= navRect.left &&
+              rect.right <= navRect.right && rect.top >= navRect.top &&
+              rect.bottom <= navRect.bottom),
+            focusVisible: active.matches(':focus-visible'),
+            outlineWidth: parseFloat(style.outlineWidth),
+            outlineStyle: style.outlineStyle,
+          };
+        }"""
+    )
+    if (
+        not focus["visible"]
+        or not focus["withinNavigation"]
+        or not focus["focusVisible"]
+        or focus["outlineWidth"] < 2
+        or focus["outlineStyle"] == "none"
+    ):
+        raise AssertionError(f"Keyboard focus is not visibly outlined at {width}px.")
+
+    page.keyboard.press("Enter")
+    check_navigation(page, "settings", "Settings", mobile=True)
+    navigation_state = page.evaluate(
+        """() => ({
+          fragment: window.location.hash,
+          current: document
+            .querySelector('.mobile-nav [aria-current="location"]')?.getAttribute('href'),
+          heading: document.querySelector('h1')?.textContent?.trim(),
+        })"""
+    )
+    if navigation_state != {
+        "fragment": "#settings",
+        "current": "#settings",
+        "heading": "Settings",
+    }:
+        raise AssertionError(f"Keyboard navigation did not select Settings at {width}px.")
+    return {
+        "width": width,
+        "target": "Settings",
+        "was_clipped_before_focus": True,
+        "tab_steps": steps,
+        "focus_visible": focus["focusVisible"],
+        "focus_within_navigation": focus["withinNavigation"],
+        "focus_outline_width_px": focus["outlineWidth"],
+        **navigation_state,
+    }
 
 
 def mock_dashboard_paper_account_details(page) -> dict:

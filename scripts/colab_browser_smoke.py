@@ -130,7 +130,9 @@ def _backtest_source_history_request(
     return tuple(sorted(source_symbols)), history_start, next_xnys_session(end)
 
 
-def fail_first_backtest_result_read(route, result_reads: dict[str, int]) -> None:
+def fail_first_backtest_result_read(
+    route, result_reads: dict[str, int], *, fallback: bool = False
+) -> None:
     result_reads["count"] += 1
     if result_reads["count"] == 1:
         route.fulfill(
@@ -139,7 +141,7 @@ def fail_first_backtest_result_read(route, result_reads: dict[str, int]) -> None
             body='{"detail":"Temporary result read failure."}',
         )
     else:
-        route.continue_()
+        (route.fallback if fallback else route.continue_)()
 
 
 def wait_for_main_heading(page, expected: str) -> None:
@@ -1679,6 +1681,22 @@ def assert_completed_backtest_ui(page, job_id: int) -> str:
     return export_path
 
 
+def should_fail_t042_dashboard_history(request, base_url: str) -> bool:
+    parsed = urlsplit(request.url)
+    expected = urlsplit(base_url)
+    return (
+        parsed.scheme == expected.scheme
+        and parsed.netloc == expected.netloc
+        and request.method == "GET"
+        and parsed.path == "/api/backtests"
+        and not parsed.query
+    )
+
+
+def t042_external_request_evidence(request) -> dict[str, str | None]:
+    return {"method": request.method, "hostname": urlsplit(request.url).hostname}
+
+
 def run_t048_backtest_job_lifecycle(
     page,
     *,
@@ -1687,8 +1705,41 @@ def run_t048_backtest_job_lifecycle(
     env: dict[str, str],
     log_path: Path,
     service_cli: str | None,
+    t042_dashboard_persistence: bool = False,
 ):
     """Exercise T048 jobs against an exact-SHA service and generated data only."""
+    external_browser_requests = []
+    broker_order_requests = []
+    t042_network_guard = None
+    if t042_dashboard_persistence:
+        if env.get("QUANTLAB_DISABLE_CREDENTIAL_LOOKUPS") != "1":
+            raise RuntimeError("T042 requires provider credential lookups to be disabled.")
+
+        def guard_t042_browser_request(route) -> None:
+            request = route.request
+            parsed = urlsplit(request.url)
+            if (
+                parsed.scheme in {"http", "https"}
+                and parsed.netloc != urlsplit(BASE_URL).netloc
+            ):
+                external_browser_requests.append(t042_external_request_evidence(request))
+                route.abort()
+                return
+            if (
+                request.method == "POST"
+                and parsed.path.startswith("/api/paper-trading/")
+                and parsed.path.rsplit("/", 1)[-1] in {"orders", "cancel"}
+            ):
+                broker_order_requests.append(
+                    {"method": request.method, "path": parsed.path}
+                )
+                route.abort()
+                return
+            route.continue_()
+
+        t042_network_guard = guard_t042_browser_request
+        page.route("**/*", t042_network_guard)
+
     demo = page.request.post(
         f"{BASE_URL}/api/market-data/demo",
         params={
@@ -1722,7 +1773,9 @@ def run_t048_backtest_job_lifecycle(
     result_reads = {"count": 0}
 
     def fail_first_result(route) -> None:
-        fail_first_backtest_result_read(route, result_reads)
+        fail_first_backtest_result_read(
+            route, result_reads, fallback=t042_dashboard_persistence
+        )
 
     result_route = "**/api/backtests/*/result"
     page.route(result_route, fail_first_result)
@@ -1869,6 +1922,20 @@ def run_t048_backtest_job_lifecycle(
     run_select.select_option(str(completed_id))
     history.get_by_role("heading", name="Performance").wait_for(timeout=30000)
     assert_completed_backtest_ui(page, completed_id)
+    if t042_dashboard_persistence:
+        run_t042_dashboard_persistence(
+            page,
+            source_revision=source_revision,
+            completed_id=completed_id,
+            failed_id=failed_id,
+            artifact=artifact,
+            result_sha256=result_sha256,
+            safe_failure=T048_SAFE_FAILURE,
+            backtest_submissions=len(submissions),
+            external_browser_requests=external_browser_requests,
+            broker_order_requests=broker_order_requests,
+            network_guard=t042_network_guard,
+        )
     page.remove_listener("request", count_submission)
     print(
         json.dumps(
@@ -1890,6 +1957,142 @@ def run_t048_backtest_job_lifecycle(
         )
     )
     return process
+
+
+def run_t042_dashboard_persistence(
+    page,
+    *,
+    source_revision: str,
+    completed_id: int,
+    failed_id: int,
+    artifact: dict,
+    result_sha256: str,
+    safe_failure: str,
+    backtest_submissions: int,
+    external_browser_requests: list,
+    broker_order_requests: list,
+    network_guard,
+) -> None:
+    if __package__:
+        from . import colab_browser_targeted as targeted
+    else:
+        import colab_browser_targeted as targeted
+
+    history_failures = []
+
+    def fail_unfiltered_history(route) -> None:
+        if not should_fail_t042_dashboard_history(route.request, BASE_URL):
+            route.fallback()
+            return
+        parsed = urlsplit(route.request.url)
+        history_failures.append(
+            {
+                "method": route.request.method,
+                "path": parsed.path,
+                "query": parsed.query,
+                "status": 503,
+            }
+        )
+        route.fulfill(
+            status=503,
+            content_type="application/json",
+            body=json.dumps({"detail": "T042 injected recent history failure."}),
+        )
+
+    network_events = []
+    dashboard_checks = []
+    persisted_summaries = []
+
+    def verify_history_failure(phase: str) -> None:
+        failures_before = len(history_failures)
+        page.route("**/api/backtests*", fail_unfiltered_history)
+        try:
+            page.get_by_role("region", name="Latest persisted backtest performance").get_by_role(
+                "button", name="Refresh", exact=True
+            ).click()
+            dashboard_checks.append(
+                targeted.check_t042_dashboard_persistence(
+                    page,
+                    BASE_URL,
+                    (completed_id, artifact),
+                    failed_id,
+                    safe_failure,
+                    history_failures,
+                    network_events,
+                )
+            )
+            if len(history_failures) != failures_before + 1:
+                raise RuntimeError(
+                    f"T042 expected one unfiltered history failure {phase}; "
+                    f"observed {len(history_failures) - failures_before}."
+                )
+        finally:
+            page.unroute("**/api/backtests*", fail_unfiltered_history)
+
+    try:
+        page.goto(f"{BASE_URL}/#overview", wait_until="domcontentloaded", timeout=30000)
+        page.reload(wait_until="domcontentloaded", timeout=30000)
+        page.get_by_text("Connected", exact=True).wait_for(timeout=30000)
+        page.get_by_role("heading", name="Overview", exact=True, level=1).wait_for(
+            timeout=10000
+        )
+        persisted_summaries.append(
+            targeted.check_dashboard_completed_backtest(
+                page, BASE_URL, (completed_id, artifact), network_events
+            )
+        )
+        verify_history_failure("after_api_restart")
+
+        page.reload(wait_until="domcontentloaded", timeout=30000)
+        page.get_by_text("Connected", exact=True).wait_for(timeout=30000)
+        page.get_by_role("heading", name="Overview", exact=True, level=1).wait_for(
+            timeout=10000
+        )
+        persisted_summaries.append(
+            targeted.check_dashboard_completed_backtest(
+                page, BASE_URL, (completed_id, artifact), network_events
+            )
+        )
+        verify_history_failure("after_reload")
+        if persisted_summaries[0] != persisted_summaries[1]:
+            raise RuntimeError("T042 Dashboard summary changed after page reload.")
+        keyboard_navigation = [
+            targeted.check_t042_mobile_keyboard_navigation(page, BASE_URL, width)
+            for width in (320, 390)
+        ]
+        if external_browser_requests or broker_order_requests:
+            raise RuntimeError(
+                "T042 attempted an external browser request or broker order: "
+                f"{external_browser_requests!r} {broker_order_requests!r}"
+            )
+        record = {
+            "format": "quantlab-t042-dashboard-acceptance-v1",
+            "source_sha": source_revision,
+            "synthetic_only": True,
+            "credential_lookups_disabled": True,
+            "completed_backtest": {
+                "job_id": completed_id,
+                "run_id": artifact["run_id"],
+                "result_sha256": result_sha256,
+                "dashboard": dashboard_checks[1]["completed_run"],
+                "api_restart_persistence": True,
+                "page_reload_persistence": True,
+            },
+            "newer_failed_backtest": dashboard_checks[1]["newer_failed_run"],
+            "recent_backtest_history_failure": {
+                "requests": history_failures,
+                "summary_preserved": True,
+            },
+            "keyboard_navigation": keyboard_navigation,
+            "external_browser_requests": len(external_browser_requests),
+            "broker_order_requests": len(broker_order_requests),
+            "backtest_submissions": backtest_submissions,
+        }
+        print(json.dumps(record, sort_keys=True, separators=(",", ":")))
+    finally:
+        page.unroute("**/api/backtests*", fail_unfiltered_history)
+        if network_guard is not None:
+            page.unroute("**/*", network_guard)
 
 
 def model_backtest_receipt(
@@ -3211,7 +3414,19 @@ def validate_model_backtest_artifact(
 def parse_args(
     argv: list[str] | None = None, *, source_revision: str | None = None
 ) -> argparse.Namespace:
-    parser = argparse.ArgumentParser()
+    parser = argparse.ArgumentParser(
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=(
+            "T042 packaged-service contract (--base-url):\n"
+            "  Use a fresh empty --data-dir under OS temp. Before the first request, start the\n"
+            "  matching package with QUANTLAB_DISABLE_CREDENTIAL_LOOKUPS=1 and these unset:\n"
+            "  TIINGO_API_TOKEN, TIINGO_RIGHTS_REVIEW_JSON, ALPACA_PAPER_API_KEY,\n"
+            "  ALPACA_PAPER_SECRET_KEY, ALPACA_MARKET_DATA_RIGHTS_REVIEW_JSON,\n"
+            "  QUANTLAB_GITHUB_TOKEN, GITHUB_TOKEN, GH_TOKEN. The runner restarts the service\n"
+            "  but leaves caller-owned services running; stop it in a shell finally/trap and\n"
+            "  save `service-cli status` output `stopped` as cleanup evidence."
+        ),
+    )
     parser.add_argument("--model-backtest-bundle-archive")
     parser.add_argument("--model-source-sha")
     parser.add_argument("--model-bundle-sha256")
@@ -3224,6 +3439,11 @@ def parse_args(
         "--t048-backtest-job-lifecycle-only",
         action="store_true",
         help="Run only generated-only Backtesting job acceptance.",
+    )
+    parser.add_argument(
+        "--t042-dashboard-persistence-only",
+        action="store_true",
+        help="Run T042 on generated T048 jobs; see packaged-service contract below.",
     )
     parser.add_argument(
         "--t068-packaged-portfolio-only",
@@ -3242,6 +3462,7 @@ def parse_args(
     if sum((
         args.registered_ridge_backtest_only,
         args.t048_backtest_job_lifecycle_only,
+        args.t042_dashboard_persistence_only,
         args.t068_packaged_portfolio_only,
     )) > 1:
         parser.error("choose only one focused acceptance mode")
@@ -3312,6 +3533,10 @@ def parse_args(
     if args.t048_backtest_job_lifecycle_only and args.base_url and not args.service_cli:
         parser.error(
             "--t048-backtest-job-lifecycle-only with --base-url requires --service-cli"
+        )
+    if args.t042_dashboard_persistence_only and args.base_url and not args.service_cli:
+        parser.error(
+            "--t042-dashboard-persistence-only with --base-url requires --service-cli"
         )
     return args
 
@@ -3551,6 +3776,16 @@ def main() -> None:
         env["QUANTLAB_CODE_REVISION"] = source_revision
         for name in ("TIINGO_API_TOKEN", "ALPACA_PAPER_API_KEY", "ALPACA_PAPER_SECRET_KEY"):
             env.pop(name, None)
+        if args.t042_dashboard_persistence_only:
+            for name in (
+                "TIINGO_RIGHTS_REVIEW_JSON",
+                "ALPACA_MARKET_DATA_RIGHTS_REVIEW_JSON",
+                "QUANTLAB_GITHUB_TOKEN",
+                "GITHUB_TOKEN",
+                "GH_TOKEN",
+            ):
+                env.pop(name, None)
+            env["QUANTLAB_DISABLE_CREDENTIAL_LOOKUPS"] = "1"
         env["QUANTLAB_DATA_DIR"] = str(data_dir)
         env["QUANTLAB_STATIC_DIR"] = str(static_dir)
         env["PYTHONPATH"] = os.pathsep.join(
@@ -3598,7 +3833,10 @@ def main() -> None:
                     browser = playwright.chromium.launch(headless=True)
                     try:
                         page = browser.new_page()
-                        if args.t048_backtest_job_lifecycle_only:
+                        if (
+                            args.t048_backtest_job_lifecycle_only
+                            or args.t042_dashboard_persistence_only
+                        ):
                             process = run_t048_backtest_job_lifecycle(
                                 page,
                                 source_revision=source_revision,
@@ -3606,6 +3844,9 @@ def main() -> None:
                                 env=env,
                                 log_path=log_path,
                                 service_cli=args.service_cli,
+                                t042_dashboard_persistence=(
+                                    args.t042_dashboard_persistence_only
+                                ),
                             )
                             return
                         if args.registered_ridge_backtest_only:

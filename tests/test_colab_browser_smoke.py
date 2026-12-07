@@ -3081,6 +3081,91 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         )
         self.assertIn("check_dashboard_completed_backtest(", source)
 
+    def test_t042_dashboard_acceptance_is_generated_and_exactly_scoped(self):
+        args = SMOKE.parse_args(
+            ["--t042-dashboard-persistence-only"], source_revision="a" * 40
+        )
+        self.assertTrue(args.t042_dashboard_persistence_only)
+        base_url = "http://127.0.0.1:8765"
+        self.assertTrue(
+            SMOKE.should_fail_t042_dashboard_history(
+                SimpleNamespace(method="GET", url=f"{base_url}/api/backtests"), base_url
+            )
+        )
+        for request in (
+            SimpleNamespace(
+                method="GET",
+                url="http://127.0.0.1:8765/api/backtests?status=completed",
+            ),
+            SimpleNamespace(
+                method="GET",
+                url="http://127.0.0.1:8765/api/backtests?status=failed",
+            ),
+            SimpleNamespace(method="GET", url="http://example.test/api/backtests"),
+            SimpleNamespace(method="POST", url="http://127.0.0.1:8765/api/backtests"),
+            SimpleNamespace(
+                method="GET", url="http://127.0.0.1:8765/api/backtests/42/result"
+            ),
+        ):
+            with self.subTest(request=request):
+                self.assertFalse(SMOKE.should_fail_t042_dashboard_history(request, base_url))
+
+        external = SMOKE.t042_external_request_evidence(
+            SimpleNamespace(
+                method="GET",
+                url="https://alice:password@provider.example/private?token=secret#fragment",
+            )
+        )
+        self.assertEqual(external, {"method": "GET", "hostname": "provider.example"})
+        for sensitive in ("alice", "password", "/private", "secret", "fragment"):
+            self.assertNotIn(sensitive, json.dumps(external))
+
+        smoke_source = SCRIPT.read_text(encoding="utf-8")
+        external_guard = smoke_source.split("def guard_t042_browser_request(", 1)[1].split(
+            "t042_network_guard =", 1
+        )[0]
+        self.assertIn("t042_external_request_evidence(request)", external_guard)
+        self.assertNotIn('"url": request.url', external_guard)
+        smoke_flow = smoke_source.split("def run_t042_dashboard_persistence(", 1)[1].split(
+            "\ndef model_backtest_receipt", 1
+        )[0]
+        for required in (
+            "targeted.check_t042_dashboard_persistence(",
+            'page.reload(wait_until="domcontentloaded", timeout=30000)',
+            'page.route("**/api/backtests*", fail_unfiltered_history)',
+            "route.fallback()",
+            '"credential_lookups_disabled": True',
+            '"result_sha256": result_sha256',
+            "targeted.check_t042_mobile_keyboard_navigation(page, BASE_URL, width)",
+            '"api_restart_persistence": True',
+            '"page_reload_persistence": True',
+        ):
+            with self.subTest(required=required):
+                self.assertIn(required, smoke_flow)
+        for required in (
+            "fresh empty --data-dir",
+            "stop it in a shell finally/trap",
+            "output `stopped` as cleanup evidence",
+        ):
+            with self.subTest(required=required):
+                self.assertIn(required, smoke_source)
+        self.assertNotIn("mock_dashboard_", smoke_flow)
+
+        targeted_source = TARGETED_SCRIPT.read_text(encoding="utf-8")
+        mobile_check = targeted_source.split(
+            "def check_t042_mobile_keyboard_navigation(", 1
+        )[1].split("\ndef mock_dashboard_paper_account_details", 1)[0]
+        for required in (
+            'page.keyboard.press("Tab")',
+            'page.keyboard.press("Enter")',
+            'focus["outlineWidth"] < 2',
+            '"fragment": "#settings"',
+            '"current": "#settings"',
+            '"heading": "Settings"',
+        ):
+            with self.subTest(required=required):
+                self.assertIn(required, mobile_check)
+
     def test_strategy_browser_smoke_covers_positive_ui_lifecycle(self):
         source = SCRIPT.read_text(encoding="utf-8")
         lifecycle = source.split("def exercise_strategy_ui_lifecycle(", 1)[1].split(
@@ -3171,6 +3256,9 @@ class ColabBrowserSmokeTests(unittest.TestCase):
             def continue_(self):
                 self.action = ("continue", None)
 
+            def fallback(self):
+                self.action = ("fallback", None)
+
         reads = {"count": 0}
         first, second = FakeRoute(), FakeRoute()
         SMOKE.fail_first_backtest_result_read(first, reads)
@@ -3181,6 +3269,12 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         self.assertEqual(first.action[1]["content_type"], "application/json")
         self.assertEqual(second.action, ("continue", None))
         self.assertEqual(reads, {"count": 2})
+
+        guarded_reads = {"count": 1}
+        guarded = FakeRoute()
+        SMOKE.fail_first_backtest_result_read(guarded, guarded_reads, fallback=True)
+        self.assertEqual(guarded.action, ("fallback", None))
+        self.assertEqual(guarded_reads, {"count": 2})
 
         source = SCRIPT.read_text(encoding="utf-8")
         focused_flow = source.split("def run_registered_ridge_backtest(", 1)[1].split(
