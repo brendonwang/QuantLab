@@ -2471,6 +2471,76 @@ class ColabNotebookSetupTests(unittest.TestCase):
         self.assertIn('"https://github.com/{REPO}.git"', sync)
         self.assertNotIn("token", git_runner)
 
+    def test_colab_github_token_guards_reject_malformed_values(self):
+        error_message = (
+            "QUANTLAB_GITHUB_TOKEN must be a non-empty single-line string "
+            "with no surrounding whitespace."
+        )
+        invalid_tokens = (
+            ("none", None),
+            ("integer", 7),
+            ("empty", ""),
+            ("leading whitespace", " synthetic-token"),
+            ("trailing whitespace", "synthetic-token "),
+            ("carriage return", "synthetic\rtoken"),
+            ("line feed", "synthetic\ntoken"),
+        )
+        for cell_id in (
+            "acae54e37e7d407bbb7b55eff062a284",
+            "a1f58cdbff034a5f",
+        ):
+            tree = ast.parse(notebook_cell_source(cell_id))
+            nodes = list(ast.walk(tree))
+            secret_read = next(
+                node for node in nodes
+                if isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and node.func.attr == "get"
+                and node.args
+                and isinstance(node.args[0], ast.Constant)
+                and node.args[0].value == "QUANTLAB_GITHUB_TOKEN"
+            )
+            guard = next(
+                node for node in nodes
+                if isinstance(node, ast.If)
+                and any(
+                    isinstance(call, ast.Call)
+                    and isinstance(call.func, ast.Name)
+                    and call.func.id == "isinstance"
+                    and call.args
+                    and isinstance(call.args[0], ast.Name)
+                    and call.args[0].id == "token"
+                    for call in ast.walk(node.test)
+                )
+            )
+            askpass_creation = next(
+                node for node in nodes
+                if isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and node.func.attr == "mkstemp"
+            )
+            self.assertLess(secret_read.lineno, guard.lineno, cell_id)
+            self.assertLess(guard.lineno, askpass_creation.lineno, cell_id)
+            code = compile(
+                ast.fix_missing_locations(ast.Module(body=[guard], type_ignores=[])),
+                f"<{cell_id} token guard>",
+                "exec",
+            )
+
+            for case, token in invalid_tokens:
+                with self.subTest(cell_id=cell_id, case=case):
+                    with self.assertRaises(ValueError) as raised:
+                        exec(code, {"token": token})
+                    message = str(raised.exception)
+                    self.assertEqual(message, error_message)
+                    if token not in (None, ""):
+                        self.assertNotIn(str(token), message)
+
+            token = "synthetic-valid-token"
+            namespace = {"token": token}
+            exec(code, namespace)
+            self.assertEqual(namespace["token"], token)
+
     def test_private_source_sync_refuses_an_unscoped_repository_override(self):
         sync = notebook_cell_source("acae54e37e7d407bbb7b55eff062a284")
 
