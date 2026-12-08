@@ -8,6 +8,8 @@ import os
 import platform
 import re
 import shlex
+import shutil
+import signal as process_signal
 import socket
 import stat
 import subprocess
@@ -18,6 +20,7 @@ import zipfile
 from datetime import date, timedelta
 from math import isclose, isfinite, sqrt
 from pathlib import Path
+from unittest.mock import patch
 from urllib.error import URLError
 from urllib.parse import urlsplit
 from urllib.request import urlopen
@@ -55,6 +58,16 @@ T048_FAILED_BACKTEST_END = date(2016, 1, 8)
 T048_SAFE_FAILURE = (
     "Add point-in-time eligibility snapshots for the run and required lookback sessions, "
     "then retry."
+)
+_PACKAGED_CREDENTIAL_ENV = (
+    "TIINGO_API_TOKEN",
+    "TIINGO_RIGHTS_REVIEW_JSON",
+    "ALPACA_PAPER_API_KEY",
+    "ALPACA_PAPER_SECRET_KEY",
+    "ALPACA_MARKET_DATA_RIGHTS_REVIEW_JSON",
+    "QUANTLAB_GITHUB_TOKEN",
+    "GITHUB_TOKEN",
+    "GH_TOKEN",
 )
 
 
@@ -281,12 +294,55 @@ def wait_for_completed_run(page, job_id: int) -> None:
     page.get_by_role("heading", name="Performance").wait_for(timeout=30000)
 
 
+def run_t042_packaged_command_with_deferred_signals(command):
+    signals = (process_signal.SIGINT, process_signal.SIGTERM)
+    previous_handlers = {signum: process_signal.getsignal(signum) for signum in signals}
+    deferred_signals = []
+
+    def defer_interrupt(signum, frame) -> None:
+        if signum not in deferred_signals:
+            deferred_signals.append(signum)
+
+    def install(handlers) -> None:
+        previous_mask = process_signal.pthread_sigmask(process_signal.SIG_BLOCK, signals)
+        try:
+            for signum in signals:
+                process_signal.signal(signum, handlers[signum])
+        finally:
+            process_signal.pthread_sigmask(process_signal.SIG_SETMASK, previous_mask)
+
+    install({signum: defer_interrupt for signum in signals})
+    start_error = None
+    try:
+        # shortcut: wait without a timeout because the CLI can detach before PID registration;
+        # add supervised cancellation only after it exposes a safe pre-registration boundary.
+        result = command()
+    except BaseException as error:
+        start_error = error
+        result = None
+    finally:
+        install(previous_handlers)
+
+    if deferred_signals:
+        signal_names = ", ".join(str(signum) for signum in deferred_signals)
+        interruption = KeyboardInterrupt(
+            f"T042 packaged service command interrupted by signal(s) {signal_names}"
+        )
+        if start_error is not None:
+            raise interruption from start_error
+        raise interruption
+    if start_error is not None:
+        raise start_error
+    return result
+
+
 def restart_smoke_api(
     process,
     *,
     env: dict[str, str],
     log_path: Path,
     service_cli: str | None = None,
+    managed_t042_packaged: bool = False,
 ):
     """Restart the isolated API or packaged service against the same data directory."""
     if process is None and service_cli is None:
@@ -306,14 +362,28 @@ def restart_smoke_api(
             with log_path.open("ab") as log:
                 log.write(f"$ {shlex.join(command)}\n".encode())
                 log.flush()
-                result = subprocess.run(
-                    command,
-                    cwd=ROOT,
-                    env=service_env,
-                    stdin=subprocess.DEVNULL,
-                    stdout=log,
-                    stderr=subprocess.STDOUT,
-                    check=False,
+
+                def run_command():
+                    options = (
+                        {"start_new_session": True}
+                        if managed_t042_packaged
+                        else {}
+                    )
+                    return subprocess.run(
+                        command,
+                        cwd=ROOT,
+                        env=service_env,
+                        stdin=subprocess.DEVNULL,
+                        stdout=log,
+                        stderr=subprocess.STDOUT,
+                        check=False,
+                        **options,
+                    )
+
+                result = (
+                    run_t042_packaged_command_with_deferred_signals(run_command)
+                    if managed_t042_packaged
+                    else run_command()
                 )
             if result.returncode != 0:
                 raise RuntimeError(
@@ -1706,6 +1776,7 @@ def run_t048_backtest_job_lifecycle(
     log_path: Path,
     service_cli: str | None,
     t042_dashboard_persistence: bool = False,
+    managed_t042_packaged: bool = False,
 ):
     """Exercise T048 jobs against an exact-SHA service and generated data only."""
     external_browser_requests = []
@@ -1887,7 +1958,11 @@ def run_t048_backtest_job_lifecycle(
         raise RuntimeError("T048 failed job did not expose only its allowlisted error.")
 
     process = restart_smoke_api(
-        process, env=env, log_path=log_path, service_cli=service_cli
+        process,
+        env=env,
+        log_path=log_path,
+        service_cli=service_cli,
+        managed_t042_packaged=managed_t042_packaged,
     )
     page.reload(wait_until="domcontentloaded", timeout=30000)
     page.get_by_text("Connected", exact=True).wait_for(timeout=30000)
@@ -3417,6 +3492,9 @@ def parse_args(
     parser = argparse.ArgumentParser(
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=(
+            "T042 packaged mode (`--t042-packaged-only`) runs only on macOS ARM64 and owns\n"
+            "  a new temporary data directory and HOME. It validates the staged package SHA,\n"
+            "  removes credentials, starts the package, and stops/verifies it before return.\n"
             "T042 packaged-service contract (--base-url):\n"
             "  Use a fresh empty --data-dir under OS temp. Before the first request, start the\n"
             "  matching package with QUANTLAB_DISABLE_CREDENTIAL_LOOKUPS=1 and these unset:\n"
@@ -3446,6 +3524,11 @@ def parse_args(
         help="Run T042 on generated T048 jobs; see packaged-service contract below.",
     )
     parser.add_argument(
+        "--t042-packaged-only",
+        action="store_true",
+        help="Run T042 in a managed, isolated packaged service on macOS ARM64.",
+    )
+    parser.add_argument(
         "--t068-packaged-portfolio-only",
         action="store_true",
         help="Run T068 against an installed package service and disposable data directory.",
@@ -3463,6 +3546,7 @@ def parse_args(
         args.registered_ridge_backtest_only,
         args.t048_backtest_job_lifecycle_only,
         args.t042_dashboard_persistence_only,
+        args.t042_packaged_only,
         args.t068_packaged_portfolio_only,
     )) > 1:
         parser.error("choose only one focused acceptance mode")
@@ -3470,6 +3554,10 @@ def parse_args(
         parser.error(
             "--t068-packaged-portfolio-only requires --base-url, --data-dir, and --service-cli"
         )
+    if args.t042_packaged_only and (args.base_url or args.data_dir):
+        parser.error("--t042-packaged-only creates its own --data-dir and base URL")
+    if args.t042_packaged_only and not args.service_cli:
+        parser.error("--t042-packaged-only requires --service-cli")
     if args.base_url:
         parsed = urlsplit(args.base_url)
         try:
@@ -3494,13 +3582,14 @@ def parse_args(
             parser.error("--data-dir must be a child of the OS temporary directory")
         args.data_dir = str(data_dir)
     if args.service_cli is not None:
-        service_url = urlsplit(args.base_url) if args.base_url else None
-        if (
-            service_url is None
-            or service_url.hostname != HOST
-            or service_url.port != PORT
-        ):
-            parser.error(f"--service-cli requires --base-url http://{HOST}:{PORT}")
+        if not args.t042_packaged_only:
+            service_url = urlsplit(args.base_url) if args.base_url else None
+            if (
+                service_url is None
+                or service_url.hostname != HOST
+                or service_url.port != PORT
+            ):
+                parser.error(f"--service-cli requires --base-url http://{HOST}:{PORT}")
         try:
             args.service_cli = str(
                 validate_packaged_service_cli(
@@ -3567,12 +3656,18 @@ def validate_external_service(
 
 
 def run_packaged_service_cli(
-    service_cli: str, action: str, *, env: dict[str, str], log_path: Path
+    service_cli: str,
+    action: str,
+    *,
+    env: dict[str, str],
+    log_path: Path,
+    start_new_session: bool = False,
 ) -> None:
     command = [service_cli, action]
     with log_path.open("ab") as log:
         log.write(f"$ {shlex.join(command)}\n".encode())
         log.flush()
+        options = {"start_new_session": True} if start_new_session else {}
         result = subprocess.run(
             command,
             cwd=ROOT,
@@ -3581,9 +3676,255 @@ def run_packaged_service_cli(
             stdout=log,
             stderr=subprocess.STDOUT,
             check=False,
+            **options,
         )
     if result.returncode != 0:
         raise RuntimeError(f"Packaged QuantLab {action} command failed; see {log_path}.")
+
+
+def prepare_t042_packaged_directories(run_directory: Path, app_root: Path) -> tuple[Path, Path]:
+    if run_directory.is_symlink():
+        raise ValueError("T042 run directory must not be a symlink")
+    run_directory = run_directory.resolve()
+    app_root = app_root.resolve()
+    temporary_root = Path(tempfile.gettempdir()).resolve()
+    if (
+        run_directory.is_symlink()
+        or temporary_root not in run_directory.parents
+        or app_root == run_directory
+        or app_root in run_directory.parents
+        or run_directory in app_root.parents
+    ):
+        raise ValueError(
+            "T042 packaged data and HOME must be isolated under OS temp and outside the app"
+        )
+    data_dir, home_dir = run_directory / "data", run_directory / "home"
+    data_dir.mkdir(mode=0o700)
+    home_dir.mkdir(mode=0o700)
+    return data_dir, home_dir
+
+
+def t042_packaged_environment(
+    *,
+    source_revision: str,
+    base_url: str,
+    data_dir: Path,
+    home_dir: Path,
+    static_dir: Path,
+) -> dict[str, str]:
+    env = os.environ.copy()
+    for name in _PACKAGED_CREDENTIAL_ENV:
+        env.pop(name, None)
+    env.update(
+        {
+            "HOME": str(home_dir),
+            "QUANTLAB_CODE_REVISION": source_revision,
+            "QUANTLAB_DATA_DIR": str(data_dir),
+            "QUANTLAB_DEV_FRONTEND_ORIGIN": base_url,
+            "QUANTLAB_DISABLE_CREDENTIAL_LOOKUPS": "1",
+            "QUANTLAB_STATIC_DIR": str(static_dir),
+            "QUANTLAB_TEST_PORT": str(PORT),
+        }
+    )
+    return env
+
+
+def run_t042_packaged_service_lifecycle(
+    service_cli: str,
+    *,
+    source_revision: str,
+    base_url: str,
+    data_dir: Path,
+    run_directory: Path,
+    env: dict[str, str],
+    log_path: Path,
+    acceptance,
+):
+    signals = (process_signal.SIGINT, process_signal.SIGTERM)
+    previous_handlers = {signum: process_signal.getsignal(signum) for signum in signals}
+
+    def interrupt(signum, frame) -> None:
+        raise KeyboardInterrupt(f"T042 packaged acceptance interrupted by signal {signum}")
+
+    def interrupt_during_cleanup(signum, frame) -> None:
+        raise KeyboardInterrupt(
+            f"T042 packaged cleanup interrupted by signal {signum}; "
+            f"run directory may be partially removed: {run_directory}"
+        )
+
+    deferred_signals = []
+
+    def defer_interrupt(signum, frame) -> None:
+        if signum not in deferred_signals:
+            deferred_signals.append(signum)
+
+    installed = []
+    primary_error = None
+    cleanup_errors = []
+    result = None
+    stop_required = False
+    stopped = False
+    try:
+        for signum in signals:
+            installed.append(signum)
+            process_signal.signal(signum, interrupt)
+        try:
+            stop_required = True
+            run_t042_packaged_command_with_deferred_signals(
+                lambda: run_packaged_service_cli(
+                    service_cli,
+                    "start",
+                    env=env,
+                    log_path=log_path,
+                    start_new_session=True,
+                )
+            )
+            validate_external_service(base_url, data_dir, source_revision)
+            result = acceptance()
+        except BaseException as error:
+            primary_error = error
+
+        if stop_required:
+            for signum in installed:
+                try:
+                    process_signal.signal(signum, defer_interrupt)
+                except BaseException as error:
+                    if primary_error is None:
+                        primary_error = error
+                    else:
+                        cleanup_errors.append(error)
+            try:
+                run_packaged_service_cli(
+                    service_cli,
+                    "stop",
+                    env=env,
+                    log_path=log_path,
+                    start_new_session=True,
+                )
+            except BaseException as error:
+                cleanup_errors.append(error)
+            try:
+                status = subprocess.run(
+                    [service_cli, "status"],
+                    cwd=ROOT,
+                    env=env,
+                    stdin=subprocess.DEVNULL,
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                    start_new_session=True,
+                )
+                if status.returncode != 1 or status.stdout.strip() != "stopped":
+                    raise RuntimeError("Packaged QuantLab service did not report stopped status.")
+                stopped = True
+                print("T042 packaged service status: stopped")
+            except BaseException as error:
+                cleanup_errors.append(error)
+
+        if deferred_signals:
+            signal_names = ", ".join(str(signum) for signum in deferred_signals)
+            interruption = KeyboardInterrupt(
+                f"T042 packaged acceptance interrupted during cleanup by signal(s) {signal_names}"
+            )
+            if primary_error is None:
+                primary_error = interruption
+            else:
+                cleanup_errors.append(interruption)
+
+        if primary_error is not None and cleanup_errors:
+            details = "; ".join(str(error) for error in cleanup_errors)
+            raise RuntimeError(
+                f"T042 primary failure: {primary_error}; cleanup failed: {details}; "
+                f"run directory preserved: {run_directory}"
+            ) from primary_error
+        if primary_error is not None:
+            print(f"T042 packaged run directory preserved: {run_directory}")
+            raise primary_error
+        if cleanup_errors:
+            details = "; ".join(str(error) for error in cleanup_errors)
+            raise RuntimeError(
+                f"T042 cleanup failed: {details}; run directory preserved: {run_directory}"
+            ) from cleanup_errors[0]
+        if not stopped:
+            raise RuntimeError(
+                f"T042 service stop was not verified; run directory preserved: {run_directory}"
+            )
+        for signum in installed:
+            process_signal.signal(signum, interrupt_during_cleanup)
+        if deferred_signals:
+            signal_names = ", ".join(str(signum) for signum in deferred_signals)
+            raise KeyboardInterrupt(
+                f"T042 packaged cleanup interrupted during signal handling by signal(s) "
+                f"{signal_names}; run directory preserved: {run_directory}"
+            )
+        try:
+            shutil.rmtree(run_directory)
+        except OSError as error:
+            raise RuntimeError(
+                f"T042 service stopped, but could not remove run directory {run_directory}"
+            ) from error
+        return result
+    finally:
+        for signum in installed:
+            process_signal.signal(signum, previous_handlers[signum])
+
+
+def run_t042_packaged_dashboard_mode(
+    source_revision: str, service_cli: str, *, sync_playwright
+):
+    run_directory = Path(tempfile.mkdtemp(prefix="quantlab-t042-packaged-"))
+    lifecycle_started = False
+    try:
+        cli_path = Path(service_cli).resolve(strict=True)
+        app_root = cli_path.parent.parent
+        data_dir, home_dir = prepare_t042_packaged_directories(run_directory, app_root)
+        base_url = BASE_URL
+        static_dir = app_root / "apps" / "web" / "out"
+        env = t042_packaged_environment(
+            source_revision=source_revision,
+            base_url=base_url,
+            data_dir=data_dir,
+            home_dir=home_dir,
+            static_dir=static_dir,
+        )
+        log_path = run_directory / "packaged-service.log"
+
+        def acceptance():
+            with patch.dict(os.environ, env, clear=True):
+                with sync_playwright() as playwright:
+                    browser = playwright.chromium.launch(headless=True, env=env)
+                    try:
+                        page = browser.new_page(viewport={"width": 1280, "height": 900})
+                        return run_t048_backtest_job_lifecycle(
+                            page,
+                            source_revision=source_revision,
+                            process=None,
+                            env=env,
+                            log_path=log_path,
+                            service_cli=service_cli,
+                            t042_dashboard_persistence=True,
+                            managed_t042_packaged=True,
+                        )
+                    finally:
+                        browser.close()
+
+        lifecycle_started = True
+        return run_t042_packaged_service_lifecycle(
+            service_cli,
+            source_revision=source_revision,
+            base_url=base_url,
+            data_dir=data_dir,
+            run_directory=run_directory,
+            env=env,
+            log_path=log_path,
+            acceptance=acceptance,
+        )
+    except BaseException as error:
+        if not lifecycle_started and run_directory.exists():
+            raise RuntimeError(
+                f"T042 packaged preflight failed; run directory preserved: {run_directory}"
+            ) from error
+        raise
 
 
 def prepare_isolated_t068_data_dir(data_dir: Path) -> None:
@@ -3616,16 +3957,7 @@ def run_t068_packaged_portfolio(
         raise ValueError("T068 data directory must be separate from the installed app")
     home = app_root.parents[3]
     env = os.environ.copy()
-    for name in (
-        "TIINGO_API_TOKEN",
-        "TIINGO_RIGHTS_REVIEW_JSON",
-        "ALPACA_PAPER_API_KEY",
-        "ALPACA_PAPER_SECRET_KEY",
-        "ALPACA_MARKET_DATA_RIGHTS_REVIEW_JSON",
-        "QUANTLAB_GITHUB_TOKEN",
-        "GITHUB_TOKEN",
-        "GH_TOKEN",
-    ):
+    for name in _PACKAGED_CREDENTIAL_ENV:
         env.pop(name, None)
     env.update(
         {
@@ -3714,7 +4046,11 @@ def main() -> None:
     global BASE_URL
     if external:
         BASE_URL = args.base_url
-    if not external and platform.system() != "Linux":
+    if args.t042_packaged_only and (
+        platform.system() != "Darwin" or platform.machine() != "arm64"
+    ):
+        raise SystemExit("T042 packaged browser acceptance requires macOS ARM64.")
+    if not external and not args.t042_packaged_only and platform.system() != "Linux":
         raise SystemExit(
             "This browser smoke is restricted to Linux/Colab; "
             "refusing to inspect local credentials."
@@ -3737,6 +4073,12 @@ def main() -> None:
     )
 
     from playwright.sync_api import expect, sync_playwright
+
+    if args.t042_packaged_only:
+        run_t042_packaged_dashboard_mode(
+            source_revision, args.service_cli, sync_playwright=sync_playwright
+        )
+        return
 
     if args.t068_packaged_portfolio_only:
         with tempfile.TemporaryDirectory(prefix="quantlab-t068-packaged-browser-") as temporary:

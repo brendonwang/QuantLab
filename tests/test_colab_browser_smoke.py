@@ -259,6 +259,16 @@ def _synthetic_ridge_job_bundle():
 
 
 class ColabBrowserSmokeTests(unittest.TestCase):
+    def _t042_lifecycle_paths(self, root: Path):
+        run_directory = root / "t042-run"
+        run_directory.mkdir()
+        app_root = root / "installed" / "QuantLab"
+        app_root.mkdir(parents=True)
+        data_dir, home_dir = SMOKE.prepare_t042_packaged_directories(
+            run_directory, app_root
+        )
+        return run_directory, app_root, data_dir, home_dir
+
     def test_checked_out_source_revision_requires_a_clean_checkout(self):
         with patch.object(SMOKE.subprocess, "run") as run:
             run.return_value = SimpleNamespace(stdout=" M tracked.py\n")
@@ -765,6 +775,7 @@ class ColabBrowserSmokeTests(unittest.TestCase):
                     call.kwargs["env"]["QUANTLAB_STATIC_DIR"],
                     str(packaged_static_dir.resolve()),
                 )
+                self.assertNotIn("start_new_session", call.kwargs)
             urlopen.assert_called_once_with(
                 f"http://{SMOKE.HOST}:{SMOKE.PORT}/api/health", timeout=1
             )
@@ -1392,6 +1403,785 @@ class ColabBrowserSmokeTests(unittest.TestCase):
                 self.assertRaisesRegex(ValueError, "under the OS temporary directory"),
             ):
                 SMOKE.validate_packaged_service_cli(str(service_cli), "a" * 40)
+
+    def test_t042_packaged_mode_requires_a_valid_package_and_owns_its_directories(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            source_sha = "b" * 40
+            service_cli, _ = make_packaged_service_cli(Path(temporary) / "package", source_sha)
+            parsed = SMOKE.parse_args(
+                ["--t042-packaged-only", "--service-cli", str(service_cli)],
+                source_revision=source_sha,
+            )
+            self.assertTrue(parsed.t042_packaged_only)
+            self.assertIsNone(parsed.base_url)
+            self.assertIsNone(parsed.data_dir)
+            self.assertEqual(Path(parsed.service_cli), service_cli.resolve())
+            with self.assertRaises(SystemExit):
+                SMOKE.parse_args(["--t042-packaged-only"], source_revision=source_sha)
+            with self.assertRaises(SystemExit):
+                SMOKE.parse_args(
+                    [
+                        "--t042-packaged-only",
+                        "--service-cli",
+                        str(service_cli),
+                        "--base-url",
+                        f"http://{SMOKE.HOST}:{SMOKE.PORT}",
+                        "--data-dir",
+                        str(Path(temporary) / "data"),
+                    ],
+                    source_revision=source_sha,
+                )
+
+            run_directory = Path(temporary) / "owned-run"
+            run_directory.mkdir()
+            data_dir, home_dir = SMOKE.prepare_t042_packaged_directories(
+                run_directory, service_cli.parent.parent
+            )
+            self.assertEqual(data_dir, run_directory.resolve() / "data")
+            self.assertEqual(home_dir, run_directory.resolve() / "home")
+            self.assertEqual(list(data_dir.iterdir()), [])
+            self.assertTrue(data_dir.is_relative_to(Path(temporary).resolve()))
+            self.assertTrue(home_dir.is_relative_to(Path(temporary).resolve()))
+            self.assertFalse(data_dir.is_relative_to(service_cli.parent.parent.resolve()))
+            self.assertFalse(home_dir.is_relative_to(service_cli.parent.parent.resolve()))
+
+    def test_t042_packaged_environment_and_lifecycle_are_sanitized_and_ordered(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            run_directory, app_root, data_dir, home_dir = self._t042_lifecycle_paths(root)
+            source_sha = "c" * 40
+            base_url = f"http://{SMOKE.HOST}:{SMOKE.PORT}"
+            log_path = run_directory / "service.log"
+            credential_values = {
+                name: "synthetic-secret" for name in SMOKE._PACKAGED_CREDENTIAL_ENV
+            }
+            events = []
+            service_envs = []
+            with patch.dict(SMOKE.os.environ, credential_values, clear=True):
+                env = SMOKE.t042_packaged_environment(
+                    source_revision=source_sha,
+                    base_url=base_url,
+                    data_dir=data_dir,
+                    home_dir=home_dir,
+                    static_dir=app_root / "apps" / "web" / "out",
+                )
+            for name in SMOKE._PACKAGED_CREDENTIAL_ENV:
+                self.assertNotIn(name, env)
+            self.assertEqual(env["QUANTLAB_DISABLE_CREDENTIAL_LOOKUPS"], "1")
+            self.assertEqual(env["HOME"], str(home_dir))
+            self.assertEqual(env["QUANTLAB_DATA_DIR"], str(data_dir))
+            self.assertEqual(
+                env["QUANTLAB_STATIC_DIR"], str(app_root / "apps" / "web" / "out")
+            )
+
+            def run_cli(
+                _service_cli,
+                action,
+                *,
+                env: dict[str, str],
+                log_path: Path,
+                start_new_session: bool = False,
+            ):
+                events.append(action)
+                service_envs.append(env)
+
+            def validate(_base_url, _data_dir, _source_revision):
+                events.append("diagnostics")
+
+            def acceptance():
+                events.append("acceptance")
+                return "accepted"
+
+            def status(*_args, **_kwargs):
+                events.append("status")
+                return SimpleNamespace(returncode=1, stdout="stopped\n")
+
+            with (
+                patch.object(SMOKE, "run_packaged_service_cli", side_effect=run_cli),
+                patch.object(SMOKE, "validate_external_service", side_effect=validate),
+                patch.object(SMOKE.subprocess, "run", side_effect=status),
+            ):
+                result = SMOKE.run_t042_packaged_service_lifecycle(
+                    "/temporary/QuantLab/scripts/quantlab",
+                    source_revision=source_sha,
+                    base_url=base_url,
+                    data_dir=data_dir,
+                    run_directory=run_directory,
+                    env=env,
+                    log_path=log_path,
+                    acceptance=acceptance,
+                )
+
+            self.assertEqual(result, "accepted")
+            self.assertEqual(
+                events, ["start", "diagnostics", "acceptance", "stop", "status"]
+            )
+            self.assertTrue(all(service_env is env for service_env in service_envs))
+            self.assertFalse(run_directory.exists())
+
+    def test_t042_packaged_dashboard_passes_same_environment_into_generated_flow(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            source_sha = "d" * 40
+            service_cli, _ = make_packaged_service_cli(Path(temporary) / "package", source_sha)
+            run_directory = Path(temporary) / "owned-run"
+            run_directory.mkdir()
+            captured = {}
+            page = object()
+            browser = SimpleNamespace(
+                new_page=lambda **_kwargs: page,
+                close=lambda: None,
+            )
+            def launch_browser(**kwargs):
+                captured["browser_env"] = kwargs["env"]
+                return browser
+
+            playwright = SimpleNamespace(chromium=SimpleNamespace(launch=launch_browser))
+
+            class FakePlaywrightContext:
+                def __enter__(_context):
+                    self.assertNotIn("TIINGO_API_TOKEN", SMOKE.os.environ)
+                    self.assertNotIn("GITHUB_TOKEN", SMOKE.os.environ)
+                    self.assertEqual(SMOKE.os.environ["HOME"], captured["env"]["HOME"])
+                    return playwright
+
+                def __exit__(_context, *_args):
+                    return False
+
+            def lifecycle(_service_cli, **kwargs):
+                captured.update(kwargs)
+                return kwargs["acceptance"]()
+
+            def generated_flow(actual_page, **kwargs):
+                self.assertIs(actual_page, page)
+                self.assertIs(kwargs["env"], captured["env"])
+                self.assertIsNone(kwargs["process"])
+                self.assertTrue(kwargs["t042_dashboard_persistence"])
+                return "generated flow passed"
+
+            with (
+                patch.dict(
+                    SMOKE.os.environ,
+                    {
+                        "TIINGO_API_TOKEN": "synthetic-secret",
+                        "GITHUB_TOKEN": "synthetic-secret",
+                    },
+                ),
+                patch.object(SMOKE, "BASE_URL", f"http://{SMOKE.HOST}:{SMOKE.PORT}"),
+                patch.object(SMOKE.tempfile, "mkdtemp", return_value=str(run_directory)),
+                patch.object(
+                    SMOKE, "run_t042_packaged_service_lifecycle", side_effect=lifecycle
+                ),
+                patch.object(
+                    SMOKE, "run_t048_backtest_job_lifecycle", side_effect=generated_flow
+                ),
+            ):
+                result = SMOKE.run_t042_packaged_dashboard_mode(
+                    source_sha,
+                    str(service_cli),
+                    sync_playwright=FakePlaywrightContext,
+                )
+
+            self.assertEqual(result, "generated flow passed")
+            env = captured["env"]
+            self.assertEqual(env["QUANTLAB_CODE_REVISION"], source_sha)
+            self.assertEqual(env["QUANTLAB_DATA_DIR"], str(run_directory.resolve() / "data"))
+            self.assertEqual(env["HOME"], str(run_directory.resolve() / "home"))
+            self.assertIs(captured["browser_env"], env)
+
+    def test_t042_packaged_startup_and_browser_failures_still_stop_and_preserve_data(self):
+        source_sha = "e" * 40
+        base_url = f"http://{SMOKE.HOST}:{SMOKE.PORT}"
+        for failure_point in ("startup", "browser"):
+            with (
+                self.subTest(failure_point=failure_point),
+                tempfile.TemporaryDirectory() as temporary,
+            ):
+                run_directory, _app_root, data_dir, _home_dir = self._t042_lifecycle_paths(
+                    Path(temporary)
+                )
+                events = []
+                primary = RuntimeError(f"synthetic {failure_point} failure")
+                callback_calls = []
+
+                def run_cli(_service_cli, action, *, env, log_path, start_new_session=False):
+                    events.append(action)
+                    if failure_point == "startup" and action == "start":
+                        raise primary
+
+                def validate(_base_url, _data_dir, _source_revision):
+                    events.append("diagnostics")
+
+                def acceptance():
+                    events.append("acceptance")
+                    callback_calls.append(True)
+                    raise primary
+
+                def status(*_args, **_kwargs):
+                    events.append("status")
+                    return SimpleNamespace(returncode=1, stdout="stopped\n")
+
+                with (
+                    patch.object(SMOKE, "run_packaged_service_cli", side_effect=run_cli),
+                    patch.object(SMOKE, "validate_external_service", side_effect=validate),
+                    patch.object(SMOKE.subprocess, "run", side_effect=status),
+                    self.assertRaises(RuntimeError) as caught,
+                ):
+                    SMOKE.run_t042_packaged_service_lifecycle(
+                        "/temporary/QuantLab/scripts/quantlab",
+                        source_revision=source_sha,
+                        base_url=base_url,
+                        data_dir=data_dir,
+                        run_directory=run_directory,
+                        env={},
+                        log_path=run_directory / "service.log",
+                        acceptance=acceptance,
+                    )
+
+                self.assertIs(caught.exception, primary)
+                self.assertEqual(events[-2:], ["stop", "status"])
+                self.assertEqual(bool(callback_calls), failure_point == "browser")
+                self.assertTrue(run_directory.exists())
+                self.assertTrue(data_dir.exists())
+
+    def test_t042_packaged_initial_start_defers_signal_until_starter_exits(self):
+        signum = SMOKE.process_signal.SIGTERM
+        with tempfile.TemporaryDirectory() as temporary:
+            run_directory, _app_root, data_dir, _home_dir = self._t042_lifecycle_paths(
+                Path(temporary)
+            )
+            previous_handler = SMOKE.process_signal.getsignal(signum)
+            events = []
+            start_calls = []
+            service_calls = []
+
+            def run(command, **kwargs):
+                action = command[-1]
+                service_calls.append((action, kwargs))
+                if action == "start":
+                    events.append("start")
+                    start_calls.append(kwargs)
+                    SMOKE.process_signal.getsignal(signum)(signum, None)
+                    events.append("start-terminal")
+                    return SimpleNamespace(returncode=0)
+                if action == "stop":
+                    events.append("stop")
+                    return SimpleNamespace(returncode=0)
+                events.append("status")
+                return SimpleNamespace(returncode=1, stdout="stopped\n")
+
+            with (
+                patch.object(SMOKE.subprocess, "run", side_effect=run),
+                patch.object(SMOKE, "validate_external_service") as validate,
+                self.assertRaises(KeyboardInterrupt),
+            ):
+                SMOKE.run_t042_packaged_service_lifecycle(
+                    "/temporary/QuantLab/scripts/quantlab",
+                    source_revision="3" * 40,
+                    base_url=f"http://{SMOKE.HOST}:{SMOKE.PORT}",
+                    data_dir=data_dir,
+                    run_directory=run_directory,
+                    env={},
+                    log_path=run_directory / "service.log",
+                    acceptance=lambda: self.fail("acceptance must not run after SIGTERM"),
+                )
+
+            self.assertEqual(events, ["start", "start-terminal", "stop", "status"])
+            self.assertEqual(len(start_calls), 1)
+            self.assertIs(start_calls[0]["start_new_session"], True)
+            self.assertEqual(
+                [action for action, _kwargs in service_calls], ["start", "stop", "status"]
+            )
+            self.assertTrue(
+                all(kwargs.get("start_new_session") is True for _, kwargs in service_calls)
+            )
+            validate.assert_not_called()
+            self.assertIs(SMOKE.process_signal.getsignal(signum), previous_handler)
+            self.assertTrue(run_directory.exists())
+            self.assertTrue(data_dir.exists())
+
+    def test_t042_packaged_restart_defers_signal_until_starter_exits(self):
+        signum = SMOKE.process_signal.SIGINT
+        with tempfile.TemporaryDirectory() as temporary:
+            run_directory, _app_root, data_dir, _home_dir = self._t042_lifecycle_paths(
+                Path(temporary)
+            )
+            previous_handler = SMOKE.process_signal.getsignal(signum)
+            events = []
+            start_calls = []
+            service_calls = []
+            start_count = 0
+            stop_count = 0
+            env = {"QUANTLAB_DATA_DIR": str(data_dir)}
+            service_cli = "/temporary/QuantLab/scripts/quantlab"
+
+            def run(command, **kwargs):
+                nonlocal start_count, stop_count
+                action = command[-1]
+                service_calls.append((action, kwargs))
+                if action == "start":
+                    start_count += 1
+                    events.append(f"start-{start_count}")
+                    start_calls.append(kwargs)
+                    if start_count == 2:
+                        SMOKE.process_signal.getsignal(signum)(signum, None)
+                    events.append(f"start-terminal-{start_count}")
+                    return SimpleNamespace(returncode=0)
+                if action == "stop":
+                    stop_count += 1
+                    events.append(f"stop-{stop_count}")
+                    return SimpleNamespace(returncode=0)
+                events.append("status")
+                return SimpleNamespace(returncode=1, stdout="stopped\n")
+
+            def acceptance():
+                events.append("acceptance")
+                return SMOKE.restart_smoke_api(
+                    None,
+                    env=env,
+                    log_path=run_directory / "service.log",
+                    service_cli=service_cli,
+                    managed_t042_packaged=True,
+                )
+
+            with (
+                patch.object(SMOKE.subprocess, "run", side_effect=run),
+                patch.object(SMOKE, "validate_external_service") as validate,
+                patch.object(SMOKE, "urlopen") as urlopen,
+                self.assertRaises(KeyboardInterrupt),
+            ):
+                SMOKE.run_t042_packaged_service_lifecycle(
+                    service_cli,
+                    source_revision="4" * 40,
+                    base_url=f"http://{SMOKE.HOST}:{SMOKE.PORT}",
+                    data_dir=data_dir,
+                    run_directory=run_directory,
+                    env=env,
+                    log_path=run_directory / "service.log",
+                    acceptance=acceptance,
+                )
+
+            self.assertEqual(
+                events,
+                [
+                    "start-1",
+                    "start-terminal-1",
+                    "acceptance",
+                    "stop-1",
+                    "start-2",
+                    "start-terminal-2",
+                    "stop-2",
+                    "status",
+                ],
+            )
+            self.assertEqual(len(start_calls), 2)
+            self.assertTrue(all(call.get("start_new_session") is True for call in start_calls))
+            self.assertTrue(
+                all(kwargs.get("start_new_session") is True for _, kwargs in service_calls)
+            )
+            validate.assert_called_once()
+            urlopen.assert_not_called()
+            self.assertIs(SMOKE.process_signal.getsignal(signum), previous_handler)
+            self.assertTrue(run_directory.exists())
+            self.assertTrue(data_dir.exists())
+
+    def test_t042_packaged_restart_stop_defers_signal_and_uses_new_session(self):
+        signum = SMOKE.process_signal.SIGTERM
+        with tempfile.TemporaryDirectory() as temporary:
+            run_directory, _app_root, data_dir, _home_dir = self._t042_lifecycle_paths(
+                Path(temporary)
+            )
+            events = []
+            service_calls = []
+            restart_stop_count = 0
+            env = {"QUANTLAB_DATA_DIR": str(data_dir)}
+            service_cli = "/temporary/QuantLab/scripts/quantlab"
+
+            def run(command, **kwargs):
+                nonlocal restart_stop_count
+                action = command[-1]
+                service_calls.append((action, kwargs))
+                if action == "start":
+                    events.extend(("start", "start-terminal"))
+                    return SimpleNamespace(returncode=0)
+                if action == "stop":
+                    restart_stop_count += 1
+                    if restart_stop_count == 1:
+                        events.append("restart-stop")
+                        SMOKE.process_signal.getsignal(signum)(signum, None)
+                        events.append("restart-stop-terminal")
+                    else:
+                        events.append("final-stop")
+                    return SimpleNamespace(returncode=0)
+                events.append("status")
+                return SimpleNamespace(returncode=1, stdout="stopped\n")
+
+            def acceptance():
+                events.append("acceptance")
+                return SMOKE.restart_smoke_api(
+                    None,
+                    env=env,
+                    log_path=run_directory / "service.log",
+                    service_cli=service_cli,
+                    managed_t042_packaged=True,
+                )
+
+            with (
+                patch.object(SMOKE.subprocess, "run", side_effect=run),
+                patch.object(SMOKE, "validate_external_service") as validate,
+                patch.object(SMOKE, "urlopen") as urlopen,
+                self.assertRaises(KeyboardInterrupt),
+            ):
+                SMOKE.run_t042_packaged_service_lifecycle(
+                    service_cli,
+                    source_revision="2" * 40,
+                    base_url=f"http://{SMOKE.HOST}:{SMOKE.PORT}",
+                    data_dir=data_dir,
+                    run_directory=run_directory,
+                    env=env,
+                    log_path=run_directory / "service.log",
+                    acceptance=acceptance,
+                )
+
+            self.assertEqual(
+                events,
+                [
+                    "start",
+                    "start-terminal",
+                    "acceptance",
+                    "restart-stop",
+                    "restart-stop-terminal",
+                    "final-stop",
+                    "status",
+                ],
+            )
+            self.assertEqual([action for action, _kwargs in service_calls], [
+                "start", "stop", "stop", "status"
+            ])
+            self.assertTrue(
+                all(kwargs.get("start_new_session") is True for _, kwargs in service_calls)
+            )
+            validate.assert_called_once()
+            urlopen.assert_not_called()
+            self.assertTrue(run_directory.exists())
+            self.assertTrue(data_dir.exists())
+
+    def test_t042_packaged_primary_and_cleanup_failures_preserve_data_and_errors(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            run_directory, _app_root, data_dir, _home_dir = self._t042_lifecycle_paths(
+                Path(temporary)
+            )
+            primary_error = RuntimeError("synthetic browser failure")
+            stop_error = RuntimeError("synthetic stop failure")
+            events = []
+
+            def run_cli(_service_cli, action, *, env, log_path, start_new_session=False):
+                events.append(action)
+                if action == "stop":
+                    raise stop_error
+
+            def status(*_args, **_kwargs):
+                events.append("status")
+                return SimpleNamespace(returncode=0, stdout="running\n")
+
+            def acceptance():
+                events.append("acceptance")
+                raise primary_error
+
+            with (
+                patch.object(SMOKE, "run_packaged_service_cli", side_effect=run_cli),
+                patch.object(
+                    SMOKE,
+                    "validate_external_service",
+                    return_value=None,
+                ),
+                patch.object(SMOKE.subprocess, "run", side_effect=status),
+                self.assertRaises(RuntimeError) as caught,
+            ):
+                SMOKE.run_t042_packaged_service_lifecycle(
+                    "/temporary/QuantLab/scripts/quantlab",
+                    source_revision="f" * 40,
+                    base_url=f"http://{SMOKE.HOST}:{SMOKE.PORT}",
+                    data_dir=data_dir,
+                    run_directory=run_directory,
+                    env={},
+                    log_path=run_directory / "service.log",
+                    acceptance=acceptance,
+                )
+
+            self.assertIs(caught.exception.__cause__, primary_error)
+            self.assertIn("synthetic browser failure", str(caught.exception))
+            self.assertIn("synthetic stop failure", str(caught.exception))
+            self.assertIn("did not report stopped", str(caught.exception))
+            self.assertIn(str(run_directory), str(caught.exception))
+            self.assertEqual(events, ["start", "acceptance", "stop", "status"])
+            self.assertTrue(run_directory.exists())
+            self.assertTrue(data_dir.exists())
+
+    def test_t042_packaged_status_requires_exact_stopped_return_code(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            run_directory, _app_root, data_dir, _home_dir = self._t042_lifecycle_paths(
+                Path(temporary)
+            )
+            events = []
+
+            def run_cli(_service_cli, action, *, env, log_path, start_new_session=False):
+                events.append(action)
+
+            def status(*_args, **_kwargs):
+                events.append("status")
+                return SimpleNamespace(returncode=2, stdout="stopped\n")
+
+            with (
+                patch.object(SMOKE, "run_packaged_service_cli", side_effect=run_cli),
+                patch.object(SMOKE, "validate_external_service", return_value=None),
+                patch.object(SMOKE.subprocess, "run", side_effect=status),
+                self.assertRaisesRegex(RuntimeError, "did not report stopped") as caught,
+            ):
+                SMOKE.run_t042_packaged_service_lifecycle(
+                    "/temporary/QuantLab/scripts/quantlab",
+                    source_revision="9" * 40,
+                    base_url=f"http://{SMOKE.HOST}:{SMOKE.PORT}",
+                    data_dir=data_dir,
+                    run_directory=run_directory,
+                    env={},
+                    log_path=run_directory / "service.log",
+                    acceptance=lambda: "passed",
+                )
+
+            self.assertIn(str(run_directory), str(caught.exception))
+            self.assertEqual(events, ["start", "stop", "status"])
+            self.assertTrue(run_directory.exists())
+            self.assertTrue(data_dir.exists())
+
+    def test_t042_packaged_sigint_and_sigterm_interrupts_run_cleanup(self):
+        for signum in (SMOKE.process_signal.SIGINT, SMOKE.process_signal.SIGTERM):
+            with self.subTest(signal=signum), tempfile.TemporaryDirectory() as temporary:
+                run_directory, _app_root, data_dir, _home_dir = self._t042_lifecycle_paths(
+                    Path(temporary)
+                )
+                previous_handler = SMOKE.process_signal.getsignal(signum)
+                events = []
+
+                def run_cli(_service_cli, action, *, env, log_path, start_new_session=False):
+                    events.append(action)
+
+                def acceptance():
+                    events.append("acceptance")
+                    SMOKE.process_signal.getsignal(signum)(signum, None)
+
+                def status(*_args, **_kwargs):
+                    events.append("status")
+                    return SimpleNamespace(returncode=1, stdout="stopped\n")
+
+                with (
+                    patch.object(SMOKE, "run_packaged_service_cli", side_effect=run_cli),
+                    patch.object(SMOKE, "validate_external_service", return_value=None),
+                    patch.object(SMOKE.subprocess, "run", side_effect=status),
+                    self.assertRaisesRegex(KeyboardInterrupt, str(signum)),
+                ):
+                    SMOKE.run_t042_packaged_service_lifecycle(
+                        "/temporary/QuantLab/scripts/quantlab",
+                        source_revision="a" * 40,
+                        base_url=f"http://{SMOKE.HOST}:{SMOKE.PORT}",
+                        data_dir=data_dir,
+                        run_directory=run_directory,
+                        env={},
+                        log_path=run_directory / "service.log",
+                        acceptance=acceptance,
+                    )
+
+                self.assertEqual(events, ["start", "acceptance", "stop", "status"])
+                self.assertIs(SMOKE.process_signal.getsignal(signum), previous_handler)
+                self.assertTrue(run_directory.exists())
+
+    def test_t042_packaged_signals_during_stop_or_status_are_deferred_and_propagated(self):
+        signum = SMOKE.process_signal.SIGTERM
+        for signal_phase in ("stop", "status"):
+            with (
+                self.subTest(signal_phase=signal_phase),
+                tempfile.TemporaryDirectory() as temporary,
+            ):
+                run_directory, _app_root, data_dir, _home_dir = self._t042_lifecycle_paths(
+                    Path(temporary)
+                )
+                previous_handler = SMOKE.process_signal.getsignal(signum)
+                events = []
+
+                def run_cli(_service_cli, action, *, env, log_path, start_new_session=False):
+                    events.append(action)
+                    if action == signal_phase:
+                        SMOKE.process_signal.getsignal(signum)(signum, None)
+
+                def status(*_args, **_kwargs):
+                    events.append("status")
+                    if signal_phase == "status":
+                        SMOKE.process_signal.getsignal(signum)(signum, None)
+                    return SimpleNamespace(returncode=1, stdout="stopped\n")
+
+                with (
+                    patch.object(SMOKE, "run_packaged_service_cli", side_effect=run_cli),
+                    patch.object(SMOKE, "validate_external_service", return_value=None),
+                    patch.object(SMOKE.subprocess, "run", side_effect=status),
+                    self.assertRaisesRegex(KeyboardInterrupt, str(signum)),
+                ):
+                    SMOKE.run_t042_packaged_service_lifecycle(
+                        "/temporary/QuantLab/scripts/quantlab",
+                        source_revision="8" * 40,
+                        base_url=f"http://{SMOKE.HOST}:{SMOKE.PORT}",
+                        data_dir=data_dir,
+                        run_directory=run_directory,
+                        env={},
+                        log_path=run_directory / "service.log",
+                        acceptance=lambda: "passed",
+                    )
+
+                self.assertEqual(events, ["start", "stop", "status"])
+                self.assertIs(SMOKE.process_signal.getsignal(signum), previous_handler)
+                self.assertTrue(run_directory.exists())
+                self.assertTrue(data_dir.exists())
+
+    def test_t042_packaged_signal_during_handler_transition_still_stops_service(self):
+        signum = SMOKE.process_signal.SIGTERM
+        with tempfile.TemporaryDirectory() as temporary:
+            run_directory, _app_root, data_dir, _home_dir = self._t042_lifecycle_paths(
+                Path(temporary)
+            )
+            real_signal = SMOKE.process_signal.signal
+            previous_handler = SMOKE.process_signal.getsignal(signum)
+            active_handlers = {}
+            injected = []
+            events = []
+            acceptance_finished = []
+
+            def signal(signum_to_set, handler):
+                active_handler = active_handlers.get(signum_to_set)
+                if (
+                    signum_to_set == signum
+                    and getattr(handler, "__name__", "") == "defer_interrupt"
+                    and acceptance_finished
+                    and not injected
+                ):
+                    injected.append(signum_to_set)
+                    active_handler(signum_to_set, None)
+                previous = real_signal(signum_to_set, handler)
+                active_handlers[signum_to_set] = handler
+                return previous
+
+            def run_cli(_service_cli, action, *, env, log_path, start_new_session=False):
+                events.append(action)
+
+            def acceptance():
+                acceptance_finished.append(True)
+                return "passed"
+
+            def status(*_args, **_kwargs):
+                events.append("status")
+                return SimpleNamespace(returncode=1, stdout="stopped\n")
+
+            with (
+                patch.object(SMOKE.process_signal, "signal", side_effect=signal),
+                patch.object(SMOKE, "run_packaged_service_cli", side_effect=run_cli),
+                patch.object(SMOKE, "validate_external_service", return_value=None),
+                patch.object(SMOKE.subprocess, "run", side_effect=status),
+                self.assertRaisesRegex(KeyboardInterrupt, str(signum)),
+            ):
+                SMOKE.run_t042_packaged_service_lifecycle(
+                    "/temporary/QuantLab/scripts/quantlab",
+                    source_revision="7" * 40,
+                    base_url=f"http://{SMOKE.HOST}:{SMOKE.PORT}",
+                    data_dir=data_dir,
+                    run_directory=run_directory,
+                    env={},
+                    log_path=run_directory / "service.log",
+                    acceptance=acceptance,
+                )
+
+            self.assertEqual(events, ["start", "stop", "status"])
+            self.assertEqual(injected, [signum])
+            self.assertIs(SMOKE.process_signal.getsignal(signum), previous_handler)
+            self.assertTrue(run_directory.exists())
+            self.assertTrue(data_dir.exists())
+
+    def test_t042_packaged_signal_during_handler_install_restores_previous_handlers(self):
+        signum = SMOKE.process_signal.SIGINT
+        previous_handler = SMOKE.process_signal.getsignal(signum)
+        real_signal = SMOKE.process_signal.signal
+
+        def signal(signum_to_set, handler):
+            previous = real_signal(signum_to_set, handler)
+            if (
+                signum_to_set == signum
+                and getattr(handler, "__name__", "") == "interrupt"
+            ):
+                handler(signum_to_set, None)
+            return previous
+
+        observed_handler = None
+        try:
+            with (
+                patch.object(SMOKE.process_signal, "signal", side_effect=signal),
+                self.assertRaisesRegex(KeyboardInterrupt, str(signum)),
+            ):
+                SMOKE.run_t042_packaged_service_lifecycle(
+                    "/temporary/QuantLab/scripts/quantlab",
+                    source_revision="5" * 40,
+                    base_url=f"http://{SMOKE.HOST}:{SMOKE.PORT}",
+                    data_dir=Path("/unused/data"),
+                    run_directory=Path("/unused/run"),
+                    env={},
+                    log_path=Path("/unused/log"),
+                    acceptance=lambda: "passed",
+                )
+            observed_handler = SMOKE.process_signal.getsignal(signum)
+        finally:
+            real_signal(signum, previous_handler)
+
+        self.assertIs(observed_handler, previous_handler)
+
+    def test_t042_packaged_signal_during_run_directory_removal_is_propagated(self):
+        signum = SMOKE.process_signal.SIGINT
+        with tempfile.TemporaryDirectory() as temporary:
+            run_directory, _app_root, data_dir, _home_dir = self._t042_lifecycle_paths(
+                Path(temporary)
+            )
+            previous_handler = SMOKE.process_signal.getsignal(signum)
+            events = []
+
+            def run_cli(_service_cli, action, *, env, log_path, start_new_session=False):
+                events.append(action)
+
+            def status(*_args, **_kwargs):
+                events.append("status")
+                return SimpleNamespace(returncode=1, stdout="stopped\n")
+
+            def rmtree(_path):
+                events.append("rmtree")
+                SMOKE.process_signal.getsignal(signum)(signum, None)
+
+            with (
+                patch.object(SMOKE, "run_packaged_service_cli", side_effect=run_cli),
+                patch.object(SMOKE, "validate_external_service", return_value=None),
+                patch.object(SMOKE.subprocess, "run", side_effect=status),
+                patch.object(SMOKE.shutil, "rmtree", side_effect=rmtree),
+                self.assertRaisesRegex(KeyboardInterrupt, str(signum)) as caught,
+            ):
+                SMOKE.run_t042_packaged_service_lifecycle(
+                    "/temporary/QuantLab/scripts/quantlab",
+                    source_revision="6" * 40,
+                    base_url=f"http://{SMOKE.HOST}:{SMOKE.PORT}",
+                    data_dir=data_dir,
+                    run_directory=run_directory,
+                    env={},
+                    log_path=run_directory / "service.log",
+                    acceptance=lambda: "passed",
+                )
+
+            self.assertEqual(events, ["start", "stop", "status", "rmtree"])
+            self.assertIn(str(run_directory), str(caught.exception))
+            self.assertIn("may be partially removed", str(caught.exception))
+            self.assertIs(SMOKE.process_signal.getsignal(signum), previous_handler)
+            self.assertTrue(run_directory.exists())
+            self.assertTrue(data_dir.exists())
 
     def test_registered_ridge_forecast_matches_backtest_and_stays_stable_after_restart(self):
         source = SCRIPT.read_text(encoding="utf-8")
@@ -3121,6 +3911,15 @@ class ColabBrowserSmokeTests(unittest.TestCase):
             self.assertNotIn(sensitive, json.dumps(external))
 
         smoke_source = SCRIPT.read_text(encoding="utf-8")
+        packaged_flow = smoke_source.split("def run_t042_packaged_dashboard_mode(", 1)[1].split(
+            "\ndef prepare_isolated_t068_data_dir", 1
+        )[0]
+        caller_owned_t042_call = smoke_source.split(
+            "process = run_t048_backtest_job_lifecycle(", 1
+        )[1].split("\n                            )", 1)[0]
+        self.assertIn("managed_t042_packaged=True", packaged_flow)
+        self.assertIn("t042_dashboard_persistence=", caller_owned_t042_call)
+        self.assertNotIn("managed_t042_packaged", caller_owned_t042_call)
         external_guard = smoke_source.split("def guard_t042_browser_request(", 1)[1].split(
             "t042_network_guard =", 1
         )[0]
