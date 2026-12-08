@@ -33,7 +33,8 @@ At one pinned SHA, run the generated-only Backtesting workflow in free Colab: ve
 ## Verification checkpoint — Colab token input
 
 - **Exact source SHA `2b016a50552b6a7a663c219b5571dfc640b06717`, macOS ARM64:** both notebook sync paths reject malformed Secret values with a generic message before creating an askpass file. Two focused standard-library tests passed independently using synthetic values; full Colab setup at this SHA remains pending.
-- **Current secret status:** a later temporary Colab probe exposed the read-only repository token in an error. Its cell was removed, but revision history may retain the output. GitHub reauthentication and token revocation remain pending; do not reuse that token. The user directed that the repository stay public, so anonymous source sync is planned and does not require a replacement token.
+- **Current secret status:** a later temporary Colab probe exposed the read-only repository token in an error. Its cell was removed, but revision history may retain the output. Token revocation remains pending; do not reuse that token. The user directed that the repository stay public, so source sync does not require a replacement token.
+- **Anonymous public sync candidate, exact source SHA `198dc75b23cad7e6beaa9a648a739f63005639c4`:** 58 notebook tests, scoped Ruff, notebook JSON validation, and parsing of all 34 code cells passed independently. The tests include a simulated recorder-first kernel restart and sanitized Git environment; real Colab sync and the clean-runtime gate remain pending.
 
 ## Next vertical — synthetic Dashboard persistence (T042)
 

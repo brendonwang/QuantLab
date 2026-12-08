@@ -695,4 +695,4 @@ The latest [Customer Agreement linked by Alpaca](https://files.alpaca.markets/di
 
 **Reason:** A public repository can be synchronized without granting notebooks access to a credential. Earlier private-repository sync records remain historical evidence, not the current repository policy.
 
-**Verification:** The repository was observed public through authenticated and unauthenticated GitHub API checks. Anonymous Colab sync and its exact-SHA acceptance are pending implementation and real-runtime verification.
+**Verification:** The repository was observed public through authenticated and unauthenticated GitHub API checks. At source SHA `198dc75b23cad7e6beaa9a648a739f63005639c4`, 58 focused notebook tests, scoped Ruff, notebook JSON validation, and parsing of all 34 code cells passed independently. Anonymous Colab sync and its exact-SHA acceptance remain pending real-runtime verification.
