@@ -82,20 +82,34 @@ def load_colab_stage_helpers(root):
 
 
 class ColabNotebookSetupTests(unittest.TestCase):
-    def test_checkout_advance_requires_one_exact_origin_before_reading_secret(self):
+    def test_checkout_advance_requires_one_exact_origin_before_anonymous_fetch(self):
         advance = notebook_cell_source("a1f58cdbff034a5f")
+        tree = ast.parse(advance)
+        constants = {
+            node.targets[0].id: ast.literal_eval(node.value)
+            for node in tree.body
+            if isinstance(node, ast.Assign)
+            and len(node.targets) == 1
+            and isinstance(node.targets[0], ast.Name)
+            and node.targets[0].id in {"ANONYMOUS_GIT_CONFIG", "ANONYMOUS_GIT_ORIGIN"}
+        }
         require_origin = load_notebook_functions(
-            advance, {"require_approved_origin"}, {"sp": subprocess}
+            advance,
+            {
+                "advance_anonymous_git_environment", "run_advance_anonymous_git",
+                "run_advance_git", "require_approved_origin",
+            },
+            {**constants, "os": os, "sp": subprocess},
         )["require_approved_origin"]
-        approved = "https://github.com/brendonwang/QuantLab.git\n"
+        approved = f"{constants['ANONYMOUS_GIT_ORIGIN']}\n"
         other = "https://example.invalid/other.git\n"
-        for configured, resolved, allowed in [
+        for configured, resolved, allowed in (
             (approved, approved, True),
             (approved, other, False),
             (other, approved, False),
             (approved + other, approved, False),
             (approved, approved + other, False),
-        ]:
+        ):
             outputs = [
                 SimpleNamespace(returncode=0, stdout=value) for value in (configured, resolved)
             ]
@@ -109,60 +123,10 @@ class ColabNotebookSetupTests(unittest.TestCase):
                     with self.assertRaisesRegex(RuntimeError, "approved QuantLab"):
                         require_origin(Path("/fixture"))
         self.assertLess(
-            advance.index("require_approved_origin(DEST)"), advance.index("colab_userdata.get(")
+            advance.index("require_approved_origin(DEST)"),
+            advance.index("fetch_advance_public_commit(DEST, next_sha)"),
         )
-        self.assertLess(advance.index("colab_userdata.get("), advance.index("fetched = sp.run("))
-
-    def test_checkout_advance_clears_token_when_askpass_setup_fails(self):
-        advance = notebook_cell_source("a1f58cdbff034a5f")
-        cleanup = next(
-            node
-            for node in ast.walk(ast.parse(advance))
-            if isinstance(node, ast.Try)
-            and any(
-                isinstance(child, ast.Call)
-                and isinstance(child.func, ast.Attribute)
-                and isinstance(child.func.value, ast.Name)
-                and child.func.value.id == "askpass"
-                and child.func.attr == "unlink"
-                for statement in node.finalbody
-                for child in ast.walk(statement)
-            )
-        )
-        module = ast.fix_missing_locations(ast.Module(body=[cleanup], type_ignores=[]))
-        token_value = "test-only-canary"
-
-        def namespace():
-            return {
-                "token": None,
-                "askpass": None,
-                "git_env": None,
-                "colab_userdata": SimpleNamespace(get=lambda _name: token_value),
-                "os": os,
-                "tempfile": tempfile,
-                "Path": Path,
-            }
-
-        with self.subTest(failure="temporary-file creation"):
-            values = namespace()
-            with patch.object(tempfile, "mkstemp", side_effect=OSError("create failed")):
-                with self.assertRaisesRegex(OSError, "create failed"):
-                    exec(compile(module, "<askpass cleanup harness>", "exec"), values)
-            self.assertIsNone(values["token"])
-
-        with tempfile.TemporaryDirectory() as directory:
-            askpass = Path(directory) / "askpass"
-            askpass.write_text("temporary helper", encoding="utf-8")
-            values = namespace()
-            with (
-                self.subTest(failure="descriptor close"),
-                patch.object(tempfile, "mkstemp", return_value=(7, str(askpass))),
-                patch.object(os, "close", side_effect=OSError("close failed")),
-            ):
-                with self.assertRaisesRegex(OSError, "close failed"):
-                    exec(compile(module, "<askpass cleanup harness>", "exec"), values)
-            self.assertIsNone(values["token"])
-            self.assertFalse(askpass.exists())
+        self.assertNotIn("userdata", advance)
 
     def test_notebook_identity_rejects_invalid_sha_before_git(self):
         verify = runpy.run_path(str(NOTEBOOK.parents[1] / "scripts/colab_notebook_source.py"))[
@@ -1953,14 +1917,17 @@ class ColabNotebookSetupTests(unittest.TestCase):
         self.assertIn('Path("/content").glob("QuantLab*")', advance)
         self.assertIn("if len(checkouts) != 1:", advance)
         self.assertIn('globals().get("SOURCE_REVISION")', advance)
-        self.assertIn('colab_userdata.get("QUANTLAB_GITHUB_TOKEN")', advance)
-        self.assertIn('tempfile.mkstemp(prefix="quantlab-askpass-", dir="/content")', advance)
-        self.assertIn("askpass.unlink(missing_ok=True)", advance)
-        self.assertNotIn('TemporaryDirectory(prefix="quantlab-askpass-")', advance)
+        self.assertIn('require_approved_origin(DEST)', advance)
+        self.assertIn('fetch_advance_public_commit(DEST, next_sha)', advance)
+        self.assertNotIn('colab_userdata', advance)
+        self.assertNotIn('askpass', advance)
         self.assertEqual(advance.count('"status", "--porcelain"'), 1)
         self.assertEqual(recorder.count('"status", "--porcelain"'), 2)
         self.assertNotIn("--untracked-files=no", advance + recorder)
-        self.assertLess(advance.index('status = sp.run('), advance.index("fetched = sp.run("))
+        self.assertLess(
+            advance.index('status = run_advance_git('),
+            advance.index("fetch_advance_public_commit(DEST, next_sha)"),
+        )
         self.assertIn("tracked or untracked changes", recorder)
         self.assertIn("COLAB_CHECK_SOURCE_SHA={actual}", recorder)
         self.assertIn('"pytest", "--durations=20"', full_suite)
@@ -2449,127 +2416,484 @@ class ColabNotebookSetupTests(unittest.TestCase):
         self.assertIn("run_verification_check", plan)
         self.assertIn('"--base-sha", base_sha', plan)
 
-    def test_private_source_sync_keeps_secret_out_of_git_diagnostics(self):
-        notebook = json.loads(NOTEBOOK.read_text(encoding="utf-8"))
-        sync = "".join(notebook["cells"][1].get("source", []))
-
-        self.assertIn('f"https://github.com/{REPO}.git"', sync)
-        self.assertIn('"GITHUB_TOKEN": token', sync)
-        self.assertIn('"GIT_ASKPASS": str(askpass)', sync)
-        self.assertIn('tempfile.mkstemp(prefix="quantlab-askpass-", dir="/content")', sync)
-        self.assertIn("capture_output=True", sync)
-        self.assertIn("diagnostics were suppressed", sync)
-        self.assertIn("askpass.unlink(missing_ok=True)", sync)
-        self.assertIn('env.pop("GITHUB_TOKEN", None)', sync)
-        git_runner = sync.split("def run_git_safely(", 1)[1].split(
-            "require_fresh_destination(DEST)", 1
-        )[0]
-        self.assertIn(
-            "subprocess.run(\n            args,\n            env=env if authenticated else None,",
-            git_runner,
-        )
-        self.assertIn('"https://github.com/{REPO}.git"', sync)
-        self.assertNotIn("token", git_runner)
-
-    def test_colab_github_token_guards_reject_malformed_values(self):
-        error_message = (
-            "QUANTLAB_GITHUB_TOKEN must be a non-empty single-line string "
-            "with no surrounding whitespace."
-        )
-        invalid_tokens = (
-            ("none", None),
-            ("integer", 7),
-            ("empty", ""),
-            ("leading whitespace", " synthetic-token"),
-            ("trailing whitespace", "synthetic-token "),
-            ("carriage return", "synthetic\rtoken"),
-            ("line feed", "synthetic\ntoken"),
-        )
-        for cell_id in (
-            "acae54e37e7d407bbb7b55eff062a284",
-            "a1f58cdbff034a5f",
-        ):
-            tree = ast.parse(notebook_cell_source(cell_id))
-            nodes = list(ast.walk(tree))
-            secret_read = next(
-                node for node in nodes
-                if isinstance(node, ast.Call)
-                and isinstance(node.func, ast.Attribute)
-                and node.func.attr == "get"
-                and node.args
-                and isinstance(node.args[0], ast.Constant)
-                and node.args[0].value == "QUANTLAB_GITHUB_TOKEN"
-            )
-            guard = next(
-                node for node in nodes
-                if isinstance(node, ast.If)
-                and any(
-                    isinstance(call, ast.Call)
-                    and isinstance(call.func, ast.Name)
-                    and call.func.id == "isinstance"
-                    and call.args
-                    and isinstance(call.args[0], ast.Name)
-                    and call.args[0].id == "token"
-                    for call in ast.walk(node.test)
+    def test_public_sync_has_no_colab_secret_access_and_uses_fixed_origin(self):
+        sync = notebook_cell_source("acae54e37e7d407bbb7b55eff062a284")
+        advance = notebook_cell_source("a1f58cdbff034a5f")
+        for cell in (sync, advance):
+            tree = ast.parse(cell)
+            self.assertFalse(
+                any(
+                    isinstance(node, (ast.Import, ast.ImportFrom))
+                    and "google.colab" in ast.unparse(node)
+                    for node in ast.walk(tree)
                 )
             )
-            askpass_creation = next(
-                node for node in nodes
-                if isinstance(node, ast.Call)
-                and isinstance(node.func, ast.Attribute)
-                and node.func.attr == "mkstemp"
-            )
-            self.assertLess(secret_read.lineno, guard.lineno, cell_id)
-            self.assertLess(guard.lineno, askpass_creation.lineno, cell_id)
-            code = compile(
-                ast.fix_missing_locations(ast.Module(body=[guard], type_ignores=[])),
-                f"<{cell_id} token guard>",
-                "exec",
-            )
-
-            for case, token in invalid_tokens:
-                with self.subTest(cell_id=cell_id, case=case):
-                    with self.assertRaises(ValueError) as raised:
-                        exec(code, {"token": token})
-                    message = str(raised.exception)
-                    self.assertEqual(message, error_message)
-                    if token not in (None, ""):
-                        self.assertNotIn(str(token), message)
-
-            token = "synthetic-valid-token"
-            namespace = {"token": token}
-            exec(code, namespace)
-            self.assertEqual(namespace["token"], token)
-
-    def test_private_source_sync_refuses_an_unscoped_repository_override(self):
-        sync = notebook_cell_source("acae54e37e7d407bbb7b55eff062a284")
-
-        self.assertIn('REPO = "brendonwang/QuantLab"', sync)
-        self.assertIn('os.environ.get("QUANTLAB_REPO", REPO) != REPO', sync)
+            self.assertNotIn("QUANTLAB_GITHUB_TOKEN", cell)
+            self.assertNotIn("userdata.get", cell)
+            self.assertNotIn("askpass =", cell)
         self.assertIn(
-            'raise ValueError("QUANTLAB_REPO must be brendonwang/QuantLab.")',
+            'ANONYMOUS_GIT_ORIGIN = "https://github.com/brendonwang/QuantLab.git"',
             sync,
         )
+        self.assertIn(
+            '["git", "clone", "--no-checkout", ANONYMOUS_GIT_ORIGIN', sync
+        )
+        self.assertIn('"fetch", "--quiet", "origin", source_sha', sync)
+        self.assertIn("fetch_advance_public_commit(DEST, next_sha)", advance)
+        self.assertIn("resolved_sha != source_sha", sync)
+        self.assertIn("resolved_sha != next_sha", advance)
 
-    def test_authenticated_git_environments_disable_inherited_tracing(self):
-        for cell_id, env_name in (
-            ("acae54e37e7d407bbb7b55eff062a284", "env"),
-            ("a1f58cdbff034a5f", "git_env"),
-        ):
-            source = notebook_cell_source(cell_id)
-            copy = f"{env_name} = os.environ.copy()"
-            copy_index = source.index(copy)
-            indent = source[source.rfind("\n", 0, copy_index) + 1 : copy_index]
-            sanitize = (
-                f"{indent}for name in tuple({env_name}):\n"
-                f'{indent}    if name.startswith("GIT_TRACE") or name == "GIT_CURL_VERBOSE":\n'
-                f"{indent}        {env_name}.pop(name, None)"
+    def test_anonymous_git_runner_sanitizes_environment_and_overrides_credentials(self):
+        sources = (
+            notebook_cell_source("acae54e37e7d407bbb7b55eff062a284"),
+            notebook_cell_source("a1f58cdbff034a5f"),
+        )
+        inherited = {
+            "PATH": "/opt/test/bin",
+            "SSL_CERT_FILE": "/tmp/test-ca.pem",
+            "CURL_CA_BUNDLE": "/tmp/test-curl-ca.pem",
+            "HTTPS_PROXY": "https://proxy.invalid:8443",
+            "NO_PROXY": "github.com",
+            "GITHUB_TOKEN": "synthetic-token-canary",
+            "GH_TOKEN": "synthetic-gh-token-canary",
+            "ALPACA_API_KEY": "synthetic-alpaca-key-canary",
+            "ALPACA_SECRET_KEY": "synthetic-alpaca-secret-canary",
+            "AWS_ACCESS_KEY_ID": "synthetic-aws-key-canary",
+            "AWS_SECRET_ACCESS_KEY": "synthetic-aws-secret-canary",
+            "AWS_SESSION_TOKEN": "synthetic-aws-session-canary",
+            "OPENAI_API_KEY": "synthetic-openai-key-canary",
+            "POLYGON_API_KEY": "synthetic-polygon-key-canary",
+            "GIT_DIR": "/tmp/attacker/.git",
+            "GIT_WORK_TREE": "/tmp/attacker",
+            "GIT_COMMON_DIR": "/tmp/attacker/.git",
+            "GIT_INDEX_FILE": "/tmp/attacker/index",
+            "GIT_OBJECT_DIRECTORY": "/tmp/attacker/objects",
+            "GIT_ALTERNATE_OBJECT_DIRECTORIES": "/tmp/attacker/alt-objects",
+            "GIT_CONFIG_COUNT": "1",
+            "GIT_CONFIG_KEY_0": "http.extraHeader",
+            "GIT_CONFIG_VALUE_0": "Authorization: Basic synthetic-header-canary",
+            "GIT_CONFIG_PARAMETERS": "credential.helper=synthetic-helper-canary",
+            "GIT_TRACE": "synthetic-trace-canary",
+            "GIT_TRACE_CURL": "synthetic-curl-trace-canary",
+            "GIT_CURL_VERBOSE": "1",
+            "GIT_ASKPASS": "/tmp/synthetic-askpass-canary",
+            "SSH_ASKPASS": "/tmp/synthetic-ssh-askpass-canary",
+            "SSH_AUTH_SOCK": "/tmp/synthetic-ssh-agent-canary",
+            "HOME": "/tmp/synthetic-home-canary",
+            "XDG_CONFIG_HOME": "/tmp/synthetic-xdg-canary",
+        }
+        preserved = {
+            name: inherited[name]
+            for name in ("PATH", "SSL_CERT_FILE", "CURL_CA_BUNDLE", "HTTPS_PROXY", "NO_PROXY")
+        }
+        expected_sha = "a" * 40
+        configs = []
+
+        for source in sources:
+            tree = ast.parse(source)
+            config = next(
+                ast.literal_eval(node.value)
+                for node in tree.body
+                if isinstance(node, ast.Assign)
+                and isinstance(node.targets[0], ast.Name)
+                and node.targets[0].id == "ANONYMOUS_GIT_CONFIG"
             )
-            with self.subTest(cell_id=cell_id):
-                self.assertIn(copy, source)
-                self.assertIn(sanitize, source)
-                self.assertLess(source.index(copy), source.index(sanitize))
-                self.assertLess(source.index(sanitize), source.index(f"{env_name}.update("))
+            configs.append(config)
+            calls = []
+
+            def run(command, **kwargs):
+                calls.append((command, kwargs))
+                return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+            stub = SimpleNamespace(run=run)
+            environment_name, runner_name = (
+                ("anonymous_git_environment", "run_anonymous_git")
+                if source is sources[0]
+                else ("advance_anonymous_git_environment", "run_advance_anonymous_git")
+            )
+            namespace = load_notebook_functions(
+                source,
+                {environment_name, runner_name},
+                {"ANONYMOUS_GIT_CONFIG": config, "os": os, "sp": stub, "subprocess": stub},
+            )
+            with patch.dict(os.environ, inherited, clear=True):
+                result = namespace[runner_name](
+                    ["git", "fetch", "--quiet", "origin", expected_sha],
+                    cwd="/tmp/QuantLab",
+                )
+
+            self.assertEqual(result.returncode, 0)
+            self.assertEqual(len(calls), 1)
+            command, kwargs = calls[0]
+            self.assertEqual(
+                command, ["git", *config, "fetch", "--quiet", "origin", expected_sha]
+            )
+            self.assertEqual(kwargs["cwd"], "/tmp/QuantLab")
+            self.assertTrue(kwargs["capture_output"])
+            self.assertTrue(kwargs["text"])
+            self.assertEqual(
+                kwargs["env"],
+                {
+                    **preserved,
+                    "GIT_CONFIG_NOSYSTEM": "1",
+                    "GIT_CONFIG_GLOBAL": "/dev/null",
+                    "GIT_TERMINAL_PROMPT": "0",
+                    "GIT_ALLOW_PROTOCOL": "https",
+                },
+            )
+            for value in inherited.values():
+                if "canary" in value:
+                    self.assertNotIn(value, kwargs["env"].values())
+            for setting in (
+                "credential.helper=",
+                "credential.https://github.com.helper=",
+                "credential.https://github.com/brendonwang/QuantLab.git.helper=",
+                "http.extraHeader=",
+                "http.https://github.com/.extraheader=",
+                "http.https://github.com/brendonwang/QuantLab.git.extraheader=",
+                "core.askPass=",
+                "http.followRedirects=false",
+            ):
+                self.assertIn(setting, command)
+
+        self.assertEqual(configs[0], configs[1])
+
+    def test_public_sync_success_mismatch_failure_and_clean_guard(self):
+        sync = notebook_cell_source("acae54e37e7d407bbb7b55eff062a284")
+        tree = ast.parse(sync)
+        assignments = {
+            node.targets[0].id: ast.literal_eval(node.value)
+            for node in tree.body
+            if isinstance(node, ast.Assign)
+            and len(node.targets) == 1
+            and isinstance(node.targets[0], ast.Name)
+            and node.targets[0].id in {"ANONYMOUS_GIT_CONFIG", "ANONYMOUS_GIT_ORIGIN"}
+        }
+        names = {
+            "anonymous_git_environment", "run_anonymous_git", "classify_git_error",
+            "run_git_safely", "require_fresh_destination", "sync_public_checkout",
+        }
+        expected_sha = "a" * 40
+        config = assignments["ANONYMOUS_GIT_CONFIG"]
+        origin = assignments["ANONYMOUS_GIT_ORIGIN"]
+        inherited = {
+            "PATH": "/usr/bin",
+            "GITHUB_TOKEN": "synthetic-token-canary",
+            "GIT_CONFIG_COUNT": "1",
+            "GIT_CONFIG_KEY_0": "http.extraHeader",
+            "GIT_CONFIG_VALUE_0": "synthetic-header-canary",
+            "GIT_TRACE": "synthetic-trace-canary",
+            "GIT_CURL_VERBOSE": "1",
+        }
+
+        def make_harness(results=None, *, on_run=None):
+            calls = []
+
+            def run(command, **kwargs):
+                calls.append((command, kwargs))
+                if on_run is not None:
+                    return on_run(command, kwargs)
+                return results.pop(0)
+
+            namespace = load_notebook_functions(
+                sync,
+                names,
+                {**assignments, "Path": Path, "os": os, "re": re,
+                 "subprocess": SimpleNamespace(run=run)},
+            )
+            return namespace, calls
+
+        def assert_sanitized(calls):
+            for _, kwargs in calls:
+                child_env = kwargs["env"]
+                for key in inherited:
+                    if key != "PATH":
+                        self.assertNotIn(key, child_env)
+                self.assertEqual(child_env["GIT_TERMINAL_PROMPT"], "0")
+                self.assertEqual(child_env["GIT_ALLOW_PROTOCOL"], "https")
+
+        success = [
+            SimpleNamespace(returncode=0, stdout="", stderr="") for _ in range(3)
+        ] + [SimpleNamespace(returncode=0, stdout=expected_sha + "\n", stderr="")]
+        with (
+            tempfile.TemporaryDirectory() as temporary,
+            patch.dict(os.environ, inherited, clear=True),
+        ):
+            destination = Path(temporary) / "QuantLab"
+            helpers, calls = make_harness(success)
+            self.assertEqual(
+                helpers["sync_public_checkout"](destination, expected_sha), expected_sha
+            )
+            self.assertEqual(len(calls), 4)
+            prefix = ["git", *config]
+            self.assertEqual(
+                [call[0][len(prefix):] for call in calls],
+                [
+                    ["clone", "--no-checkout", origin, str(destination)],
+                    ["-C", str(destination), "fetch", "--quiet", "origin", expected_sha],
+                    ["-C", str(destination), "checkout", "--detach", "FETCH_HEAD"],
+                    ["-C", str(destination), "rev-parse", "HEAD"],
+                ],
+            )
+            assert_sanitized(calls)
+
+            mismatch = [
+                SimpleNamespace(returncode=0, stdout="", stderr="") for _ in range(3)
+            ] + [SimpleNamespace(returncode=0, stdout="b" * 40 + "\n", stderr="")]
+            helpers, _ = make_harness(mismatch)
+            with self.assertRaisesRegex(
+                RuntimeError, "does not match the requested full commit SHA"
+            ):
+                helpers["sync_public_checkout"](destination, expected_sha)
+
+            secret = "synthetic-error-secret-canary"
+            failure = [SimpleNamespace(returncode=128, stdout=secret, stderr=f"fatal: {secret}")]
+            helpers, calls = make_harness(failure)
+            with self.assertRaises(RuntimeError) as raised:
+                helpers["sync_public_checkout"](destination, expected_sha)
+            self.assertIn("diagnostics were suppressed", str(raised.exception))
+            self.assertNotIn(secret, str(raised.exception))
+            self.assertNotIn("fatal:", str(raised.exception))
+            assert_sanitized(calls)
+
+            (Path(temporary) / "Existing").mkdir()
+            helpers, calls = make_harness([])
+            with self.assertRaisesRegex(RuntimeError, "destination already exists"):
+                helpers["sync_public_checkout"](Path(temporary) / "Existing", expected_sha)
+            self.assertEqual(calls, [])
+
+            partial_destination = Path(temporary) / "Partial"
+
+            def fail_after_partial_clone(command, _kwargs):
+                subcommand = command[len(prefix):]
+                self.assertEqual(subcommand[0], "clone")
+                Path(subcommand[-1]).mkdir()
+                return SimpleNamespace(
+                    returncode=128,
+                    stdout="synthetic partial-clone stdout",
+                    stderr="synthetic partial-clone stderr",
+                )
+
+            helpers, calls = make_harness(on_run=fail_after_partial_clone)
+            with self.assertRaisesRegex(RuntimeError, "diagnostics were suppressed"):
+                helpers["sync_public_checkout"](partial_destination, expected_sha)
+            self.assertTrue(partial_destination.is_dir())
+            with self.assertRaisesRegex(RuntimeError, "destination already exists"):
+                helpers["sync_public_checkout"](partial_destination, expected_sha)
+            self.assertEqual(len(calls), 1)
+
+    def test_active_advance_fetches_only_origin_sha_and_suppresses_failure(self):
+        advance = notebook_cell_source("a1f58cdbff034a5f")
+        tree = ast.parse(advance)
+        constants = {
+            node.targets[0].id: ast.literal_eval(node.value)
+            for node in tree.body
+            if isinstance(node, ast.Assign)
+            and len(node.targets) == 1
+            and isinstance(node.targets[0], ast.Name)
+            and node.targets[0].id in {"ANONYMOUS_GIT_CONFIG", "ANONYMOUS_GIT_ORIGIN"}
+        }
+        calls = []
+        results = [SimpleNamespace(returncode=0, stdout="sensitive", stderr="sensitive")]
+
+        def run(command, **kwargs):
+            calls.append((command, kwargs))
+            return results.pop(0)
+
+        stub = SimpleNamespace(run=run)
+        helpers = load_notebook_functions(
+            advance,
+            {"advance_anonymous_git_environment", "run_advance_anonymous_git",
+             "fetch_advance_public_commit"},
+            {**constants, "os": os, "sp": stub},
+        )
+        source_sha = "c" * 40
+        ambient = {
+            "PATH": "/usr/bin",
+            "GIT_DIR": "/tmp/attacker/.git",
+            "GIT_INDEX_FILE": "/tmp/attacker/index",
+            "ALPACA_API_KEY": "synthetic-provider-key",
+            "SSH_AUTH_SOCK": "/tmp/agent.sock",
+        }
+        with patch.dict(os.environ, ambient, clear=True):
+            helpers["fetch_advance_public_commit"](Path("/content/QuantLab"), source_sha)
+
+        prefix = ["git", *constants["ANONYMOUS_GIT_CONFIG"]]
+        self.assertEqual(len(calls), 1)
+        command, kwargs = calls[0]
+        self.assertEqual(
+            command[len(prefix):],
+            ["-C", "/content/QuantLab", "fetch", "--quiet", "origin", source_sha],
+        )
+        self.assertEqual(kwargs["env"]["GIT_ALLOW_PROTOCOL"], "https")
+        for name in ("GIT_DIR", "GIT_INDEX_FILE", "ALPACA_API_KEY", "SSH_AUTH_SOCK"):
+            self.assertNotIn(name, kwargs["env"])
+        self.assertIn("require_approved_origin(DEST)", advance)
+        self.assertIn("fetch_advance_public_commit(DEST, next_sha)", advance)
+
+        results.append(
+            SimpleNamespace(returncode=128, stdout="stdout-canary", stderr="stderr-canary")
+        )
+        with patch.dict(os.environ, ambient, clear=True):
+            with self.assertRaisesRegex(RuntimeError, "diagnostics were suppressed") as raised:
+                helpers["fetch_advance_public_commit"](Path("/content/QuantLab"), source_sha)
+        self.assertNotIn("stdout-canary", str(raised.exception))
+        self.assertNotIn("stderr-canary", str(raised.exception))
+        self.assertIn("restore_previous_checkout(DEST, previous_sha)", advance)
+        self.assertIn("release_colab_verification_lock(checkout_lock)", advance)
+
+    def test_advance_survives_kernel_restart_after_recorder_helpers_run(self):
+        recorder = notebook_cell_source("0371f3240d314d0e")
+        advance = notebook_cell_source("a1f58cdbff034a5f")
+        config = next(
+            ast.literal_eval(node.value)
+            for node in ast.parse(advance).body
+            if isinstance(node, ast.Assign)
+            and isinstance(node.targets[0], ast.Name)
+            and node.targets[0].id == "ANONYMOUS_GIT_CONFIG"
+        )
+        previous_sha = "a" * 40
+        next_sha = "b" * 40
+        origin = "https://github.com/brendonwang/QuantLab.git"
+        malicious_env = {
+            "PATH": "/usr/bin",
+            "SSL_CERT_FILE": "/tmp/test-ca.pem",
+            "HTTPS_PROXY": "https://proxy.invalid:8443",
+            "GITHUB_TOKEN": "synthetic-token-canary",
+            "GIT_DIR": "/tmp/attacker/.git",
+            "GIT_WORK_TREE": "/tmp/attacker",
+            "GIT_COMMON_DIR": "/tmp/attacker/.git",
+            "GIT_INDEX_FILE": "/tmp/attacker/index",
+            "GIT_OBJECT_DIRECTORY": "/tmp/attacker/objects",
+            "GIT_ALTERNATE_OBJECT_DIRECTORIES": "/tmp/attacker/alternate",
+            "ALPACA_API_KEY": "synthetic-alpaca-canary",
+            "AWS_SECRET_ACCESS_KEY": "synthetic-aws-canary",
+            "OPENAI_API_KEY": "synthetic-openai-canary",
+            "SSH_AUTH_SOCK": "/tmp/agent.sock",
+        }
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary) / "content"
+            repository = root / "QuantLab"
+            (repository / "scripts").mkdir(parents=True)
+            (repository / "scripts/colab_notebook_source.py").write_text(
+                "def verify_notebook_source(destination, source_sha, *, also_executed=()):\n"
+                "    return {'path': 'colab/00_setup.ipynb', 'source_sha': source_sha}\n",
+                encoding="utf-8",
+            )
+            real_path = Path
+
+            class PathFactoryMeta(type):
+                def __instancecheck__(cls, instance):
+                    return isinstance(instance, real_path)
+
+            class ColabPath(metaclass=PathFactoryMeta):
+                def __new__(cls, *parts):
+                    mapped = []
+                    for part in parts:
+                        value = str(part)
+                        if value == "/content":
+                            mapped.append(root)
+                        elif value.startswith("/content/"):
+                            mapped.append(root / value[len("/content/"):])
+                        else:
+                            mapped.append(part)
+                    return real_path(*mapped)
+
+            recorder_namespace = {
+                "__name__": "__main__",
+                "Path": ColabPath,
+                "datetime": datetime,
+                "json": json,
+                "os": os,
+                "re": re,
+                "subprocess": subprocess,
+                "time": __import__("time"),
+                "timezone": timezone,
+                "uuid": uuid,
+            }
+            with (
+                patch("pathlib.Path", ColabPath),
+                patch.dict(os.environ, malicious_env, clear=True),
+            ):
+                exec(
+                    compile(recorder, "<verification recorder restart>", "exec"),
+                    recorder_namespace,
+                )
+                self.assertNotIn("run_anonymous_git", recorder_namespace)
+                self.assertNotIn("fetch_public_commit", recorder_namespace)
+                self.assertNotIn("ANONYMOUS_GIT_ORIGIN", recorder_namespace)
+                calls = []
+                head_reads = iter((previous_sha, next_sha))
+                config_prefix = ["git", *config]
+
+                def git_run(command, **kwargs):
+                    self.assertEqual(command[:len(config_prefix)], config_prefix)
+                    child_env = kwargs["env"]
+                    self.assertEqual(child_env["GIT_TERMINAL_PROMPT"], "0")
+                    self.assertEqual(child_env["GIT_ALLOW_PROTOCOL"], "https")
+                    for name in (
+                        "GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE",
+                        "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+                        "GITHUB_TOKEN", "ALPACA_API_KEY", "AWS_SECRET_ACCESS_KEY",
+                        "OPENAI_API_KEY", "SSH_AUTH_SOCK",
+                    ):
+                        self.assertNotIn(name, child_env)
+                    subcommand = command[len(config_prefix):]
+                    calls.append((subcommand, kwargs))
+                    if subcommand == ["rev-parse", "--show-toplevel"]:
+                        return SimpleNamespace(
+                            returncode=0, stdout=str(kwargs["cwd"]), stderr=""
+                        )
+                    if subcommand in (
+                        ["config", "--get-all", "remote.origin.url"],
+                        ["remote", "get-url", "--all", "origin"],
+                    ):
+                        return SimpleNamespace(
+                            returncode=0, stdout=f"{origin}\n", stderr=""
+                        )
+                    if subcommand == ["rev-parse", "HEAD"]:
+                        return SimpleNamespace(returncode=0, stdout=next(head_reads), stderr="")
+                    if subcommand == ["status", "--porcelain"]:
+                        return SimpleNamespace(returncode=0, stdout="", stderr="")
+                    if subcommand == [
+                        "-C", str(repository), "fetch", "--quiet", "origin", next_sha
+                    ]:
+                        return SimpleNamespace(returncode=0, stdout="", stderr="")
+                    if subcommand == ["rev-parse", "FETCH_HEAD"]:
+                        return SimpleNamespace(returncode=0, stdout=next_sha, stderr="")
+                    if subcommand[:2] == ["diff", "--name-only"]:
+                        return SimpleNamespace(returncode=0, stdout="", stderr="")
+                    if subcommand == ["checkout", "--detach", next_sha]:
+                        return SimpleNamespace(returncode=0, stdout="", stderr="")
+                    self.fail(f"Unexpected mocked Git command: {subcommand!r}")
+
+                recorder_namespace["input"] = lambda _prompt: next_sha
+                with (
+                    patch.object(subprocess, "run", side_effect=git_run),
+                    patch.object(os, "chdir"),
+                ):
+                    exec(
+                        compile(advance, "<active checkout after restart>", "exec"),
+                        recorder_namespace,
+                    )
+
+            self.assertEqual(recorder_namespace["SOURCE_REVISION"], next_sha)
+            self.assertTrue(calls)
+            self.assertEqual(
+                next(
+                    command for command, _ in calls
+                    if command and command[0] == "-C" and "fetch" in command
+                ),
+                ["-C", str(repository), "fetch", "--quiet", "origin", next_sha],
+            )
+            stage = json.loads(
+                recorder_namespace["advance_stage_path"].read_text(encoding="utf-8")
+            )
+            self.assertEqual(stage["status"], "passed")
+            self.assertEqual(stage["source_sha"], previous_sha)
+            self.assertEqual(stage["evidence"]["requested_source_sha"], next_sha)
+            self.assertEqual(stage["evidence"]["resulting_source_sha"], next_sha)
 
     def test_source_sync_classifies_git_errors_without_exposing_diagnostics(self):
         sync = notebook_cell_source("acae54e37e7d407bbb7b55eff062a284")
@@ -2582,12 +2906,7 @@ class ColabNotebookSetupTests(unittest.TestCase):
             body=[functions[name] for name in ("classify_git_error", "run_git_safely")],
             type_ignores=[],
         )
-        secret = "ghp_error_canary_123"
-        environment_value = "env_canary_value"
-        namespace = {
-            "env": {"GITHUB_TOKEN": secret, "COLAB_ENV_CANARY": environment_value},
-            "subprocess": SimpleNamespace(),
-        }
+        namespace = {"run_anonymous_git": None}
         exec(compile(function_module, "<source-sync safety harness>", "exec"), namespace)
         cases = (
             ("could not resolve host api.canary.invalid", "network/DNS"),
@@ -2600,124 +2919,22 @@ class ColabNotebookSetupTests(unittest.TestCase):
         )
 
         for diagnostic, category in cases:
-            diagnostic = f"{diagnostic}; token={secret}; env={environment_value}"
-            namespace["subprocess"].run = (
-                lambda *args, message=diagnostic, **kwargs: SimpleNamespace(
-                    returncode=128, stderr=message
-                )
+            secret = "synthetic-token-canary"
+            diagnostic = f"{diagnostic}; token={secret}; header=synthetic-header-canary"
+            namespace["run_anonymous_git"] = lambda *_args, message=diagnostic: SimpleNamespace(
+                returncode=128, stderr=message
             )
             with self.subTest(category=category):
-                try:
-                    namespace["run_git_safely"](["git", "clone"], "clone", authenticated=True)
-                except RuntimeError as error:
-                    raised = error
-                else:
-                    self.fail("run_git_safely unexpectedly succeeded")
-
-                message = str(raised)
+                with self.assertRaises(RuntimeError) as raised:
+                    namespace["run_git_safely"](["git", "clone"], "clone")
+                message = str(raised.exception)
                 self.assertIn(f"category: {category}", message)
+                self.assertIn("diagnostics were suppressed", message)
                 self.assertNotIn(diagnostic, message)
                 self.assertNotIn("https://", message)
                 self.assertNotIn("canary.invalid", message)
-                self.assertNotIn("ghp_", message)
                 self.assertNotIn(secret, message)
-                self.assertNotIn(str(len(secret)), message)
-                self.assertNotIn(environment_value, message)
-                traceback = raised.__traceback__
-                while traceback and traceback.tb_frame.f_code.co_name != "run_git_safely":
-                    traceback = traceback.tb_next
-                self.assertIsNotNone(traceback)
-                self.assertIsNone(traceback.tb_frame.f_locals["result"])
-
-    def test_active_checkout_advance_discards_authenticated_fetch_output(self):
-        advance = notebook_cell_source("a1f58cdbff034a5f")
-
-        self.assertIn("fetch_returncode = fetched.returncode", advance)
-        self.assertIn("fetched = None", advance)
-        self.assertLess(
-            advance.index("fetched = None"), advance.index("if fetch_returncode:")
-        )
-
-    def test_active_checkout_fetch_failure_does_not_retain_output(self):
-        advance = notebook_cell_source("a1f58cdbff034a5f")
-        tree = ast.parse(advance)
-
-        def is_fetch_assignment(statement):
-            return (
-                isinstance(statement, ast.Assign)
-                and any(
-                    isinstance(target, ast.Name) and target.id == "fetched"
-                    for target in statement.targets
-                )
-                and isinstance(statement.value, ast.Call)
-                and isinstance(statement.value.func, ast.Attribute)
-                and isinstance(statement.value.func.value, ast.Name)
-                and statement.value.func.value.id == "sp"
-                and statement.value.func.attr == "run"
-            )
-
-        fetch_try = next(
-            node
-            for node in ast.walk(tree)
-            if isinstance(node, ast.Try)
-            and any(is_fetch_assignment(statement) for statement in node.body)
-        )
-        module = ast.fix_missing_locations(ast.Module(body=[fetch_try], type_ignores=[]))
-        stdout_canary = "stdout-token-canary"
-        stderr_canary = "stderr-token-canary"
-
-        with tempfile.TemporaryDirectory() as directory:
-            askpass = Path(directory) / "askpass"
-            namespace = {
-                "approved_url": "https://github.com/brendonwang/QuantLab.git",
-                "colab_userdata": SimpleNamespace(
-                    get=lambda _name: "token-canary"
-                ),
-                "DEST": Path(directory),
-                "git_env": None,
-                "next_sha": "a" * 40,
-                "os": SimpleNamespace(
-                    close=lambda _fd: None,
-                    environ={"GIT_TRACE": "trace-canary"},
-                ),
-                "Path": Path,
-                "sp": SimpleNamespace(
-                    run=lambda *args, **kwargs: SimpleNamespace(
-                        returncode=128,
-                        stdout=stdout_canary,
-                        stderr=stderr_canary,
-                    )
-                ),
-                "tempfile": SimpleNamespace(
-                    mkstemp=lambda **kwargs: (7, str(askpass))
-                ),
-                "token": None,
-                "askpass": None,
-            }
-
-            try:
-                exec(
-                    compile(module, "<active checkout fetch harness>", "exec"),
-                    namespace,
-                )
-            except RuntimeError as error:
-                raised = error
-            else:
-                self.fail("active checkout fetch unexpectedly succeeded")
-
-            self.assertIsNone(namespace["token"])
-            self.assertFalse(askpass.exists())
-            self.assertNotIn("GITHUB_TOKEN", namespace["git_env"])
-            self.assertNotIn("GIT_ASKPASS", namespace["git_env"])
-
-        traceback = raised.__traceback__
-        while traceback and "fetched" not in traceback.tb_frame.f_locals:
-            traceback = traceback.tb_next
-        self.assertIsNotNone(traceback)
-        self.assertIsNone(traceback.tb_frame.f_locals["fetched"])
-        rendered = str(raised)
-        self.assertNotIn(stdout_canary, rendered)
-        self.assertNotIn(stderr_canary, rendered)
+                self.assertNotIn("synthetic-header-canary", message)
 
     def test_source_sync_prompts_for_ref_only_when_environment_override_is_empty(self):
         notebook = json.loads(NOTEBOOK.read_text(encoding="utf-8"))
@@ -2737,8 +2954,9 @@ class ColabNotebookSetupTests(unittest.TestCase):
 
         clear_revision = 'globals().pop("SOURCE_REVISION", None)'
         clear_environment = 'os.environ.pop("QUANTLAB_SOURCE_REVISION", None)'
-        self.assertLess(sync.index(clear_revision), sync.index("token = None"))
-        self.assertLess(sync.index(clear_environment), sync.index("userdata.get("))
+        requested_ref = 'REF = os.environ.get("QUANTLAB_REF")'
+        self.assertLess(sync.index(clear_revision), sync.index(requested_ref))
+        self.assertLess(sync.index(clear_environment), sync.index(requested_ref))
         self.assertLess(sync.index(clear_revision), sync.index("DEST = Path("))
 
     def test_active_checkout_advance_reconciles_pnpm_in_ci_mode(self):
@@ -2760,34 +2978,63 @@ class ColabNotebookSetupTests(unittest.TestCase):
 
     def test_failed_active_checkout_advance_restores_previous_sha(self):
         advance = notebook_cell_source("a1f58cdbff034a5f")
-        helpers = load_notebook_functions(
-            advance,
-            {"restore_previous_checkout"},
-            {"re": re, "sp": subprocess},
+        tree = ast.parse(advance)
+        config = next(
+            ast.literal_eval(node.value)
+            for node in tree.body
+            if isinstance(node, ast.Assign)
+            and isinstance(node.targets[0], ast.Name)
+            and node.targets[0].id == "ANONYMOUS_GIT_CONFIG"
         )
         source_sha = "a" * 40
         calls = []
         revisions = iter(("b" * 40, source_sha))
 
         def run(command, **kwargs):
-            calls.append(command)
-            if command == ["git", "rev-parse", "HEAD"]:
-                return SimpleNamespace(returncode=0, stdout=next(revisions))
-            if command == ["git", "checkout", "--detach", source_sha]:
-                return SimpleNamespace(returncode=0, stdout="")
-            self.fail(f"Unexpected recovery command: {command!r}")
+            calls.append((command, kwargs))
+            subcommand = command[len(["git", *config]):]
+            if subcommand == ["rev-parse", "HEAD"]:
+                return SimpleNamespace(returncode=0, stdout=next(revisions), stderr="")
+            if subcommand == ["checkout", "--detach", source_sha]:
+                return SimpleNamespace(returncode=0, stdout="", stderr="")
+            self.fail(f"Unexpected recovery command: {subcommand!r}")
 
-        with patch.object(subprocess, "run", side_effect=run):
+        stub = SimpleNamespace(run=run)
+        helpers = load_notebook_functions(
+            advance,
+            {"advance_anonymous_git_environment", "run_advance_anonymous_git",
+             "restore_previous_checkout"},
+            {"ANONYMOUS_GIT_CONFIG": config, "Path": Path, "os": os,
+             "re": re, "sp": stub},
+        )
+        ambient = {
+            "PATH": "/usr/bin",
+            "GIT_DIR": "/tmp/attacker/.git",
+            "GIT_WORK_TREE": "/tmp/attacker",
+            "GIT_COMMON_DIR": "/tmp/attacker/.git",
+            "AWS_SECRET_ACCESS_KEY": "synthetic-aws-canary",
+            "SSH_AUTH_SOCK": "/tmp/agent.sock",
+        }
+        with patch.dict(os.environ, ambient, clear=True):
             helpers["restore_previous_checkout"](Path("/tmp/QuantLab"), source_sha)
 
+        prefix = ["git", *config]
         self.assertEqual(
-            calls,
+            [call[0][len(prefix):] for call in calls],
             [
-                ["git", "rev-parse", "HEAD"],
-                ["git", "checkout", "--detach", source_sha],
-                ["git", "rev-parse", "HEAD"],
+                ["rev-parse", "HEAD"],
+                ["checkout", "--detach", source_sha],
+                ["rev-parse", "HEAD"],
             ],
         )
+        for _, kwargs in calls:
+            self.assertEqual(kwargs["env"]["GIT_TERMINAL_PROMPT"], "0")
+            self.assertEqual(kwargs["env"]["GIT_ALLOW_PROTOCOL"], "https")
+            for name in (
+                "GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR",
+                "AWS_SECRET_ACCESS_KEY", "SSH_AUTH_SOCK",
+            ):
+                self.assertNotIn(name, kwargs["env"])
         self.assertIn("except BaseException:", advance)
         self.assertIn("restore_previous_checkout(DEST, previous_sha)", advance)
         self.assertLess(
@@ -2826,7 +3073,8 @@ class ColabNotebookSetupTests(unittest.TestCase):
         )
         self.assertIn('DEST.parent != Path("/content")', sync)
         self.assertIn('re.fullmatch(r"[A-Za-z0-9_.-]+", DEST.name)', sync)
-        self.assertIn("require_fresh_destination(DEST)", sync)
+        self.assertIn("require_fresh_destination(destination)", sync)
+        self.assertIn("sync_public_checkout(DEST, REF)", sync)
         self.assertIn("os.chdir(DEST)", sync)
 
     def test_persistence_cell_rejects_symlinks_and_existing_outputs(self):
@@ -2938,7 +3186,7 @@ class ColabNotebookSetupTests(unittest.TestCase):
         self.assertIn("Keep the handoff outside the local source checkout", instructions)
         self.assertIn("Committing those artifacts before packaging changes `HEAD`", instructions)
         self.assertNotIn("commit them from the local private-repository checkout", instructions)
-        self.assertIn("The Colab GitHub token is read-only", instructions)
+        self.assertIn("Colab source sync is anonymous and needs no GitHub token", instructions)
         self.assertIn("To opt into Drive persistence", instructions)
         self.assertIn("default download path does not require the helper", instructions)
 
