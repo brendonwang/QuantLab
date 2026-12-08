@@ -32,8 +32,8 @@ At one pinned SHA, run the generated-only Backtesting workflow in free Colab: ve
 
 ## Verification checkpoint — Colab token input
 
-- **Exact source SHA `2b016a50552b6a7a663c219b5571dfc640b06717`, macOS ARM64:** both notebook sync paths reject malformed Secret values with a generic message before creating an askpass file. Two focused standard-library tests passed independently using synthetic values; full Colab setup and private-repository authentication at this SHA remain pending.
-- **Current secret status:** a later temporary Colab probe exposed the read-only repository token in an error. Its cell was removed, but revision history may retain the output. GitHub reauthentication, token revocation and replacement, and private-repository access verification are pending; do not reuse that token.
+- **Exact source SHA `2b016a50552b6a7a663c219b5571dfc640b06717`, macOS ARM64:** both notebook sync paths reject malformed Secret values with a generic message before creating an askpass file. Two focused standard-library tests passed independently using synthetic values; full Colab setup at this SHA remains pending.
+- **Current secret status:** a later temporary Colab probe exposed the read-only repository token in an error. Its cell was removed, but revision history may retain the output. GitHub reauthentication and token revocation remain pending; do not reuse that token. The user directed that the repository stay public, so anonymous source sync is planned and does not require a replacement token.
 
 ## Next vertical — synthetic Dashboard persistence (T042)
 
@@ -41,6 +41,7 @@ At one pinned SHA, verify in free Colab and the matching packaged macOS ARM64 ap
 
 - **Harness preparation, exact source SHA `e91328e4dc2a32254ab498146f5da5908dff69c6`, macOS ARM64:** the dedicated T042 browser harness and existing T048 retry contract passed two focused unit tests and scoped Ruff independently. These checks use fake routes; the real Colab browser workflow, matching static handoff, packaged Mac browser workflow, and cleanup verification remain pending.
 - **Mac release-test isolation, exact source SHA `6d17284d7aaa008ad8e1dd05b7731202238e306a`:** the release verifier disables credential lookup and removes inherited provider and GitHub credential variables before setup. Four focused source-contract tests and shell syntax passed independently on macOS ARM64; no package or service was started for these checks.
+- **Managed Mac Dashboard harness, exact source SHA `28e03977747398e9c53f0b4d9f651796b18e79ed`:** 16 focused mocked T042/T048 tests and scoped Ruff passed independently. The mode owns an isolated test service and checks shutdown; a stuck service-control command can defer cancellation indefinitely. Live process-group behavior, packaged Mac browser acceptance, and matching Colab evidence remain pending.
 
 ## Verification checkpoint — 2026-12-02 packaged Portfolio on Mac
 
