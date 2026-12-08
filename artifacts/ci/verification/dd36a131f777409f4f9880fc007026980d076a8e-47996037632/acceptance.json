@@ -1,0 +1,91 @@
+{
+  "architecture_check": {
+    "command": "test \"$(uname -m)\" = arm64",
+    "conclusion": "success",
+    "observed_architecture": "arm64"
+  },
+  "billing_basis": "GitHub-hosted standard macos-15 runner on a public repository; documented free use",
+  "branch": "codex/quantlab-corrected-allocation",
+  "conclusion": "success",
+  "created_at": "2026-12-08T05:40:02Z",
+  "event": "workflow_dispatch",
+  "evidence_type": "sanitized run and job metadata; no raw logs or secrets",
+  "job": {
+    "completed_at": "2026-12-08T05:41:37Z",
+    "conclusion": "success",
+    "id": 147239506518,
+    "name": "smoke",
+    "runner_group": "GitHub Actions",
+    "runner_label": "macos-15",
+    "runner_name": "GitHub Actions 1000001219",
+    "started_at": "2026-12-08T05:40:06Z",
+    "status": "completed",
+    "steps": [
+      {
+        "conclusion": "success",
+        "name": "Set up job",
+        "status": "completed"
+      },
+      {
+        "conclusion": "success",
+        "name": "Run actions/checkout@v4",
+        "status": "completed"
+      },
+      {
+        "conclusion": "success",
+        "name": "Run astral-sh/setup-uv@v6",
+        "status": "completed"
+      },
+      {
+        "conclusion": "success",
+        "name": "Confirm Apple Silicon runner",
+        "status": "completed"
+      },
+      {
+        "conclusion": "success",
+        "name": "Install LightGBM runtime dependency",
+        "status": "completed"
+      },
+      {
+        "conclusion": "success",
+        "name": "Install locked Python workspace",
+        "status": "completed"
+      },
+      {
+        "conclusion": "success",
+        "name": "Verify local macOS packaging and startup",
+        "status": "completed"
+      },
+      {
+        "conclusion": "success",
+        "name": "Verify model, database, API, and paper lifecycle compatibility",
+        "status": "completed"
+      },
+      {
+        "conclusion": "success",
+        "name": "Post Run astral-sh/setup-uv@v6",
+        "status": "completed"
+      },
+      {
+        "conclusion": "success",
+        "name": "Post Run actions/checkout@v4",
+        "status": "completed"
+      },
+      {
+        "conclusion": "success",
+        "name": "Complete job",
+        "status": "completed"
+      }
+    ]
+  },
+  "repository": "brendonwang/QuantLab",
+  "repository_visibility_at_preflight": "public",
+  "run_id": 47996037632,
+  "run_number": 72,
+  "run_url": "https://github.com/brendonwang/QuantLab/actions/runs/47996037632",
+  "source_sha": "dd36a131f777409f4f9880fc007026980d076a8e",
+  "status": "completed",
+  "updated_at": "2026-12-08T05:41:37Z",
+  "workflow": "macOS ARM64 compatibility",
+  "workflow_id": 381030138
+}
