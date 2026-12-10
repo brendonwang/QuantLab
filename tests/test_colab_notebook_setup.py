@@ -3098,32 +3098,35 @@ class ColabNotebookSetupTests(unittest.TestCase):
         self.assertIn("os.mkfifo(fifo)", persist)
 
     def test_frontend_static_build_uses_checkout_bound_paths(self):
-        notebook = json.loads(NOTEBOOK.read_text(encoding="utf-8"))
-        build = next(
-            "".join(cell.get("source", []))
-            for cell in notebook["cells"]
-            if 'record_verification_check("frontend-static-build-and-export-validation")'
-            in "".join(cell.get("source", []))
-        )
-
-        self.assertIn('static_export = DEST / "apps/web/out"', build)
-        self.assertIn("if static_export.exists() or static_export.is_symlink():", build)
-        self.assertIn("shutil.rmtree(static_export)", build)
-        self.assertIn(
-            "assert not static_export.exists() and not static_export.is_symlink()", build
-        )
+        source = notebook_cell_source("f09d9790c35946a5ba5c1c5f5d0888fd")
+        compile(source, "colab/00_setup.ipynb#frontend-static-export", "exec")
+        for expected in (
+            '"frontend-static-build-and-export-validation"',
+            '"frontend-static-build"',
+            '"frontend-static-export-validation"',
+            'str(uv), "run", "--python", "3.12.10"',
+            'static_export = DEST / "apps/web/out"',
+            "if static_export.exists():",
+            "shutil.rmtree(static_export)",
+            "assert not static_export.exists() and not static_export.is_symlink()",
+            'if not static_index.is_file() or static_index.is_symlink():',
+            'static_revision.open("x", encoding="ascii")',
+            'str(DEST / "scripts/validate_static_export.py")',
+            'str(static_export)',
+            "acquire_colab_verification_lock(",
+            "_record_verification_check_locked(",
+            "source_sha=frontend_preflight_sha",
+            "release_colab_verification_lock(frontend_lock_file)",
+        ):
+            with self.subTest(expected=expected):
+                self.assertIn(expected, source)
         self.assertLess(
-            build.index("assert not static_export.exists()"),
-            build.index('["pnpm", "web:build"]'),
+            source.index("assert not static_export.exists()"),
+            source.index('"frontend-static-build"'),
         )
-        self.assertNotIn("ignore_errors=True", build)
-        self.assertIn(
-            '(DEST / "apps/web/out/quantlab-source-revision.txt").write_text(', build
-        )
-        self.assertIn('str(DEST / "scripts/validate_static_export.py")', build)
-        self.assertIn('str(DEST / "apps/web/out")', build)
-        self.assertNotIn('shutil.rmtree("apps/web/out"', build)
-        self.assertNotIn('Path("apps/web/out")', build)
+        self.assertNotIn("ignore_errors=True", source)
+        self.assertNotIn('shutil.rmtree("apps/web/out"', source)
+        self.assertNotIn('Path("apps/web/out")', source)
 
     def test_frontend_handoff_validates_and_downloads_deterministic_zip_by_default(self):
         notebook = json.loads(NOTEBOOK.read_text(encoding="utf-8"))
@@ -3507,6 +3510,483 @@ class ColabNotebookSetupTests(unittest.TestCase):
         self.assertIn("same immutable synthetic snapshot", instructions)
         self.assertIn("makes no performance claim", instructions)
 
+
+    def test_all_static_export_cells_refuse_an_active_verification_lock(self):
+        source_sha = "a" * 40
+        cells = (
+            "f09d9790c35946a5ba5c1c5f5d0888fd",
+            "t048-backtest-job-lifecycle",
+            "t042-dashboard-persistence",
+        )
+        for cell_id in cells:
+            with self.subTest(cell_id=cell_id), tempfile.TemporaryDirectory() as temp_dir:
+                root = Path(temp_dir)
+                export = root / "apps" / "web" / "out"
+                export.mkdir(parents=True)
+                (export / "index.html").write_text("sentinel", encoding="utf-8")
+                (export / "quantlab-source-revision.txt").write_text(
+                    source_sha + "\n", encoding="ascii"
+                )
+                sentinel = (export / "index.html").read_bytes()
+                helpers = load_colab_stage_helpers(root)
+                active_lock = helpers["acquire_colab_verification_lock"](
+                    "existing-verification", source_sha, root=root
+                )
+                def run_check(name, command, **kwargs):
+                    if name.endswith("static-build"):
+                        export.mkdir(parents=True, exist_ok=True)
+                        (export / "index.html").write_text("built", encoding="utf-8")
+
+                namespace = {
+                    "DEST": root,
+                    "SOURCE_REVISION": source_sha,
+                    "_COLAB_LOCK_ROOT": root,
+                    "Path": Path,
+                    "uv": "uv",
+                    "record_verification_check": lambda *args, **kwargs: source_sha,
+                    "acquire_colab_verification_lock": helpers[
+                        "acquire_colab_verification_lock"
+                    ],
+                    "release_colab_verification_lock": helpers[
+                        "release_colab_verification_lock"
+                    ],
+                    "run_verification_check": run_check,
+                }
+                try:
+                    with patch("subprocess.check_output", return_value=source_sha + "\n"):
+                        with self.assertRaisesRegex(RuntimeError, "already running"):
+                            exec(
+                                compile(
+                                    notebook_cell_source(cell_id),
+                                    f"<notebook {cell_id}>",
+                                    "exec",
+                                ),
+                                namespace,
+                            )
+                    self.assertEqual((export / "index.html").read_bytes(), sentinel)
+                finally:
+                    helpers["release_colab_verification_lock"](active_lock)
+
+    def _execute_static_export_cell(
+        self, cell_id, root, source_sha, *, dirty_at=None, lock_error=None,
+        check_error=None, build_action=None,
+    ):
+        source = notebook_cell_source(cell_id)
+        events = []
+        state = {"locked": False, "preflights": 0}
+
+        def preflight(check_name, *, report=True):
+            state["preflights"] += 1
+            events.append(("preflight", check_name, report))
+            if state["preflights"] == dirty_at:
+                raise RuntimeError("Verification checkout has tracked or untracked changes.")
+            return source_sha
+
+        def acquire(operation, sha, *, root):
+            events.append(("acquire", operation, sha))
+            if lock_error:
+                raise lock_error
+            state["locked"] = True
+            return "lock-handle"
+
+        def release(lock_file):
+            events.append(("release", lock_file))
+            state["locked"] = False
+
+        def record_locked(name, command, *, source_sha, cwd=None):
+            self.assertTrue(state["locked"])
+            events.append(("check", name, list(command), source_sha, cwd))
+            if check_error == name:
+                raise RuntimeError(f"{name} failed")
+            if name.endswith("static-build") and build_action:
+                build_action(root / "apps" / "web" / "out")
+
+        namespace = {
+            "DEST": root,
+            "SOURCE_REVISION": source_sha,
+            "_COLAB_LOCK_ROOT": root,
+            "uv": "uv",
+            "record_verification_check": preflight,
+            "acquire_colab_verification_lock": acquire,
+            "release_colab_verification_lock": release,
+            "_record_verification_check_locked": record_locked,
+        }
+        error = None
+        with patch("subprocess.check_output", return_value=source_sha + "\n"):
+            try:
+                exec(compile(source, "<T042 notebook cell>", "exec"), namespace)
+            except Exception as caught:
+                error = caught
+        return events, state, error
+
+    def test_static_export_cells_reject_dirty_preflight_and_under_lock(self):
+        cells = (
+            "f09d9790c35946a5ba5c1c5f5d0888fd",
+            "t048-backtest-job-lifecycle",
+            "t042-dashboard-persistence",
+        )
+        for cell_id in cells:
+            for dirty_at in (1, 2):
+                with (
+                    self.subTest(cell_id=cell_id, dirty_at=dirty_at),
+                    tempfile.TemporaryDirectory() as temp_dir,
+                ):
+                    root = Path(temp_dir)
+                    export = root / "apps" / "web" / "out"
+                    export.mkdir(parents=True)
+                    sentinel = export / "index.html"
+                    sentinel.write_text("preserve", encoding="utf-8")
+                    before = sentinel.read_bytes()
+                    events, state, error = self._execute_static_export_cell(
+                        cell_id, root, "a" * 40, dirty_at=dirty_at
+                    )
+                    self.assertIsInstance(error, RuntimeError)
+                    self.assertEqual(sentinel.read_bytes(), before)
+                    self.assertFalse(any(event[0] == "check" for event in events))
+                    self.assertFalse(state["locked"])
+                    self.assertEqual(events[-1][0], "release" if dirty_at == 2 else "preflight")
+
+    def test_static_export_cells_exclusively_stamp_and_keep_symlink_targets(self):
+        cells = (
+            "f09d9790c35946a5ba5c1c5f5d0888fd",
+            "t048-backtest-job-lifecycle",
+            "t042-dashboard-persistence",
+        )
+        for cell_id in cells:
+            with self.subTest(cell_id=cell_id), tempfile.TemporaryDirectory() as temp_dir:
+                root = Path(temp_dir)
+                target = root / "stamp-target"
+                target.write_text("preserve", encoding="ascii")
+
+                def build_with_marker_symlink(static_root):
+                    static_root.mkdir(parents=True, exist_ok=True)
+                    (static_root / "index.html").write_text("built", encoding="utf-8")
+                    (static_root / "quantlab-source-revision.txt").symlink_to(target)
+
+                events, state, error = self._execute_static_export_cell(
+                    cell_id,
+                    root,
+                    "a" * 40,
+                    build_action=build_with_marker_symlink,
+                )
+                self.assertIsInstance(error, FileExistsError)
+                self.assertEqual(target.read_text(encoding="ascii"), "preserve")
+                checks = [event[1] for event in events if event[0] == "check"]
+                build_name = (
+                    "frontend-static-build"
+                    if cell_id == "f09d9790c35946a5ba5c1c5f5d0888fd"
+                    else f"{cell_id.split('-')[0]}-static-build"
+                )
+                self.assertEqual(checks, [build_name])
+                self.assertFalse(state["locked"])
+                self.assertEqual(events[-1], ("release", "lock-handle"))
+
+    def test_static_export_cells_stop_after_each_failed_recorded_check(self):
+        names_by_cell = {
+            "f09d9790c35946a5ba5c1c5f5d0888fd": (
+                "frontend-static-build",
+                "frontend-static-export-validation",
+            ),
+            "t048-backtest-job-lifecycle": (
+                "t048-static-build",
+                "t048-static-export-validation",
+                "t048-backtest-job-lifecycle",
+            ),
+            "t042-dashboard-persistence": (
+                "t042-static-build",
+                "t042-static-export-validation",
+                "t042-dashboard-persistence",
+            ),
+        }
+        for cell_id, names in names_by_cell.items():
+            for failed_name in names:
+                with (
+                    self.subTest(cell_id=cell_id, failed_name=failed_name),
+                    tempfile.TemporaryDirectory() as temp_dir,
+                ):
+                    root = Path(temp_dir)
+
+                    def build(static_root):
+                        static_root.mkdir(parents=True, exist_ok=True)
+                        (static_root / "index.html").write_text("built", encoding="utf-8")
+
+                    events, state, error = self._execute_static_export_cell(
+                        cell_id,
+                        root,
+                        "a" * 40,
+                        check_error=failed_name,
+                        build_action=build,
+                    )
+                    self.assertIsInstance(error, RuntimeError)
+                    checks = [event[1] for event in events if event[0] == "check"]
+                    self.assertEqual(checks, list(names[: names.index(failed_name) + 1]))
+                    self.assertFalse(state["locked"])
+                    self.assertEqual(events[-1], ("release", "lock-handle"))
+
+    def test_frontend_static_build_rebuilds_a_matching_same_sha_export(self):
+        source_sha = "a" * 40
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            export = root / "apps" / "web" / "out"
+            export.mkdir(parents=True)
+            index = export / "index.html"
+            index.write_text("old sentinel", encoding="utf-8")
+            (export / "quantlab-source-revision.txt").write_text(
+                source_sha + "\n", encoding="ascii"
+            )
+
+            def build(static_root):
+                static_root.mkdir(parents=True, exist_ok=True)
+                (static_root / "index.html").write_text("fresh build", encoding="utf-8")
+
+            events, state, error = self._execute_static_export_cell(
+                "f09d9790c35946a5ba5c1c5f5d0888fd",
+                root,
+                source_sha,
+                build_action=build,
+            )
+            self.assertIsNone(error)
+            self.assertEqual(index.read_text(encoding="utf-8"), "fresh build")
+            self.assertEqual(
+                (export / "quantlab-source-revision.txt").read_text(encoding="ascii"),
+                source_sha + "\n",
+            )
+            self.assertEqual(
+                [event[1] for event in events if event[0] == "check"],
+                ["frontend-static-build", "frontend-static-export-validation"],
+            )
+            self.assertFalse(state["locked"])
+
+    def test_static_export_cells_keep_success_check_order_and_t048_t042_reuse(self):
+        source_sha = "a" * 40
+        cells = {
+            "f09d9790c35946a5ba5c1c5f5d0888fd": [
+                "frontend-static-build", "frontend-static-export-validation"
+            ],
+            "t048-backtest-job-lifecycle": [
+                "t048-static-build", "t048-static-export-validation",
+                "t048-backtest-job-lifecycle",
+            ],
+            "t042-dashboard-persistence": [
+                "t042-static-build", "t042-static-export-validation",
+                "t042-dashboard-persistence",
+            ],
+        }
+        for cell_id, build_checks in cells.items():
+            with (
+                self.subTest(cell_id=cell_id, mode="build"),
+                tempfile.TemporaryDirectory() as temp_dir,
+            ):
+                root = Path(temp_dir)
+                def build(static_root):
+                    static_root.mkdir(parents=True, exist_ok=True)
+                    (static_root / "index.html").write_text("built", encoding="utf-8")
+                events, state, error = self._execute_static_export_cell(
+                    cell_id, root, source_sha, build_action=build
+                )
+                self.assertIsNone(error)
+                checks = [event[1] for event in events if event[0] == "check"]
+                self.assertEqual(checks, build_checks)
+                export = root / "apps" / "web" / "out"
+                self.assertTrue((export / "index.html").is_file())
+                self.assertEqual(
+                    (export / "quantlab-source-revision.txt").read_text(encoding="ascii"),
+                    source_sha + "\n",
+                )
+                self.assertFalse(state["locked"])
+
+            if cell_id == "f09d9790c35946a5ba5c1c5f5d0888fd":
+                continue
+            with (
+                self.subTest(cell_id=cell_id, mode="reuse"),
+                tempfile.TemporaryDirectory() as temp_dir,
+            ):
+                root = Path(temp_dir)
+                export = root / "apps" / "web" / "out"
+                export.mkdir(parents=True)
+                (export / "index.html").write_text("static", encoding="utf-8")
+                (export / "quantlab-source-revision.txt").write_text(
+                    source_sha + "\n", encoding="ascii"
+                )
+                events, state, error = self._execute_static_export_cell(
+                    cell_id, root, source_sha
+                )
+                self.assertIsNone(error)
+                self.assertEqual(
+                    [event[1] for event in events if event[0] == "check"],
+                    build_checks[1:],
+                )
+                self.assertFalse(state["locked"])
+
+    def test_t042_dashboard_persistence_gate_reuses_only_pinned_regular_export(self):
+        guidance = notebook_cell_source("t042-dashboard-persistence-guidance")
+        check = notebook_cell_source("t042-dashboard-persistence")
+        compile(check, "colab/00_setup.ipynb#t042-dashboard-persistence", "exec")
+        for expected in (
+            'if t042_clone_head != SOURCE_REVISION:',
+            'record_verification_check("t042-dashboard-persistence")',
+            'if t042_locked_sha != t042_preflight_sha:',
+            'acquire_colab_verification_lock(',
+            'if t042_static_root.is_symlink():',
+            't042_static_revision.read_text(encoding="ascii") != SOURCE_REVISION + "\\n"',
+            '"t042-static-build"',
+            '"t042-static-export-validation"',
+            '"t042-dashboard-persistence"',
+            'source_sha=t042_preflight_sha',
+            't042_static_revision.open("x", encoding="ascii")',
+            '"--python", "3.12.10"',
+            '"--with", "playwright==1.63.0", "python"',
+            'str(uv), "run", "--python", "3.12.10"',
+            '"scripts/colab_browser_smoke.py"',
+            '"--t042-dashboard-persistence-only"',
+            'finally:',
+            'release_colab_verification_lock(t042_lock_file)',
+        ):
+            with self.subTest(expected=expected):
+                self.assertIn(expected, check)
+        self.assertIn("generated T048 jobs", guidance)
+        self.assertIn("no provider data or credentials", guidance)
+        self.assertIn("makes no performance claim", guidance)
+
+    def test_t042_wrong_sha_lock_refusal_and_dirty_checkout_are_read_only(self):
+        source = notebook_cell_source("t042-dashboard-persistence")
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            calls = []
+            namespace = {
+                "DEST": root,
+                "SOURCE_REVISION": "a" * 40,
+                "record_verification_check": lambda *args, **kwargs: calls.append(args),
+            }
+            with patch("subprocess.check_output", return_value="b" * 40 + "\n"):
+                with self.assertRaisesRegex(RuntimeError, "clone HEAD"):
+                    exec(compile(source, "<T042 notebook cell>", "exec"), namespace)
+            self.assertEqual(calls, [])
+
+            export = root / "apps" / "web" / "out"
+            export.mkdir(parents=True)
+            index = export / "index.html"
+            index.write_text("preserve", encoding="utf-8")
+            for case in ("lock-refused", "dirty-preflight", "dirty-locked"):
+                with self.subTest(case=case):
+                    before = index.read_bytes()
+                    events, state, error = self._execute_static_export_cell(
+                        "t042-dashboard-persistence",
+                        root,
+                        "a" * 40,
+                        lock_error=RuntimeError("lock busy") if case == "lock-refused" else None,
+                        dirty_at={"dirty-preflight": 1, "dirty-locked": 2}.get(case),
+                    )
+                    self.assertIsInstance(error, RuntimeError)
+                    self.assertEqual(index.read_bytes(), before)
+                    self.assertFalse(any(event[0] == "check" for event in events))
+                    self.assertEqual(state["locked"], False)
+                    if case == "dirty-locked":
+                        self.assertIn(("release", "lock-handle"), events)
+                    if case == "dirty-preflight":
+                        self.assertFalse(any(event[0] == "acquire" for event in events))
+
+    def test_t042_reuses_matching_export_and_builds_invalid_export_under_lock(self):
+        source_sha = "a" * 40
+        for state_name in ("valid", "missing", "mismatched", "index-symlink", "revision-symlink"):
+            with self.subTest(state=state_name), tempfile.TemporaryDirectory() as temp_dir:
+                root = Path(temp_dir)
+                export = root / "apps" / "web" / "out"
+                export.mkdir(parents=True)
+                index = export / "index.html"
+                revision = export / "quantlab-source-revision.txt"
+                if state_name != "missing":
+                    index.write_text("static", encoding="utf-8")
+                    revision.write_text(
+                        "c" * 40 + "\n" if state_name == "mismatched" else source_sha + "\n",
+                        encoding="ascii",
+                    )
+                if state_name == "index-symlink":
+                    index.unlink()
+                    index.symlink_to(root / "external-index")
+                    (root / "external-index").write_text("not valid", encoding="utf-8")
+                if state_name == "revision-symlink":
+                    revision.unlink()
+                    revision.symlink_to(root / "external-revision")
+                    (root / "external-revision").write_text(source_sha + "\n", encoding="ascii")
+
+                def build(static_root):
+                    static_root.mkdir(parents=True, exist_ok=True)
+                    (static_root / "index.html").write_text("rebuilt", encoding="utf-8")
+
+                events, state, error = self._execute_static_export_cell(
+                    "t042-dashboard-persistence",
+                    root,
+                    source_sha,
+                    build_action=build,
+                )
+                self.assertIsNone(error)
+                checks = [event[1] for event in events if event[0] == "check"]
+                expected_checks = (
+                    ["t042-static-export-validation", "t042-dashboard-persistence"]
+                    if state_name == "valid"
+                    else [
+                        "t042-static-build",
+                        "t042-static-export-validation",
+                        "t042-dashboard-persistence",
+                    ]
+                )
+                self.assertEqual(checks, expected_checks)
+                self.assertEqual(revision.read_text(encoding="ascii"), source_sha + "\n")
+                check_events = [event for event in events if event[0] == "check"]
+                self.assertEqual({event[3] for event in check_events}, {source_sha})
+                self.assertIn("--t042-dashboard-persistence-only", check_events[-1][2])
+                self.assertFalse(state["locked"])
+                self.assertEqual(events[-1][0], "release")
+
+    def test_t042_dashboard_persistence_symlink_stamp_and_failed_validation_stop_safely(self):
+        source_sha = "a" * 40
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            export = root / "apps" / "web" / "out"
+            target = root / "stamp-target"
+            target.write_text("keep", encoding="ascii")
+
+            def build_with_symlink(static_root):
+                static_root.mkdir(parents=True, exist_ok=True)
+                (static_root / "index.html").write_text("rebuilt", encoding="utf-8")
+                (static_root / "quantlab-source-revision.txt").symlink_to(target)
+
+            events, state, error = self._execute_static_export_cell(
+                "t042-dashboard-persistence",
+                root,
+                source_sha,
+                build_action=build_with_symlink,
+            )
+            self.assertIsInstance(error, FileExistsError)
+            self.assertEqual(target.read_text(encoding="ascii"), "keep")
+            checks = [event[1] for event in events if event[0] == "check"]
+            self.assertEqual(checks, ["t042-static-build"])
+            self.assertFalse(state["locked"])
+            self.assertEqual(events[-1], ("release", "lock-handle"))
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            export = root / "apps" / "web" / "out"
+            export.mkdir(parents=True)
+            (export / "index.html").write_text("static", encoding="utf-8")
+            (export / "quantlab-source-revision.txt").write_text(
+                source_sha + "\n", encoding="ascii"
+            )
+            events, state, error = self._execute_static_export_cell(
+                "t042-dashboard-persistence",
+                root,
+                source_sha,
+                check_error="t042-static-export-validation",
+            )
+            self.assertIsInstance(error, RuntimeError)
+            self.assertEqual(
+                [event[1] for event in events if event[0] == "check"],
+                ["t042-static-export-validation"],
+            )
+            self.assertFalse(state["locked"])
+            self.assertEqual(events[-1], ("release", "lock-handle"))
+
     def test_t048_backtest_job_lifecycle_gate_is_pinned_and_generated_only(self):
         notebook = json.loads(NOTEBOOK.read_text(encoding="utf-8"))
         cells = notebook["cells"]
@@ -3522,20 +4002,26 @@ class ColabNotebookSetupTests(unittest.TestCase):
         for expected in (
             '["git", "-C", str(DEST), "rev-parse", "HEAD"]',
             "if t048_clone_head != SOURCE_REVISION:",
+            'record_verification_check("t048-backtest-job-lifecycle")',
+            "acquire_colab_verification_lock(",
+            "if t048_locked_sha != t048_preflight_sha:",
             "if t048_needs_static_build:",
-            "if t048_static_root.exists() or t048_static_root.is_symlink():",
+            "if t048_static_root.exists():",
             "shutil.rmtree(t048_static_root)",
             "assert not t048_static_root.exists() and not t048_static_root.is_symlink()",
             '"t048-static-build"',
-            't048_static_revision.write_text(SOURCE_REVISION + "\\n"',
             '"t048-static-export-validation"',
             '"scripts" / "validate_static_export.py"',
             '"t048-backtest-job-lifecycle"',
             '"--project", str(DEST), "--python", "3.12.10"',
             '"--with", "playwright==1.63.0", "python"',
+            'str(uv), "run", "--python", "3.12.10"',
             '"scripts/colab_browser_smoke.py"',
             '"--t048-backtest-job-lifecycle-only"',
-            "run_verification_check(",
+            "_record_verification_check_locked(",
+            't048_static_revision.open("x", encoding="ascii")',
+            'finally:',
+            'release_colab_verification_lock(t048_lock_file)',
         ):
             with self.subTest(expected=expected):
                 self.assertIn(expected, check_source)
