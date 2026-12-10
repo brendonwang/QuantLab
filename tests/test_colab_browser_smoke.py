@@ -1,3 +1,4 @@
+import fcntl
 import hashlib
 import importlib.util
 import io
@@ -1494,11 +1495,13 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             service_cli = root / "quantlab"
-            child_pid_file = root / "child.pid"
+            child_lock_file = root / "child.lock"
             service_pid_file = root / "service.pid"
             child_group_file = root / "child.pgrp"
             child_code = (
-                "import os, signal, time; "
+                "import fcntl, os, signal, time; "
+                f"lock = open({str(child_lock_file)!r}, 'w'); "
+                "fcntl.flock(lock.fileno(), fcntl.LOCK_EX); "
                 f"open({str(child_group_file)!r}, 'w').write(str(os.getpgrp())); "
                 "signal.signal(signal.SIGTERM, signal.SIG_IGN); "
                 "time.sleep(60)"
@@ -1507,7 +1510,6 @@ class ColabBrowserSmokeTests(unittest.TestCase):
                 f"#!{sys.executable}\n"
                 "import subprocess, sys, time\n"
                 f"child = subprocess.Popen([sys.executable, '-c', {child_code!r}])\n"
-                f"open({str(child_pid_file)!r}, 'w').write(str(child.pid))\n"
                 f"open({str(service_pid_file)!r}, 'w').write(str(__import__('os').getpid()))\n"
                 "time.sleep(60)\n",
                 encoding="utf-8",
@@ -1520,8 +1522,9 @@ class ColabBrowserSmokeTests(unittest.TestCase):
                 kill_calls.append((pgid, signum))
                 return original_killpg(pgid, signum)
 
+            parent_lock = child_lock_file.open("w")
             with (
-                patch.object(SMOKE, "T042_SERVICE_COMMAND_TIMEOUT_SECONDS", 0.3),
+                patch.object(SMOKE, "T042_SERVICE_COMMAND_TIMEOUT_SECONDS", 1.5),
                 patch.object(SMOKE, "T042_SERVICE_COMMAND_TERM_GRACE_SECONDS", 0.1),
                 patch.object(SMOKE, "T042_SERVICE_COMMAND_REAP_TIMEOUT_SECONDS", 1),
                 patch.object(SMOKE.os, "killpg", side_effect=killpg),
@@ -1531,12 +1534,16 @@ class ColabBrowserSmokeTests(unittest.TestCase):
                     str(service_cli), env=os.environ.copy(), log_path=root / "log"
                 )
 
-            child_pid = int(child_pid_file.read_text(encoding="ascii"))
             service_pid = int(service_pid_file.read_text(encoding="ascii"))
-            self.assertTrue(child_pid > 0)
             self.assertEqual(child_group_file.read_text(encoding="ascii"), str(service_pid))
             self.assertEqual(kill_calls[0], (service_pid, SMOKE.process_signal.SIGTERM))
             self.assertEqual(kill_calls[-1], (service_pid, SMOKE.process_signal.SIGKILL))
+            try:
+                fcntl.flock(parent_lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                self.fail("child still holds its lock after process-group cleanup")
+            finally:
+                parent_lock.close()
 
     def test_t042_status_preserves_stopped_output_and_nonzero_contract(self):
         with tempfile.TemporaryDirectory() as temporary:
