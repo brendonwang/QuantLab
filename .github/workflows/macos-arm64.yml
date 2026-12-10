@@ -28,6 +28,8 @@ jobs:
         run: brew install libomp
       - name: Install locked Python workspace
         run: uv sync --locked --all-packages
+      - name: Verify managed SIGTERM lifecycle
+        run: PYTHONPATH=tests uv run python -m unittest test_colab_browser_smoke.ColabBrowserSmokeTests.test_t042_managed_sigterm_waits_for_starter_then_stops_and_exits
       - name: Verify local macOS packaging and startup
         run: scripts/verify_macos_release.sh
       - name: Verify model, database, API, and paper lifecycle compatibility
