@@ -1839,6 +1839,65 @@ class ColabNotebookSetupTests(unittest.TestCase):
             self.assertNotRegex(source, r'(?m)^\s*"uv",\s*"(?:run|sync)"')
             self.assertNotIn("check_output(['uv', '--version']", source)
 
+    def test_focused_pytest_targets_prompt_when_environment_is_absent(self):
+        source = notebook_cell_source("3b59fc543b9f4f6a")
+
+        def run(env, answer=None):
+            calls = []
+            namespace = {
+                "uv": "/content/quantlab-tools/uv-0.11.14/local/bin/uv",
+                "run_verification_check": lambda name, command: calls.append((name, command)),
+            }
+            with patch.dict(os.environ, env, clear=True):
+                if answer is None:
+                    exec(compile(source, "<focused pytest cell>", "exec"), namespace)
+                else:
+                    with patch("builtins.input", return_value=answer) as prompt:
+                        exec(compile(source, "<focused pytest cell>", "exec"), namespace)
+                        prompt.assert_called_once_with(
+                            "Focused pytest targets (paths or node IDs): "
+                        )
+            return calls
+
+        def assert_targets(calls, targets):
+            self.assertEqual(len(calls), 1)
+            self.assertEqual(calls[0][0], "focused-python-tests")
+            self.assertEqual(calls[0][1][-len(targets):], targets)
+
+        self.assertEqual(
+            run({}, "tests/test_alpha.py tests/test_beta.py::test_one")[0][1][:6],
+            ["/content/quantlab-tools/uv-0.11.14/local/bin/uv", "run", "--python",
+             "3.12.10", "pytest", "-q"],
+        )
+        assert_targets(
+            run({}, "tests/test_alpha.py tests/test_beta.py::test_one"),
+            ["tests/test_alpha.py", "tests/test_beta.py::test_one"],
+        )
+        assert_targets(
+            run({"QUANTLAB_FOCUSED_PYTEST": "tests/test_existing.py"}),
+            ["tests/test_existing.py"],
+        )
+
+        invalid_inputs = (
+            ({}, ""),
+            ({}, "--collect-only"),
+            ({"QUANTLAB_FOCUSED_PYTEST": "-k test"}, None),
+        )
+        for env, answer in invalid_inputs:
+            with self.subTest(env=env, answer=answer):
+                with patch.dict(os.environ, env, clear=True):
+                    with patch("builtins.input", return_value=answer or ""):
+                        with self.assertRaises((RuntimeError, ValueError)):
+                            exec(
+                                compile(source, "<focused pytest cell>", "exec"),
+                                {
+                                    "uv": "uv",
+                                    "run_verification_check": lambda *_args: self.fail(
+                                        "unsafe target ran"
+                                    ),
+                                },
+                            )
+
     def test_change_based_verification_is_sha_pinned_and_keeps_release_gates(self):
         notebook = json.loads(NOTEBOOK.read_text(encoding="utf-8"))
         cells = ["".join(cell.get("source", [])) for cell in notebook["cells"]]
