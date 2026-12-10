@@ -491,6 +491,39 @@ test("Research / Models registers provider rights before importing bundles and r
   assert.match(resultSection, /Provider-backed rights attestations remain unverified/);
 });
 
+test("synthetic Colab smoke import is one action and keeps model activation explicit", () => {
+  const panel = readFileSync(new URL("./research-models-panel.tsx", import.meta.url), "utf8");
+  const handlerStart = panel.indexOf("async function importSyntheticSmokeArchive(");
+  const handlerEnd = panel.indexOf("async function importTrainingResult(", handlerStart);
+  const handler = panel.slice(handlerStart, handlerEnd);
+  const importSectionStart = panel.indexOf('aria-label="Synthetic Colab model smoke import"');
+  const importSectionEnd = panel.indexOf('aria-label="Training manifest registration"', importSectionStart);
+  const importSection = panel.slice(importSectionStart, importSectionEnd);
+
+  assert.notEqual(handlerStart, -1);
+  assert.match(handler, /api\.importSyntheticModelSmokeArchive\(await file\.arrayBuffer\(\)\)/);
+  assert.match(handler, /await refresh\(\)/);
+  assert.match(handler, /registration and activation remain explicit/);
+  assert.match(importSection, /accept="\.zip,application\/zip"/);
+  assert.match(importSection, /synthetic portability evidence only/);
+  assert.doesNotMatch(handler, /api\.registerModel|api\.activateModel/);
+});
+
+test("training job emits the point-in-time cutoff and provenance-aware result contract", () => {
+  const panel = readFileSync(new URL("./research-models-panel.tsx", import.meta.url), "utf8");
+  assert.match(panel, /format: "quantlab-training-result-v2"/);
+  assert.match(panel, /"feature_availability"/);
+  assert.match(panel, /signal_cutoff_minutes_after_close: 0/);
+});
+
+test("point-in-time labels separate observed bar receipts from eligibility snapshots", () => {
+  const panel = readFileSync(new URL("./research-models-panel.tsx", import.meta.url), "utf8");
+  assert.match(panel, /Bar features: observed receipt history/);
+  assert.match(panel, /Eligibility remains a separate input/);
+  assert.match(panel, /historical point-in-time availability is unverified/);
+  assert.match(panel, /History SHA-256 \$\{availability\.history_sha256\}/);
+});
+
 test("registered and active models retain their linked manifest provider label", () => {
   const panel = readFileSync(new URL("./research-models-panel.tsx", import.meta.url), "utf8");
 

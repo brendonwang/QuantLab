@@ -1,5 +1,6 @@
 import errno
 import hashlib
+import io
 import ipaddress
 import json
 import logging
@@ -7,9 +8,12 @@ import os
 import re
 import shutil
 import stat
+import struct
 import subprocess
 import tempfile
 import traceback
+import zipfile
+import zlib
 from contextlib import asynccontextmanager
 from dataclasses import replace
 from datetime import date, datetime, timedelta, timezone
@@ -205,6 +209,8 @@ class ExperimentRun(Base):
     validation_end: Mapped[date] = mapped_column(Date, nullable=False)
     seed: Mapped[int] = mapped_column(Integer, nullable=False)
     model_settings: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False)
+    feature_availability: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+    eligibility_availability: Mapped[dict[str, Any] | None] = mapped_column(JSON)
     trials: Mapped[list[dict[str, Any]]] = mapped_column(JSON, nullable=False)
     selected_validation_mse: Mapped[float | None] = mapped_column(Float)
     code_revision: Mapped[str] = mapped_column(String(64), nullable=False)
@@ -1009,14 +1015,52 @@ class ModelComparisonLicenseReviewV2(ModelComparisonLicenseReviewV1):
 ModelComparisonLicenseReview = ModelComparisonLicenseReviewV1 | ModelComparisonLicenseReviewV2
 
 
+class FeatureAvailability(BaseModel):
+    """Availability policy used to select bar features, bound to its source."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    mode: Literal["observed_receipt", "reconstructed_snapshot", "synthetic"]
+    history_sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+    signal_cutoff_minutes_after_close: int = Field(ge=0, le=1440, strict=True)
+
+    @model_validator(mode="after")
+    def validate_history_binding(self):
+        if (self.mode == "observed_receipt") != (self.history_sha256 is not None):
+            raise ValueError("feature availability history hash must match its mode")
+        if self.mode == "synthetic" and self.signal_cutoff_minutes_after_close != 0:
+            raise ValueError("synthetic feature availability cutoff must be zero")
+        return self
+
+
+class EligibilityAvailability(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    mode: Literal["reconstructed_snapshot", "synthetic"]
+    basis: Literal["current_manifest_snapshot_unverified", "synthetic_generated_eligibility"]
+
+    @model_validator(mode="after")
+    def validate_basis(self):
+        expected_basis = (
+            "synthetic_generated_eligibility"
+            if self.mode == "synthetic"
+            else "current_manifest_snapshot_unverified"
+        )
+        if self.basis != expected_basis:
+            raise ValueError("eligibility availability basis does not match its mode")
+        return self
+
+
 class ModelComparisonEnvelope(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    format: Literal["quantlab-model-comparison-v2"]
+    format: Literal["quantlab-model-comparison-v2", "quantlab-model-comparison-v3"]
     job_id: str = Field(min_length=1, max_length=128, pattern=r"^[A-Za-z0-9._-]+$")
     dataset_manifest_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
     input_files_sha256: dict[str, str]
     availability: dict[str, StrictStr] | None = None
+    feature_availability: FeatureAvailability | None = None
+    eligibility_availability: dict[str, Any] | None = None
     license_review: ModelComparisonLicenseReview
     report: ModelComparisonReport
 
@@ -1024,11 +1068,18 @@ class ModelComparisonEnvelope(BaseModel):
     def reject_null_availability(self):
         if "availability" in self.model_fields_set and self.availability is None:
             raise ValueError("availability must be an object when provided")
+        if self.format == "quantlab-model-comparison-v3" and self.feature_availability is None:
+            raise ValueError("feature availability is required by comparison v3")
+        if self.format == "quantlab-model-comparison-v3" and self.eligibility_availability is None:
+            raise ValueError("eligibility availability is required by comparison v3")
         return self
 
     @model_validator(mode="after")
     def validate_input_hashes(self):
-        if set(self.input_files_sha256) != {"bars.parquet", "eligibility.parquet"} or any(
+        if set(self.input_files_sha256) not in (
+            {"bars.parquet", "eligibility.parquet"},
+            {"bars.parquet", "eligibility.parquet", "observation_history.parquet"},
+        ) or any(
             not re.fullmatch(r"[0-9a-f]{64}", digest)
             for digest in self.input_files_sha256.values()
         ):
@@ -1039,23 +1090,43 @@ class ModelComparisonEnvelope(BaseModel):
 class SyntheticModelComparisonEnvelope(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    format: Literal["quantlab-model-comparison-synthetic-v1"]
+    format: Literal[
+        "quantlab-model-comparison-synthetic-v1",
+        "quantlab-model-comparison-synthetic-v2",
+    ]
     data_status: Literal["synthetic_only_not_market_evidence"]
     job_id: str = Field(min_length=1, max_length=128, pattern=r"^[A-Za-z0-9._-]+$")
     dataset_manifest_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
     input_files_sha256: dict[str, str]
     availability: dict[str, StrictStr] | None = None
+    feature_availability: FeatureAvailability | None = None
+    eligibility_availability: EligibilityAvailability | None = None
     report: ModelComparisonReport
 
     @model_validator(mode="after")
     def reject_null_availability(self):
         if "availability" in self.model_fields_set and self.availability is None:
             raise ValueError("availability must be an object when provided")
+        if (
+            self.format == "quantlab-model-comparison-synthetic-v2"
+            and self.feature_availability is None
+        ):
+            raise ValueError("feature availability is required by synthetic comparison v2")
+        if self.feature_availability is not None and self.feature_availability.mode != "synthetic":
+            raise ValueError("synthetic comparison requires synthetic feature availability")
+        if self.format == "quantlab-model-comparison-synthetic-v2" and (
+            self.eligibility_availability is None
+            or self.eligibility_availability.mode != "synthetic"
+        ):
+            raise ValueError("synthetic comparison requires synthetic eligibility availability")
         return self
 
     @model_validator(mode="after")
     def validate_input_hashes(self):
-        if set(self.input_files_sha256) != {"bars.parquet", "eligibility.parquet"} or any(
+        if set(self.input_files_sha256) not in (
+            {"bars.parquet", "eligibility.parquet"},
+            {"bars.parquet", "eligibility.parquet", "observation_history.parquet"},
+        ) or any(
             not re.fullmatch(r"[0-9a-f]{64}", digest)
             for digest in self.input_files_sha256.values()
         ):
@@ -1119,6 +1190,97 @@ class TrainingResultAvailability(BaseModel):
         return self
 
 
+def _expected_feature_availability(manifest: dict[str, Any], job: dict[str, Any]) -> dict[str, Any]:
+    provider = job["dataset"]["provider"].casefold()
+    cutoff = job["dataset"].get("signal_cutoff_minutes_after_close", 0)
+    files = manifest.get("files", {})
+    base_files = {"bars.parquet", "eligibility.parquet"}
+    if type(cutoff) is not int or not 0 <= cutoff <= 1440:
+        raise ValueError("training job signal cutoff is invalid")
+    if provider == "synthetic":
+        if manifest.get("observation_history") is not None or set(files) != base_files:
+            raise ValueError("synthetic datasets cannot declare observation history")
+        return {"mode": "synthetic", "signal_cutoff_minutes_after_close": 0}
+    descriptor = manifest.get("observation_history")
+    if descriptor is None:
+        if set(files) != base_files:
+            raise ValueError("dataset file hashes do not match the observation history descriptor")
+        return {
+            "mode": "reconstructed_snapshot",
+            "signal_cutoff_minutes_after_close": cutoff,
+        }
+    if descriptor != {
+        "format": "quantlab-observation-history-v1",
+        "file": "observation_history.parquet",
+    }:
+        raise ValueError("observation history descriptor is invalid")
+    if set(files) != base_files | {"observation_history.parquet"}:
+        raise ValueError("dataset file hashes do not match the observation history descriptor")
+    history_sha256 = files.get("observation_history.parquet")
+    if not isinstance(history_sha256, str) or not re.fullmatch(r"[0-9a-f]{64}", history_sha256):
+        raise ValueError("observation history hash is invalid")
+    return {
+        "mode": "observed_receipt",
+        "history_sha256": history_sha256,
+        "signal_cutoff_minutes_after_close": cutoff,
+    }
+
+
+def _validate_feature_availability(
+    value: FeatureAvailability | None,
+    manifest: dict[str, Any],
+    job: dict[str, Any],
+) -> None:
+    if value is None or value.model_dump(mode="json", exclude_none=True) != (
+        _expected_feature_availability(manifest, job)
+    ):
+        raise ValueError(
+            "feature availability does not match the dataset manifest and training job"
+        )
+
+
+def _expected_eligibility_availability(
+    manifest: dict[str, Any], job: dict[str, Any]
+) -> dict[str, str]:
+    if job["dataset"]["provider"].casefold() == "synthetic":
+        return {"mode": "synthetic", "basis": "synthetic_generated_eligibility"}
+    return {"mode": "reconstructed_snapshot", "basis": "current_manifest_snapshot_unverified"}
+
+
+def _validate_eligibility_availability(
+    value: EligibilityAvailability | None,
+    manifest: dict[str, Any],
+    job: dict[str, Any],
+) -> None:
+    if value is None or value.model_dump(mode="json") != (
+        _expected_eligibility_availability(manifest, job)
+    ):
+        raise ValueError("eligibility availability does not match dataset provenance")
+
+
+def _validate_report_availability(
+    feature: FeatureAvailability | None,
+    eligibility: EligibilityAvailability | None,
+    manifest: dict[str, Any],
+    job: dict[str, Any],
+    output_required: set[str],
+    *,
+    label: str,
+) -> None:
+    for field, value in (
+        ("feature_availability", feature),
+        ("eligibility_availability", eligibility),
+    ):
+        if field in output_required and value is None:
+            raise ValueError(f"{label} omits availability required by the registered training job")
+        if value is not None and field not in output_required:
+            raise ValueError(f"{label} declares availability absent from its output schema")
+    if feature is not None:
+        _validate_feature_availability(feature, manifest, job)
+    if eligibility is not None:
+        _validate_eligibility_availability(eligibility, manifest, job)
+
+
 class TrainingResultImport(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
@@ -1132,6 +1294,8 @@ class TrainingResultImport(BaseModel):
     dataset_manifest_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
     input_files_sha256: dict[str, str]
     availability: TrainingResultAvailability | None = None
+    feature_availability: FeatureAvailability | None = None
+    eligibility_availability: EligibilityAvailability | None = None
 
     @model_validator(mode="after")
     def reject_null_availability(self):
@@ -1141,7 +1305,10 @@ class TrainingResultImport(BaseModel):
 
     @model_validator(mode="after")
     def validate_file_hashes(self):
-        if set(self.input_files_sha256) != {"bars.parquet", "eligibility.parquet"} or any(
+        if set(self.input_files_sha256) not in (
+            {"bars.parquet", "eligibility.parquet"},
+            {"bars.parquet", "eligibility.parquet", "observation_history.parquet"},
+        ) or any(
             not re.fullmatch(r"[0-9a-f]{64}", digest)
             for digest in self.input_files_sha256.values()
         ):
@@ -1253,11 +1420,13 @@ class ExperimentCreate(BaseModel):
 class HyperparameterSearchImport(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
-    format: Literal["quantlab-hyperparameter-search-v1"]
+    format: Literal["quantlab-hyperparameter-search-v1", "quantlab-hyperparameter-search-v2"]
     job_id: str = Field(min_length=1, max_length=128, pattern=r"^[A-Za-z0-9._-]+$")
     training_job_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
     dataset_manifest_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
     input_files_sha256: dict[str, str]
+    feature_availability: FeatureAvailability | None = None
+    eligibility_availability: EligibilityAvailability | None = None
     license_review: ModelComparisonLicenseReview
     seed: int = Field(ge=0, le=2**32 - 1, strict=True)
     source_revision: str = Field(pattern=r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
@@ -1270,8 +1439,21 @@ class HyperparameterSearchImport(BaseModel):
     verification_status: Literal["unverified"]
 
     @model_validator(mode="after")
+    def validate_feature_availability(self):
+        if self.format == "quantlab-hyperparameter-search-v2" and (
+            self.feature_availability is None or self.eligibility_availability is None
+        ):
+            raise ValueError(
+                "feature and eligibility availability are required by hyperparameter search v2"
+            )
+        return self
+
+    @model_validator(mode="after")
     def validate_input_hashes(self):
-        if set(self.input_files_sha256) != {"bars.parquet", "eligibility.parquet"} or any(
+        if set(self.input_files_sha256) not in (
+            {"bars.parquet", "eligibility.parquet"},
+            {"bars.parquet", "eligibility.parquet", "observation_history.parquet"},
+        ) or any(
             not re.fullmatch(r"[0-9a-f]{64}", digest)
             for digest in self.input_files_sha256.values()
         ):
@@ -1282,12 +1464,17 @@ class HyperparameterSearchImport(BaseModel):
 class SyntheticHyperparameterSearchImport(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
-    format: Literal["quantlab-hyperparameter-search-synthetic-v1"]
+    format: Literal[
+        "quantlab-hyperparameter-search-synthetic-v1",
+        "quantlab-hyperparameter-search-synthetic-v2",
+    ]
     data_status: Literal["synthetic_only_not_market_evidence"]
     job_id: str = Field(min_length=1, max_length=128, pattern=r"^[A-Za-z0-9._-]+$")
     training_job_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
     dataset_manifest_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
     input_files_sha256: dict[str, str]
+    feature_availability: FeatureAvailability | None = None
+    eligibility_availability: EligibilityAvailability | None = None
     seed: int = Field(ge=0, le=2**32 - 1, strict=True)
     source_revision: str = Field(pattern=r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
     shared_core_version: str = Field(
@@ -1299,8 +1486,36 @@ class SyntheticHyperparameterSearchImport(BaseModel):
     verification_status: Literal["unverified"]
 
     @model_validator(mode="after")
+    def validate_feature_availability(self):
+        if self.format == "quantlab-hyperparameter-search-synthetic-v2" and (
+            self.feature_availability is None or self.eligibility_availability is None
+        ):
+            raise ValueError(
+                "feature and eligibility availability are required by synthetic "
+                "hyperparameter search v2"
+            )
+        if (
+            self.feature_availability is not None
+            and self.feature_availability.mode != "synthetic"
+        ):
+            raise ValueError(
+                "synthetic hyperparameter search requires synthetic feature availability"
+            )
+        if (
+            self.eligibility_availability is not None
+            and self.eligibility_availability.mode != "synthetic"
+        ):
+            raise ValueError(
+                "synthetic hyperparameter search requires synthetic eligibility availability"
+            )
+        return self
+
+    @model_validator(mode="after")
     def validate_input_hashes(self):
-        if set(self.input_files_sha256) != {"bars.parquet", "eligibility.parquet"} or any(
+        if set(self.input_files_sha256) not in (
+            {"bars.parquet", "eligibility.parquet"},
+            {"bars.parquet", "eligibility.parquet", "observation_history.parquet"},
+        ) or any(
             not re.fullmatch(r"[0-9a-f]{64}", digest)
             for digest in self.input_files_sha256.values()
         ):
@@ -1326,6 +1541,8 @@ class ExperimentOut(BaseModel):
     validation_end: date
     seed: int
     model_settings: dict[str, Any]
+    feature_availability: dict[str, Any] | None = None
+    eligibility_availability: dict[str, Any] | None = None
     trials: list[dict[str, Any]]
     selected_validation_mse: float | None
     code_revision: str
@@ -6961,7 +7178,10 @@ async def import_hyperparameter_search(
         payload_type = (
             SyntheticHyperparameterSearchImport
             if isinstance(parsed_report, dict)
-            and parsed_report.get("format") == "quantlab-hyperparameter-search-synthetic-v1"
+            and parsed_report.get("format") in {
+                "quantlab-hyperparameter-search-synthetic-v1",
+                "quantlab-hyperparameter-search-synthetic-v2",
+            }
             else HyperparameterSearchImport
         )
         payload = payload_type.model_validate(parsed_report)
@@ -6993,7 +7213,7 @@ async def import_hyperparameter_search(
             or hashlib.sha256(manifest_bytes).hexdigest() != job_row.dataset_manifest_sha256
         ):
             raise ValueError("stored training job or manifest hash mismatch")
-        _load_dataset_manifest(
+        manifest = _load_dataset_manifest(
             manifest_bytes,
             {
                 "dataset": {
@@ -7007,6 +7227,21 @@ async def import_hyperparameter_search(
     except (TypeError, ValueError, json.JSONDecodeError):
         raise HTTPException(
             status_code=500, detail="stored training job or manifest is invalid"
+        ) from None
+
+    try:
+        _validate_report_availability(
+            payload.feature_availability,
+            payload.eligibility_availability,
+            manifest,
+            job,
+            set(job.get("output_schema", {}).get("required", [])),
+            label="hyperparameter search",
+        )
+    except (TypeError, ValueError):
+        raise HTTPException(
+            status_code=422,
+            detail="hyperparameter search availability does not match its manifest and job policy",
         ) from None
 
     is_synthetic = isinstance(payload, SyntheticHyperparameterSearchImport)
@@ -7142,6 +7377,14 @@ async def import_hyperparameter_search(
             validation_end=source.validation_end,
             seed=payload.seed,
             model_settings=payload.best_settings,
+            feature_availability=(
+                payload.feature_availability.model_dump(mode="json", exclude_none=True)
+                if payload.feature_availability is not None else None
+            ),
+            eligibility_availability=(
+                payload.eligibility_availability.model_dump(mode="json")
+                if payload.eligibility_availability is not None else None
+            ),
             trials=trials,
             selected_validation_mse=best_mse,
             code_revision=payload.source_revision,
@@ -7325,6 +7568,31 @@ async def import_training_result(
         )
     except (TypeError, ValueError):
         raise HTTPException(status_code=500, detail="stored dataset manifest is invalid") from None
+    output_required = set(job.get("output_schema", {}).get("required", []))
+    feature_required = "feature_availability" in output_required
+    eligibility_required = "eligibility_availability" in output_required
+    if feature_required or result.feature_availability is not None:
+        try:
+            _validate_feature_availability(result.feature_availability, manifest, job)
+        except (TypeError, ValueError):
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    "training result feature availability does not match manifest "
+                    "and job policy"
+                ),
+            ) from None
+    if eligibility_required or result.eligibility_availability is not None:
+        try:
+            _validate_eligibility_availability(result.eligibility_availability, manifest, job)
+        except (TypeError, ValueError):
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    "training result eligibility availability does not match manifest "
+                    "and job policy"
+                ),
+            ) from None
     manifest_availability = manifest.get(
         "availability",
         {"status": "unknown", "basis": "legacy_manifest_without_declaration"},
@@ -7375,6 +7643,16 @@ async def import_training_result(
         "dataset_manifest_sha256": result.dataset_manifest_sha256,
         "input_files_sha256": result.input_files_sha256,
         "availability": result_availability or manifest_availability,
+        "feature_availability": (
+            result.feature_availability.model_dump(mode="json", exclude_none=True)
+            if result.feature_availability is not None
+            else None
+        ),
+        "eligibility_availability": (
+            result.eligibility_availability.model_dump(mode="json")
+            if result.eligibility_availability is not None
+            else None
+        ),
         "result_sha256": hashlib.sha256(
             json.dumps(
                 result.model_dump(mode="json", exclude_unset=True),
@@ -7437,6 +7715,8 @@ async def import_training_result(
                 selected_validation_mse=result.validation_mse,
                 code_revision=source_revision,
                 shared_core_version=record["shared_core_version"],
+                feature_availability=record["feature_availability"],
+                eligibility_availability=record["eligibility_availability"],
                 artifact_id=artifact_id,
                 training_job_sha256=training_job_sha256,
                 failure_code=None,
@@ -8258,7 +8538,10 @@ async def import_model_comparison(request: Request, session: Session = Depends(g
         envelope_type = (
             SyntheticModelComparisonEnvelope
             if isinstance(payload, dict)
-            and payload.get("format") == "quantlab-model-comparison-synthetic-v1"
+            and payload.get("format") in {
+                "quantlab-model-comparison-synthetic-v1",
+                "quantlab-model-comparison-synthetic-v2",
+            }
             else ModelComparisonEnvelope
         )
         report = envelope_type.model_validate(payload)
@@ -8296,6 +8579,50 @@ async def import_model_comparison(request: Request, session: Session = Depends(g
     if report.input_files_sha256 != manifest.get("files"):
         raise HTTPException(
             status_code=422, detail="model comparison file hashes do not match manifest"
+        )
+    candidate_jobs = []
+    for job_row in session.scalars(
+        select(TrainingJobBundle).where(
+            TrainingJobBundle.dataset_manifest_sha256 == report.dataset_manifest_sha256
+        )
+    ):
+        try:
+            candidate = load_training_job_bundle(job_row.job_json.encode("utf-8"))
+        except (TypeError, ValueError):
+            continue
+        if candidate.get("job_id") == report.job_id:
+            candidate_jobs.append(candidate)
+    if report.feature_availability is not None:
+        try:
+            matches_feature_policy = any(
+                _expected_feature_availability(manifest, candidate)
+                == report.feature_availability.model_dump(mode="json", exclude_none=True)
+                and _expected_eligibility_availability(manifest, candidate)
+                == (
+                    report.eligibility_availability.model_dump(mode="json")
+                    if report.eligibility_availability
+                    else None
+                )
+                for candidate in candidate_jobs
+            )
+        except (KeyError, TypeError, ValueError):
+            matches_feature_policy = False
+        if not candidate_jobs or not matches_feature_policy:
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    "model comparison feature availability does not match registered "
+                    "manifest and job policy"
+                ),
+            )
+    elif any(
+        {"feature_availability", "eligibility_availability"}
+        <= set(candidate.get("output_schema", {}).get("required", []))
+        for candidate in candidate_jobs
+    ):
+        raise HTTPException(
+            status_code=422,
+            detail="model comparison omits availability required by the registered training job",
         )
     if "availability" in manifest and "availability" not in report.model_fields_set:
         raise HTTPException(
@@ -8482,6 +8809,244 @@ async def import_model_bundle(request: Request, session: Session = Depends(get_s
         "provenance_verified": False,
         "rights_status": rights_status,
     }
+
+
+@app.post("/api/models/import-synthetic-smoke", status_code=201)
+async def import_synthetic_model_smoke_archive(
+    request: Request, response: Response, session: Session = Depends(get_session)
+):
+    """Import one complete, generated-only Colab Ridge smoke archive."""
+    content_type = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+    if content_type != "application/zip":
+        raise HTTPException(
+            status_code=415, detail="synthetic model smoke must use application/zip"
+        )
+    content_length = request.headers.get("content-length")
+    if content_length is not None:
+        try:
+            declared_size = int(content_length)
+        except ValueError:
+            raise HTTPException(status_code=400, detail="invalid content length") from None
+        if declared_size < 0 or declared_size > 20 * 1024 * 1024:
+            raise HTTPException(
+                status_code=413, detail="synthetic model smoke archive exceeds size limit"
+            )
+    archive_bytes = bytearray()
+    async for chunk in request.stream():
+        if len(archive_bytes) + len(chunk) > 20 * 1024 * 1024:
+            raise HTTPException(
+                status_code=413, detail="synthetic model smoke archive exceeds size limit"
+            )
+        archive_bytes.extend(chunk)
+
+    expected_names = {
+        "dataset-manifest.json", "model.qmodel", "smoke-result.json", "training-result.json"
+    }
+
+    def reject_duplicate_keys(pairs):
+        value = {}
+        for key, item in pairs:
+            if key in value:
+                raise ValueError("duplicate JSON key")
+            value[key] = item
+        return value
+
+    def parse_json_member(files: dict[str, bytes], name: str) -> dict[str, Any]:
+        value = json.loads(files[name], object_pairs_hook=reject_duplicate_keys)
+        if not isinstance(value, dict):
+            raise ValueError("archive JSON members must be objects")
+        return value
+
+    def preflight_zip_directory(data: bytes) -> None:
+        # Bound ZipInfo allocation before zipfile parses attacker-controlled central entries.
+        eocd = data.rfind(b"PK\x05\x06", max(0, len(data) - 65_557))
+        if eocd < 0 or eocd + 22 > len(data):
+            raise ValueError("archive end directory is missing")
+        (
+            signature,
+            disk,
+            central_disk,
+            disk_count,
+            entry_count,
+            central_size,
+            central_offset,
+            comment_size,
+        ) = struct.unpack_from("<4s4H2LH", data, eocd)
+        if (
+            signature != b"PK\x05\x06"
+            or eocd + 22 + comment_size != len(data)
+            or disk != 0
+            or central_disk != 0
+            or disk_count != 4
+            or entry_count != 4
+            or central_size > 4096
+            or central_offset + central_size != eocd
+        ):
+            raise ValueError("archive central directory is unsupported or exceeds limits")
+        cursor = central_offset
+        names = []
+        for _ in range(4):
+            if cursor + 46 > eocd:
+                raise ValueError("archive central directory is truncated")
+            fields = struct.unpack_from("<4s6H3L5H2L", data, cursor)
+            name_size, extra_size, entry_comment_size = fields[10:13]
+            end = cursor + 46 + name_size + extra_size + entry_comment_size
+            if (
+                fields[0] != b"PK\x01\x02"
+                or name_size > 64
+                or extra_size > 512
+                or entry_comment_size != 0
+                or end > eocd
+            ):
+                raise ValueError("archive central directory entry is invalid")
+            try:
+                names.append(data[cursor + 46 : cursor + 46 + name_size].decode("ascii"))
+            except UnicodeDecodeError as error:
+                raise ValueError("archive member name is invalid") from error
+            cursor = end
+        if cursor != eocd or len(names) != len(set(names)) or set(names) != expected_names:
+            raise ValueError("archive central directory members are invalid")
+
+    try:
+        preflight_zip_directory(bytes(archive_bytes))
+        with zipfile.ZipFile(io.BytesIO(archive_bytes)) as archive:
+            infos = archive.infolist()
+            names = [info.filename for info in infos]
+            if len(names) != len(set(names)) or set(names) != expected_names:
+                raise ValueError("archive members are missing, duplicated, or unexpected")
+            if any(
+                info.is_dir()
+                or info.flag_bits & 1
+                or info.compress_type not in {zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED}
+                or stat.S_ISLNK((info.external_attr >> 16) & 0xFFFF)
+                or info.file_size > 16 * 1024 * 1024
+                or info.compress_size > 20 * 1024 * 1024
+                or (info.file_size and info.file_size / max(info.compress_size, 1) > 200)
+                for info in infos
+            ) or sum(info.file_size for info in infos) > 20 * 1024 * 1024:
+                raise ValueError("archive member size or compression ratio is invalid")
+            files = {}
+            actual_total = 0
+            for info in infos:
+                member = bytearray()
+                with archive.open(info, "r") as source:
+                    while chunk := source.read(64 * 1024):
+                        if (
+                            len(member) + len(chunk) > 16 * 1024 * 1024
+                            or len(member) + len(chunk) > info.file_size
+                            or actual_total + len(member) + len(chunk) > 20 * 1024 * 1024
+                        ):
+                            raise ValueError("archive decompressed size exceeds limits")
+                        member.extend(chunk)
+                if len(member) != info.file_size:
+                    raise ValueError("archive member size does not match its directory entry")
+                actual_total += len(member)
+                files[info.filename] = bytes(member)
+
+        receipt = parse_json_member(files, "smoke-result.json")
+        manifest = parse_json_member(files, "dataset-manifest.json")
+        result_payload = parse_json_member(files, "training-result.json")
+        receipt_fields = {
+            "format", "source_sha", "model_type", "target", "synthetic_only",
+            "performance_claim", "training_result_import", "synthetic_fixture_manifest_sha256",
+            "training_result_sha256", "model_bundle_sha256",
+        }
+        manifest_canonical = (
+            json.dumps(manifest, sort_keys=True, separators=(",", ":"), allow_nan=False) + "\n"
+        ).encode("utf-8")
+        manifest_sha = hashlib.sha256(manifest_canonical).hexdigest()
+        model_sha = hashlib.sha256(files["model.qmodel"]).hexdigest()
+        result_sha = hashlib.sha256(files["training-result.json"]).hexdigest()
+        if files["dataset-manifest.json"] != manifest_canonical:
+            raise ValueError("dataset manifest is not in canonical form")
+        model, bundle_metadata = load_model_bundle(files["model.qmodel"])
+        job = bundle_metadata["training_job"]
+        result = TrainingResultImport.model_validate(result_payload)
+        if (
+            set(receipt) != receipt_fields
+            or receipt.get("format") != "quantlab-synthetic-model-smoke-v1"
+            or not isinstance(receipt.get("source_sha"), str)
+            or not re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", receipt["source_sha"])
+            or receipt.get("model_type") != "ridge"
+            or receipt.get("target") != "absolute_five_session_open_to_open_return"
+            or receipt.get("synthetic_only") is not True
+            or receipt.get("performance_claim") is not False
+            or receipt.get("synthetic_fixture_manifest_sha256") != manifest_sha
+            or receipt.get("model_bundle_sha256") != model_sha
+            or receipt.get("training_result_sha256") != result_sha
+            or manifest.get("provider") != "synthetic"
+            or manifest.get("format") != "quantlab-synthetic-training-dataset-v1"
+            or job.get("dataset", {}).get("provider") != "synthetic"
+            or job.get("dataset", {}).get("manifest_sha256") != manifest_sha
+            or job.get("model", {}).get("type") != "ridge"
+            or bundle_metadata.get("source_revision") != receipt["source_sha"]
+            or result.model_type != "ridge"
+            or result.model_bundle_sha256 != model_sha
+            or result.dataset_manifest_sha256 != manifest_sha
+            or result.input_files_sha256 != manifest.get("files")
+            or result.job_id != job.get("job_id")
+        ):
+            raise ValueError(
+                "synthetic model smoke receipt, model, manifest, or result linkage is invalid"
+            )
+        if (
+            result.settings != job.get("model")
+            or result.validation_mse != bundle_metadata.get("validation_mse")
+            or job.get("target", {}).get("name") != receipt["target"]
+        ):
+            raise ValueError("synthetic model smoke result does not match its model bundle")
+        _load_dataset_manifest(
+            manifest_canonical,
+            {"dataset": {"manifest_sha256": manifest_sha, "provider": "synthetic"}},
+            allow_synthetic=True,
+        )
+    except HTTPException:
+        raise
+    except (
+        zipfile.BadZipFile, OSError, RecursionError, TypeError, ValueError, KeyError,
+        json.JSONDecodeError, ValidationError, zlib.error, EOFError, RuntimeError, struct.error,
+    ):
+        raise HTTPException(
+            status_code=422, detail="invalid synthetic model smoke archive"
+        ) from None
+
+    # These existing operations are individually idempotent. If the client loses the
+    # response after a partial failure, submitting the same verified archive resumes safely.
+    async def request_for(body: bytes, media_type: str) -> Request:
+        sent = False
+
+        async def receive():
+            nonlocal sent
+            if sent:
+                return {"type": "http.disconnect"}
+            sent = True
+            return {"type": "http.request", "body": body, "more_body": False}
+
+        return Request(
+            {
+                "type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1",
+                "method": "POST", "scheme": "http", "path": "/internal-import",
+                "raw_path": b"/internal-import", "query_string": b"",
+                "headers": [(b"content-type", media_type.encode("ascii")),
+                            (b"content-length", str(len(body)).encode("ascii"))],
+                "client": ("127.0.0.1", 0), "server": ("127.0.0.1", 80),
+            },
+            receive,
+        )
+
+    was_imported = session.get(ImportedTrainingResult, model_sha) is not None
+    await register_training_dataset_manifest(
+        await request_for(files["dataset-manifest.json"], "application/json"), session
+    )
+    imported_model = await import_model_bundle(
+        await request_for(files["model.qmodel"], "application/octet-stream"), session
+    )
+    result_response = await import_training_result(
+        await request_for(files["training-result.json"], "application/json"), Response(), session
+    )
+    if was_imported:
+        response.status_code = 200
+    return {"model": imported_model, "training_result": result_response}
 
 
 @app.post("/api/models/{artifact_id}/register")

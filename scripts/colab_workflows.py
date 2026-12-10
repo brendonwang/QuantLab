@@ -189,6 +189,77 @@ def _validate_output_availability(
         raise ValueError(f"{label} availability declaration does not match the dataset manifest")
 
 
+def _expected_feature_availability(manifest: dict[str, Any], job: dict[str, Any]) -> dict[str, Any]:
+    provider = job["dataset"]["provider"].casefold()
+    cutoff = job["dataset"].get("signal_cutoff_minutes_after_close", 0)
+    files = manifest.get("files", {})
+    base_files = {"bars.parquet", "eligibility.parquet"}
+    if type(cutoff) is not int or not 0 <= cutoff <= 1440:
+        raise ValueError("training job signal cutoff is invalid")
+    if provider == "synthetic":
+        if manifest.get("observation_history") is not None or set(files) != base_files:
+            raise ValueError("synthetic datasets cannot declare observation history")
+        return {"mode": "synthetic", "signal_cutoff_minutes_after_close": 0}
+    descriptor = manifest.get("observation_history")
+    if descriptor is None:
+        if set(files) != base_files:
+            raise ValueError("dataset file hashes do not match the observation history descriptor")
+        return {"mode": "reconstructed_snapshot", "signal_cutoff_minutes_after_close": cutoff}
+    if descriptor != {
+        "format": "quantlab-observation-history-v1",
+        "file": "observation_history.parquet",
+    }:
+        raise ValueError("dataset manifest observation history descriptor is invalid")
+    if set(files) != base_files | {"observation_history.parquet"}:
+        raise ValueError("dataset file hashes do not match the observation history descriptor")
+    history_sha256 = files.get("observation_history.parquet")
+    if not isinstance(history_sha256, str) or not _SHA.fullmatch(history_sha256):
+        raise ValueError("dataset manifest observation history hash is invalid")
+    return {
+        "mode": "observed_receipt",
+        "history_sha256": history_sha256,
+        "signal_cutoff_minutes_after_close": cutoff,
+    }
+
+
+def _validate_output_feature_availability(
+    payload: dict[str, Any], expected: dict[str, Any], *, required: bool, label: str
+) -> None:
+    value = payload.get("feature_availability")
+    if value is None:
+        if required:
+            raise ValueError(f"{label} feature availability is required by output schema")
+        return
+    if not required:
+        raise ValueError(f"{label} feature availability is undeclared by output schema")
+    if not isinstance(value, dict) or value != expected:
+        raise ValueError(
+            f"{label} feature availability does not match manifest and cutoff policy"
+        )
+
+
+def _expected_eligibility_availability(
+    manifest: dict[str, Any], job: dict[str, Any]
+) -> dict[str, str]:
+    if job["dataset"]["provider"].casefold() == "synthetic":
+        return {"mode": "synthetic", "basis": "synthetic_generated_eligibility"}
+    return {"mode": "reconstructed_snapshot", "basis": "current_manifest_snapshot_unverified"}
+
+
+def _validate_output_eligibility_availability(
+    payload: dict[str, Any], expected: dict[str, str], *, required: bool, label: str
+) -> None:
+    value = payload.get("eligibility_availability")
+    if value is None:
+        if required:
+            raise ValueError(f"{label} eligibility availability is required by output schema")
+        return
+    if not required:
+        raise ValueError(f"{label} eligibility availability is undeclared by output schema")
+    if not isinstance(value, dict) or value != expected:
+        raise ValueError(f"{label} eligibility availability does not match manifest provenance")
+
+
 def _inputs(args: argparse.Namespace) -> tuple[bytes, bytes, dict[str, Any]]:
     job_bundle = _read(args.job_bundle)
     manifest = _read(args.dataset_manifest)
@@ -352,7 +423,26 @@ def _validate_training_outputs(
             label="dataset manifest",
         )
     required = set(job["output_schema"]["required"])
+    feature_availability_required = "feature_availability" in required
+    eligibility_availability_required = "eligibility_availability" in required
+    expected_feature_availability = (
+        _expected_feature_availability(manifest, job)
+        if feature_availability_required or "feature_availability" in result
+        else None
+    )
+    expected_eligibility_availability = (
+        _expected_eligibility_availability(manifest, job)
+        if eligibility_availability_required or "eligibility_availability" in result
+        else None
+    )
+    if feature_availability_required or eligibility_availability_required:
+        required.discard("feature_availability")
+        required.discard("eligibility_availability")
     optional_fields = {"availability"} if legacy_availability else set()
+    if feature_availability_required:
+        optional_fields.add("feature_availability")
+    if eligibility_availability_required:
+        optional_fields.add("eligibility_availability")
     if not legacy_availability:
         required.add("availability")
     result_fields = set(result)
@@ -369,6 +459,18 @@ def _validate_training_outputs(
         legacy=legacy_availability,
         label="training result",
     )
+    _validate_output_feature_availability(
+        result, expected_feature_availability or {},
+        required=feature_availability_required, label="training result",
+    )
+    if "feature_availability" in result and not feature_availability_required:
+        raise ValueError("training result feature availability is undeclared by output schema")
+    _validate_output_eligibility_availability(
+        result, expected_eligibility_availability or {},
+        required=eligibility_availability_required, label="training result",
+    )
+    if "eligibility_availability" in result and not eligibility_availability_required:
+        raise ValueError("training result eligibility availability is undeclared by output schema")
     for field in ("train_rows", "validation_rows"):
         count = result.get(field)
         if type(count) is not int or not 1 <= count <= 2**31 - 1:
@@ -396,6 +498,12 @@ def _validate_training_outputs(
         expected_comparison_fields.add("data_status")
     else:
         expected_comparison_fields.add("license_review")
+    feature_comparison_required = feature_availability_required
+    eligibility_comparison_required = eligibility_availability_required
+    if feature_comparison_required:
+        expected_comparison_fields.add("feature_availability")
+    if eligibility_comparison_required:
+        expected_comparison_fields.add("eligibility_availability")
     comparison_optional_fields = {"availability"} if legacy_availability else set()
     if not legacy_availability:
         expected_comparison_fields.add("availability")
@@ -408,12 +516,24 @@ def _validate_training_outputs(
         legacy=legacy_availability,
         label="model comparison",
     )
+    _validate_output_feature_availability(
+        comparison, expected_feature_availability or {},
+        required=feature_comparison_required, label="model comparison",
+    )
+    _validate_output_eligibility_availability(
+        comparison, expected_eligibility_availability or {},
+        required=eligibility_comparison_required, label="model comparison",
+    )
     if (
         not expected_comparison_fields <= set(comparison)
         or set(comparison) - expected_comparison_fields - comparison_optional_fields
         or comparison["format"] != (
-            "quantlab-model-comparison-synthetic-v1"
+            "quantlab-model-comparison-synthetic-v2"
+            if synthetic and feature_comparison_required
+            else "quantlab-model-comparison-synthetic-v1"
             if synthetic
+            else "quantlab-model-comparison-v3"
+            if feature_comparison_required
             else "quantlab-model-comparison-v2"
         )
         or comparison["job_id"] != job["job_id"]
@@ -707,6 +827,7 @@ def synthetic_model_comparison(args: argparse.Namespace) -> dict[str, Any]:
                 "development_end": sessions[337].isoformat(),
                 "holdout_start": sessions[338].isoformat(),
                 "holdout_end": sessions[370].isoformat(),
+                "signal_cutoff_minutes_after_close": 0,
             },
             "split": {
                 "train_start": sessions[205].isoformat(),
@@ -718,15 +839,17 @@ def synthetic_model_comparison(args: argparse.Namespace) -> dict[str, Any]:
             "seed": 20261021,
             "model": {"type": "ridge", "alpha": 1.0},
             "output_schema": {
-                "format": "quantlab-training-result-v1",
+                "format": "quantlab-training-result-v3",
                 "required": [
                     "job_id", "model_type", "settings", "train_rows", "validation_rows",
                     "validation_mse", "model_bundle_sha256", "dataset_manifest_sha256",
                     "input_files_sha256",
+                    "feature_availability", "eligibility_availability",
                 ],
             },
         }
         job_bundle = make_training_job_bundle(job)
+        job = load_training_job_bundle(job_bundle)
         model_bundle, result_json = run_training_job(
             job_bundle, dataset_manifest, dataset_directory, source_revision=source_revision
         )
@@ -848,8 +971,15 @@ def _validate_search(
     synthetic = job["dataset"]["provider"].casefold() == "synthetic"
     expected = {
         "format": (
-            "quantlab-hyperparameter-search-synthetic-v1"
+            "quantlab-hyperparameter-search-synthetic-v2"
+                if synthetic
+                and "feature_availability"
+                in job.get("output_schema", {}).get("required", [])
+            else "quantlab-hyperparameter-search-synthetic-v1"
             if synthetic
+            else "quantlab-hyperparameter-search-v2"
+                if "feature_availability"
+                in job.get("output_schema", {}).get("required", [])
             else "quantlab-hyperparameter-search-v1"
         ),
         "job_id": job["job_id"],
@@ -861,6 +991,14 @@ def _validate_search(
         "shared_core_version": version("quantlab-core"),
         "verification_status": "unverified",
     }
+    if "feature_availability" in job.get("output_schema", {}).get("required", []):
+        expected["feature_availability"] = _expected_feature_availability(manifest, job)
+    if "eligibility_availability" in job.get("output_schema", {}).get("required", []):
+        expected["eligibility_availability"] = _expected_eligibility_availability(manifest, job)
+    elif "feature_availability" in report:
+        raise ValueError(
+            "Search report feature availability is undeclared by the training job schema."
+        )
     if synthetic:
         expected["data_status"] = "synthetic_only_not_market_evidence"
         if "license_review" in report:

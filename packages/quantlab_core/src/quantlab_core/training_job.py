@@ -18,7 +18,21 @@ from .temporal_split import (
 )
 
 _FORMAT = "quantlab-training-job-v1"
+_RESULT_FIELDS_V1 = [
+    "job_id",
+    "model_type",
+    "settings",
+    "train_rows",
+    "validation_rows",
+    "validation_mse",
+    "model_bundle_sha256",
+    "dataset_manifest_sha256",
+    "input_files_sha256",
+]
+_RESULT_FIELDS_V2 = [*_RESULT_FIELDS_V1, "feature_availability"]
+_RESULT_FIELDS_V3 = [*_RESULT_FIELDS_V2, "eligibility_availability"]
 _TARGET = "absolute_five_session_open_to_open_return"
+_SIGNAL_CUTOFF_MINUTES_DEFAULT = 0
 _RETRIEVAL = (
     "Tiingo adjusted daily OHLCV from immutable Parquet inputs; "
     "no live retrieval or provider credential."
@@ -60,6 +74,7 @@ def _reject_constant(value: str) -> None:
 
 def make_training_job_bundle(job: dict[str, Any]) -> bytes:
     """Validate and serialize a training job as canonical UTF-8 JSON."""
+    job = _normalize_training_job_contract(job)
     validate_training_job(job)
     return (json.dumps(job, sort_keys=True, separators=(",", ":"), allow_nan=False) + "\n").encode()
 
@@ -76,8 +91,29 @@ def load_training_job_bundle(bundle: bytes) -> dict[str, Any]:
         )
     except (UnicodeDecodeError, json.JSONDecodeError, ValueError) as exc:
         raise ValueError("training job bundle must be valid JSON") from exc
+    job = _normalize_training_job_contract(job)
     validate_training_job(job)
     return job
+
+
+def _normalize_training_job_contract(job: Any) -> Any:
+    """Add deterministic defaults and upgrade legacy output declarations."""
+    if not isinstance(job, dict):
+        return job
+    normalized = dict(job)
+    if isinstance(normalized.get("dataset"), dict):
+        normalized["dataset"] = dict(normalized["dataset"])
+        normalized["dataset"].setdefault(
+            "signal_cutoff_minutes_after_close", _SIGNAL_CUTOFF_MINUTES_DEFAULT
+        )
+    output = normalized.get("output_schema")
+    if isinstance(output, dict):
+        legacy = {"format": "quantlab-training-result-v1", "required": _RESULT_FIELDS_V1}
+        intermediate = {"format": "quantlab-training-result-v2", "required": _RESULT_FIELDS_V2}
+        current = {"format": "quantlab-training-result-v3", "required": _RESULT_FIELDS_V3}
+        if output in (legacy, intermediate):
+            normalized["output_schema"] = current
+    return normalized
 
 
 def validate_training_job(job: Any) -> None:
@@ -129,8 +165,16 @@ def validate_training_job(job: Any) -> None:
             or market_data["adjustment"] != "all"
         ):
             raise ValueError("Alpaca training requires an allowed feed and adjustment=all")
-    if set(dataset) != dataset_fields:
+    dataset_fields_with_cutoff = dataset_fields | {"signal_cutoff_minutes_after_close"}
+    if set(dataset) not in (dataset_fields, dataset_fields_with_cutoff):
         raise ValueError("dataset manifest fields are invalid")
+    cutoff_minutes = dataset.get(
+        "signal_cutoff_minutes_after_close", _SIGNAL_CUTOFF_MINUTES_DEFAULT
+    )
+    if type(cutoff_minutes) is not int or not 0 <= cutoff_minutes <= 1440:
+        raise ValueError("signal cutoff minutes after close must be an integer from 0 to 1440")
+    if provider == "synthetic" and cutoff_minutes != 0:
+        raise ValueError("synthetic training does not use a market-data signal cutoff")
     if not isinstance(dataset["manifest_sha256"], str) or not _HEX.fullmatch(
         dataset["manifest_sha256"]
     ):
@@ -244,18 +288,9 @@ def validate_training_job(job: Any) -> None:
         pass
     else:
         raise ValueError("model type or settings are unsupported")
-    if job["output_schema"] != {
-        "format": "quantlab-training-result-v1",
-        "required": [
-            "job_id",
-            "model_type",
-            "settings",
-            "train_rows",
-            "validation_rows",
-            "validation_mse",
-            "model_bundle_sha256",
-            "dataset_manifest_sha256",
-            "input_files_sha256",
-        ],
-    }:
+    if job["output_schema"] not in (
+        {"format": "quantlab-training-result-v1", "required": _RESULT_FIELDS_V1},
+        {"format": "quantlab-training-result-v2", "required": _RESULT_FIELDS_V2},
+        {"format": "quantlab-training-result-v3", "required": _RESULT_FIELDS_V3},
+    ):
         raise ValueError("expected output schema is unsupported")

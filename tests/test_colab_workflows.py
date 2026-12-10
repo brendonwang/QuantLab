@@ -1694,5 +1694,78 @@ class HoldoutCliTests(unittest.TestCase):
             self.assertEqual(output.read_bytes(), report)
 
 
+class TestFeatureAvailabilityWorkflowContract(unittest.TestCase):
+    def test_mode_hash_and_cutoff_are_derived_from_manifest_and_job(self):
+        digest = "a" * 64
+        manifest = {
+            "files": {
+                "bars.parquet": "b" * 64,
+                "eligibility.parquet": "c" * 64,
+                "observation_history.parquet": digest,
+            },
+            "observation_history": {
+                "format": "quantlab-observation-history-v1",
+                "file": "observation_history.parquet",
+            },
+        }
+        job = {"dataset": {"provider": "alpaca", "signal_cutoff_minutes_after_close": 45}}
+        expected = WORKFLOWS._expected_feature_availability(manifest, job)
+        self.assertEqual(
+            expected,
+            {"mode": "observed_receipt", "history_sha256": digest,
+             "signal_cutoff_minutes_after_close": 45},
+        )
+        WORKFLOWS._validate_output_feature_availability(
+            {"feature_availability": expected}, expected, required=True, label="training result"
+        )
+        for forged in (
+            {**expected, "history_sha256": "d" * 64},
+            {**expected, "signal_cutoff_minutes_after_close": 0},
+            {key: value for key, value in expected.items() if key != "history_sha256"},
+        ):
+            with self.subTest(forged=forged), self.assertRaisesRegex(
+                ValueError, "feature availability"
+            ):
+                WORKFLOWS._validate_output_feature_availability(
+                    {"feature_availability": forged},
+                    expected,
+                    required=True,
+                    label="training result",
+                )
+
+    def test_legacy_schema_does_not_silently_accept_new_feature_metadata(self):
+        expected = {"mode": "reconstructed_snapshot", "signal_cutoff_minutes_after_close": 0}
+        with self.assertRaisesRegex(ValueError, "undeclared"):
+            WORKFLOWS._validate_output_feature_availability(
+                {"feature_availability": expected},
+                expected,
+                required=False,
+                label="training result",
+            )
+
+    def test_eligibility_availability_is_always_labeled_as_unverified_snapshot(self):
+        manifest = {"files": {"bars.parquet": "b" * 64, "eligibility.parquet": "c" * 64}}
+        job = {"dataset": {"provider": "alpaca"}}
+        expected = WORKFLOWS._expected_eligibility_availability(manifest, job)
+        self.assertEqual(
+            expected,
+            {"mode": "reconstructed_snapshot", "basis": "current_manifest_snapshot_unverified"},
+        )
+        WORKFLOWS._validate_output_eligibility_availability(
+            {"eligibility_availability": expected},
+            expected,
+            required=True,
+            label="model comparison",
+        )
+        forged = {"mode": "observed_receipt", "basis": "current_manifest_snapshot_unverified"}
+        with self.assertRaisesRegex(ValueError, "eligibility availability"):
+            WORKFLOWS._validate_output_eligibility_availability(
+                {"eligibility_availability": forged},
+                expected,
+                required=True,
+                label="model comparison",
+            )
+
+
 if __name__ == "__main__":
     unittest.main()

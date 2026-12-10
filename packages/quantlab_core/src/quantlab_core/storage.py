@@ -74,6 +74,27 @@ def _bar_content_sha256(bar: DailyOHLCV) -> str:
     return hashlib.sha256(content.encode("utf-8")).hexdigest()
 
 
+def _tombstone_content_sha256(symbol: str, session: date, received_at: datetime) -> str:
+    """Identify an observed deletion independently from the deleted bar content."""
+    if (
+        not isinstance(session, date)
+        or isinstance(session, datetime)
+        or not isinstance(received_at, datetime)
+        or received_at.tzinfo is None
+        or received_at.utcoffset() is None
+    ):
+        raise ValueError("tombstone received_at must be timezone-aware")
+    canonical = "\n".join(
+        (
+            _symbol(symbol),
+            session.isoformat(),
+            received_at.astimezone(timezone.utc).isoformat(),
+            "tombstone-v1",
+        )
+    )
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
 def _bar_from_payload(payload: str) -> DailyOHLCV:
     try:
         values = json.loads(payload)
@@ -628,11 +649,7 @@ class ParquetMarketDataStore:
         self, symbol: str, start: date, end: date, cutoff: datetime
     ) -> tuple[dict[str, object], ...]:
         """Select the latest explicit receipt for each session no later than ``cutoff``."""
-        if (
-            not isinstance(cutoff, datetime)
-            or cutoff.tzinfo is None
-            or cutoff.utcoffset() is None
-        ):
+        if not isinstance(cutoff, datetime) or cutoff.tzinfo is None or cutoff.utcoffset() is None:
             raise ValueError("cutoff must be a timezone-aware datetime")
         cutoff_utc = cutoff.astimezone(timezone.utc)
         selected = {}
@@ -770,9 +787,7 @@ class ParquetMarketDataStore:
                 }
                 incoming_keys = {(bar.symbol, bar.session) for bar in records}
                 if not stored_keys.issubset(incoming_keys):
-                    raise ValueError(
-                        "incoming replacement range omits existing stored sessions"
-                    )
+                    raise ValueError("incoming replacement range omits existing stored sessions")
             if rows:
                 self._connection.execute(
                     "CREATE TEMP TABLE incoming AS SELECT * FROM daily_bars LIMIT 0"

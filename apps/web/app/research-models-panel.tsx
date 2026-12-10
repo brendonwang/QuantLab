@@ -1,7 +1,7 @@
 "use client";
 
 import { ChangeEvent, useCallback, useEffect, useRef, useState } from "react";
-import { ActiveModel, api, DefaultETFEligibility, Experiment, ImportedModel, ImportedModelComparison, ImportedTrainingResult, ModelComparisonLicenseReview, ModelImportance, ModelInference, RegisteredModel, RightsDisplayStatus, TrainingDatasetManifest, TrainingResultAvailability } from "./api-client";
+import { ActiveModel, api, DefaultETFEligibility, EligibilityAvailability, Experiment, FeatureAvailability, ImportedModel, ImportedModelComparison, ImportedTrainingResult, ModelComparisonLicenseReview, ModelImportance, ModelInference, RegisteredModel, RightsDisplayStatus, TrainingDatasetManifest, TrainingResultAvailability } from "./api-client";
 import { hasInvalidInferenceSymbols } from "./inference-symbols.mjs";
 import { hasInvalidInferenceSource } from "./inference-source.mjs";
 import { parseDatasetManifestBytes } from "./training-dataset-manifest.mjs";
@@ -33,6 +33,18 @@ function availabilityLabel(availability: TrainingResultAvailability | undefined,
   if (availability.status === "unavailable") return "Availability: unavailable · synthetic data has no provider availability";
   return `Availability: unknown · ${availability.basis === "legacy_manifest_without_declaration" ? "legacy manifest without declaration" : "provider publication unverified"}`;
 }
+function featureAvailabilityLabel(availability: FeatureAvailability | undefined) {
+  if (!availability) return "Feature availability: not recorded.";
+  const cutoff = `Signal cutoff: XNYS close + ${availability.signal_cutoff_minutes_after_close} minutes.`;
+  if (availability.mode === "observed_receipt") return `Bar features: observed receipt history · ${cutoff} History SHA-256 ${availability.history_sha256}. Eligibility remains a separate input.`;
+  if (availability.mode === "reconstructed_snapshot") return `Bar features: reconstructed from a current snapshot · ${cutoff} Historical receipt availability is unverified.`;
+  return "Bar features: generated synthetic data · not market evidence.";
+}
+function eligibilityAvailabilityLabel(availability: EligibilityAvailability | undefined) {
+  if (!availability) return "Eligibility availability: not recorded.";
+  if (availability.mode === "synthetic") return "Eligibility: generated per synthetic session · not market evidence.";
+  return "Eligibility: reconstructed from the current manifest snapshot · historical point-in-time availability is unverified.";
+}
 function researchDataEmptyState(hasLoadedData: boolean, loadError: string, emptyMessage: string) {
   return !hasLoadedData && loadError
     ? <p className="state">Unavailable until the first successful refresh.</p>
@@ -42,7 +54,7 @@ function researchDataEmptyState(hasLoadedData: boolean, loadError: string, empty
 const trainingFeatures = ["momentum_5", "momentum_20", "momentum_60", "short_term_reversal", "volatility_20", "atr_14", "moving_average_distance_20", "relative_volume_20", "dollar_volume", "market_relative_strength_20", "spy_momentum_20", "spy_momentum_60", "spy_ma_200_distance", "momentum_5_percentile_rank", "momentum_20_percentile_rank", "momentum_60_percentile_rank"];
 const tiingoTrainingRetrieval = "Tiingo adjusted daily OHLCV from immutable Parquet inputs; no live retrieval or provider credential.";
 const alpacaTrainingRetrieval = "Alpaca adjusted daily OHLCV from immutable Parquet inputs; no live retrieval or provider credential.";
-const outputSchema = { format: "quantlab-training-result-v1", required: ["job_id", "model_type", "settings", "train_rows", "validation_rows", "validation_mse", "model_bundle_sha256", "dataset_manifest_sha256", "input_files_sha256"] };
+const outputSchema = { format: "quantlab-training-result-v2", required: ["job_id", "model_type", "settings", "train_rows", "validation_rows", "validation_mse", "model_bundle_sha256", "dataset_manifest_sha256", "input_files_sha256", "feature_availability"] };
 function canonicalJson(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
   if (value && typeof value === "object") return `{${Object.entries(value).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([key, item]) => `${JSON.stringify(key)}:${canonicalJson(item)}`).join(",")}}`;
@@ -123,6 +135,10 @@ function modelComparisonRightsNote(review: ModelComparisonLicenseReview) {
   }
   return "Unrecognized rights review version; personal research, local visualization, and redistribution remain unknown.";
 }
+function isSyntheticModelComparison(report: NonNullable<ImportedModelComparison["report"]>): report is Extract<NonNullable<ImportedModelComparison["report"]>, { format: "quantlab-model-comparison-synthetic-v1" | "quantlab-model-comparison-synthetic-v2" }> {
+  return report.format === "quantlab-model-comparison-synthetic-v1"
+    || report.format === "quantlab-model-comparison-synthetic-v2";
+}
 async function sha256(bytes: ArrayBuffer): Promise<string> {
   return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)), byte => byte.toString(16).padStart(2, "0")).join("");
 }
@@ -173,7 +189,7 @@ async function makeTrainingJob(manifestFile: File, fields: { jobId: string; deve
     format: "quantlab-training-job-v1", job_id: fields.jobId,
     strategy: { name: "momentum_baseline", market_symbol: "SPY" }, features: trainingFeatures,
     target: { name: "absolute_five_session_open_to_open_return", horizon_sessions: 5, entry: "next_open", exit: "open_after_five_sessions" },
-    dataset: { provider: isSynthetic ? "synthetic" : isAlpaca ? "alpaca" : "tiingo", manifest_sha256: await sha256(await new Blob([canonicalManifestJson(manifest)]).arrayBuffer()), retrieval: isSynthetic ? "Generated synthetic feature rows and targets for an ephemeral smoke artifact; no external data provider, market-data license, or provider credential." : isAlpaca ? alpacaTrainingRetrieval : tiingoTrainingRetrieval, ...(isAlpaca ? { market_data: manifest.market_data } : {}), development_start: fields.developmentStart, development_end: fields.developmentEnd, holdout_start: fields.holdoutStart, holdout_end: fields.holdoutEnd },
+    dataset: { provider: isSynthetic ? "synthetic" : isAlpaca ? "alpaca" : "tiingo", manifest_sha256: await sha256(await new Blob([canonicalManifestJson(manifest)]).arrayBuffer()), retrieval: isSynthetic ? "Generated synthetic feature rows and targets for an ephemeral smoke artifact; no external data provider, market-data license, or provider credential." : isAlpaca ? alpacaTrainingRetrieval : tiingoTrainingRetrieval, ...(isAlpaca ? { market_data: manifest.market_data } : {}), development_start: fields.developmentStart, development_end: fields.developmentEnd, holdout_start: fields.holdoutStart, holdout_end: fields.holdoutEnd, signal_cutoff_minutes_after_close: 0 },
     split: { train_start: fields.trainStart, train_end: fields.trainEnd, validation_start: fields.validationStart, validation_end: fields.validationEnd, purge_sessions: 6 },
     seed, model, output_schema: outputSchema,
   };
@@ -278,6 +294,29 @@ export default function ResearchModelsPanel() {
     try { setImported(await api.importModel(await file.arrayBuffer())); }
     catch (err) { setError(err instanceof Error ? err.message : "Could not import model bundle."); }
     finally { setBusy(false); }
+  }
+
+  async function importSyntheticSmokeArchive(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    setError(""); setActionNotice(""); setImported(null);
+    if (file.size === 0 || file.size > 20 * 1024 * 1024) {
+      setError("Synthetic model smoke archives must be nonempty and no larger than 20 MiB.");
+      return;
+    }
+    setBusy(true);
+    try {
+      const importedArchive = await api.importSyntheticModelSmokeArchive(await file.arrayBuffer());
+      setImported(importedArchive.model);
+      const refreshed = await refresh();
+      setImported(importedArchive.model);
+      setActionNotice(refreshed
+        ? "Synthetic model and training result imported. Integrity checked; provenance unverified; model registration and activation remain explicit."
+        : "Synthetic model and training result imported. Refresh failed; use Refresh to verify the latest state. Model registration and activation remain explicit.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not import synthetic model smoke archive.");
+    } finally { setBusy(false); }
   }
 
   async function importTrainingResult(event: ChangeEvent<HTMLInputElement>) {
@@ -439,13 +478,14 @@ export default function ResearchModelsPanel() {
     {loadError && <p className="bt-error" role="alert">{loadError} {hasLoadedData ? "Showing the last successful snapshot; it may be stale." : "No research data has been loaded yet."}</p>}
     {error && <p className="bt-error" role="alert">{error}</p>}
     {actionNotice && <p className="bt-status" role="status" aria-live="polite" aria-atomic="true">{actionNotice}</p>}
+    <section className="bt-results bt-form" aria-label="Synthetic Colab model smoke import"><h3>Import complete synthetic Colab model run</h3><p className="market-help">Choose the ZIP exported by the Ridge smoke workflow. The API checks the archive members, SHA-256 links, source revision, model, result, and generated dataset before importing them together. This is synthetic portability evidence only; it makes no market-performance claim. Registering and activating the model remain separate actions.</p><label htmlFor="synthetic-model-smoke-archive">SYNTHETIC COLAB MODEL SMOKE ZIP (up to 20 MiB)</label><input id="synthetic-model-smoke-archive" type="file" accept=".zip,application/zip" onChange={importSyntheticSmokeArchive} disabled={busy} /></section>
     <section className="bt-results bt-form" aria-label="Training manifest registration"><h3>Register Colab dataset manifest</h3><p className="market-help">For provider-backed bundles, register the matching manifest first. The API checks its hash, provider, and affirmative retention, derived-artifact, and cloud-processing attestations before storing the model. Synthetic-only bundles can be imported without a rights review.</p><label htmlFor="training-result-manifest">MATCHING DATASET MANIFEST JSON</label><input id="training-result-manifest" type="file" accept=".json,application/json" onChange={event => { setTrainingResultManifest(event.target.files?.[0] ?? null); setRegisteredTrainingResultManifestSha(""); setRegisteredTrainingResultManifestAvailability(undefined); }} disabled={busy} /><button type="button" className="market-button" onClick={() => void registerTrainingResultManifest()} disabled={busy || !trainingResultManifest}>Register matching manifest</button>{registeredTrainingResultManifestSha && <p className="bt-status" role="status">Manifest registered · unverified · SHA-256 <code>{registeredTrainingResultManifestSha}</code> · {availabilityLabel(registeredTrainingResultManifestAvailability, "legacy manifest without declaration")}</p>}</section>
     <section className="bt-results bt-form" aria-label="Model bundle import"><h3>Import model bundle</h3><p className="market-help">Import the matching bundle after registering its provider-backed dataset manifest. Bundle integrity validation does not verify who produced it or how.</p><label htmlFor="model-bundle">MODEL BUNDLE (.zip or .qmodel)</label><input id="model-bundle" type="file" accept=".zip,.qmodel,application/zip,application/octet-stream" onChange={importBundle} disabled={busy} />
       <p role="status" aria-live="polite" aria-atomic="true">{imported ? "Model bundle imported. Content integrity validated; provenance unverified." : ""}</p>
       {imported && <div className="bt-status"><strong>Model metadata</strong><span>{rightsReviewNote(imported.rights_status)}</span><span>Artifact ID: <code>{imported.artifact_id}</code></span><span>Type / version: {imported.model_type} / {imported.model_version}</span><span>Target: {imported.target}</span><span>Training job: {imported.training_job_id}</span><span>Validation MSE: {validationMetric(imported.validation_mse, imported.rights_status)}</span><details><summary>Feature schema</summary><pre style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{show(imported.feature_columns)}</pre></details><button type="button" className="market-button" disabled={busy || (imported.rights_status !== "affirmative" && imported.rights_status !== "synthetic_only_not_market_evidence") || models.some(model => model.artifact_id === imported.artifact_id)} onClick={() => void act(() => api.registerModel(imported.artifact_id), "Model registered.")}>Register this artifact</button></div>}
     </section>
     <section className="bt-results bt-form" aria-label="Training result import"><h3>Import Colab training result</h3><p className="market-help">After registering the matching manifest and importing its <code>.qmodel</code>, import the training result. Result hashes and settings are checked against that bundle and manifest; this does not prove Colab execution or metric truth. Provider-backed rights attestations remain unverified.</p><label htmlFor="training-result">TRAINING RESULT JSON</label><input id="training-result" type="file" accept=".json,application/json" onChange={importTrainingResult} disabled={busy} />
-      {loading ? <p className="state">Loading training results…</p> : trainingResults.length ? trainingResults.map(result => <article className="bt-status" key={result.artifact_id}><strong>Experiment · unverified</strong><span>{result.model_type} · {result.target} · job {result.job_id}</span><span>{rightsReviewNote(result.rights_status)}</span><span>Artifact: <code>{result.artifact_id}</code></span><span>Train {result.train_start}–{result.train_end} · validation {result.validation_start}–{result.validation_end} · train rows {result.train_rows} · validation rows {result.validation_rows}</span><span>Validation MSE: {validationMetric(result.validation_mse, result.rights_status)} · seed {result.seed} · quantlab-core {result.shared_core_version}</span><span>Code revision: <code>{result.source_revision ?? "not recorded"}</code> · source provenance unverified</span><span>Dataset manifest: <code>{result.dataset_manifest_sha256}</code></span><span>{manifestProviderLabel(result.data_provider)}</span><span>{availabilityLabel(result.availability)}</span><span>Imported {new Date(result.imported_at).toLocaleString()} · provenance unverified</span></article>) : researchDataEmptyState(hasLoadedData, loadError, "No imported training results.")}
+      {loading ? <p className="state">Loading training results…</p> : trainingResults.length ? trainingResults.map(result => <article className="bt-status" key={result.artifact_id}><strong>Experiment · unverified</strong><span>{result.model_type} · {result.target} · job {result.job_id}</span><span>{rightsReviewNote(result.rights_status)}</span><span>Artifact: <code>{result.artifact_id}</code></span><span>Train {result.train_start}–{result.train_end} · validation {result.validation_start}–{result.validation_end} · train rows {result.train_rows} · validation rows {result.validation_rows}</span><span>Validation MSE: {validationMetric(result.validation_mse, result.rights_status)} · seed {result.seed} · quantlab-core {result.shared_core_version}</span><span>Code revision: <code>{result.source_revision ?? "not recorded"}</code> · source provenance unverified</span><span>Dataset manifest: <code>{result.dataset_manifest_sha256}</code></span><span>{manifestProviderLabel(result.data_provider)}</span><span>{availabilityLabel(result.availability)}</span><span>{featureAvailabilityLabel(result.feature_availability)}</span><span>{eligibilityAvailabilityLabel(result.eligibility_availability)}</span><span>Imported {new Date(result.imported_at).toLocaleString()} · provenance unverified</span></article>) : researchDataEmptyState(hasLoadedData, loadError, "No imported training results.")}
     </section>
     <section className="bt-results bt-form" aria-label="Provider-backed hyperparameter search import"><h3>Import provider-backed Colab hyperparameter search</h3><p className="market-help">Search trials are unverified diagnostics. Select the matching provider-backed training run; the API checks job, manifest, input hashes, rights attestation, exact source SHA, shared-core version, seed, settings, and the selected best trial. Rights attestations remain unverified. A model artifact is linked only when its settings and validation metric match that trial.</p><label htmlFor="search-source-experiment">SOURCE TRAINING RUN</label><select id="search-source-experiment" value={searchExperimentId} onChange={event => setSearchExperimentId(event.target.value)} disabled={busy}><option value="">Choose a provider-backed completed run</option>{experiments.filter(run => run.status === "completed" && run.training_job_sha256 && run.artifact_id && run.data_status !== "synthetic_only_not_market_evidence" && hpoSourceArtifacts.has(run.artifact_id)).map(run => <option key={run.id} value={run.id}>Experiment #{run.id} · {run.model} · {run.train_start}–{run.validation_end}</option>)}</select><label htmlFor="hyperparameter-search-report">HYPERPARAMETER SEARCH JSON (up to 64 KiB)</label><input id="hyperparameter-search-report" type="file" accept=".json,application/json" onChange={event => void importHyperparameterSearch(event, searchExperimentId)} disabled={busy || !searchExperimentId} /></section>
     <section className="bt-results bt-form" aria-label="Synthetic hyperparameter search import"><h3>Import generated synthetic search diagnostics</h3><p className="market-help">Generated-only search trials are unverified diagnostics labeled <code>synthetic_only_not_market_evidence</code>. The API checks the registered strict synthetic manifest, job and input hashes, source SHA, shared-core version, seed, settings, and selected best trial. This report has no provider rights attestation. A matching model artifact may be linked for traceability only.</p><label htmlFor="synthetic-search-source-experiment">SYNTHETIC SOURCE TRAINING RUN</label><select id="synthetic-search-source-experiment" value={syntheticSearchExperimentId} onChange={event => setSyntheticSearchExperimentId(event.target.value)} disabled={busy}><option value="">Choose a generated synthetic completed run</option>{experiments.filter(run => run.status === "completed" && run.training_job_sha256 && run.artifact_id && run.data_status === "synthetic_only_not_market_evidence" && syntheticHpoSourceArtifacts.has(run.artifact_id)).map(run => <option key={run.id} value={run.id}>Experiment #{run.id} · {run.model} · {run.train_start}–{run.validation_end}</option>)}</select><label htmlFor="synthetic-hyperparameter-search-report">SYNTHETIC SEARCH JSON (up to 64 KiB)</label><input id="synthetic-hyperparameter-search-report" type="file" accept=".json,application/json" onChange={event => void importHyperparameterSearch(event, syntheticSearchExperimentId)} disabled={busy || !syntheticSearchExperimentId} /></section>
@@ -463,16 +503,19 @@ export default function ResearchModelsPanel() {
           <span>Imported {new Date(record.imported_at).toLocaleString()}</span>
           <span>{rightsReviewNote(record.rights_status)}</span>
         </article>;
-        const canShowMetrics = report.format === "quantlab-model-comparison-synthetic-v1" || record.rights_status === "affirmative";
+        const syntheticReport = isSyntheticModelComparison(report);
+        const canShowMetrics = syntheticReport || record.rights_status === "affirmative";
         const baseline = report.report.models.find(summary => summary.model === report.report.baseline_model);
         return <article className="bt-status" key={record.artifact_id}>
-          <strong>{report.format === "quantlab-model-comparison-synthetic-v1" ? "Generated synthetic report · diagnostics only · not market evidence" : "Unverified imported report · diagnostics only"}</strong>
+          <strong>{syntheticReport ? "Generated synthetic report · diagnostics only · not market evidence" : "Unverified imported report · diagnostics only"}</strong>
           <span>Artifact ID: <code>{record.artifact_id}</code></span>
           <span>Imported {new Date(record.imported_at).toLocaleString()} · target {report.report.target}</span>
           <span>Walk-forward validation folds only · final holdout is not evaluated by this report. Results remain unverified diagnostics.</span>
           <span>{availabilityLabel(report.availability)}</span>
+          <span>{featureAvailabilityLabel(report.feature_availability)}</span>
+          <span>{eligibilityAvailabilityLabel(report.eligibility_availability)}</span>
           <details><summary>Comparison provenance</summary><span>Job ID: <code>{report.job_id}</code></span><span>Dataset manifest SHA-256: <code>{report.dataset_manifest_sha256}</code></span><span>Input file SHA-256 digests:</span><ul>{Object.entries(report.input_files_sha256).sort(([left], [right]) => left.localeCompare(right)).map(([name, digest]) => <li key={name}><code>{name}</code>: <code>{digest}</code></li>)}</ul><span>Source revision and execution are not independently verified by this report.</span></details>
-          {report.format === "quantlab-model-comparison-synthetic-v1" ? <div className="market-help"><strong>Generated synthetic data</strong><span>This report is for diagnostics only and provides no market evidence or provider-rights attestation.</span></div> : <div className="market-help"><strong>Unverified human attestation</strong><span>Provider plan: {report.license_review.provider_plan} · reviewed {report.license_review.reviewed_on} · terms: <code>{report.license_review.terms_url}</code></span><span>{modelComparisonRightsSummary(report.license_review)}</span><span>{modelComparisonRightsNote(report.license_review)}</span><span>This attestation is supplied with the imported report and is not independently verified. Diagnostics only; it does not imply profitability, significance, or model promotion.</span></div>}
+          {syntheticReport ? <div className="market-help"><strong>Generated synthetic data</strong><span>This report is for diagnostics only and provides no market evidence or provider-rights attestation.</span></div> : <div className="market-help"><strong>Unverified human attestation</strong><span>Provider plan: {report.license_review.provider_plan} · reviewed {report.license_review.reviewed_on} · terms: <code>{report.license_review.terms_url}</code></span><span>{modelComparisonRightsSummary(report.license_review)}</span><span>{modelComparisonRightsNote(report.license_review)}</span><span>This attestation is supplied with the imported report and is not independently verified. Diagnostics only; it does not imply profitability, significance, or model promotion.</span></div>}
           {canShowMetrics ? <>
             {report.report.models.map(summary => <div key={summary.model}>
             <h4>{summary.model === report.report.baseline_model ? "Baseline" : "Candidate"}: {summary.model}</h4>

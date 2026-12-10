@@ -30,6 +30,7 @@ def sample_job():
             "development_end": "2024-12-31",
             "holdout_start": "2025-01-10",
             "holdout_end": "2025-06-30",
+            "signal_cutoff_minutes_after_close": 0,
         },
         "split": {
             "train_start": "2024-01-02",
@@ -41,6 +42,52 @@ def sample_job():
         "seed": 42,
         "model": {"type": "ridge", "alpha": 1.0},
         "output_schema": {
+            "format": "quantlab-training-result-v3",
+            "required": [
+                "job_id",
+                "model_type",
+                "settings",
+                "train_rows",
+                "validation_rows",
+                "validation_mse",
+                "model_bundle_sha256",
+                "dataset_manifest_sha256",
+                "input_files_sha256",
+                "feature_availability",
+                "eligibility_availability",
+            ],
+        },
+    }
+
+
+class TrainingJobBundleTests(unittest.TestCase):
+    def test_round_trip_is_canonical(self):
+        encoded = make_training_job_bundle(sample_job())
+        self.assertEqual(load_training_job_bundle(encoded), sample_job())
+        self.assertEqual(make_training_job_bundle(load_training_job_bundle(encoded)), encoded)
+
+    def test_signal_cutoff_defaults_to_close_and_rejects_invalid_offsets(self):
+        legacy = sample_job()
+        del legacy["dataset"]["signal_cutoff_minutes_after_close"]
+        encoded = make_training_job_bundle(legacy)
+        self.assertEqual(
+            load_training_job_bundle(encoded)["dataset"]["signal_cutoff_minutes_after_close"], 0
+        )
+        for value in (-1, 1441, True, 1.5):
+            job = sample_job()
+            job["dataset"]["signal_cutoff_minutes_after_close"] = value
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, "signal cutoff"):
+                make_training_job_bundle(job)
+        synthetic = sample_job()
+        synthetic["dataset"]["provider"] = "synthetic"
+        synthetic["dataset"]["retrieval"] = SYNTHETIC_RETRIEVAL
+        synthetic["dataset"]["signal_cutoff_minutes_after_close"] = 1
+        with self.assertRaisesRegex(ValueError, "synthetic training does not use"):
+            make_training_job_bundle(synthetic)
+
+    def test_legacy_output_contract_is_upgraded_to_feature_availability_v3(self):
+        legacy = sample_job()
+        legacy["output_schema"] = {
             "format": "quantlab-training-result-v1",
             "required": [
                 "job_id",
@@ -53,15 +100,11 @@ def sample_job():
                 "dataset_manifest_sha256",
                 "input_files_sha256",
             ],
-        },
-    }
-
-
-class TrainingJobBundleTests(unittest.TestCase):
-    def test_round_trip_is_canonical(self):
-        encoded = make_training_job_bundle(sample_job())
-        self.assertEqual(load_training_job_bundle(encoded), sample_job())
-        self.assertEqual(make_training_job_bundle(load_training_job_bundle(encoded)), encoded)
+        }
+        job = load_training_job_bundle(make_training_job_bundle(legacy))
+        self.assertEqual(job["output_schema"]["format"], "quantlab-training-result-v3")
+        self.assertIn("feature_availability", job["output_schema"]["required"])
+        self.assertIn("eligibility_availability", job["output_schema"]["required"])
 
     def test_synthetic_source_requires_its_exact_nonlicensed_description(self):
         job = sample_job()

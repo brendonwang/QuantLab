@@ -94,6 +94,7 @@ from .training_run import (
     run_hyperparameter_search,
     run_training_job,
     run_walk_forward_comparison,
+    write_observation_history,
 )
 from .transaction_costs import TransactionCostEstimate, TransactionCostModel
 from .universes import (
@@ -202,6 +203,7 @@ __all__ = [
     "validate_training_job",
     "make_training_dataset_manifest",
     "make_synthetic_training_dataset_manifest",
+    "write_observation_history",
     "run_hyperparameter_search",
     "run_training_job",
     "run_walk_forward_comparison",

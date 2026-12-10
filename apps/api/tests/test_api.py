@@ -2157,6 +2157,8 @@ class ApiTest(unittest.TestCase):
             "model_bundle_sha256": hashlib.sha256(bundle).hexdigest(),
             "dataset_manifest_sha256": registered["sha256"],
             "input_files_sha256": manifest["files"],
+            "feature_availability": main._expected_feature_availability(manifest, job),
+            "eligibility_availability": main._expected_eligibility_availability(manifest, job),
         }
         return manifest, bundle, result
 
@@ -2197,15 +2199,171 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(first.json()["verification_status"], "unverified")
         self.assertEqual(first.json()["data_provider"], "tiingo")
         self.assertEqual(first.json()["availability"], manifest["availability"])
+        self.assertEqual(first.json()["feature_availability"], result["feature_availability"])
+        self.assertEqual(
+            first.json()["eligibility_availability"], result["eligibility_availability"]
+        )
         self.assertEqual(first.json()["artifact_id"], imported_bundle.json()["artifact_id"])
         duplicate = self.client.post("/api/training-results/import", json=result)
         self.assertEqual(duplicate.status_code, 200)
         self.assertEqual(duplicate.json(), first.json())
+        for forged in (
+            {**result, "feature_availability": {
+                **result["feature_availability"],
+                "signal_cutoff_minutes_after_close": 1,
+            }},
+            {**result, "eligibility_availability": {
+                "mode": "reconstructed_snapshot", "basis": "synthetic_generated_eligibility",
+            }},
+        ):
+            self.assertEqual(
+                self.client.post("/api/training-results/import", json=forged).status_code,
+                422,
+            )
         conflicting = self.client.post(
             "/api/training-results/import", json=dict(result, train_rows=11)
         )
         self.assertEqual(conflicting.status_code, 409)
         self.assertEqual(self.client.get("/api/training-results").json(), [first.json()])
+
+    def test_synthetic_model_smoke_archive_import_is_complete_and_retryable(self):
+        manifest, bundle, result = self._training_result_fixture(provider="synthetic")
+        result["feature_availability"] = {
+            "mode": "synthetic", "signal_cutoff_minutes_after_close": 0
+        }
+        result["eligibility_availability"] = {
+            "mode": "synthetic", "basis": "synthetic_generated_eligibility"
+        }
+        engine = _engines[str((Path(self.temp_dir.name) / "quantlab.db").resolve())]
+        with engine.begin() as connection:
+            connection.execute(
+                text("DELETE FROM training_dataset_manifests WHERE sha256 = :sha"),
+                {"sha": result["dataset_manifest_sha256"]},
+            )
+        manifest_bytes = (
+            json.dumps(manifest, sort_keys=True, separators=(",", ":"), allow_nan=False) + "\n"
+        ).encode("utf-8")
+        result_bytes = json.dumps(
+            result, sort_keys=True, separators=(",", ":"), allow_nan=False
+        ).encode("utf-8")
+        _, metadata = load_model_bundle(bundle)
+        receipt = {
+            "format": "quantlab-synthetic-model-smoke-v1",
+            "source_sha": metadata["source_revision"],
+            "model_type": "ridge",
+            "target": metadata["training_job"]["target"]["name"],
+            "synthetic_only": True,
+            "performance_claim": False,
+            "training_result_import": "exported smoke result",
+            "synthetic_fixture_manifest_sha256": hashlib.sha256(manifest_bytes).hexdigest(),
+            "training_result_sha256": hashlib.sha256(result_bytes).hexdigest(),
+            "model_bundle_sha256": hashlib.sha256(bundle).hexdigest(),
+        }
+        archive_buffer = io.BytesIO()
+        with zipfile.ZipFile(archive_buffer, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr("dataset-manifest.json", manifest_bytes)
+            archive.writestr("model.qmodel", bundle)
+            archive.writestr("smoke-result.json", json.dumps(receipt).encode("utf-8"))
+            archive.writestr("training-result.json", result_bytes)
+
+        first = self.client.post(
+            "/api/models/import-synthetic-smoke",
+            content=archive_buffer.getvalue(),
+            headers={"Content-Type": "application/zip"},
+        )
+        self.assertEqual(first.status_code, 201, first.text)
+        self.assertEqual(
+            first.json()["model"]["rights_status"], "synthetic_only_not_market_evidence"
+        )
+        self.assertEqual(first.json()["training_result"]["data_provider"], "synthetic")
+        with Session(engine) as session:
+            self.assertIsNotNone(
+                session.get(main.TrainingDatasetManifest, result["dataset_manifest_sha256"])
+            )
+        duplicate = self.client.post(
+            "/api/models/import-synthetic-smoke",
+            content=archive_buffer.getvalue(),
+            headers={"Content-Type": "application/zip"},
+        )
+        self.assertEqual(duplicate.status_code, 200, duplicate.text)
+        self.assertEqual(duplicate.json(), first.json())
+        self.assertEqual(len(self.client.get("/api/training-results").json()), 1)
+
+    def test_synthetic_model_smoke_archive_rejects_hash_mismatch_before_writes(self):
+        manifest, bundle, result = self._training_result_fixture(provider="synthetic")
+        result["feature_availability"] = {
+            "mode": "synthetic", "signal_cutoff_minutes_after_close": 0
+        }
+        result["eligibility_availability"] = {
+            "mode": "synthetic", "basis": "synthetic_generated_eligibility"
+        }
+        engine = _engines[str((Path(self.temp_dir.name) / "quantlab.db").resolve())]
+        with engine.begin() as connection:
+            connection.execute(
+                text("DELETE FROM training_dataset_manifests WHERE sha256 = :sha"),
+                {"sha": result["dataset_manifest_sha256"]},
+            )
+        manifest_bytes = (
+            json.dumps(manifest, sort_keys=True, separators=(",", ":"), allow_nan=False) + "\n"
+        ).encode("utf-8")
+        result_bytes = json.dumps(
+            result, sort_keys=True, separators=(",", ":"), allow_nan=False
+        ).encode()
+        _, metadata = load_model_bundle(bundle)
+        receipt = {
+            "format": "quantlab-synthetic-model-smoke-v1",
+            "source_sha": metadata["source_revision"], "model_type": "ridge",
+            "target": metadata["training_job"]["target"]["name"], "synthetic_only": True,
+            "performance_claim": False, "training_result_import": "exported smoke result",
+            "synthetic_fixture_manifest_sha256": hashlib.sha256(manifest_bytes).hexdigest(),
+            "training_result_sha256": "0" * 64,
+            "model_bundle_sha256": hashlib.sha256(bundle).hexdigest(),
+        }
+        archive_buffer = io.BytesIO()
+        with zipfile.ZipFile(archive_buffer, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr("dataset-manifest.json", manifest_bytes)
+            archive.writestr("model.qmodel", bundle)
+            archive.writestr("smoke-result.json", json.dumps(receipt).encode("utf-8"))
+            archive.writestr("training-result.json", result_bytes)
+        rejected = self.client.post(
+            "/api/models/import-synthetic-smoke",
+            content=archive_buffer.getvalue(),
+            headers={"Content-Type": "application/zip"},
+        )
+        self.assertEqual(rejected.status_code, 422)
+        self.assertEqual(self.client.get("/api/training-results").json(), [])
+        with Session(engine) as session:
+            self.assertIsNone(
+                session.get(main.TrainingDatasetManifest, result["dataset_manifest_sha256"])
+            )
+
+    def test_synthetic_model_smoke_archive_rejects_extreme_compression_ratio(self):
+        archive_buffer = io.BytesIO()
+        with zipfile.ZipFile(archive_buffer, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr("dataset-manifest.json", b"0" * (2 * 1024 * 1024))
+            archive.writestr("model.qmodel", b"model")
+            archive.writestr("smoke-result.json", b"{}")
+            archive.writestr("training-result.json", b"{}")
+        rejected = self.client.post(
+            "/api/models/import-synthetic-smoke",
+            content=archive_buffer.getvalue(),
+            headers={"Content-Type": "application/zip"},
+        )
+        self.assertEqual(rejected.status_code, 422)
+        self.assertEqual(self.client.get("/api/training-results").json(), [])
+
+    def test_synthetic_model_smoke_archive_bounds_central_directory_entry_count(self):
+        archive_buffer = io.BytesIO()
+        with zipfile.ZipFile(archive_buffer, "w", compression=zipfile.ZIP_STORED) as archive:
+            for index in range(12_000):
+                archive.writestr(f"extra-{index}.txt", b"")
+        rejected = self.client.post(
+            "/api/models/import-synthetic-smoke",
+            content=archive_buffer.getvalue(),
+            headers={"Content-Type": "application/zip"},
+        )
+        self.assertEqual(rejected.status_code, 422)
+        self.assertEqual(self.client.get("/api/training-results").json(), [])
 
     def test_training_result_list_redacts_legacy_metrics_per_record(self):
         _, current_bundle, current_result = self._training_result_fixture()
@@ -2833,6 +2991,49 @@ class ApiTest(unittest.TestCase):
         response = self.client.post("/api/model-comparisons/import", json=payload)
         self.assertEqual(response.status_code, 409)
         self.assertEqual(self.client.get("/api/model-comparisons").json(), {"reports": []})
+
+    def test_current_model_comparison_binds_both_availability_contracts(self):
+        manifest, bundle, result = self._training_result_fixture(provider="synthetic")
+        job = load_model_bundle(bundle)[1]["training_job"]
+        registered_job = self.client.post(
+            "/api/training-jobs/register",
+            content=make_training_job_bundle(job),
+            headers={"Content-Type": "application/json"},
+        )
+        self.assertEqual(registered_job.status_code, 201, registered_job.text)
+        payload = _model_comparison_payload()
+        payload.update(
+            format="quantlab-model-comparison-synthetic-v2",
+            data_status="synthetic_only_not_market_evidence",
+            job_id=job["job_id"],
+            dataset_manifest_sha256=result["dataset_manifest_sha256"],
+            input_files_sha256=manifest["files"],
+            feature_availability=main._expected_feature_availability(manifest, job),
+            eligibility_availability=main._expected_eligibility_availability(manifest, job),
+        )
+        payload.pop("license_review")
+        imported = self.client.post("/api/model-comparisons/import", json=payload)
+        self.assertEqual(imported.status_code, 201, imported.text)
+        for forged in (
+            {
+                **payload,
+                "feature_availability": {
+                    **payload["feature_availability"],
+                    "signal_cutoff_minutes_after_close": 1,
+                },
+            },
+            {
+                **payload,
+                "eligibility_availability": {
+                    "mode": "reconstructed_snapshot",
+                    "basis": "current_manifest_snapshot_unverified",
+                },
+            },
+        ):
+            self.assertEqual(
+                self.client.post("/api/model-comparisons/import", json=forged).status_code,
+                422,
+            )
 
     def test_model_comparison_import_rejects_mismatched_manifest_file_hashes(self):
         manifest = self._dataset_manifest()
@@ -9579,11 +9780,13 @@ class ApiTest(unittest.TestCase):
 
         def report(trials, best_settings, best_validation_mse):
             return {
-                "format": "quantlab-hyperparameter-search-v1",
+                "format": "quantlab-hyperparameter-search-v2",
                 "job_id": job["job_id"],
                 "training_job_sha256": source["training_job_sha256"],
                 "dataset_manifest_sha256": result["dataset_manifest_sha256"],
                 "input_files_sha256": manifest["files"],
+                "feature_availability": main._expected_feature_availability(manifest, job),
+                "eligibility_availability": main._expected_eligibility_availability(manifest, job),
                 "license_review": manifest["license_review"],
                 "seed": job["seed"],
                 "source_revision": source["code_revision"],
@@ -9603,9 +9806,37 @@ class ApiTest(unittest.TestCase):
             selected,
             result["validation_mse"],
         )
+        forged_feature = {
+            **matching,
+            "feature_availability": {
+                **matching["feature_availability"],
+                "signal_cutoff_minutes_after_close": 1,
+            },
+        }
+        self.assertEqual(
+            self.client.post(
+                f"/api/experiments/{source['id']}/hyperparameter-search/import",
+                json=forged_feature,
+            ).status_code,
+            422,
+        )
+        forged_eligibility = {
+            **matching,
+            "eligibility_availability": {
+                "mode": "reconstructed_snapshot",
+                "basis": "synthetic_generated_eligibility",
+            },
+        }
+        self.assertEqual(
+            self.client.post(
+                f"/api/experiments/{source['id']}/hyperparameter-search/import",
+                json=forged_eligibility,
+            ).status_code,
+            422,
+        )
         synthetic_on_provider = dict(
             matching,
-            format="quantlab-hyperparameter-search-synthetic-v1",
+            format="quantlab-hyperparameter-search-synthetic-v2",
             data_status="synthetic_only_not_market_evidence",
         )
         synthetic_on_provider.pop("license_review")
@@ -9639,6 +9870,12 @@ class ApiTest(unittest.TestCase):
         )
         self.assertEqual(imported_search.json()["model_settings"], selected)
         self.assertEqual(imported_search.json()["verification_status"], "unverified")
+        self.assertEqual(
+            imported_search.json()["feature_availability"], matching["feature_availability"]
+        )
+        self.assertEqual(
+            imported_search.json()["eligibility_availability"], matching["eligibility_availability"]
+        )
         mismatched_metric = report(
             [{"settings": selected, "validation_mse": 0.02}], selected, 0.02
         )
@@ -9725,11 +9962,13 @@ class ApiTest(unittest.TestCase):
         job = load_model_bundle(bundle)[1]["training_job"]
         settings = {key: value for key, value in job["model"].items() if key != "type"}
         report = {
-            "format": "quantlab-hyperparameter-search-v1",
+            "format": "quantlab-hyperparameter-search-v2",
             "job_id": job["job_id"],
             "training_job_sha256": source["training_job_sha256"],
             "dataset_manifest_sha256": result["dataset_manifest_sha256"],
             "input_files_sha256": manifest["files"],
+            "feature_availability": main._expected_feature_availability(manifest, job),
+            "eligibility_availability": main._expected_eligibility_availability(manifest, job),
             "license_review": manifest["license_review"],
             "seed": job["seed"],
             "source_revision": source["code_revision"],
@@ -9799,11 +10038,13 @@ class ApiTest(unittest.TestCase):
         job = load_model_bundle(bundle)[1]["training_job"]
         settings = {key: value for key, value in job["model"].items() if key != "type"}
         report = {
-            "format": "quantlab-hyperparameter-search-v1",
+            "format": "quantlab-hyperparameter-search-v2",
             "job_id": job["job_id"],
             "training_job_sha256": source["training_job_sha256"],
             "dataset_manifest_sha256": result["dataset_manifest_sha256"],
             "input_files_sha256": manifest["files"],
+            "feature_availability": main._expected_feature_availability(manifest, job),
+            "eligibility_availability": main._expected_eligibility_availability(manifest, job),
             "license_review": manifest["license_review"],
             "seed": job["seed"],
             "source_revision": source["code_revision"],
@@ -9869,12 +10110,14 @@ class ApiTest(unittest.TestCase):
         job = load_model_bundle(bundle)[1]["training_job"]
         search_settings = {"alpha": 0.75}
         report = {
-            "format": "quantlab-hyperparameter-search-synthetic-v1",
+            "format": "quantlab-hyperparameter-search-synthetic-v2",
             "data_status": "synthetic_only_not_market_evidence",
             "job_id": job["job_id"],
             "training_job_sha256": source["training_job_sha256"],
             "dataset_manifest_sha256": result["dataset_manifest_sha256"],
             "input_files_sha256": manifest["files"],
+            "feature_availability": main._expected_feature_availability(manifest, job),
+            "eligibility_availability": main._expected_eligibility_availability(manifest, job),
             "seed": job["seed"],
             "source_revision": source["code_revision"],
             "shared_core_version": source["shared_core_version"],
@@ -9925,12 +10168,14 @@ class ApiTest(unittest.TestCase):
         )
         alternate = {**selected, "num_leaves": selected["num_leaves"] + 1}
         report = {
-            "format": "quantlab-hyperparameter-search-synthetic-v1",
+            "format": "quantlab-hyperparameter-search-synthetic-v2",
             "data_status": "synthetic_only_not_market_evidence",
             "job_id": job["job_id"],
             "training_job_sha256": source["training_job_sha256"],
             "dataset_manifest_sha256": result["dataset_manifest_sha256"],
             "input_files_sha256": manifest["files"],
+            "feature_availability": main._expected_feature_availability(manifest, job),
+            "eligibility_availability": main._expected_eligibility_availability(manifest, job),
             "seed": job["seed"],
             "source_revision": source["code_revision"],
             "shared_core_version": source["shared_core_version"],
@@ -10849,6 +11094,104 @@ class ApiTest(unittest.TestCase):
                 headers={"Content-Type": "application/octet-stream"},
             )
         self.assertEqual(too_large.status_code, 413)
+
+
+class TestFeatureAvailabilityContract(unittest.TestCase):
+    def test_feature_availability_binds_mode_history_hash_and_cutoff(self):
+        history_sha256 = "a" * 64
+        observed_manifest = {
+            "files": {
+                "bars.parquet": "b" * 64,
+                "eligibility.parquet": "c" * 64,
+                "observation_history.parquet": history_sha256,
+            },
+            "observation_history": {
+                "format": "quantlab-observation-history-v1",
+                "file": "observation_history.parquet",
+            },
+        }
+        job = {"dataset": {"provider": "alpaca", "signal_cutoff_minutes_after_close": 30}}
+        expected = main._expected_feature_availability(observed_manifest, job)
+        self.assertEqual(
+            expected,
+            {
+                "mode": "observed_receipt",
+                "history_sha256": history_sha256,
+                "signal_cutoff_minutes_after_close": 30,
+            },
+        )
+        main._validate_feature_availability(
+            main.FeatureAvailability.model_validate(expected), observed_manifest, job
+        )
+        for forged in (
+            {**expected, "history_sha256": "d" * 64},
+            {**expected, "signal_cutoff_minutes_after_close": 31},
+            {key: value for key, value in expected.items() if key != "history_sha256"},
+        ):
+            with self.subTest(forged=forged), self.assertRaises(ValueError):
+                main._validate_feature_availability(
+                    main.FeatureAvailability.model_validate(forged), observed_manifest, job
+                )
+
+    def test_reconstructed_and_synthetic_modes_are_explicit(self):
+        provider_job = {
+            "dataset": {"provider": "tiingo", "signal_cutoff_minutes_after_close": 0}
+        }
+        reconstructed = {"files": {"bars.parquet": "b" * 64, "eligibility.parquet": "c" * 64}}
+        self.assertEqual(
+            main._expected_feature_availability(reconstructed, provider_job),
+            {"mode": "reconstructed_snapshot", "signal_cutoff_minutes_after_close": 0},
+        )
+        synthetic_job = {
+            "dataset": {"provider": "synthetic", "signal_cutoff_minutes_after_close": 0}
+        }
+        synthetic_manifest = {"files": {"bars.parquet": "b" * 64, "eligibility.parquet": "c" * 64}}
+        self.assertEqual(
+            main._expected_feature_availability(synthetic_manifest, synthetic_job),
+            {"mode": "synthetic", "signal_cutoff_minutes_after_close": 0},
+        )
+        self.assertEqual(
+            main._expected_eligibility_availability(reconstructed, provider_job),
+            {"mode": "reconstructed_snapshot", "basis": "current_manifest_snapshot_unverified"},
+        )
+        self.assertEqual(
+            main._expected_eligibility_availability(synthetic_manifest, synthetic_job),
+            {"mode": "synthetic", "basis": "synthetic_generated_eligibility"},
+        )
+        with self.assertRaises(ValidationError):
+            main.FeatureAvailability.model_validate(
+                {"mode": "observed_receipt", "signal_cutoff_minutes_after_close": 0}
+            )
+        with self.assertRaises(ValidationError):
+            main.FeatureAvailability.model_validate(
+                {"mode": "synthetic", "signal_cutoff_minutes_after_close": 1}
+            )
+        with self.assertRaises(ValidationError):
+            main.EligibilityAvailability.model_validate(
+                {"mode": "reconstructed_snapshot", "basis": "synthetic_generated_eligibility"}
+            )
+
+    def test_hyperparameter_eligibility_claim_is_validated_without_feature_claim(self):
+        manifest = {
+            "files": {"bars.parquet": "b" * 64, "eligibility.parquet": "c" * 64}
+        }
+        job = {"dataset": {"provider": "alpaca"}}
+        eligibility = main.EligibilityAvailability.model_validate(
+            {"mode": "synthetic", "basis": "synthetic_generated_eligibility"}
+        )
+        with self.assertRaisesRegex(ValueError, "absent from its output schema"):
+            main._validate_report_availability(
+                None, eligibility, manifest, job, set(), label="hyperparameter search"
+            )
+        with self.assertRaisesRegex(ValueError, "eligibility availability"):
+            main._validate_report_availability(
+                None,
+                eligibility,
+                manifest,
+                job,
+                {"eligibility_availability"},
+                label="hyperparameter search",
+            )
 
 
 if __name__ == "__main__":

@@ -17,6 +17,7 @@ import polars as pl
 from quantlab_core import (
     FEATURE_COLUMNS,
     AlpacaMarketDataProvider,
+    DailyOHLCV,
     load_model_bundle,
     make_synthetic_training_dataset_manifest,
     make_training_dataset_manifest,
@@ -24,14 +25,18 @@ from quantlab_core import (
     run_hyperparameter_search,
     run_walk_forward_comparison,
     synthetic_daily_bars,
+    write_observation_history,
     xnys_sessions,
 )
 from quantlab_core import run_training_job as _run_training_job
 from quantlab_core.training_job import ALPACA_RETRIEVAL, SYNTHETIC_RETRIEVAL
 from quantlab_core.training_run import (
+    _feature_availability,
     _load_dataset_manifest,
+    _load_observation_history,
     _load_training_inputs,
     _training_validation_partitions,
+    _xnys_close_cutoffs,
 )
 
 run_training_job = partial(_run_training_job, source_revision="a" * 40)
@@ -143,6 +148,88 @@ class TrainingRunTests(unittest.TestCase):
     def tearDown(self):
         self.temporary.cleanup()
 
+    def test_manifest_binds_immutable_full_bar_history_sidecar(self):
+        received_at = datetime(2024, 1, 2, 22, tzinfo=timezone.utc)
+        bar = DailyOHLCV(
+            "SPY",
+            date(2024, 1, 2),
+            10,
+            11,
+            9,
+            10,
+            100,
+            provider="tiingo",
+            license="licensed test fixture",
+            corporate_actions_status="verified",
+            retrieved_at=received_at,
+        )
+        from quantlab_core.storage import _bar_content_sha256
+
+        write_observation_history(
+            self.directory,
+            [
+                {
+                    "symbol": bar.symbol,
+                    "session": bar.session,
+                    "received_at": received_at,
+                    "content_sha256": _bar_content_sha256(bar),
+                    "bar": bar,
+                }
+            ],
+        )
+        manifest = json.loads(
+            make_training_dataset_manifest(
+                self.directory,
+                provider="tiingo",
+                provider_plan="eligible test plan",
+                eligibility_source="point-in-time fixture membership",
+                terms_url="https://app.tiingo.com/tos/",
+                reviewed_on=date.today(),
+                source_retention_allowed=True,
+                derived_artifacts_allowed=True,
+                cloud_processing_allowed=True,
+                personal_research_allowed=True,
+                local_visualization_allowed=True,
+                redistribution_allowed=True,
+            )
+        )
+        self.assertIn("observation_history.parquet", manifest["files"])
+        self.assertEqual(
+            manifest["observation_history"],
+            {"format": "quantlab-observation-history-v1", "file": "observation_history.parquet"},
+        )
+        self.assertEqual(
+            _feature_availability(
+                manifest,
+                {"provider": "tiingo", "signal_cutoff_minutes_after_close": 180},
+            ),
+            {
+                "mode": "observed_receipt",
+                "history_sha256": manifest["files"]["observation_history.parquet"],
+                "signal_cutoff_minutes_after_close": 180,
+            },
+        )
+        loaded = _load_observation_history(self.directory, manifest)
+        self.assertEqual(loaded[0]["bar"], bar)
+        self.assertEqual(loaded[0]["received_at"], received_at)
+        with self.assertRaises(FileExistsError):
+            write_observation_history(self.directory, [])
+
+    def test_training_signal_cutoffs_use_regular_and_early_xnys_close(self):
+        cutoffs = _xnys_close_cutoffs({date(2024, 11, 27), date(2024, 11, 29)})
+        self.assertEqual(
+            cutoffs[date(2024, 11, 27)], datetime(2024, 11, 27, 21, tzinfo=timezone.utc)
+        )
+        self.assertEqual(
+            cutoffs[date(2024, 11, 29)], datetime(2024, 11, 29, 18, tzinfo=timezone.utc)
+        )
+        delayed = _xnys_close_cutoffs({date(2024, 11, 29)}, minutes_after_close=180)
+        self.assertEqual(
+            delayed[date(2024, 11, 29)], datetime(2024, 11, 29, 21, tzinfo=timezone.utc)
+        )
+        with self.assertRaisesRegex(ValueError, "must precede the next XNYS open"):
+            _xnys_close_cutoffs({date(2024, 11, 21)}, minutes_after_close=1050)
+
     def test_manifest_writer_emits_rights_review_v2_with_explicit_scopes(self):
         manifest = json.loads(self.manifest)
         review = manifest["license_review"]
@@ -211,9 +298,7 @@ class TrainingRunTests(unittest.TestCase):
         job_bundle = _job(manifest_bytes)
 
         search = json.loads(
-            run_hyperparameter_search(
-                job_bundle, manifest_bytes, self.directory, [{"alpha": 1.0}]
-            )
+            run_hyperparameter_search(job_bundle, manifest_bytes, self.directory, [{"alpha": 1.0}])
         )
         comparison = json.loads(
             run_walk_forward_comparison(job_bundle, manifest_bytes, self.directory)
@@ -352,8 +437,9 @@ class TrainingRunTests(unittest.TestCase):
             ),
         )
         for name, operation, arguments in training_work:
-            with self.subTest(operation=name), self.assertRaisesRegex(
-                ValueError, "complete version 2 rights review"
+            with (
+                self.subTest(operation=name),
+                self.assertRaisesRegex(ValueError, "complete version 2 rights review"),
             ):
                 operation(*arguments)
 
@@ -388,9 +474,7 @@ class TrainingRunTests(unittest.TestCase):
         self.assertIs(loaded["license_review"]["redistribution_allowed"], False)
 
         manifest["license_review"]["personal_research_allowed"] = False
-        denied_bytes = (
-            json.dumps(manifest, sort_keys=True, separators=(",", ":")) + "\n"
-        ).encode()
+        denied_bytes = (json.dumps(manifest, sort_keys=True, separators=(",", ":")) + "\n").encode()
         with self.assertRaisesRegex(ValueError, "personal-research permission"):
             run_training_job(_job(denied_bytes), denied_bytes, self.directory)
 
@@ -429,9 +513,7 @@ class TrainingRunTests(unittest.TestCase):
                 self.assertEqual(
                     manifest_bytes,
                     (
-                        json.dumps(
-                            loaded, sort_keys=True, separators=(",", ":"), allow_nan=False
-                        )
+                        json.dumps(loaded, sort_keys=True, separators=(",", ":"), allow_nan=False)
                         + "\n"
                     ).encode("utf-8"),
                 )
@@ -462,8 +544,9 @@ class TrainingRunTests(unittest.TestCase):
             "https://app.tiingo.com/tos path",
             "https://app.tiingo.com/" + "a" * 2048,
         ):
-            with self.subTest(terms_url=terms_url), self.assertRaisesRegex(
-                ValueError, "HTTPS Tiingo URL"
+            with (
+                self.subTest(terms_url=terms_url),
+                self.assertRaisesRegex(ValueError, "HTTPS Tiingo URL"),
             ):
                 make_training_dataset_manifest(
                     self.directory,
@@ -501,6 +584,20 @@ class TrainingRunTests(unittest.TestCase):
             {"status": "unknown", "basis": "provider_publication_unverified"},
         )
         self.assertEqual(
+            result["feature_availability"],
+            {
+                "mode": "reconstructed_snapshot",
+                "signal_cutoff_minutes_after_close": 0,
+            },
+        )
+        self.assertEqual(
+            result["eligibility_availability"],
+            {
+                "mode": "reconstructed_snapshot",
+                "basis": "current_manifest_snapshot_unverified",
+            },
+        )
+        self.assertEqual(
             result["input_files_sha256"],
             {
                 name: hashlib.sha256((self.directory / name).read_bytes()).hexdigest()
@@ -532,9 +629,9 @@ class TrainingRunTests(unittest.TestCase):
             ),
             patch.object(adapter, "_get_corporate_actions", return_value={}),
         ):
-            adapter_license = adapter.get_daily(
-                sample.symbol, sample.session, sample.session
-            )[0].license
+            adapter_license = adapter.get_daily(sample.symbol, sample.session, sample.session)[
+                0
+            ].license
         split_session = sessions[208]
         bars = []
         for bar in raw_bars:
@@ -599,18 +696,14 @@ class TrainingRunTests(unittest.TestCase):
             _job(manifest, provider="alpaca"), manifest, self.directory
         )
         training, _ = _training_validation_partitions(job, loaded_bars, eligibility)
-        bars_by_session = {
-            bar.session: bar for bar in loaded_bars if bar.symbol == "AAA"
-        }
+        bars_by_session = {bar.session: bar for bar in loaded_bars if bar.symbol == "AAA"}
         signal_session, entry_session, exit_session = sessions[205], sessions[206], sessions[211]
         adjusted_target = (
             bars_by_session[exit_session].adjusted_open
             / bars_by_session[entry_session].adjusted_open
             - 1.0
         )
-        raw_target = (
-            bars_by_session[exit_session].open / bars_by_session[entry_session].open - 1.0
-        )
+        raw_target = bars_by_session[exit_session].open / bars_by_session[entry_session].open - 1.0
         actual_target = training.filter(
             (pl.col("session") == signal_session) & (pl.col("symbol") == "AAA")
         )["target"][0]
@@ -768,9 +861,7 @@ class TrainingRunTests(unittest.TestCase):
             redistribution_allowed=True,
         )
         with self.assertRaisesRegex(ValueError, "rights review provider"):
-            _load_training_inputs(
-                _job(mismatched_manifest), mismatched_manifest, self.directory
-            )
+            _load_training_inputs(_job(mismatched_manifest), mismatched_manifest, self.directory)
 
         pl.read_parquet(bars_path).with_columns(
             pl.lit('{"provider": NaN}', dtype=pl.String).alias("rights_review_json")
@@ -814,6 +905,18 @@ class TrainingRunTests(unittest.TestCase):
             job["dataset"]["provider"] = "synthetic"
             job["dataset"]["retrieval"] = SYNTHETIC_RETRIEVAL
             job_bundle = make_training_job_bundle(job)
+            forged_synthetic_manifest = json.loads(manifest)
+            forged_synthetic_manifest["files"]["observation_history.parquet"] = "f" * 64
+            forged_manifest_bytes = (
+                json.dumps(forged_synthetic_manifest, sort_keys=True, separators=(",", ":")) + "\n"
+            ).encode("utf-8")
+            forged_job = json.loads(job_bundle)
+            forged_job["dataset"]["manifest_sha256"] = hashlib.sha256(
+                forged_manifest_bytes
+            ).hexdigest()
+            forged_job_bundle = make_training_job_bundle(forged_job)
+            with self.assertRaisesRegex(ValueError, "synthetic datasets cannot include"):
+                _load_training_inputs(forged_job_bundle, forged_manifest_bytes, first_dir)
             source_revision = "c" * 40
             bundle, result_bytes = run_training_job(
                 job_bundle, manifest, first_dir, source_revision=source_revision
@@ -828,6 +931,14 @@ class TrainingRunTests(unittest.TestCase):
                     "status": "unavailable",
                     "basis": "synthetic_data_has_no_provider_availability",
                 },
+            )
+            self.assertEqual(
+                result["feature_availability"],
+                {"mode": "synthetic", "signal_cutoff_minutes_after_close": 0},
+            )
+            self.assertEqual(
+                result["eligibility_availability"],
+                {"mode": "synthetic", "basis": "synthetic_generated_eligibility"},
             )
             self.assertTrue(math.isfinite(result["validation_mse"]))
             self.assertGreater(result["train_rows"], 0)
@@ -857,9 +968,7 @@ class TrainingRunTests(unittest.TestCase):
             again_model, _ = load_model_bundle(again_bundle)
             self.assertEqual(bundle, again_bundle)
             self.assertEqual(result_bytes, again_result)
-            self.assertEqual(
-                result["model_bundle_sha256"], hashlib.sha256(bundle).hexdigest()
-            )
+            self.assertEqual(result["model_bundle_sha256"], hashlib.sha256(bundle).hexdigest())
             self.assertEqual(
                 again_result_data["model_bundle_sha256"],
                 hashlib.sha256(again_bundle).hexdigest(),
@@ -869,23 +978,19 @@ class TrainingRunTests(unittest.TestCase):
             training_job, _, bars, eligible_by_session = _load_training_inputs(
                 job_bundle, manifest, first_dir
             )
-            _, validation = _training_validation_partitions(
-                training_job, bars, eligible_by_session
-            )
+            _, validation = _training_validation_partitions(training_job, bars, eligible_by_session)
             validation_features = validation.select(FEATURE_COLUMNS)
             predictions = model.predict(validation_features)
             repeated_predictions = again_model.predict(validation_features)
             self.assertTrue(np.isfinite(predictions).all())
             self.assertTrue(np.isfinite(repeated_predictions).all())
             np.testing.assert_array_equal(predictions, repeated_predictions)
-            comparison = json.loads(
-                run_walk_forward_comparison(job_bundle, manifest, first_dir)
-            )
+            comparison = json.loads(run_walk_forward_comparison(job_bundle, manifest, first_dir))
             comparison_again = json.loads(
                 run_walk_forward_comparison(job_bundle, manifest, first_dir)
             )
             self.assertEqual(comparison, comparison_again)
-            self.assertEqual(comparison["format"], "quantlab-model-comparison-synthetic-v1")
+            self.assertEqual(comparison["format"], "quantlab-model-comparison-synthetic-v2")
             self.assertEqual(comparison["data_status"], "synthetic_only_not_market_evidence")
             self.assertNotIn("license_review", comparison)
             self.assertEqual(
@@ -896,7 +1001,7 @@ class TrainingRunTests(unittest.TestCase):
             search = json.loads(
                 run_hyperparameter_search(job_bundle, manifest, first_dir, [{"alpha": 1.0}])
             )
-            self.assertEqual(search["format"], "quantlab-hyperparameter-search-synthetic-v1")
+            self.assertEqual(search["format"], "quantlab-hyperparameter-search-synthetic-v2")
             self.assertEqual(search["data_status"], "synthetic_only_not_market_evidence")
             self.assertNotIn("license_review", search)
             self.assertEqual(
@@ -958,9 +1063,7 @@ class TrainingRunTests(unittest.TestCase):
             training_job, _, bars, eligible_by_session = _load_training_inputs(
                 job_bundle, manifest, directory
             )
-            _, validation = _training_validation_partitions(
-                training_job, bars, eligible_by_session
-            )
+            _, validation = _training_validation_partitions(training_job, bars, eligible_by_session)
             validation_features = validation.select(FEATURE_COLUMNS)
             first_predictions = first_model.predict(validation_features)
             second_predictions = second_model.predict(validation_features)
@@ -1048,7 +1151,7 @@ class TrainingRunTests(unittest.TestCase):
             _job(self.manifest), self.manifest, self.directory, [{"alpha": 1.0}]
         )
         result = json.loads(payload)
-        self.assertEqual(result["format"], "quantlab-hyperparameter-search-v1")
+        self.assertEqual(result["format"], "quantlab-hyperparameter-search-v2")
         self.assertEqual(result["job_id"], "training-run-test")
         self.assertEqual(result["seed"], 42)
         self.assertEqual(result["verification_status"], "unverified")
@@ -1074,9 +1177,7 @@ class TrainingRunTests(unittest.TestCase):
         with patch("quantlab_core.model_search.LightGBMRegressor") as model:
             model.return_value.predict.side_effect = lambda features: np.zeros(features.height)
             result = json.loads(
-                run_hyperparameter_search(
-                    job_bundle, self.manifest, self.directory, [settings]
-                )
+                run_hyperparameter_search(job_bundle, self.manifest, self.directory, [settings])
             )
 
         model.assert_called_once_with(**settings, seed=42)
@@ -1089,7 +1190,7 @@ class TrainingRunTests(unittest.TestCase):
         result = json.loads(
             run_walk_forward_comparison(_job(self.manifest), self.manifest, self.directory)
         )
-        self.assertEqual(result["format"], "quantlab-model-comparison-v2")
+        self.assertEqual(result["format"], "quantlab-model-comparison-v3")
         self.assertEqual(result["job_id"], "training-run-test")
         self.assertEqual(
             result["dataset_manifest_sha256"], hashlib.sha256(self.manifest).hexdigest()
@@ -1126,8 +1227,9 @@ class TrainingRunTests(unittest.TestCase):
             and "def run_quantlab_with_training_inputs" in "".join(candidate["source"])
         )
         helper = helper[
-            helper.index("def run_quantlab_with_training_inputs(") :
-            helper.index("\n\ntraining_job = json.loads(")
+            helper.index("def run_quantlab_with_training_inputs(") : helper.index(
+                "\n\ntraining_job = json.loads("
+            )
         ]
         cell = next(
             "".join(candidate["source"])
@@ -1210,9 +1312,7 @@ class TrainingRunTests(unittest.TestCase):
         self.assertGreater(len(model._coefficients), 0)
         self.assertEqual(metadata["validation_mse"], result["validation_mse"])
         self.assertEqual(result["job_id"], training_job["job_id"])
-        self.assertEqual(
-            recorded_checks, ["t058-training-export", "t058-training-output-archive"]
-        )
+        self.assertEqual(recorded_checks, ["t058-training-export", "t058-training-output-archive"])
         self.assertEqual(len(downloaded), 1)
         with zipfile.ZipFile(downloaded[0]) as archive:
             receipt = json.loads(archive.read("SHA256SUMS.json"))
@@ -1313,7 +1413,7 @@ class TrainingRunTests(unittest.TestCase):
 
         report_path = run_directory / "hyperparameter-search.json"
         report = json.loads(report_path.read_bytes())
-        self.assertEqual(report["format"], "quantlab-hyperparameter-search-v1")
+        self.assertEqual(report["format"], "quantlab-hyperparameter-search-v2")
         self.assertEqual(report["job_id"], training_job["job_id"])
         self.assertEqual(report["seed"], training_job["seed"])
         self.assertEqual(report["verification_status"], "unverified")

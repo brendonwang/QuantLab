@@ -11,7 +11,7 @@ import re
 import stat
 import tempfile
 from dataclasses import asdict, fields
-from datetime import date, datetime
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -19,7 +19,7 @@ from urllib.parse import urlsplit
 import numpy as np
 import polars as pl
 
-from .calendar import is_xnys_session, xnys_sessions
+from .calendar import is_xnys_session, next_xnys_session, xnys_sessions
 from .features import FEATURE_COLUMNS, build_point_in_time_features
 from .labels import five_session_forward_return
 from .lightgbm_regression import LightGBMRegressor
@@ -33,6 +33,12 @@ from .model_bundle import export_model_bundle, validate_source_revision
 from .model_evaluation import compare_walk_forward_predictions
 from .model_search import bounded_hyperparameter_search
 from .ridge import RidgeRegressor
+from .storage import (
+    _bar_content_sha256,
+    _bar_from_payload,
+    _bar_payload,
+    _tombstone_content_sha256,
+)
 from .strategies import momentum_baseline_predictions
 from .synthetic import synthetic_daily_bars
 from .temporal_split import purged_walk_forward_splits
@@ -122,6 +128,93 @@ _NUMERIC_DTYPES = {
     pl.Float64,
 }
 _ELIGIBILITY_SCHEMA = {"session": pl.Date, "symbols": pl.List(pl.String)}
+_OBSERVATION_HISTORY_FILE = "observation_history.parquet"
+_OBSERVATION_HISTORY_FORMAT = "quantlab-observation-history-v1"
+
+
+def write_observation_history(dataset_directory: str | Path, observations: Any) -> Path:
+    """Write an immutable full-observation sidecar for a training dataset.
+
+    Each observation is a mapping with symbol/session, UTC received_at,
+    content_sha256, and either a full ``bar`` or ``tombstone=True``. The
+    enclosing dataset manifest must be created after this file.
+    """
+    root = _data_directory(dataset_directory)
+    destination = root / _OBSERVATION_HISTORY_FILE
+    if destination.exists() or destination.is_symlink():
+        raise FileExistsError("observation history is immutable once written")
+    rows = []
+    for item in observations:
+        if not isinstance(item, dict):
+            raise ValueError("observation history entries must be mappings")
+        bar = item.get("bar")
+        tombstone = item.get("tombstone", False)
+        received = item.get("received_at", item.get("retrieved_at"))
+        if (
+            not isinstance(received, datetime)
+            or received.tzinfo is None
+            or received.utcoffset() is None
+        ):
+            raise ValueError("observation received_at must be timezone-aware")
+        if type(tombstone) is not bool or (bar is None) == (not tombstone):
+            raise ValueError("observation must contain a bar or be a tombstone")
+        if bar is not None and not isinstance(bar, DailyOHLCV):
+            raise ValueError("observation bar must be a full DailyOHLCV")
+        symbol = _symbol(item["symbol"])
+        session = item["session"]
+        digest = item["content_sha256"]
+        if tombstone:
+            if digest != _tombstone_content_sha256(symbol, session, received):
+                raise ValueError("tombstone content identity is invalid")
+        else:
+            if bar.retrieved_at is None or bar.retrieved_at.astimezone(
+                timezone.utc
+            ) != received.astimezone(timezone.utc):
+                raise ValueError("bar retrieved_at must match the captured received_at")
+            if digest != _bar_content_sha256(bar):
+                raise ValueError("observation content identity does not match its full bar")
+        rows.append(
+            {
+                "symbol": symbol,
+                "session": session,
+                "received_at": received.astimezone(timezone.utc),
+                "content_sha256": digest,
+                "tombstone": tombstone,
+                "bar_json": None
+                if tombstone
+                else json.dumps(_bar_payload(bar), sort_keys=True, separators=(",", ":")),
+            }
+        )
+    if not rows:
+        raise ValueError("observation history cannot be empty")
+    frame = pl.DataFrame(
+        rows,
+        schema={
+            "symbol": pl.String,
+            "session": pl.Date,
+            "received_at": pl.Datetime(time_unit="us", time_zone="UTC"),
+            "content_sha256": pl.String,
+            "tombstone": pl.Boolean,
+            "bar_json": pl.String,
+        },
+    )
+    with tempfile.NamedTemporaryFile(
+        dir=root, prefix=".observation-history-", delete=False
+    ) as handle:
+        temporary = Path(handle.name)
+    try:
+        frame.write_parquet(temporary)
+        os.link(temporary, destination)
+    finally:
+        temporary.unlink(missing_ok=True)
+    return destination
+
+
+def _dataset_file_hashes(root: Path) -> dict[str, str]:
+    names = ["bars.parquet", "eligibility.parquet"]
+    if (root / _OBSERVATION_HISTORY_FILE).exists():
+        names.append(_OBSERVATION_HISTORY_FILE)
+    return {name: _sha256_file(root / name) for name in names}
 
 
 def make_training_dataset_manifest(
@@ -141,7 +234,7 @@ def make_training_dataset_manifest(
     feed: str | None = None,
     availability_assumption: str | None = None,
 ) -> bytes:
-    """Create a manifest for bars.parquet and eligibility.parquet.
+    """Create a manifest for bars, eligibility, and optional observed history.
 
     The rights fields record a human review; they do not verify a provider plan.
     """
@@ -178,14 +271,13 @@ def make_training_dataset_manifest(
         derived_artifacts_allowed,
         cloud_processing_allowed,
     )
+    files = _dataset_file_hashes(root)
     manifest = {
         "format": _ALPACA_MANIFEST_FORMAT if provider_name == "alpaca" else _MANIFEST_FORMAT,
         "provider": provider.strip(),
         "eligibility_source": eligibility_source.strip(),
         "availability": availability,
-        "files": {
-            name: _sha256_file(root / name) for name in ("bars.parquet", "eligibility.parquet")
-        },
+        "files": files,
         "license_review": {
             "rights_review_version": _RIGHTS_REVIEW_VERSION,
             "provider_plan": provider_plan.strip(),
@@ -199,6 +291,11 @@ def make_training_dataset_manifest(
             "redistribution_allowed": redistribution_allowed,
         },
     }
+    if _OBSERVATION_HISTORY_FILE in files:
+        manifest["observation_history"] = {
+            "format": _OBSERVATION_HISTORY_FORMAT,
+            "file": _OBSERVATION_HISTORY_FILE,
+        }
     if provider_name == "alpaca":
         manifest["market_data"] = {"feed": feed, "adjustment": "all"}
     return _canonical_json(manifest)
@@ -231,9 +328,9 @@ def make_synthetic_training_dataset_manifest(
         raise ValueError("synthetic sessions must be unique XNYS dates")
     if any(
         (root / name).exists() or (root / name).is_symlink()
-        for name in ("bars.parquet", "eligibility.parquet")
+        for name in ("bars.parquet", "eligibility.parquet", _OBSERVATION_HISTORY_FILE)
     ):
-        raise FileExistsError("synthetic training dataset files already exist")
+        raise FileExistsError("synthetic training dataset or observation history already exists")
 
     bars = synthetic_daily_bars(tickers, dates, seed)
     bars_frame = pl.DataFrame(
@@ -275,9 +372,7 @@ def make_synthetic_training_dataset_manifest(
             "sessions": [day.isoformat() for day in dates],
             "eligibility_policy": "all_non_benchmark_symbols_each_session",
         },
-        "files": {
-            name: _sha256_file(root / name) for name in ("bars.parquet", "eligibility.parquet")
-        },
+        "files": _dataset_file_hashes(root),
     }
     return _canonical_json(manifest)
 
@@ -294,7 +389,10 @@ def run_training_job(
     job, manifest, bars, eligible_by_session = _load_training_inputs(
         job_bundle, dataset_manifest, dataset_directory
     )
-    training, validation = _training_validation_partitions(job, bars, eligible_by_session)
+    history = _load_observation_history(_data_directory(dataset_directory), manifest)
+    training, validation = _training_validation_partitions(
+        job, bars, eligible_by_session, observation_history=history
+    )
 
     training_features = training.select(FEATURE_COLUMNS)
     validation_features = validation.select(FEATURE_COLUMNS)
@@ -325,6 +423,8 @@ def run_training_job(
         "dataset_manifest_sha256": hashlib.sha256(dataset_manifest).hexdigest(),
         "input_files_sha256": manifest["files"],
         "availability": _manifest_availability(manifest),
+        "feature_availability": _feature_availability(manifest, job["dataset"]),
+        "eligibility_availability": _eligibility_availability(job["dataset"]),
     }
     return model_bundle, _canonical_json(result)
 
@@ -342,7 +442,10 @@ def run_hyperparameter_search(
     job, manifest, bars, eligible_by_session = _load_training_inputs(
         job_bundle, dataset_manifest, dataset_directory
     )
-    training, validation = _training_validation_partitions(job, bars, eligible_by_session)
+    history = _load_observation_history(_data_directory(dataset_directory), manifest)
+    training, validation = _training_validation_partitions(
+        job, bars, eligible_by_session, observation_history=history
+    )
     result = bounded_hyperparameter_search(
         training.select(FEATURE_COLUMNS),
         training["target"].to_numpy(),
@@ -354,9 +457,9 @@ def run_hyperparameter_search(
     )
     report = {
         "format": (
-            "quantlab-hyperparameter-search-synthetic-v1"
+            "quantlab-hyperparameter-search-synthetic-v2"
             if provider == "synthetic"
-            else "quantlab-hyperparameter-search-v1"
+            else "quantlab-hyperparameter-search-v2"
         ),
         "job_id": job["job_id"],
         "dataset_manifest_sha256": hashlib.sha256(dataset_manifest).hexdigest(),
@@ -367,6 +470,8 @@ def run_hyperparameter_search(
         "trials": [asdict(trial) for trial in result.trials],
         "verification_status": "unverified",
         "availability": _manifest_availability(manifest),
+        "feature_availability": _feature_availability(manifest, job["dataset"]),
+        "eligibility_availability": _eligibility_availability(job["dataset"]),
     }
     if provider == "synthetic":
         report["data_status"] = "synthetic_only_not_market_evidence"
@@ -379,6 +484,8 @@ def _training_validation_partitions(
     job: dict[str, Any],
     bars: tuple[DailyOHLCV, ...],
     eligible_by_session: dict[date, tuple[str, ...]],
+    *,
+    observation_history: tuple[dict[str, object], ...] | None = None,
 ) -> tuple[pl.DataFrame, pl.DataFrame]:
     """Apply run_training_job's common holdout, label-completeness, and split checks."""
     sessions = {bar.session for bar in bars}
@@ -400,14 +507,38 @@ def _training_validation_partitions(
         for session, symbols in eligible_by_session.items()
         if session <= final_label_session
     }
-    features = build_point_in_time_features(
-        bars, eligible_by_session, market_symbol=job["strategy"]["market_symbol"]
-    )
-    labeled = _labeled_development_features(bars, features, job)
     train_start = date.fromisoformat(split["train_start"])
     train_end = date.fromisoformat(split["train_end"])
     validation_start = date.fromisoformat(split["validation_start"])
     validation_end = date.fromisoformat(split["validation_end"])
+    kwargs = {}
+    if observation_history is not None:
+        signal_sessions = {
+            session
+            for session in sessions
+            if train_start <= session <= train_end or validation_start <= session <= validation_end
+        }
+        kwargs = {
+            "observation_history": observation_history,
+            "signal_cutoffs": _xnys_close_cutoffs(
+                signal_sessions,
+                minutes_after_close=data.get("signal_cutoff_minutes_after_close", 0),
+            ),
+        }
+    elif job["dataset"]["provider"].casefold() == "synthetic":
+        kwargs = {
+            "legacy_availability_status": "synthetic",
+            "legacy_availability_basis": "synthetic_generated_data_no_provider_availability",
+            "eligibility_availability_status": "synthetic",
+            "eligibility_availability_basis": "synthetic_generated_eligibility",
+        }
+    features = build_point_in_time_features(
+        bars,
+        eligible_by_session,
+        market_symbol=job["strategy"]["market_symbol"],
+        **kwargs,
+    )
+    labeled = _labeled_development_features(bars, features, job)
     expected_features = features.filter(
         pl.col("session").is_between(train_start, train_end)
         | pl.col("session").is_between(validation_start, validation_end)
@@ -447,10 +578,31 @@ def run_walk_forward_comparison(
     holdout_end = date.fromisoformat(data["holdout_end"])
     if any(session >= holdout_start for session in sessions):
         raise ValueError("training inputs must not contain final-holdout observations")
+    history = _load_observation_history(_data_directory(dataset_directory), manifest)
+    feature_kwargs = {}
+    if history is not None:
+        signal_sessions = {
+            session for session in sessions if development_start <= session <= development_end
+        }
+        feature_kwargs = {
+            "observation_history": history,
+            "signal_cutoffs": _xnys_close_cutoffs(
+                signal_sessions,
+                minutes_after_close=job["dataset"].get("signal_cutoff_minutes_after_close", 0),
+            ),
+        }
+    elif provider == "synthetic":
+        feature_kwargs = {
+            "legacy_availability_status": "synthetic",
+            "legacy_availability_basis": "synthetic_generated_data_no_provider_availability",
+            "eligibility_availability_status": "synthetic",
+            "eligibility_availability_basis": "synthetic_generated_eligibility",
+        }
     features = build_point_in_time_features(
         bars,
         eligible_by_session,
         market_symbol=job["strategy"]["market_symbol"],
+        **feature_kwargs,
     )
     labeled = _labeled_development_features(bars, features, job).filter(
         pl.col("session").is_between(development_start, development_end)
@@ -500,15 +652,17 @@ def run_walk_forward_comparison(
     report = asdict(compare_walk_forward_predictions(validation, predictions))
     payload = {
         "format": (
-            "quantlab-model-comparison-synthetic-v1"
+            "quantlab-model-comparison-synthetic-v2"
             if provider == "synthetic"
-            else "quantlab-model-comparison-v2"
+            else "quantlab-model-comparison-v3"
         ),
         "job_id": job["job_id"],
         "dataset_manifest_sha256": hashlib.sha256(dataset_manifest).hexdigest(),
         "input_files_sha256": manifest["files"],
         "report": report,
         "availability": _manifest_availability(manifest),
+        "feature_availability": _feature_availability(manifest, job["dataset"]),
+        "eligibility_availability": _eligibility_availability(job["dataset"]),
     }
     if provider == "synthetic":
         payload["data_status"] = "synthetic_only_not_market_evidence"
@@ -648,6 +802,135 @@ def _load_training_inputs(
         if bars != expected_bars or eligible_by_session != expected_eligibility:
             raise ValueError("synthetic training inputs do not match the declared generator")
     return job, manifest, bars, eligible_by_session
+
+
+def _load_observation_history(
+    root: Path, manifest: dict[str, Any]
+) -> tuple[dict[str, object], ...] | None:
+    """Load and content-verify an optional manifest-bound receipt history sidecar."""
+    if _OBSERVATION_HISTORY_FILE not in manifest["files"]:
+        return None
+    payload = _read_hashed_file(
+        root / _OBSERVATION_HISTORY_FILE, manifest["files"][_OBSERVATION_HISTORY_FILE]
+    )
+    try:
+        frame = pl.read_parquet(io.BytesIO(payload))
+    except Exception as exc:
+        raise ValueError("observation_history.parquet is invalid") from exc
+    expected = {
+        "symbol": pl.String,
+        "session": pl.Date,
+        "received_at": pl.Datetime(time_zone="UTC"),
+        "content_sha256": pl.String,
+        "tombstone": pl.Boolean,
+        "bar_json": pl.String,
+    }
+    if frame.schema != expected or frame.is_empty():
+        raise ValueError("observation_history.parquet schema is invalid")
+    output = []
+    seen = set()
+    for row in frame.iter_rows(named=True):
+        try:
+            symbol = _symbol(row["symbol"])
+            received = row["received_at"]
+            digest = row["content_sha256"]
+            tombstone = row["tombstone"]
+            if not isinstance(received, datetime) or received.tzinfo is None:
+                raise ValueError
+            if not isinstance(digest, str) or not _HEX.fullmatch(digest):
+                raise ValueError
+            if type(tombstone) is not bool:
+                raise ValueError
+            if tombstone:
+                if row["bar_json"] is not None:
+                    raise ValueError
+                if _tombstone_content_sha256(symbol, row["session"], received) != digest:
+                    raise ValueError
+                bar = None
+            else:
+                if not isinstance(row["bar_json"], str):
+                    raise ValueError
+                bar = _bar_from_payload(row["bar_json"])
+                if bar.symbol != symbol or bar.session != row["session"]:
+                    raise ValueError
+                if bar.retrieved_at is None or bar.retrieved_at.astimezone(
+                    timezone.utc
+                ) != received.astimezone(timezone.utc):
+                    raise ValueError
+                if _bar_content_sha256(bar) != digest:
+                    raise ValueError
+            identity = (symbol, row["session"], received, digest)
+            if identity in seen:
+                continue
+            seen.add(identity)
+            output.append(
+                {
+                    "symbol": symbol,
+                    "session": row["session"],
+                    "received_at": received.astimezone(timezone.utc),
+                    "content_sha256": digest,
+                    "tombstone": tombstone,
+                    "bar": bar,
+                }
+            )
+        except (TypeError, ValueError, KeyError) as exc:
+            raise ValueError("observation_history.parquet contains an invalid observation") from exc
+    return tuple(output)
+
+
+def _feature_availability(manifest: dict[str, Any], dataset: dict[str, Any]) -> dict[str, Any]:
+    """Bind the feature availability claim to validated dataset provenance."""
+    provider = dataset["provider"]
+    if provider == "synthetic":
+        mode = "synthetic"
+    elif _OBSERVATION_HISTORY_FILE in manifest["files"]:
+        mode = "observed_receipt"
+    else:
+        mode = "reconstructed_snapshot"
+    result = {
+        "mode": mode,
+        "signal_cutoff_minutes_after_close": dataset.get("signal_cutoff_minutes_after_close", 0),
+    }
+    if mode == "observed_receipt":
+        result["history_sha256"] = manifest["files"][_OBSERVATION_HISTORY_FILE]
+    return result
+
+
+def _eligibility_availability(dataset: dict[str, Any]) -> dict[str, str]:
+    if dataset["provider"] == "synthetic":
+        return {"mode": "synthetic", "basis": "synthetic_generated_eligibility"}
+    return {
+        "mode": "reconstructed_snapshot",
+        "basis": "current_manifest_snapshot_unverified",
+    }
+
+
+def _xnys_close_cutoffs(
+    sessions: set[date], *, minutes_after_close: int = 0
+) -> dict[date, datetime]:
+    """Use official UTC XNYS close plus an explicit configured delay."""
+    if type(minutes_after_close) is not int or not 0 <= minutes_after_close <= 1440:
+        raise ValueError("signal cutoff minutes after close must be an integer from 0 to 1440")
+    import exchange_calendars as xcals
+
+    schedule = xcals.get_calendar("XNYS").schedule
+    result = {}
+    for session in sessions:
+        try:
+            close = schedule.loc[session.isoformat(), "close"]
+        except KeyError as exc:
+            raise ValueError("signal cutoff requested for non-XNYS session") from exc
+        cutoff = close.to_pydatetime().astimezone(timezone.utc) + timedelta(
+            minutes=minutes_after_close
+        )
+        next_session = next_xnys_session(session)
+        next_open = schedule.loc[next_session.isoformat(), "open"].to_pydatetime()
+        if cutoff >= next_open:
+            raise ValueError(
+                "signal cutoff must precede the next XNYS open to preserve next-open labels"
+            )
+        result[session] = cutoff
+    return result
 
 
 def _labeled_development_features(
@@ -813,6 +1096,8 @@ def _load_dataset_manifest(
         if "availability" in manifest:
             _validate_availability(manifest["availability"], provider, synthetic=True)
         _validate_manifest_file_hashes(manifest["files"])
+        if _OBSERVATION_HISTORY_FILE in manifest["files"]:
+            raise ValueError("synthetic datasets cannot include provider observation history")
         return manifest
     expected_fields = {
         "format",
@@ -825,7 +1110,7 @@ def _load_dataset_manifest(
         expected_fields.add("market_data")
     if (
         not isinstance(manifest, dict)
-        or set(manifest) - expected_fields - {"availability"}
+        or set(manifest) - expected_fields - {"availability", "observation_history"}
         or not expected_fields <= set(manifest)
     ):
         raise ValueError("dataset manifest fields are invalid")
@@ -852,6 +1137,7 @@ def _load_dataset_manifest(
         ):
             raise ValueError("Alpaca training requires a matching feed and adjustment=all manifest")
     _validate_manifest_file_hashes(manifest["files"])
+    _validate_observation_history_descriptor(manifest)
     review = manifest["license_review"]
     if not isinstance(review, dict):
         raise ValueError("dataset license review fields are invalid")
@@ -885,10 +1171,29 @@ def _load_dataset_manifest(
 def _validate_manifest_file_hashes(files: Any) -> None:
     if (
         not isinstance(files, dict)
-        or set(files) != {"bars.parquet", "eligibility.parquet"}
+        or set(files)
+        not in (
+            {"bars.parquet", "eligibility.parquet"},
+            {"bars.parquet", "eligibility.parquet", _OBSERVATION_HISTORY_FILE},
+        )
         or any(not isinstance(value, str) or not _HEX.fullmatch(value) for value in files.values())
     ):
         raise ValueError("dataset manifest source or file digests are invalid")
+
+
+def _validate_observation_history_descriptor(manifest: dict[str, Any]) -> None:
+    has_file = _OBSERVATION_HISTORY_FILE in manifest["files"]
+    descriptor = manifest.get("observation_history")
+    if not has_file and descriptor is None:
+        return
+    if (
+        not has_file
+        or not isinstance(descriptor, dict)
+        or set(descriptor) != {"format", "file"}
+        or descriptor["format"] != _OBSERVATION_HISTORY_FORMAT
+        or descriptor["file"] != _OBSERVATION_HISTORY_FILE
+    ):
+        raise ValueError("observation history manifest descriptor is invalid")
 
 
 def _validate_terms_review(
@@ -966,9 +1271,7 @@ def _short_description(value: Any, name: str) -> None:
 
 def _validate_provider_plan(provider: str, provider_plan: Any) -> None:
     _short_description(provider_plan, "provider_plan")
-    if provider == "tiingo" and re.search(
-        r"\b(starter|trial)\b", provider_plan, re.IGNORECASE
-    ):
+    if provider == "tiingo" and re.search(r"\b(starter|trial)\b", provider_plan, re.IGNORECASE):
         raise ValueError("Tiingo Starter/trial plans are not supported for training manifests")
 
 
