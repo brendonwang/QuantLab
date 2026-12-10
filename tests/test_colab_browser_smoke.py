@@ -3,9 +3,12 @@ import importlib.util
 import io
 import json
 import os
+import signal
 import socket
 import subprocess
+import sys
 import tempfile
+import time
 import unittest
 import zipfile
 from dataclasses import asdict, replace
@@ -1698,6 +1701,95 @@ class ColabBrowserSmokeTests(unittest.TestCase):
             self.assertIs(SMOKE.process_signal.getsignal(signum), previous_handler)
             self.assertTrue(run_directory.exists())
             self.assertTrue(data_dir.exists())
+
+    @unittest.skipUnless(os.name == "posix", "requires POSIX process groups")
+    def test_t042_managed_sigterm_waits_for_starter_then_stops_and_exits(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            events = root / "events"
+            release = root / "release"
+            starter_pid = root / "starter.pid"
+            service_cli = root / "quantlab"
+            service_cli.write_text(
+                "#!/usr/bin/env python3\n"
+                "import os, pathlib, sys, time\n"
+                f"events = pathlib.Path({str(events)!r})\n"
+                f"release = pathlib.Path({str(release)!r})\n"
+                "action = sys.argv[1]\n"
+                "if action == 'start':\n"
+                f" pathlib.Path({str(starter_pid)!r}).write_text(str(os.getpid()))\n"
+                " events.write_text('start-running\\n')\n"
+                " deadline = time.monotonic() + 10\n"
+                " while not release.exists() and time.monotonic() < deadline: time.sleep(0.01)\n"
+                " if not release.exists(): sys.exit(2)\n"
+                " with events.open('a') as f: f.write('start-terminal\\n')\n"
+                "elif action == 'stop':\n"
+                " with events.open('a') as f: f.write('stop\\n')\n"
+                "else:\n"
+                " with events.open('a') as f: f.write('status\\n')\n"
+                " print('stopped')\n"
+                " sys.exit(1)\n",
+                encoding="utf-8",
+            )
+            service_cli.chmod(0o755)
+            harness = root / "harness.py"
+            harness.write_text(
+                "import importlib.util, pathlib, sys\n"
+                f"script = pathlib.Path({str(SCRIPT)!r})\n"
+                "spec = importlib.util.spec_from_file_location('smoke', script)\n"
+                "smoke = importlib.util.module_from_spec(spec); spec.loader.exec_module(smoke)\n"
+                "smoke.validate_external_service = lambda *args: None\n"
+                "try:\n"
+                " smoke.run_t042_packaged_service_lifecycle(\n"
+                f"  {str(service_cli)!r}, source_revision='3'*40, base_url='http://127.0.0.1:8765',\n"
+                f"  data_dir=pathlib.Path({str(root / 'data')!r}),\n"
+                f"  run_directory=pathlib.Path({str(root / 'run')!r}), env={{}},\n"
+                f"  log_path=pathlib.Path({str(root / 'service.log')!r}),\n"
+                "  acceptance=lambda: None)\n"
+                "except KeyboardInterrupt:\n"
+                " sys.exit(23)\n"
+                "sys.exit(0)\n",
+                encoding="utf-8",
+            )
+            proc = subprocess.Popen(
+                [sys.executable, str(harness)],
+                cwd=SCRIPT.parents[1],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.PIPE,
+                text=True,
+                start_new_session=True,
+            )
+            try:
+                self.assertEqual(os.getpgid(proc.pid), proc.pid)
+                deadline = time.monotonic() + 5
+                while not events.exists() and time.monotonic() < deadline:
+                    if proc.poll() is not None:
+                        self.fail(f"lifecycle exited before starter began: {proc.stderr.read()}")
+                    time.sleep(0.01)
+                self.assertTrue(events.exists(), "fake starter did not begin")
+                starter = int(starter_pid.read_text(encoding="ascii"))
+                self.assertNotEqual(os.getpgid(starter), proc.pid)
+                os.killpg(proc.pid, signal.SIGTERM)
+                release.touch()
+                self.assertEqual(proc.wait(timeout=5), 23, proc.stderr.read())
+                self.assertEqual(
+                    events.read_text(encoding="utf-8").splitlines(),
+                    ["start-running", "start-terminal", "stop", "status"],
+                )
+                with self.assertRaises(ProcessLookupError):
+                    os.kill(starter, 0)
+            finally:
+                release.touch(exist_ok=True)
+                if proc.poll() is None:
+                    self.assertEqual(os.getpgid(proc.pid), proc.pid)
+                    try:
+                        proc.wait(timeout=5)
+                    except subprocess.TimeoutExpired:
+                        self.assertEqual(os.getpgid(proc.pid), proc.pid)
+                        os.killpg(proc.pid, signal.SIGKILL)
+                        proc.wait(timeout=5)
+                proc.stderr.close()
 
     def test_t042_packaged_restart_defers_signal_until_starter_exits(self):
         signum = SMOKE.process_signal.SIGINT
