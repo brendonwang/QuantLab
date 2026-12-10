@@ -1448,6 +1448,113 @@ class ColabBrowserSmokeTests(unittest.TestCase):
             self.assertFalse(data_dir.is_relative_to(service_cli.parent.parent.resolve()))
             self.assertFalse(home_dir.is_relative_to(service_cli.parent.parent.resolve()))
 
+    def test_t042_service_cli_timeout_terminates_and_reaps_only_its_session(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            log_path = Path(temporary) / "service.log"
+            process = SimpleNamespace(pid=4321)
+            process.wait = unittest.mock.Mock(
+                side_effect=[
+                    subprocess.TimeoutExpired(["quantlab", "stop"], 1),
+                    None,
+                    None,
+                ]
+            )
+            kill_calls = []
+
+            def killpg(pgid, signum):
+                kill_calls.append((pgid, signum))
+                raise ProcessLookupError
+
+            with (
+                patch.object(SMOKE.subprocess, "Popen", return_value=process) as popen,
+                patch.object(SMOKE.os, "killpg", side_effect=killpg),
+                patch.object(SMOKE, "T042_SERVICE_COMMAND_TIMEOUT_SECONDS", 1),
+                self.assertRaises(subprocess.TimeoutExpired),
+            ):
+                SMOKE.run_packaged_service_cli(
+                    "/temporary/QuantLab/scripts/quantlab",
+                    "stop",
+                    env={},
+                    log_path=log_path,
+                    start_new_session=True,
+                )
+
+            self.assertTrue(popen.call_args.kwargs["start_new_session"])
+            self.assertEqual(
+                kill_calls,
+                [
+                    (4321, SMOKE.process_signal.SIGTERM),
+                    (4321, 0),
+                    (4321, SMOKE.process_signal.SIGKILL),
+                ],
+            )
+            self.assertEqual(process.wait.call_args.kwargs["timeout"], 3)
+
+    def test_t042_status_timeout_kills_disposable_child_process_group(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            service_cli = root / "quantlab"
+            child_pid_file = root / "child.pid"
+            service_pid_file = root / "service.pid"
+            child_group_file = root / "child.pgrp"
+            child_code = (
+                "import os, signal, time; "
+                f"open({str(child_group_file)!r}, 'w').write(str(os.getpgrp())); "
+                "signal.signal(signal.SIGTERM, signal.SIG_IGN); "
+                "time.sleep(60)"
+            )
+            service_cli.write_text(
+                f"#!{sys.executable}\n"
+                "import subprocess, sys, time\n"
+                f"child = subprocess.Popen([sys.executable, '-c', {child_code!r}])\n"
+                f"open({str(child_pid_file)!r}, 'w').write(str(child.pid))\n"
+                f"open({str(service_pid_file)!r}, 'w').write(str(__import__('os').getpid()))\n"
+                "time.sleep(60)\n",
+                encoding="utf-8",
+            )
+            service_cli.chmod(0o755)
+            original_killpg = os.killpg
+            kill_calls = []
+
+            def killpg(pgid, signum):
+                kill_calls.append((pgid, signum))
+                return original_killpg(pgid, signum)
+
+            with (
+                patch.object(SMOKE, "T042_SERVICE_COMMAND_TIMEOUT_SECONDS", 0.3),
+                patch.object(SMOKE, "T042_SERVICE_COMMAND_TERM_GRACE_SECONDS", 0.1),
+                patch.object(SMOKE, "T042_SERVICE_COMMAND_REAP_TIMEOUT_SECONDS", 1),
+                patch.object(SMOKE.os, "killpg", side_effect=killpg),
+                self.assertRaises(subprocess.TimeoutExpired),
+            ):
+                SMOKE.run_t042_packaged_status(
+                    str(service_cli), env=os.environ.copy(), log_path=root / "log"
+                )
+
+            child_pid = int(child_pid_file.read_text(encoding="ascii"))
+            service_pid = int(service_pid_file.read_text(encoding="ascii"))
+            self.assertTrue(child_pid > 0)
+            self.assertEqual(child_group_file.read_text(encoding="ascii"), str(service_pid))
+            self.assertEqual(kill_calls[0], (service_pid, SMOKE.process_signal.SIGTERM))
+            self.assertEqual(kill_calls[-1], (service_pid, SMOKE.process_signal.SIGKILL))
+
+    def test_t042_status_preserves_stopped_output_and_nonzero_contract(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            service_cli = Path(temporary) / "quantlab"
+            service_cli.write_text(
+                "#!/bin/sh\nprintf 'stopped\\n'\nexit 1\n", encoding="utf-8"
+            )
+            service_cli.chmod(0o755)
+
+            result = SMOKE.run_t042_packaged_status(
+                str(service_cli),
+                env=os.environ.copy(),
+                log_path=Path(temporary) / "log",
+            )
+
+            self.assertEqual(result.returncode, 1)
+            self.assertEqual(result.stdout.strip(), "stopped")
+
     def test_t042_packaged_environment_and_lifecycle_are_sanitized_and_ordered(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -1502,7 +1609,7 @@ class ColabBrowserSmokeTests(unittest.TestCase):
             with (
                 patch.object(SMOKE, "run_packaged_service_cli", side_effect=run_cli),
                 patch.object(SMOKE, "validate_external_service", side_effect=validate),
-                patch.object(SMOKE.subprocess, "run", side_effect=status),
+                patch.object(SMOKE, "run_t042_packaged_status", side_effect=status),
             ):
                 result = SMOKE.run_t042_packaged_service_lifecycle(
                     "/temporary/QuantLab/scripts/quantlab",
@@ -1626,7 +1733,7 @@ class ColabBrowserSmokeTests(unittest.TestCase):
                 with (
                     patch.object(SMOKE, "run_packaged_service_cli", side_effect=run_cli),
                     patch.object(SMOKE, "validate_external_service", side_effect=validate),
-                    patch.object(SMOKE.subprocess, "run", side_effect=status),
+                    patch.object(SMOKE, "run_t042_packaged_status", side_effect=status),
                     self.assertRaises(RuntimeError) as caught,
                 ):
                     SMOKE.run_t042_packaged_service_lifecycle(
@@ -1672,8 +1779,19 @@ class ColabBrowserSmokeTests(unittest.TestCase):
                 events.append("status")
                 return SimpleNamespace(returncode=1, stdout="stopped\n")
 
+            def popen(command, **kwargs):
+                result = run(command, **kwargs)
+                return SimpleNamespace(pid=4321, wait=lambda timeout: result.returncode)
+
             with (
-                patch.object(SMOKE.subprocess, "run", side_effect=run),
+                patch.object(SMOKE.subprocess, "Popen", side_effect=popen),
+                patch.object(
+                    SMOKE,
+                    "run_t042_packaged_status",
+                    side_effect=lambda service_cli, **kwargs: run(
+                        [service_cli, "status"], start_new_session=True, **kwargs
+                    ),
+                ),
                 patch.object(SMOKE, "validate_external_service") as validate,
                 self.assertRaises(KeyboardInterrupt),
             ):
@@ -1825,6 +1943,10 @@ class ColabBrowserSmokeTests(unittest.TestCase):
                 events.append("status")
                 return SimpleNamespace(returncode=1, stdout="stopped\n")
 
+            def popen(command, **kwargs):
+                result = run(command, **kwargs)
+                return SimpleNamespace(pid=4321, wait=lambda timeout: result.returncode)
+
             def acceptance():
                 events.append("acceptance")
                 return SMOKE.restart_smoke_api(
@@ -1836,7 +1958,14 @@ class ColabBrowserSmokeTests(unittest.TestCase):
                 )
 
             with (
-                patch.object(SMOKE.subprocess, "run", side_effect=run),
+                patch.object(SMOKE.subprocess, "Popen", side_effect=popen),
+                patch.object(
+                    SMOKE,
+                    "run_t042_packaged_status",
+                    side_effect=lambda service_cli, **kwargs: run(
+                        [service_cli, "status"], start_new_session=True, **kwargs
+                    ),
+                ),
                 patch.object(SMOKE, "validate_external_service") as validate,
                 patch.object(SMOKE, "urlopen") as urlopen,
                 self.assertRaises(KeyboardInterrupt),
@@ -1907,6 +2036,10 @@ class ColabBrowserSmokeTests(unittest.TestCase):
                 events.append("status")
                 return SimpleNamespace(returncode=1, stdout="stopped\n")
 
+            def popen(command, **kwargs):
+                result = run(command, **kwargs)
+                return SimpleNamespace(pid=4321, wait=lambda timeout: result.returncode)
+
             def acceptance():
                 events.append("acceptance")
                 return SMOKE.restart_smoke_api(
@@ -1918,7 +2051,14 @@ class ColabBrowserSmokeTests(unittest.TestCase):
                 )
 
             with (
-                patch.object(SMOKE.subprocess, "run", side_effect=run),
+                patch.object(SMOKE.subprocess, "Popen", side_effect=popen),
+                patch.object(
+                    SMOKE,
+                    "run_t042_packaged_status",
+                    side_effect=lambda service_cli, **kwargs: run(
+                        [service_cli, "status"], start_new_session=True, **kwargs
+                    ),
+                ),
                 patch.object(SMOKE, "validate_external_service") as validate,
                 patch.object(SMOKE, "urlopen") as urlopen,
                 self.assertRaises(KeyboardInterrupt),
@@ -1986,7 +2126,7 @@ class ColabBrowserSmokeTests(unittest.TestCase):
                     "validate_external_service",
                     return_value=None,
                 ),
-                patch.object(SMOKE.subprocess, "run", side_effect=status),
+                patch.object(SMOKE, "run_t042_packaged_status", side_effect=status),
                 self.assertRaises(RuntimeError) as caught,
             ):
                 SMOKE.run_t042_packaged_service_lifecycle(
@@ -2026,7 +2166,7 @@ class ColabBrowserSmokeTests(unittest.TestCase):
             with (
                 patch.object(SMOKE, "run_packaged_service_cli", side_effect=run_cli),
                 patch.object(SMOKE, "validate_external_service", return_value=None),
-                patch.object(SMOKE.subprocess, "run", side_effect=status),
+                patch.object(SMOKE, "run_t042_packaged_status", side_effect=status),
                 self.assertRaisesRegex(RuntimeError, "did not report stopped") as caught,
             ):
                 SMOKE.run_t042_packaged_service_lifecycle(
@@ -2068,7 +2208,7 @@ class ColabBrowserSmokeTests(unittest.TestCase):
                 with (
                     patch.object(SMOKE, "run_packaged_service_cli", side_effect=run_cli),
                     patch.object(SMOKE, "validate_external_service", return_value=None),
-                    patch.object(SMOKE.subprocess, "run", side_effect=status),
+                    patch.object(SMOKE, "run_t042_packaged_status", side_effect=status),
                     self.assertRaisesRegex(KeyboardInterrupt, str(signum)),
                 ):
                     SMOKE.run_t042_packaged_service_lifecycle(
@@ -2113,7 +2253,7 @@ class ColabBrowserSmokeTests(unittest.TestCase):
                 with (
                     patch.object(SMOKE, "run_packaged_service_cli", side_effect=run_cli),
                     patch.object(SMOKE, "validate_external_service", return_value=None),
-                    patch.object(SMOKE.subprocess, "run", side_effect=status),
+                    patch.object(SMOKE, "run_t042_packaged_status", side_effect=status),
                     self.assertRaisesRegex(KeyboardInterrupt, str(signum)),
                 ):
                     SMOKE.run_t042_packaged_service_lifecycle(
@@ -2174,7 +2314,7 @@ class ColabBrowserSmokeTests(unittest.TestCase):
                 patch.object(SMOKE.process_signal, "signal", side_effect=signal),
                 patch.object(SMOKE, "run_packaged_service_cli", side_effect=run_cli),
                 patch.object(SMOKE, "validate_external_service", return_value=None),
-                patch.object(SMOKE.subprocess, "run", side_effect=status),
+                patch.object(SMOKE, "run_t042_packaged_status", side_effect=status),
                 self.assertRaisesRegex(KeyboardInterrupt, str(signum)),
             ):
                 SMOKE.run_t042_packaged_service_lifecycle(
@@ -2253,7 +2393,7 @@ class ColabBrowserSmokeTests(unittest.TestCase):
             with (
                 patch.object(SMOKE, "run_packaged_service_cli", side_effect=run_cli),
                 patch.object(SMOKE, "validate_external_service", return_value=None),
-                patch.object(SMOKE.subprocess, "run", side_effect=status),
+                patch.object(SMOKE, "run_t042_packaged_status", side_effect=status),
                 patch.object(SMOKE.shutil, "rmtree", side_effect=rmtree),
                 self.assertRaisesRegex(KeyboardInterrupt, str(signum)) as caught,
             ):

@@ -314,8 +314,8 @@ def run_t042_packaged_command_with_deferred_signals(command):
     install({signum: defer_interrupt for signum in signals})
     start_error = None
     try:
-        # shortcut: wait without a timeout because the CLI can detach before PID registration;
-        # add supervised cancellation only after it exposes a safe pre-registration boundary.
+        # Defer cancellation only while the bounded, isolated CLI command runs;
+        # the lifecycle then stops and verifies the service before cleanup.
         result = command()
     except BaseException as error:
         start_error = error
@@ -359,17 +359,21 @@ def restart_smoke_api(
         restarted = None
         for action in ("stop", "start"):
             command = [service_cli, action]
-            with log_path.open("ab") as log:
-                log.write(f"$ {shlex.join(command)}\n".encode())
-                log.flush()
-
-                def run_command():
-                    options = (
-                        {"start_new_session": True}
-                        if managed_t042_packaged
-                        else {}
+            if managed_t042_packaged:
+                result = run_t042_packaged_command_with_deferred_signals(
+                    lambda: run_packaged_service_cli(
+                        service_cli,
+                        action,
+                        env=service_env,
+                        log_path=log_path,
+                        start_new_session=True,
                     )
-                    return subprocess.run(
+                )
+            else:
+                with log_path.open("ab") as log:
+                    log.write(f"$ {shlex.join(command)}\n".encode())
+                    log.flush()
+                    result = subprocess.run(
                         command,
                         cwd=ROOT,
                         env=service_env,
@@ -377,14 +381,7 @@ def restart_smoke_api(
                         stdout=log,
                         stderr=subprocess.STDOUT,
                         check=False,
-                        **options,
                     )
-
-                result = (
-                    run_t042_packaged_command_with_deferred_signals(run_command)
-                    if managed_t042_packaged
-                    else run_command()
-                )
             if result.returncode != 0:
                 raise RuntimeError(
                     f"Packaged QuantLab {action} command failed; see {log_path}."
@@ -3655,6 +3652,47 @@ def validate_external_service(
     validate_external_diagnostics(diagnostics, data_dir, source_revision)
 
 
+T042_SERVICE_COMMAND_TIMEOUT_SECONDS = 30
+T042_SERVICE_COMMAND_TERM_GRACE_SECONDS = 3
+T042_SERVICE_COMMAND_REAP_TIMEOUT_SECONDS = 3
+
+
+def _terminate_t042_service_command(process) -> None:
+    """Stop only the isolated CLI process group after a bounded T042 timeout."""
+    try:
+        os.killpg(process.pid, process_signal.SIGTERM)
+    except ProcessLookupError:
+        pass
+
+    deadline = time.monotonic() + T042_SERVICE_COMMAND_TERM_GRACE_SECONDS
+    while time.monotonic() < deadline:
+        try:
+            process.wait(timeout=0)
+        except subprocess.TimeoutExpired:
+            pass
+        try:
+            os.killpg(process.pid, 0)
+        except ProcessLookupError:
+            break
+        time.sleep(min(0.05, max(0, deadline - time.monotonic())))
+
+    # The group ID is the new-session PID created for this CLI invocation, so
+    # escalation cannot target the user's shell, browser, or another process.
+    try:
+        os.killpg(process.pid, process_signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    try:
+        if getattr(process, "stdout", None) is not None:
+            process.communicate(timeout=T042_SERVICE_COMMAND_REAP_TIMEOUT_SECONDS)
+        else:
+            process.wait(timeout=T042_SERVICE_COMMAND_REAP_TIMEOUT_SECONDS)
+    except subprocess.TimeoutExpired as error:
+        raise RuntimeError(
+            "Timed out while reaping the isolated T042 service command."
+        ) from error
+
+
 def run_packaged_service_cli(
     service_cli: str,
     action: str,
@@ -3662,24 +3700,72 @@ def run_packaged_service_cli(
     env: dict[str, str],
     log_path: Path,
     start_new_session: bool = False,
-) -> None:
+    capture_output: bool = False,
+    check: bool = True,
+) -> subprocess.CompletedProcess:
     command = [service_cli, action]
     with log_path.open("ab") as log:
         log.write(f"$ {shlex.join(command)}\n".encode())
         log.flush()
-        options = {"start_new_session": True} if start_new_session else {}
-        result = subprocess.run(
-            command,
-            cwd=ROOT,
-            env=env,
-            stdin=subprocess.DEVNULL,
-            stdout=log,
-            stderr=subprocess.STDOUT,
-            check=False,
-            **options,
-        )
-    if result.returncode != 0:
+        if start_new_session:
+            capture = tempfile.TemporaryFile() if capture_output else None
+            try:
+                process = subprocess.Popen(
+                    command,
+                    cwd=ROOT,
+                    env=env,
+                    stdin=subprocess.DEVNULL,
+                    stdout=capture if capture_output else log,
+                    stderr=subprocess.STDOUT,
+                    start_new_session=True,
+                )
+                try:
+                    returncode = process.wait(timeout=T042_SERVICE_COMMAND_TIMEOUT_SECONDS)
+                except subprocess.TimeoutExpired as timeout_error:
+                    try:
+                        _terminate_t042_service_command(process)
+                    except BaseException as cleanup_error:
+                        raise RuntimeError(
+                            f"Packaged QuantLab {action} command timed out and could not be "
+                            f"fully reaped; see {log_path}."
+                        ) from cleanup_error
+                    raise subprocess.TimeoutExpired(
+                        command, T042_SERVICE_COMMAND_TIMEOUT_SECONDS
+                    ) from timeout_error
+                stdout = None
+                if capture is not None:
+                    capture.seek(0)
+                    stdout = capture.read().decode("utf-8", errors="replace")
+                    log.write(stdout.encode())
+                result = subprocess.CompletedProcess(command, returncode, stdout=stdout)
+            finally:
+                if capture is not None:
+                    capture.close()
+        else:
+            result = subprocess.run(
+                command,
+                cwd=ROOT,
+                env=env,
+                stdin=subprocess.DEVNULL,
+                stdout=log,
+                stderr=subprocess.STDOUT,
+                check=False,
+            )
+    if check and result.returncode != 0:
         raise RuntimeError(f"Packaged QuantLab {action} command failed; see {log_path}.")
+    return result
+
+
+def run_t042_packaged_status(service_cli: str, *, env: dict[str, str], log_path: Path):
+    return run_packaged_service_cli(
+        service_cli,
+        "status",
+        env=env,
+        log_path=log_path,
+        start_new_session=True,
+        capture_output=True,
+        check=False,
+    )
 
 
 def prepare_t042_packaged_directories(run_directory: Path, app_root: Path) -> tuple[Path, Path]:
@@ -3804,15 +3890,10 @@ def run_t042_packaged_service_lifecycle(
             except BaseException as error:
                 cleanup_errors.append(error)
             try:
-                status = subprocess.run(
-                    [service_cli, "status"],
-                    cwd=ROOT,
+                status = run_t042_packaged_status(
+                    service_cli,
                     env=env,
-                    stdin=subprocess.DEVNULL,
-                    capture_output=True,
-                    text=True,
-                    check=False,
-                    start_new_session=True,
+                    log_path=log_path,
                 )
                 if status.returncode != 1 or status.stdout.strip() != "stopped":
                     raise RuntimeError("Packaged QuantLab service did not report stopped status.")
