@@ -10,15 +10,20 @@ from pathlib import Path
 from unittest.mock import patch
 
 from quantlab_core import (
+    FEATURE_COLUMNS,
     LedgerEntry,
     OptimizerDiagnostics,
     RebalanceEvent,
     SimulatedOrderFill,
     average_daily_dollar_volume,
+    make_synthetic_training_dataset_manifest,
+    make_training_job_bundle,
     next_xnys_session,
+    run_training_job,
     synthetic_daily_bars,
     xnys_sessions,
 )
+from quantlab_core.training_job import SYNTHETIC_RETRIEVAL
 
 SPEC = importlib.util.spec_from_file_location(
     "colab_workflows", Path(__file__).resolve().parents[1] / "scripts" / "colab_workflows.py"
@@ -1476,6 +1481,217 @@ class ColabWorkflowValidationTests(unittest.TestCase):
 
             self.assertFalse(target.exists())
             self.assertTrue(symlink.is_symlink())
+
+
+class HoldoutCliTests(unittest.TestCase):
+    def test_cli_runs_synthetic_holdout_manifest_and_score_end_to_end(self):
+        sessions = xnys_sessions(date(2022, 1, 3), date(2025, 12, 31))[:400]
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            training_data = root / "training-data"
+            holdout_data = root / "holdout-data"
+            training_data.mkdir()
+            holdout_data.mkdir()
+            training_manifest = make_synthetic_training_dataset_manifest(
+                training_data, symbols=("AAA", "SPY"), sessions=sessions[:337], seed=9
+            )
+            job = {
+                "format": "quantlab-training-job-v1",
+                "job_id": "holdout-cli-test",
+                "strategy": {"name": "momentum_baseline", "market_symbol": "SPY"},
+                "features": list(FEATURE_COLUMNS),
+                "target": {
+                    "name": "absolute_five_session_open_to_open_return",
+                    "horizon_sessions": 5,
+                    "entry": "next_open",
+                    "exit": "open_after_five_sessions",
+                },
+                "dataset": {
+                    "provider": "synthetic",
+                    "manifest_sha256": hashlib.sha256(training_manifest).hexdigest(),
+                    "retrieval": SYNTHETIC_RETRIEVAL,
+                    "development_start": sessions[0].isoformat(),
+                    "development_end": sessions[337].isoformat(),
+                    "holdout_start": sessions[338].isoformat(),
+                    "holdout_end": sessions[370].isoformat(),
+                },
+                "split": {
+                    "train_start": sessions[205].isoformat(),
+                    "train_end": sessions[270].isoformat(),
+                    "validation_start": sessions[282].isoformat(),
+                    "validation_end": sessions[330].isoformat(),
+                    "purge_sessions": 6,
+                },
+                "seed": 42,
+                "model": {"type": "ridge", "alpha": 1.0},
+                "output_schema": {
+                    "format": "quantlab-training-result-v1",
+                    "required": [
+                        "job_id", "model_type", "settings", "train_rows", "validation_rows",
+                        "validation_mse", "model_bundle_sha256", "dataset_manifest_sha256",
+                        "input_files_sha256",
+                    ],
+                },
+            }
+            job_bundle = make_training_job_bundle(job)
+            model_bundle, training_result = run_training_job(
+                job_bundle,
+                training_manifest,
+                training_data,
+                source_revision="c" * 40,
+            )
+            holdout_manifest = make_synthetic_training_dataset_manifest(
+                holdout_data, symbols=("AAA", "SPY"), sessions=sessions[120:377], seed=9
+            )
+            input_files = {
+                "training-job.json": job_bundle,
+                "training-manifest.json": training_manifest,
+                "training-result.json": training_result,
+                "model.qmodel": model_bundle,
+                "holdout-manifest.json": holdout_manifest,
+            }
+            for name, content in input_files.items():
+                (root / name).write_bytes(content)
+
+            snapshot_path = root / "holdout-snapshot.json"
+            created = WORKFLOWS.main(
+                [
+                    "create-holdout-snapshot",
+                    "--training-job", str(root / "training-job.json"),
+                    "--training-dataset-manifest", str(root / "training-manifest.json"),
+                    "--training-result", str(root / "training-result.json"),
+                    "--model-bundle", str(root / "model.qmodel"),
+                    "--holdout-dataset-manifest", str(root / "holdout-manifest.json"),
+                    "--output", str(snapshot_path),
+                ]
+            )
+            self.assertEqual(created, 0)
+            snapshot = snapshot_path.read_bytes()
+            report_path = root / "holdout-report.json"
+            scored = WORKFLOWS.main(
+                [
+                    "score-frozen-holdout",
+                    "--training-job", str(root / "training-job.json"),
+                    "--training-dataset-manifest", str(root / "training-manifest.json"),
+                    "--training-result", str(root / "training-result.json"),
+                    "--model-bundle", str(root / "model.qmodel"),
+                    "--holdout-dataset-manifest", str(root / "holdout-manifest.json"),
+                    "--snapshot-manifest", str(snapshot_path),
+                    "--holdout-data-directory", str(holdout_data),
+                    "--output", str(report_path),
+                ]
+            )
+            self.assertEqual(scored, 0)
+            report = json.loads(report_path.read_bytes())
+            self.assertEqual(
+                report["holdout_snapshot_sha256"], hashlib.sha256(snapshot).hexdigest()
+            )
+            self.assertEqual(report["data_status"], "synthetic_only_not_market_evidence")
+            self.assertEqual(report["evaluation_status"], "exploratory")
+            self.assertEqual(report["verification_status"], "unverified")
+            self.assertFalse(report["one_shot_guarantee"])
+
+    def test_create_snapshot_cli_binds_input_bytes_and_never_overwrites(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            names = (
+                "training-job.json",
+                "training-manifest.json",
+                "training-result.json",
+                "model.qmodel",
+                "holdout-manifest.json",
+            )
+            paths = [root / name for name in names]
+            inputs = [f"input-{index}".encode() for index in range(len(paths))]
+            for path, contents in zip(paths, inputs):
+                path.write_bytes(contents)
+            destination = root / "snapshot.json"
+            args = WORKFLOWS._parser().parse_args(
+                [
+                    "create-holdout-snapshot",
+                    "--training-job", str(paths[0]),
+                    "--training-dataset-manifest", str(paths[1]),
+                    "--training-result", str(paths[2]),
+                    "--model-bundle", str(paths[3]),
+                    "--holdout-dataset-manifest", str(paths[4]),
+                    "--output", str(destination),
+                ]
+            )
+            snapshot = b'{"verification_status":"unverified"}\n'
+            with patch.object(
+                WORKFLOWS, "make_holdout_snapshot_manifest", return_value=snapshot
+            ) as make:
+                result = WORKFLOWS.create_holdout_snapshot(args)
+            make.assert_called_once_with(*inputs)
+            self.assertEqual(destination.read_bytes(), snapshot)
+            self.assertEqual(
+                result["snapshot_manifest_sha256"], hashlib.sha256(snapshot).hexdigest()
+            )
+            self.assertEqual(result["evaluation_status"], "exploratory")
+            self.assertEqual(result["verification_status"], "unverified")
+            self.assertFalse(result["one_shot_guarantee"])
+            with self.assertRaises(FileExistsError):
+                WORKFLOWS.create_holdout_snapshot(args)
+            self.assertEqual(destination.read_bytes(), snapshot)
+
+    def test_failed_atomic_publish_leaves_no_partial_output_or_stage_file(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            destination = root / "snapshot.json"
+            with patch.object(WORKFLOWS.os, "link", side_effect=OSError("publish interrupted")):
+                with self.assertRaisesRegex(OSError, "publish interrupted"):
+                    WORKFLOWS._write_new_artifact(destination, b"complete manifest")
+            self.assertFalse(destination.exists())
+            self.assertEqual(list(root.iterdir()), [])
+
+    def test_score_cli_requires_unverified_report_and_does_not_clobber(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            input_paths = [root / f"input-{index}.json" for index in range(7)]
+            for index, path in enumerate(input_paths):
+                path.write_bytes(f"input-{index}".encode())
+            output = root / "report.json"
+            args = WORKFLOWS._parser().parse_args(
+                [
+                    "score-frozen-holdout",
+                    "--training-job", str(input_paths[0]),
+                    "--training-dataset-manifest", str(input_paths[1]),
+                    "--training-result", str(input_paths[2]),
+                    "--model-bundle", str(input_paths[3]),
+                    "--holdout-dataset-manifest", str(input_paths[4]),
+                    "--snapshot-manifest", str(input_paths[5]),
+                    "--holdout-data-directory", str(root),
+                    "--output", str(output),
+                ]
+            )
+            report = (
+                b'{"evaluation_status":"exploratory",'
+                b'"verification_status":"unverified","one_shot_guarantee":false}\n'
+            )
+            snapshot_bytes = input_paths[5].read_bytes()
+
+            def score_and_change_snapshot(*args):
+                input_paths[5].write_bytes(b"changed after scoring began")
+                return report
+
+            with patch.object(
+                WORKFLOWS, "evaluate_frozen_holdout", side_effect=score_and_change_snapshot
+            ) as score:
+                result = WORKFLOWS.score_frozen_holdout(args)
+            score.assert_called_once_with(
+                snapshot_bytes,
+                *[path.read_bytes() for path in input_paths[:5]],
+                root,
+            )
+            self.assertEqual(output.read_bytes(), report)
+            self.assertEqual(result["report_sha256"], hashlib.sha256(report).hexdigest())
+            self.assertEqual(
+                result["snapshot_manifest_sha256"], hashlib.sha256(snapshot_bytes).hexdigest()
+            )
+            self.assertFalse(result["one_shot_guarantee"])
+            with self.assertRaises(FileExistsError):
+                WORKFLOWS.score_frozen_holdout(args)
+            self.assertEqual(output.read_bytes(), report)
 
 
 if __name__ == "__main__":

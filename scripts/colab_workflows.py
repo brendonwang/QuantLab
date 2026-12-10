@@ -7,6 +7,7 @@ import argparse
 import hashlib
 import json
 import math
+import os
 import re
 import stat
 import subprocess
@@ -46,6 +47,10 @@ from quantlab_core import (
     run_walk_forward_comparison,
     synthetic_daily_bars,
     xnys_sessions,
+)
+from quantlab_core.holdout_evaluation import (
+    evaluate_frozen_holdout,
+    make_holdout_snapshot_manifest,
 )
 from quantlab_core.training_job import SYNTHETIC_RETRIEVAL
 from quantlab_core.training_run import _load_dataset_manifest
@@ -741,6 +746,87 @@ def synthetic_model_comparison(args: argparse.Namespace) -> dict[str, Any]:
     return {"result": result, "comparison": comparison, "output_directory": str(destination)}
 
 
+def create_holdout_snapshot(args: argparse.Namespace) -> dict[str, Any]:
+    """Bind immutable training and holdout inputs into a frozen snapshot manifest."""
+    _validate_new_artifact_target(args.output)
+    snapshot = make_holdout_snapshot_manifest(
+        _read(args.training_job),
+        _read(args.training_dataset_manifest),
+        _read(args.training_result),
+        _read(args.model_bundle),
+        _read(args.holdout_dataset_manifest),
+    )
+    _write_new_artifact(args.output, snapshot)
+    return {
+        "snapshot_manifest": str(args.output),
+        "snapshot_manifest_sha256": hashlib.sha256(snapshot).hexdigest(),
+        "evaluation_status": "exploratory",
+        "verification_status": "unverified",
+        "one_shot_guarantee": False,
+    }
+
+
+def score_frozen_holdout(args: argparse.Namespace) -> dict[str, Any]:
+    """Score a saved model against the explicitly bound holdout snapshot."""
+    _validate_new_artifact_target(args.output)
+    snapshot_manifest = _read(args.snapshot_manifest)
+    report = evaluate_frozen_holdout(
+        snapshot_manifest,
+        _read(args.training_job),
+        _read(args.training_dataset_manifest),
+        _read(args.training_result),
+        _read(args.model_bundle),
+        _read(args.holdout_dataset_manifest),
+        args.holdout_data_directory,
+    )
+    # Validate the returned payload before persisting it; the core scorer owns
+    # the schema and rights validation for every supplied input.
+    payload = _load_json(report)
+    if (
+        payload.get("evaluation_status") != "exploratory"
+        or payload.get("verification_status") != "unverified"
+        or payload.get("one_shot_guarantee") is not False
+    ):
+        raise ValueError("holdout report must remain explicitly exploratory and unverified")
+    _write_new_artifact(args.output, report)
+    return {
+        "report": str(args.output),
+        "report_sha256": hashlib.sha256(report).hexdigest(),
+        "snapshot_manifest_sha256": hashlib.sha256(snapshot_manifest).hexdigest(),
+        "evaluation_status": payload["evaluation_status"],
+        "verification_status": payload["verification_status"],
+        "one_shot_guarantee": payload["one_shot_guarantee"],
+    }
+
+
+def _write_new_artifact(path: Path, payload: bytes) -> None:
+    _validate_new_artifact_target(path)
+    descriptor, staged_name = tempfile.mkstemp(
+        dir=path.parent, prefix=f".{path.name}.", suffix=".staged"
+    )
+    staged_path = Path(staged_name)
+    try:
+        with os.fdopen(descriptor, "wb") as stream:
+            stream.write(payload)
+            stream.flush()
+            os.fsync(stream.fileno())
+        # Same-directory hard-link publication is atomic and create-only: a
+        # destination that appeared after preflight is never replaced.
+        os.link(staged_path, path)
+    finally:
+        staged_path.unlink(missing_ok=True)
+
+
+def _validate_new_artifact_target(path: Path) -> None:
+    if not path.is_absolute() or not path.name or path.name in {".", ".."}:
+        raise ValueError("output path must be absolute")
+    parent = path.parent
+    if not parent.is_dir() or parent.is_symlink():
+        raise ValueError("output parent must be an existing, non-symlink directory")
+    if path.exists() or path.is_symlink():
+        raise FileExistsError(path)
+
+
 def _validate_search(
     report: dict[str, Any],
     candidates: Any,
@@ -1138,12 +1224,30 @@ def _parser() -> argparse.ArgumentParser:
     synthetic = commands.add_parser("synthetic-model-comparison")
     synthetic.add_argument("--output-directory", type=Path, required=True)
     synthetic.add_argument("--source-revision", required=True)
+
+    holdout_manifest = commands.add_parser("create-holdout-snapshot")
+    _add_holdout_artifact_inputs(holdout_manifest)
+    holdout_manifest.add_argument("--output", type=Path, required=True)
+
+    holdout_score = commands.add_parser("score-frozen-holdout")
+    _add_holdout_artifact_inputs(holdout_score)
+    holdout_score.add_argument("--snapshot-manifest", type=Path, required=True)
+    holdout_score.add_argument("--holdout-data-directory", type=Path, required=True)
+    holdout_score.add_argument("--output", type=Path, required=True)
     return parser
 
 
 def _add_job_inputs(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--job-bundle", type=Path, required=True)
     parser.add_argument("--dataset-manifest", type=Path, required=True)
+
+
+def _add_holdout_artifact_inputs(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--training-job", type=Path, required=True)
+    parser.add_argument("--training-dataset-manifest", type=Path, required=True)
+    parser.add_argument("--training-result", type=Path, required=True)
+    parser.add_argument("--model-bundle", type=Path, required=True)
+    parser.add_argument("--holdout-dataset-manifest", type=Path, required=True)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -1155,6 +1259,8 @@ def main(argv: list[str] | None = None) -> int:
         "search": search,
         "synthetic-backtest": synthetic_backtest,
         "synthetic-model-comparison": synthetic_model_comparison,
+        "create-holdout-snapshot": create_holdout_snapshot,
+        "score-frozen-holdout": score_frozen_holdout,
     }
     result = handlers[args.command](args)
     if args.command != "synthetic-backtest":
