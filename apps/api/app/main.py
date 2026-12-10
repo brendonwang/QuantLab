@@ -31,7 +31,7 @@ from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictStr, ValidationError, model_validator
 from quantlab_core import (
     DEFAULT_ETF_ELIGIBILITY_SOURCE,
     DEFAULT_ETF_UNIVERSE_ID,
@@ -1016,8 +1016,15 @@ class ModelComparisonEnvelope(BaseModel):
     job_id: str = Field(min_length=1, max_length=128, pattern=r"^[A-Za-z0-9._-]+$")
     dataset_manifest_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
     input_files_sha256: dict[str, str]
+    availability: dict[str, StrictStr] | None = None
     license_review: ModelComparisonLicenseReview
     report: ModelComparisonReport
+
+    @model_validator(mode="after")
+    def reject_null_availability(self):
+        if "availability" in self.model_fields_set and self.availability is None:
+            raise ValueError("availability must be an object when provided")
+        return self
 
     @model_validator(mode="after")
     def validate_input_hashes(self):
@@ -1037,7 +1044,14 @@ class SyntheticModelComparisonEnvelope(BaseModel):
     job_id: str = Field(min_length=1, max_length=128, pattern=r"^[A-Za-z0-9._-]+$")
     dataset_manifest_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
     input_files_sha256: dict[str, str]
+    availability: dict[str, StrictStr] | None = None
     report: ModelComparisonReport
+
+    @model_validator(mode="after")
+    def reject_null_availability(self):
+        if "availability" in self.model_fields_set and self.availability is None:
+            raise ValueError("availability must be an object when provided")
+        return self
 
     @model_validator(mode="after")
     def validate_input_hashes(self):
@@ -8155,7 +8169,10 @@ def _model_comparison_path(artifact_id: str) -> Path:
 
 def _model_comparison_artifact_id(report: ModelComparisonImportEnvelope) -> str:
     canonical = json.dumps(
-        report.model_dump(mode="json"), sort_keys=True, separators=(",", ":"), allow_nan=False
+        report.model_dump(mode="json", exclude_unset=True),
+        sort_keys=True,
+        separators=(",", ":"),
+        allow_nan=False,
     ).encode("utf-8")
     return hashlib.sha256(canonical).hexdigest()
 
@@ -8280,6 +8297,24 @@ async def import_model_comparison(request: Request, session: Session = Depends(g
         raise HTTPException(
             status_code=422, detail="model comparison file hashes do not match manifest"
         )
+    if "availability" in manifest and "availability" not in report.model_fields_set:
+        raise HTTPException(
+            status_code=422,
+            detail="model comparison availability is required by manifest",
+        )
+    if "availability" in report.model_fields_set:
+        expected_availability = manifest.get(
+            "availability",
+            {
+                "status": "unknown",
+                "basis": "legacy_manifest_without_declaration",
+            },
+        )
+        if report.availability != expected_availability:
+            raise HTTPException(
+                status_code=422,
+                detail="model comparison availability does not match manifest",
+            )
     if not is_synthetic_report:
         report_review = report.license_review.model_dump(mode="json")
         if (
@@ -8311,7 +8346,7 @@ async def import_model_comparison(request: Request, session: Session = Depends(g
                 or _model_comparison_artifact_id(existing.report) != artifact_id
             ):
                 raise ValueError("stored content hash does not match")
-            return existing.model_dump(mode="json")
+            return existing.model_dump(mode="json", exclude_unset=True)
         except (OSError, ValueError):
             raise HTTPException(
                 status_code=500, detail="stored model comparison is invalid"
@@ -8323,7 +8358,10 @@ async def import_model_comparison(request: Request, session: Session = Depends(g
         report=report,
     )
     serialized = json.dumps(
-        imported.model_dump(mode="json"), sort_keys=True, separators=(",", ":"), allow_nan=False
+        imported.model_dump(mode="json", exclude_unset=True),
+        sort_keys=True,
+        separators=(",", ":"),
+        allow_nan=False,
     ).encode("utf-8")
     directory = destination.parent
     directory.mkdir(parents=True, exist_ok=True)
@@ -8341,7 +8379,7 @@ async def import_model_comparison(request: Request, session: Session = Depends(g
         if temporary_path is not None:
             temporary_path.unlink(missing_ok=True)
         raise HTTPException(status_code=500, detail="could not persist model comparison") from None
-    return imported.model_dump(mode="json")
+    return imported.model_dump(mode="json", exclude_unset=True)
 
 
 @app.get("/api/model-comparisons")
@@ -8363,7 +8401,10 @@ def list_model_comparisons(session: Session = Depends(get_session)):
         rights_status = _model_comparison_rights_status(session, item)
         if rights_status in {"affirmative", "synthetic_only_not_market_evidence"}:
             visible.append(
-                {**item.model_dump(mode="json"), "rights_status": rights_status}
+                {
+                    **item.model_dump(mode="json", exclude_unset=True),
+                    "rights_status": rights_status,
+                }
             )
         else:
             visible.append(

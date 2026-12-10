@@ -1543,6 +1543,10 @@ class ApiTest(unittest.TestCase):
             data_status="synthetic_only_not_market_evidence",
             dataset_manifest_sha256=registered.json()["sha256"],
             input_files_sha256=manifest["files"],
+            availability={
+                "status": "unknown",
+                "basis": "legacy_manifest_without_declaration",
+            },
         )
         del payload["license_review"]
         imported = self.client.post("/api/model-comparisons/import", json=payload)
@@ -1550,6 +1554,7 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(
             imported.json()["report"]["data_status"], "synthetic_only_not_market_evidence"
         )
+        self.assertEqual(imported.json()["report"]["availability"], payload["availability"])
         listed = self.client.get("/api/model-comparisons")
         self.assertEqual(listed.status_code, 200, listed.text)
         self.assertEqual(
@@ -1571,6 +1576,52 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(
             self.client.post("/api/model-comparisons/import", json=mismatched).status_code, 422
         )
+        mismatched_availability = dict(
+            payload,
+            availability={
+                "status": "unavailable",
+                "basis": "synthetic_data_has_no_provider_availability",
+            },
+        )
+        self.assertEqual(
+            self.client.post(
+                "/api/model-comparisons/import", json=mismatched_availability
+            ).status_code,
+            422,
+        )
+        null_availability = dict(payload, availability=None)
+        self.assertEqual(
+            self.client.post("/api/model-comparisons/import", json=null_availability).status_code,
+            422,
+        )
+        legacy_payload = dict(payload)
+        legacy_payload.pop("availability")
+        legacy_import = self.client.post("/api/model-comparisons/import", json=legacy_payload)
+        self.assertEqual(legacy_import.status_code, 201, legacy_import.text)
+        expected_legacy_id = hashlib.sha256(
+            json.dumps(
+                legacy_payload, sort_keys=True, separators=(",", ":"), allow_nan=False
+            ).encode("utf-8")
+        ).hexdigest()
+        self.assertEqual(legacy_import.json()["artifact_id"], expected_legacy_id)
+        self.assertNotIn("availability", legacy_import.json()["report"])
+        duplicate_legacy = self.client.post(
+            "/api/model-comparisons/import", json=legacy_payload
+        )
+        self.assertEqual(duplicate_legacy.status_code, 201, duplicate_legacy.text)
+        self.assertEqual(duplicate_legacy.json(), legacy_import.json())
+        legacy_list_item = next(
+            item
+            for item in self.client.get("/api/model-comparisons").json()["reports"]
+            if item["artifact_id"] == expected_legacy_id
+        )
+        self.assertNotIn("availability", legacy_list_item["report"])
+        legacy_path = (
+            Path(self.temp_dir.name)
+            / "reports"
+            / f"model-comparison-{expected_legacy_id}.json"
+        )
+        self.assertNotIn("availability", json.loads(legacy_path.read_bytes())["report"])
         forged_rights = dict(payload, license_review=self._dataset_manifest()["license_review"])
         self.assertEqual(
             self.client.post("/api/model-comparisons/import", json=forged_rights).status_code, 422
@@ -1620,6 +1671,32 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(missing.status_code, 200, missing.text)
         self.assertEqual(missing.json()["reports"][0]["rights_status"], "incomplete")
         self.assertIsNone(missing.json()["reports"][0]["report"])
+
+    def test_synthetic_comparison_requires_availability_declared_by_manifest(self):
+        manifest = self._synthetic_dataset_manifest()
+        manifest["availability"] = {
+            "status": "unavailable",
+            "basis": "synthetic_data_has_no_provider_availability",
+        }
+        registered = self.client.post("/api/training-dataset-manifests", json=manifest)
+        self.assertEqual(registered.status_code, 201, registered.text)
+        payload = _model_comparison_payload()
+        payload.update(
+            format="quantlab-model-comparison-synthetic-v1",
+            data_status="synthetic_only_not_market_evidence",
+            dataset_manifest_sha256=registered.json()["sha256"],
+            input_files_sha256=manifest["files"],
+        )
+        payload.pop("license_review")
+
+        missing = self.client.post("/api/model-comparisons/import", json=payload)
+        self.assertEqual(missing.status_code, 422, missing.text)
+        payload["availability"] = manifest["availability"]
+        imported = self.client.post("/api/model-comparisons/import", json=payload)
+        self.assertEqual(imported.status_code, 201, imported.text)
+        self.assertEqual(
+            imported.json()["report"]["availability"], manifest["availability"]
+        )
 
     def test_synthetic_job_registration_requires_exact_registered_manifest(self):
         manifest = self._synthetic_dataset_manifest()
@@ -1817,7 +1894,11 @@ class ApiTest(unittest.TestCase):
         report_path = Path(self.temp_dir.name) / "reports" / f"model-comparison-{artifact_id}.json"
         report_path.parent.mkdir(parents=True, exist_ok=True)
         report_path.write_text(
-            json.dumps(stored.model_dump(mode="json"), sort_keys=True, separators=(",", ":"))
+            json.dumps(
+                stored.model_dump(mode="json", exclude_unset=True),
+                sort_keys=True,
+                separators=(",", ":"),
+            )
         )
 
         current_manifest = self._dataset_manifest_v2()
@@ -2708,10 +2789,21 @@ class ApiTest(unittest.TestCase):
         payload = _model_comparison_payload()
         manifest = self._dataset_manifest_v2()
         manifest["license_review"]["local_visualization_allowed"] = True
+        manifest["availability"] = {
+            "status": "unknown",
+            "basis": "provider_publication_unverified",
+        }
         registered = self.client.post("/api/training-dataset-manifests", json=manifest)
         payload["dataset_manifest_sha256"] = registered.json()["sha256"]
         payload["input_files_sha256"] = manifest["files"]
         payload["license_review"] = manifest["license_review"]
+        payload["availability"] = manifest["availability"]
+        missing_availability = dict(payload)
+        missing_availability.pop("availability")
+        missing = self.client.post(
+            "/api/model-comparisons/import", json=missing_availability
+        )
+        self.assertEqual(missing.status_code, 422, missing.text)
         imported = self.client.post("/api/model-comparisons/import", json=payload)
         self.assertEqual(imported.status_code, 201)
         result = imported.json()
@@ -2719,6 +2811,7 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(result["report"]["report"]["verification_status"], "unverified")
         self.assertIs(result["report"]["license_review"]["cloud_processing_allowed"], True)
         self.assertEqual(result["report"]["license_review"], manifest["license_review"])
+        self.assertEqual(result["report"]["availability"], manifest["availability"])
         report_path = (
             Path(self.temp_dir.name)
             / "reports"
