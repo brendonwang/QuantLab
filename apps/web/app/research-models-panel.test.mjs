@@ -263,15 +263,14 @@ test("comparison metrics require affirmative provider rights while synthetic dia
     job_id: "fixture-job",
     dataset_manifest_sha256: "a".repeat(64),
     input_files_sha256: { "bars.parquet": "b".repeat(64), "eligibility.parquet": "c".repeat(64) },
+    availability: format === "quantlab-model-comparison-synthetic-v1" ? { status: "unavailable", basis: "synthetic_data_has_no_provider_availability" } : { status: "unknown", basis: "provider_publication_unverified" },
     ...(format === "quantlab-model-comparison-synthetic-v1" ? { data_status: "synthetic_only_not_market_evidence" } : { license_review: licenseReview }),
     report: {
       target: "absolute_five_session_open_to_open_return", verification_status: "unverified", baseline_model: "momentum_baseline",
-      models: [{
-        model: "momentum_baseline", sample_count: 5, pooled_mse: mse, pooled_mae: mse,
-        best_fold_mse: mse, median_fold_mse: mse, worst_fold_mse: mse, fold_mse_range: 0,
-        pooled_mse_delta_vs_momentum_baseline: 0,
-        folds: [{ fold: 1, validation_start: "2024-01-02", validation_end: "2024-01-08", sample_count: 5, mse, mae: mse, mse_delta_vs_momentum_baseline: 0 }],
-      }],
+      models: [
+        { model: "momentum_baseline", sample_count: 5, pooled_mse: mse, pooled_mae: mse, best_fold_mse: mse, median_fold_mse: mse, worst_fold_mse: mse, fold_mse_range: 0, pooled_mse_delta_vs_momentum_baseline: 0, folds: [{ fold: 1, validation_start: "2024-01-02", validation_end: "2024-01-08", sample_count: 5, mse, mae: mse, mse_delta_vs_momentum_baseline: 0 }] },
+        { model: "ridge", sample_count: 5, pooled_mse: mse + 0.1, pooled_mae: mse + 0.1, best_fold_mse: mse + 0.1, median_fold_mse: mse + 0.1, worst_fold_mse: mse + 0.1, fold_mse_range: 0, pooled_mse_delta_vs_momentum_baseline: 0.1, folds: [{ fold: 1, validation_start: "2024-01-02", validation_end: "2024-01-08", sample_count: 5, mse: mse + 0.1, mae: mse + 0.1, mse_delta_vs_momentum_baseline: 0.1 }] },
+      ],
     },
   });
   const render = createPanelRenderer({
@@ -297,6 +296,17 @@ test("comparison metrics require affirmative provider rights while synthetic dia
   assert.match(html, /pooled MSE: 0\.222222/);
   assert.match(html, /pooled MSE: 0\.333333/);
   assert.match(html, /Generated synthetic report · diagnostics only · not market evidence/);
+  assert.match(html, /Paired walk-forward comparison table/);
+  assert.match(html, /BASELINE MSE/);
+  assert.match(html, /CANDIDATE MSE/);
+  assert.match(html, /Each candidate fold uses the same dates and observations as the baseline fold/);
+  assert.match(html, /final holdout is not evaluated by this report/);
+  assert.match(html, /Comparison provenance/);
+  assert.match(html, /Dataset manifest SHA-256/);
+  assert.match(html, /bars\.parquet/);
+  assert.match(html, /Availability: unavailable · synthetic data has no provider availability/);
+  assert.match(html, /Availability: unknown · provider publication unverified/);
+  assert.match(html, /Source revision and execution are not independently verified/);
 });
 
 test("empty and oversized model bundles are rejected before import", () => {

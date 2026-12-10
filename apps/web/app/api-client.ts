@@ -161,8 +161,8 @@ export type ModelComparisonLicenseReviewV2 = {
 };
 export type ModelComparisonLicenseReview = ModelComparisonLicenseReviewV1 | ModelComparisonLicenseReviewV2;
 export type ModelComparisonMetrics = { target: string; verification_status: "unverified"; baseline_model: string; models: ModelComparisonSummary[] };
-export type ModelComparisonEnvelope = { format: "quantlab-model-comparison-v2"; job_id: string; dataset_manifest_sha256: string; input_files_sha256: Record<string, string>; license_review: ModelComparisonLicenseReview; report: ModelComparisonMetrics };
-export type SyntheticModelComparisonEnvelope = { format: "quantlab-model-comparison-synthetic-v1"; data_status: "synthetic_only_not_market_evidence"; job_id: string; dataset_manifest_sha256: string; input_files_sha256: Record<string, string>; report: ModelComparisonMetrics };
+export type ModelComparisonEnvelope = { format: "quantlab-model-comparison-v2"; job_id: string; dataset_manifest_sha256: string; input_files_sha256: Record<string, string>; availability?: TrainingManifestAvailability; license_review: ModelComparisonLicenseReview; report: ModelComparisonMetrics };
+export type SyntheticModelComparisonEnvelope = { format: "quantlab-model-comparison-synthetic-v1"; data_status: "synthetic_only_not_market_evidence"; job_id: string; dataset_manifest_sha256: string; input_files_sha256: Record<string, string>; availability?: SyntheticTrainingAvailability; report: ModelComparisonMetrics };
 export type ImportedModelComparison = { artifact_id: string; imported_at: string; rights_status?: RightsDisplayStatus; report: ModelComparisonEnvelope | SyntheticModelComparisonEnvelope | null };
 export type TrainingDatasetManifest =
   | { format: "quantlab-training-dataset-v2"; provider: "tiingo"; eligibility_source: string; availability?: ProviderTrainingAvailability; files: Record<"bars.parquet" | "eligibility.parquet", string>; license_review: ModelComparisonLicenseReview }
