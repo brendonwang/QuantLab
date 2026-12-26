@@ -1336,11 +1336,12 @@ def run_registered_ridge_backtest(
         or saved_config.get("min_cash_weight") != 0.25
     ):
         raise RuntimeError("UI model strategy selection did not persist the registered model.")
-    strategy = exercise_strategy_ui_lifecycle(page, strategy)
     if saved_config != {**strategy_config, "model_artifact_id": model_id}:
         raise RuntimeError("Persisted model strategy differs from the submitted configuration.")
+    strategy = exercise_strategy_ui_lifecycle(page, strategy)
+    # Backtesting uses the edited duplicate, including its changed eligibility source.
+    saved_config = dict(strategy["config"])
     # Browser JSON drops integral decimals. The backtest hashes normalized floats.
-    saved_config = dict(saved_config)
     for key in ("threshold", "risk_aversion", "turnover_penalty"):
         saved_config[key] = float(saved_config[key])
     strategy_config_sha256 = hashlib.sha256(

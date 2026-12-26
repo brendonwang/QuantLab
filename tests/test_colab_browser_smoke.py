@@ -2453,6 +2453,10 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         self.assertIn("validate_model_dataset_lineage(", source)
         self.assertIn('"availability_policy": "reconstructed_assumption"', focused_flow)
         self.assertIn('"signal_cutoff_time": "19:00"', focused_flow)
+        self.assertLess(
+            focused_flow.index("strategy = exercise_strategy_ui_lifecycle(page, strategy)"),
+            focused_flow.index('saved_config = dict(strategy["config"])'),
+        )
         self.assertIn("saved_config[key] = float(saved_config[key])", focused_flow)
         self.assertIn(
             "inference.locator(\"#inference-date\").fill(first_rebalance_session.isoformat())",
