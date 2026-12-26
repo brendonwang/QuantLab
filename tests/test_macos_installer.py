@@ -212,6 +212,8 @@ class MacOSInstallerTests(unittest.TestCase):
         self.assertIn('SYSTEM_BIN_PATH="$(brew --prefix)/bin:/usr/local/bin:', source)
         self.assertIn("python find --no-project --system 3.12", source)
         self.assertIn('ln -s "$UV_PYTHON" "$TEST_TOOLS/python3.12"', source)
+        self.assertIn('exec "$QUANTLAB_TEST_BREW" "$@"', source)
+        self.assertNotIn('ln -s "$(command -v brew)"', source)
         self.assertIn('"$ROOT"/*|*/.venv/*|*/venv/*)', source)
 
     def test_release_service_starts_without_provider_or_github_credentials(self):

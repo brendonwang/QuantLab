@@ -199,7 +199,14 @@ UV_OFFLINE=${UV_OFFLINE:-1}
 export UV_OFFLINE
 TEST_TOOLS="$TEST_ROOT/path"
 mkdir "$TEST_TOOLS"
-ln -s "$(command -v brew)" "$TEST_TOOLS/brew"
+# Homebrew infers its prefix from the executable path, including a temporary symlink.
+QUANTLAB_TEST_BREW=$(command -v brew)
+export QUANTLAB_TEST_BREW
+cat > "$TEST_TOOLS/brew" <<'BREW'
+#!/bin/sh
+exec "$QUANTLAB_TEST_BREW" "$@"
+BREW
+chmod 755 "$TEST_TOOLS/brew"
 ln -s "$(command -v rsync)" "$TEST_TOOLS/rsync"
 ln -s "$UV_PYTHON" "$TEST_TOOLS/python3.12"
 cat > "$TEST_TOOLS/open" <<'OPEN'

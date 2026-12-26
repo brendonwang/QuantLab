@@ -1333,7 +1333,7 @@ class ColabBrowserSmokeTests(unittest.TestCase):
 
         main = SCRIPT.read_text(encoding="utf-8").split("def main()", 1)[1]
         focused_route = main.split(
-            "if args.t048_backtest_job_lifecycle_only:", 1
+            "if (\n                            args.t048_backtest_job_lifecycle_only", 1
         )[1].split("if args.registered_ridge_backtest_only:", 1)[0]
         self.assertIn("run_t048_backtest_job_lifecycle(", focused_route)
         self.assertIn("return", focused_route)
@@ -1549,7 +1549,8 @@ class ColabBrowserSmokeTests(unittest.TestCase):
             service_pid = int(service_pid_file.read_text(encoding="ascii"))
             self.assertEqual(child_group_file.read_text(encoding="ascii"), str(service_pid))
             self.assertEqual(kill_calls[0], (service_pid, SMOKE.process_signal.SIGTERM))
-            self.assertEqual(kill_calls[-1], (service_pid, SMOKE.process_signal.SIGKILL))
+            self.assertIn((service_pid, SMOKE.process_signal.SIGKILL), kill_calls)
+            self.assertEqual(kill_calls[-1], (service_pid, 0))
             try:
                 fcntl.flock(parent_lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
@@ -2450,6 +2451,9 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         self.assertLess(manifest_registration, model_bundle_import)
         self.assertIn("expected_dataset_manifest_sha256", focused_flow)
         self.assertIn("validate_model_dataset_lineage(", source)
+        self.assertIn('"availability_policy": "reconstructed_assumption"', focused_flow)
+        self.assertIn('"signal_cutoff_time": "19:00"', focused_flow)
+        self.assertIn("saved_config[key] = float(saved_config[key])", focused_flow)
         self.assertIn(
             "inference.locator(\"#inference-date\").fill(first_rebalance_session.isoformat())",
             focused_flow,

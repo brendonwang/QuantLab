@@ -942,9 +942,11 @@ def _native_t061_model_evidence_from_archive(
     if hashlib.sha256(bundle).hexdigest() != expected_model_bundle_sha256:
         raise ValueError("native T061 model bundle SHA-256 does not match the pinned model")
     try:
-        from quantlab_core import load_model_bundle
+        from quantlab_core import load_model_bundle, load_training_job_bundle
 
         _, model_metadata = load_model_bundle(bundle)
+        # The loader upgrades legacy job defaults on both sides of the comparison.
+        normalized_job = load_training_job_bundle(archive_files["training-job.json"])
     except (TypeError, ValueError) as error:
         raise ValueError("native T061 model bundle contents are invalid") from error
     if (
@@ -953,7 +955,7 @@ def _native_t061_model_evidence_from_archive(
         or model_metadata.get("target") != target["name"]
         or model_metadata.get("source_revision") != expected_source_sha
         or model_metadata.get("model_version") != training_job.get("job_id")
-        or model_metadata.get("training_job") != training_job
+        or model_metadata.get("training_job") != normalized_job
         or model_metadata.get("validation_mse")
         != training_result.get("validation_mse")
     ):
@@ -1288,6 +1290,8 @@ def run_registered_ridge_backtest(
     strategy_config = dict(demo_strategy["config"])
     strategy_config.update(
         {
+            "availability_policy": "reconstructed_assumption",
+            "signal_cutoff_time": "19:00",
             "threshold": -1.0,
             "allocation_method": "mean_variance",
             "max_weight": 0.20,
@@ -1333,14 +1337,15 @@ def run_registered_ridge_backtest(
     ):
         raise RuntimeError("UI model strategy selection did not persist the registered model.")
     strategy = exercise_strategy_ui_lifecycle(page, strategy)
-    saved_config = strategy.get("config")
-    if not isinstance(saved_config, dict):
-        raise RuntimeError("Persisted model strategy configuration is invalid.")
-    if saved_config.get("threshold") != -1.0 or saved_config.get("max_weight") != 0.20:
-        raise RuntimeError("Persisted model strategy lost its submitted threshold or max weight.")
+    if saved_config != {**strategy_config, "model_artifact_id": model_id}:
+        raise RuntimeError("Persisted model strategy differs from the submitted configuration.")
+    # Browser JSON drops integral decimals. The backtest hashes normalized floats.
+    saved_config = dict(saved_config)
+    for key in ("threshold", "risk_aversion", "turnover_penalty"):
+        saved_config[key] = float(saved_config[key])
     strategy_config_sha256 = hashlib.sha256(
         json.dumps(
-            strategy["config"], sort_keys=True, separators=(",", ":"), allow_nan=False
+            saved_config, sort_keys=True, separators=(",", ":"), allow_nan=False
         ).encode()
     ).hexdigest()
 
@@ -3678,8 +3683,10 @@ def _terminate_t042_service_command(process) -> None:
 
     # The group ID is the new-session PID created for this CLI invocation, so
     # escalation cannot target the user's shell, browser, or another process.
+    group_signalled = False
     try:
         os.killpg(process.pid, process_signal.SIGKILL)
+        group_signalled = True
     except ProcessLookupError:
         pass
     try:
@@ -3691,6 +3698,20 @@ def _terminate_t042_service_command(process) -> None:
         raise RuntimeError(
             "Timed out while reaping the isolated T042 service command."
         ) from error
+    if group_signalled:
+        deadline = time.monotonic() + T042_SERVICE_COMMAND_REAP_TIMEOUT_SECONDS
+        while time.monotonic() < deadline:
+            try:
+                os.killpg(process.pid, 0)
+            except ProcessLookupError:
+                break
+            except PermissionError:
+                pass
+            time.sleep(min(0.01, max(0, deadline - time.monotonic())))
+        else:
+            raise RuntimeError(
+                "Timed out while waiting for the isolated T042 process group to exit."
+            )
 
 
 def run_packaged_service_cli(
