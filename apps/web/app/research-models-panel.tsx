@@ -549,7 +549,7 @@ export default function ResearchModelsPanel() {
       <details>
         <summary>Train with the Colab CLI</summary>
         <p>Confirm that your data rights allow cloud processing and that the free session is ready. From the matching QuantLab source checkout, replace the example folder with your job folder.</p>
-        <pre><code>{'.venv/bin/python scripts/run_colab_checks.py --session quantlab-verify --sha "$(git rev-parse HEAD)" --free --training-inputs /path/to/job train'}</code></pre>
+        <pre style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}><code>{'.venv/bin/python scripts/run_colab_checks.py --session quantlab-verify --sha "$(git rev-parse HEAD)" --free --training-inputs /path/to/job train'}</code></pre>
         <a href="https://github.com/brendonwang/QuantLab/blob/codex/quantlab-corrected-allocation/colab/README.md#run-from-the-command-line" target="_blank" rel="noopener noreferrer">Colab CLI setup and verification</a>
       </details>
     </section>

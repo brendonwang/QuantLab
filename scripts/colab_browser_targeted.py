@@ -4954,6 +4954,8 @@ def check_research_models(
         imported = section.get_by_role("region", name="Model bundle import")
         smoke_import_payload = None
         if synthetic_model_smoke_archive is not None:
+            # One ZIP registers the training result together with the model.
+            assert_hyperparameter_search_eligibility()
             with page.expect_response(
                 lambda response: response.url.endswith("/api/models/import-synthetic-smoke")
                 and response.request.method == "POST"
@@ -5010,7 +5012,11 @@ def check_research_models(
         )
         registry.get_by_role("button", name="Activate explicitly").click()
         section.get_by_role("region", name="Active models").filter(has_text=artifact_id).wait_for()
-        assert_hyperparameter_search_eligibility()
+        if smoke_import_payload is None:
+            assert_hyperparameter_search_eligibility()
+        else:
+            imported_training_result_payload = smoke_import_payload["training_result"]
+            assert_hyperparameter_search_eligibility(artifact_id)
         inference = section.get_by_role("region", name="Local model inference")
         inference.get_by_label("REGISTERED MODEL").select_option(artifact_id)
         inference.get_by_label("SIGNAL SESSION (XNYS)").fill(signal_date)

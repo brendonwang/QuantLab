@@ -416,11 +416,11 @@ test("Research / Models scroll regions show keyboard focus on narrow screens", (
   );
 });
 
-test("expanded model and experiment JSON wraps on narrow screens", () => {
+test("model JSON, experiment JSON and the training command wrap on narrow screens", () => {
   const panel = readFileSync(new URL("./research-models-panel.tsx", import.meta.url), "utf8");
   const preElements = [...panel.matchAll(/<pre\b([^>]*)>/g)];
 
-  assert.equal(preElements.length, 3);
+  assert.equal(preElements.length, 4);
   assert.ok(preElements.every(([, attributes]) => /style=\{\{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" \}\}/.test(attributes)));
 });
 

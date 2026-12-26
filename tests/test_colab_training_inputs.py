@@ -1,6 +1,7 @@
 import hashlib
 import json
 import subprocess
+import sys
 import tempfile
 import unittest
 from datetime import date
@@ -17,6 +18,7 @@ from quantlab_core import (
 from quantlab_core.training_job import _RETRIEVAL as TIINGO_RETRIEVAL
 from quantlab_core.training_job import SYNTHETIC_RETRIEVAL
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from scripts.colab_training_inputs import stage_training_inputs
 
 SHA = "a" * 40

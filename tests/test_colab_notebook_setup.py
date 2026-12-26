@@ -3618,17 +3618,37 @@ class ColabNotebookSetupTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             staged = Path(temporary) / "staged-inputs"
             staged.mkdir()
+            content_root = Path(temporary) / "content"
+            content_root.mkdir()
             input_bytes = {
-                "training-job.json": b'{"job_id":"fixture","model":{"type":"ridge"}}',
-                "dataset-manifest.json": b'{"provider":"synthetic"}',
+                "training-job.json": json.dumps({
+                    "job_id": "fixture",
+                    "model": {"type": "ridge"},
+                    "dataset": {"provider": "provider-fixture"},
+                }).encode(),
+                "dataset-manifest.json": b"",
                 "bars.parquet": b"bars fixture",
                 "eligibility.parquet": b"eligibility fixture",
+                "observation_history.parquet": b"history fixture",
             }
+            input_bytes["dataset-manifest.json"] = json.dumps({
+                "provider": "synthetic",
+                "files": {
+                    name: hashlib.sha256(input_bytes[name]).hexdigest()
+                    for name in (
+                        "bars.parquet", "eligibility.parquet",
+                        "observation_history.parquet",
+                    )
+                },
+            }).encode()
             for name, content in input_bytes.items():
                 (staged / name).write_bytes(content)
 
             def mapped_path(value):
-                return staged if str(value) == cli_directory else Path(value)
+                return {
+                    cli_directory: staged,
+                    "/content": content_root,
+                }.get(str(value), Path(value))
 
             def run_check(name, command, *, cwd, capture_stdout):
                 check_calls.append((name, command, cwd, capture_stdout))
@@ -3644,6 +3664,7 @@ class ColabNotebookSetupTests(unittest.TestCase):
                 "SOURCE_REVISION": source_sha,
                 "_QUANTLAB_CLI_SHA": source_sha,
                 "_QUANTLAB_CLI_TRAINING_DIR": cli_directory,
+                "_VERIFICATION_RUN_ID": "20261226T204000Z-12345678",
                 "uv": "uv",
                 "DEST": Path(temporary) / "checkout",
                 "run_verification_check": run_check,
@@ -3655,9 +3676,30 @@ class ColabNotebookSetupTests(unittest.TestCase):
                 exec(compile(source, "<CLI training setup cell>", "exec"), namespace)
 
             self.assertEqual(upload_calls, [])
-            self.assertEqual(namespace["training_data_directory"], staged)
+            training_data_directory = namespace["training_data_directory"]
+            self.assertNotEqual(training_data_directory, staged)
+            self.assertEqual(
+                {path.name for path in training_data_directory.iterdir()},
+                {"bars.parquet", "eligibility.parquet", "observation_history.parquet"},
+            )
+            for name in (
+                "bars.parquet", "eligibility.parquet", "observation_history.parquet"
+            ):
+                self.assertEqual(
+                    (training_data_directory / name).read_bytes(), input_bytes[name]
+                )
             self.assertEqual(check_calls[0][0], "t058-validate-training")
             self.assertEqual(check_calls[0][3], True)
+
+            (staged / "training-job.json").write_text(
+                json.dumps({"job_id": "fixture", "dataset": {"provider": "synthetic"}}),
+                encoding="utf-8",
+            )
+            with patch("pathlib.Path", mapped_path), patch.dict(
+                sys.modules, {"google.colab": colab}
+            ):
+                with self.assertRaisesRegex(ValueError, "Synthetic CLI training accepts only"):
+                    exec(compile(source, "<CLI synthetic extra Parquet>", "exec"), namespace)
 
             namespace["_QUANTLAB_CLI_SHA"] = "e" * 40
             with patch("pathlib.Path", mapped_path), patch.dict(
@@ -3707,8 +3749,10 @@ class ColabNotebookSetupTests(unittest.TestCase):
                 "SOURCE_REVISION": source_sha,
                 "_QUANTLAB_CLI_SHA": source_sha,
                 "_QUANTLAB_CLI_TRAINING_DIR": str(root / "inputs"),
+                "_VERIFICATION_RUN_ID": "20261226T200000Z-a1b2c3d4",
                 "training_job": job,
-                "training_data_directory": root / "inputs",
+                "cli_training_input_directory": root / "inputs",
+                "training_data_directory": root / "data-only",
                 "DEST": root / "checkout",
                 "uv": "uv",
                 "run_quantlab_with_training_inputs": run_training,
@@ -3741,7 +3785,13 @@ class ColabNotebookSetupTests(unittest.TestCase):
             input_directory = root / "quantlab-inputs-1234567890abcdef1234567890abcdef"
             input_directory.mkdir()
             (input_directory / "hyperparameter-candidates.json").write_bytes(candidates_bytes)
-            run_directory = root / "QuantLab-training-output" / "ridge-fixture"
+            training_data_directory = root / "quantlab-training-data"
+            training_data_directory.mkdir()
+            for name in ("bars.parquet", "eligibility.parquet"):
+                (training_data_directory / name).write_bytes(name.encode())
+            run_directory = (
+                root / "QuantLab-training-output" / f"{source_sha}-{run_id}" / "ridge-fixture"
+            )
             run_directory.mkdir(parents=True)
             for name in (
                 "model.qmodel", "training-result.json", "model-comparison.json",
@@ -3777,7 +3827,8 @@ class ColabNotebookSetupTests(unittest.TestCase):
                 "_QUANTLAB_CLI_TRAINING_DIR": str(input_directory),
                 "_VERIFICATION_RUN_ID": run_id,
                 "training_job": {"job_id": "ridge-fixture", "dataset": {"provider": "synthetic"}},
-                "training_data_directory": input_directory,
+                "cli_training_input_directory": input_directory,
+                "training_data_directory": training_data_directory,
                 "run_quantlab_with_training_inputs": run_search,
                 "print": messages.append,
             }

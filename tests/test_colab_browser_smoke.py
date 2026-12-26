@@ -390,6 +390,11 @@ class ColabBrowserSmokeTests(unittest.TestCase):
     def test_targeted_research_models_imports_the_synthetic_comparison_after_restart(self):
         source = TARGETED_SCRIPT.read_text(encoding="utf-8")
         flow = source.split("def check_research_models(", 1)[1].split("\ndef main(", 1)[0]
+        zip_upload = flow.index('section.locator("#synthetic-model-smoke-archive")')
+        self.assertLess(flow.index("assert_hyperparameter_search_eligibility()"), zip_upload)
+        self.assertLess(
+            zip_upload, flow.index("assert_hyperparameter_search_eligibility(artifact_id)")
+        )
         for expected in (
             "load_synthetic_model_comparison(",
             "allow_hyperparameter_search=includes_search_report",
