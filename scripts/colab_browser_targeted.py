@@ -4882,7 +4882,7 @@ def check_research_models(
             if (
                 not isinstance(synthetic_search_payload, dict)
                 or synthetic_search_payload.get("format")
-                != "quantlab-hyperparameter-search-synthetic-v1"
+                != "quantlab-hyperparameter-search-synthetic-v2"
                 or synthetic_search_payload.get("data_status")
                 != "synthetic_only_not_market_evidence"
                 or "license_review" in synthetic_search_payload
@@ -4951,8 +4951,38 @@ def check_research_models(
                 )
             )
         bundle_path.write_bytes(bundle)
-        section.get_by_label("MODEL BUNDLE (.zip or .qmodel)").set_input_files(str(bundle_path))
         imported = section.get_by_role("region", name="Model bundle import")
+        smoke_import_payload = None
+        if synthetic_model_smoke_archive is not None:
+            with page.expect_response(
+                lambda response: response.url.endswith("/api/models/import-synthetic-smoke")
+                and response.request.method == "POST"
+            ) as imported_smoke:
+                section.locator("#synthetic-model-smoke-archive").set_input_files(
+                    str(synthetic_model_smoke_archive)
+                )
+            if imported_smoke.value.status != 201:
+                raise AssertionError(
+                    "Synthetic model smoke ZIP import failed: "
+                    f"HTTP {imported_smoke.value.status}"
+                )
+            smoke_import_payload = imported_smoke.value.json()
+            imported_model = smoke_import_payload.get("model", {})
+            imported_training = smoke_import_payload.get("training_result", {})
+            if (
+                imported_model.get("artifact_id") != hashlib.sha256(bundle).hexdigest()
+                or imported_model.get("rights_status")
+                != "synthetic_only_not_market_evidence"
+                or imported_training.get("artifact_id") != imported_model.get("artifact_id")
+                or imported_training.get("data_provider") != "synthetic"
+                or imported_training.get("dataset_manifest_sha256")
+                != hashlib.sha256(comparison_manifest).hexdigest()
+            ):
+                raise AssertionError("Synthetic model smoke ZIP import provenance is invalid.")
+        else:
+            section.get_by_label("MODEL BUNDLE (.zip or .qmodel)").set_input_files(
+                str(bundle_path)
+            )
         imported.get_by_role("status").get_by_text(
             "Model bundle imported. Content integrity validated; provenance unverified.",
             exact=True,
@@ -5088,46 +5118,49 @@ def check_research_models(
                 report_path = Path(temporary) / "model-comparison.json"
                 report_path.write_bytes(comparison_report)
 
-            training_manifest_section = section.get_by_role(
-                "region", name="Training manifest registration"
-            )
-            with page.expect_response(
-                lambda response: response.url.endswith(
-                    "/api/training-dataset-manifests"
+            if smoke_import_payload is not None:
+                training_result_payload = smoke_import_payload["training_result"]
+            else:
+                training_manifest_section = section.get_by_role(
+                    "region", name="Training manifest registration"
                 )
-                and response.request.method == "POST"
-            ) as registered_manifest:
-                training_manifest_section.locator(
-                    "#training-result-manifest"
-                ).set_input_files(str(manifest_path))
-                training_manifest_section.get_by_role(
-                    "button", name="Register matching manifest"
-                ).click()
-            if (
-                registered_manifest.value.status != 201
-                or registered_manifest.value.json().get("sha256") != manifest_sha256
-            ):
-                raise AssertionError("Synthetic training manifest registration failed.")
-            training_manifest_section.get_by_text(
-                "Manifest registered · unverified · SHA-256", exact=False
-            ).filter(has_text=manifest_sha256).wait_for(timeout=30000)
+                with page.expect_response(
+                    lambda response: response.url.endswith(
+                        "/api/training-dataset-manifests"
+                    )
+                    and response.request.method == "POST"
+                ) as registered_manifest:
+                    training_manifest_section.locator(
+                        "#training-result-manifest"
+                    ).set_input_files(str(manifest_path))
+                    training_manifest_section.get_by_role(
+                        "button", name="Register matching manifest"
+                    ).click()
+                if (
+                    registered_manifest.value.status != 201
+                    or registered_manifest.value.json().get("sha256") != manifest_sha256
+                ):
+                    raise AssertionError("Synthetic training manifest registration failed.")
+                training_manifest_section.get_by_text(
+                    "Manifest registered · unverified · SHA-256", exact=False
+                ).filter(has_text=manifest_sha256).wait_for(timeout=30000)
 
-            training_result_section = section.get_by_role(
-                "region", name="Training result import"
-            )
-            with page.expect_response(
-                lambda response: response.url.endswith("/api/training-results/import")
-                and response.request.method == "POST"
-            ) as imported_training_result:
-                training_result_section.locator("#training-result").set_input_files(
-                    str(training_result_path)
+                training_result_section = section.get_by_role(
+                    "region", name="Training result import"
                 )
-            if imported_training_result.value.status != 201:
-                raise AssertionError(
-                    "Synthetic training result import failed: "
-                    f"HTTP {imported_training_result.value.status}"
-                )
-            training_result_payload = imported_training_result.value.json()
+                with page.expect_response(
+                    lambda response: response.url.endswith("/api/training-results/import")
+                    and response.request.method == "POST"
+                ) as imported_training_result:
+                    training_result_section.locator("#training-result").set_input_files(
+                        str(training_result_path)
+                    )
+                if imported_training_result.value.status != 201:
+                    raise AssertionError(
+                        "Synthetic training result import failed: "
+                        f"HTTP {imported_training_result.value.status}"
+                    )
+                training_result_payload = imported_training_result.value.json()
             imported_training_result_payload = training_result_payload
             training_result_artifact_id = training_result_payload.get("artifact_id")
             _validate_synthetic_output_availability(
@@ -5287,7 +5320,7 @@ def check_research_models(
                         "imported synthetic model comparison",
                     )
                 if (
-                    imported_report.get("format") != "quantlab-model-comparison-synthetic-v1"
+                    imported_report.get("format") != "quantlab-model-comparison-synthetic-v2"
                     or imported_report.get("data_status")
                     != "synthetic_only_not_market_evidence"
                     or "license_review" in imported_report

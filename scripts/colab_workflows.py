@@ -869,6 +869,124 @@ def synthetic_model_comparison(args: argparse.Namespace) -> dict[str, Any]:
     return {"result": result, "comparison": comparison, "output_directory": str(destination)}
 
 
+def synthetic_holdout(args: argparse.Namespace) -> dict[str, Any]:
+    """Train the existing synthetic Ridge baseline, then score its frozen holdout."""
+    source_revision = _require_clean_source_revision(args.source_revision)
+    destination = args.output_directory
+    if (
+        not destination.is_absolute()
+        or not re.fullmatch(r"[A-Za-z0-9._-]{1,128}", destination.name)
+        or destination.name in {".", ".."}
+    ):
+        raise ValueError("output directory must be an absolute path with a simple name")
+    if destination.exists() or destination.is_symlink():
+        raise FileExistsError(destination)
+    parent = destination.parent
+    if not parent.is_dir() or parent.is_symlink():
+        raise ValueError("output parent must be an existing, non-symlink directory")
+    resolved_parent = parent.resolve()
+    if resolved_parent.is_relative_to(ROOT.resolve()):
+        raise ValueError("synthetic holdout artifacts must be written outside the source checkout")
+    destination = resolved_parent / destination.name
+
+    with tempfile.TemporaryDirectory(dir=resolved_parent, prefix=f".{destination.name}-") as temp:
+        stage = Path(temp) / "stage"
+        stage.mkdir()
+        training_directory = stage / "training"
+        synthetic_model_comparison(
+            argparse.Namespace(
+                output_directory=training_directory,
+                source_revision=source_revision,
+            )
+        )
+        training_manifest = _read(training_directory / "dataset-manifest.json")
+        training_job = _read(training_directory / "training-job.json")
+        training_result = _read(training_directory / "training-result.json")
+        model_bundle = _read(training_directory / "model.qmodel")
+        training_data = training_directory / "dataset"
+        training_job_value = load_training_job_bundle(training_job)
+        generator = _load_json(training_manifest)["generator"]
+        training_sessions = [date.fromisoformat(value) for value in generator["sessions"]]
+        holdout_end = date.fromisoformat(training_job_value["dataset"]["holdout_end"])
+        tail_end = holdout_end
+        for _ in range(6):
+            tail_end = next_xnys_session(tail_end)
+        holdout_sessions = xnys_sessions(training_sessions[0], tail_end)
+        holdout_start = date.fromisoformat(training_job_value["dataset"]["holdout_start"])
+        expected_holdout_sessions = xnys_sessions(holdout_start, holdout_end)
+        if (
+            len(training_sessions) != 338
+            or len(expected_holdout_sessions) != 33
+            or holdout_sessions[-1] != tail_end
+        ):
+            raise ValueError("synthetic training job does not declare the expected holdout window")
+
+        holdout_directory = stage / "holdout"
+        holdout_data = holdout_directory
+        holdout_data.mkdir()
+        holdout_manifest = make_synthetic_training_dataset_manifest(
+            holdout_data,
+            symbols=tuple(generator["symbols"]),
+            sessions=holdout_sessions,
+            seed=generator["seed"],
+        )
+
+        # Generated holdout history must reproduce every bar and eligibility row
+        # already used to train the model; otherwise scoring is not comparable.
+        for filename in ("bars.parquet", "eligibility.parquet"):
+            training_frame = pl.read_parquet(training_data / filename).sort(
+                ["session", "symbol"] if filename == "bars.parquet" else ["session"]
+            )
+            holdout_prefix = (
+                pl.read_parquet(holdout_data / filename)
+                .filter(pl.col("session") <= training_sessions[-1])
+                .sort(["session", "symbol"] if filename == "bars.parquet" else ["session"])
+            )
+            if not training_frame.equals(holdout_prefix):
+                raise ValueError(f"generated holdout {filename} differs from the training prefix")
+
+        holdout_manifest_path = stage / "holdout-dataset-manifest.json"
+        holdout_manifest_path.write_bytes(holdout_manifest)
+        snapshot = make_holdout_snapshot_manifest(
+            training_job,
+            training_manifest,
+            training_result,
+            model_bundle,
+            holdout_manifest,
+        )
+        snapshot_path = stage / "holdout-snapshot.json"
+        snapshot_path.write_bytes(snapshot)
+        report_bytes = evaluate_frozen_holdout(
+            snapshot,
+            training_job,
+            training_manifest,
+            training_result,
+            model_bundle,
+            holdout_manifest,
+            holdout_data,
+        )
+        report = _load_json(report_bytes)
+        if (
+            report.get("signal_rows") != 66
+            or report.get("holdout_start") != holdout_start.isoformat()
+            or report.get("holdout_end") != holdout_end.isoformat()
+            or report.get("evaluation_status") != "exploratory"
+            or report.get("verification_status") != "unverified"
+            or report.get("data_status") != "synthetic_only_not_market_evidence"
+            or report.get("one_shot_guarantee") is not False
+        ):
+            raise ValueError("frozen synthetic holdout report failed required scope checks")
+        report_path = stage / "holdout-report.json"
+        report_path.write_bytes(report_bytes)
+        _publish_directory(stage, destination)
+
+    return {
+        "output_directory": str(destination),
+        "report": report,
+        "report_sha256": hashlib.sha256(report_bytes).hexdigest(),
+    }
+
+
 def create_holdout_snapshot(args: argparse.Namespace) -> dict[str, Any]:
     """Bind immutable training and holdout inputs into a frozen snapshot manifest."""
     _validate_new_artifact_target(args.output)
@@ -1363,6 +1481,10 @@ def _parser() -> argparse.ArgumentParser:
     synthetic.add_argument("--output-directory", type=Path, required=True)
     synthetic.add_argument("--source-revision", required=True)
 
+    synthetic_holdout_parser = commands.add_parser("synthetic-holdout")
+    synthetic_holdout_parser.add_argument("--output-directory", type=Path, required=True)
+    synthetic_holdout_parser.add_argument("--source-revision", required=True)
+
     holdout_manifest = commands.add_parser("create-holdout-snapshot")
     _add_holdout_artifact_inputs(holdout_manifest)
     holdout_manifest.add_argument("--output", type=Path, required=True)
@@ -1397,6 +1519,7 @@ def main(argv: list[str] | None = None) -> int:
         "search": search,
         "synthetic-backtest": synthetic_backtest,
         "synthetic-model-comparison": synthetic_model_comparison,
+        "synthetic-holdout": synthetic_holdout,
         "create-holdout-snapshot": create_holdout_snapshot,
         "score-frozen-holdout": score_frozen_holdout,
     }

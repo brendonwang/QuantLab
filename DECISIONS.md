@@ -696,3 +696,9 @@ The latest [Customer Agreement linked by Alpaca](https://files.alpaca.markets/di
 **Reason:** A public repository can be synchronized without granting notebooks access to a credential. Earlier private-repository sync records remain historical evidence, not the current repository policy.
 
 **Verification:** The repository was observed public through authenticated and unauthenticated GitHub API checks. At source SHA `198dc75b23cad7e6beaa9a648a739f63005639c4`, 58 focused notebook tests, scoped Ruff, notebook JSON validation, and parsing of all 34 code cells passed independently. Anonymous Colab sync and its exact-SHA acceptance remain pending real-runtime verification.
+
+## D-085 — Command-line Colab verification and frozen synthetic benchmark
+
+**Accepted.** Use the official Google Colab CLI for development runs and artifact transfer. Keep Git sync anonymous and pinned to a full public commit. Record CLI execution separately from manual notebook identity and validate the committed notebook digest, executing code and recorder. A free-tier attestation and a separate clean-runtime attestation remain distinct. Preserve release gates, serial profiling, paused or failed evidence, and the independent Mac acceptance requirement.
+
+Freeze the existing generated Ridge configuration before creating the extended holdout dataset. Require an identical training prefix, the declared evaluation interval and six additional XNYS sessions for labels. Report paired forecast errors against momentum with the model, inputs and source hashes. Label results exploratory and synthetic-only. They confer no provider rights, trading authorization, evidence of profitability or claim of exclusive holdout custody.

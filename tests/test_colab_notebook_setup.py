@@ -82,6 +82,153 @@ def load_colab_stage_helpers(root):
 
 
 class ColabNotebookSetupTests(unittest.TestCase):
+    def test_cli_notebook_helpers_require_exact_source_and_use_cli_verifier(self):
+        source_sha = "a" * 40
+        notebook_sha256 = "b" * 64
+        with tempfile.TemporaryDirectory() as temporary:
+            checkout = Path(temporary)
+            verifier_path = checkout / "scripts" / "colab_notebook_source.py"
+            verifier_path.parent.mkdir()
+            verifier_path.write_text(
+                "def verify_notebook_source(*args, **kwargs):\n"
+                "    return ('browser', args, kwargs)\n"
+                "def verify_cli_cell(*args, **kwargs):\n"
+                "    return ('cli', args, kwargs)\n",
+                encoding="utf-8",
+            )
+            for cell_id in ("acae54e37e7d407bbb7b55eff062a284", "0371f3240d314d0e"):
+                namespace = {
+                    "_QUANTLAB_CLI_SHA": source_sha,
+                    "_QUANTLAB_CLI_NOTEBOOK_SHA256": notebook_sha256,
+                }
+                helper = load_notebook_functions(
+                    notebook_cell_source(cell_id), {"verified_notebook_source"}, namespace
+                )["verified_notebook_source"]
+                result = helper(checkout, source_sha, also_executed=("cell",))
+                self.assertEqual(result[0], "cli")
+                self.assertEqual(result[1], (checkout, source_sha))
+                self.assertEqual(
+                    result[2],
+                    {"notebook_sha256": notebook_sha256, "also_executed": ("cell",)},
+                )
+                with self.assertRaisesRegex(ValueError, "CLI SHA"):
+                    helper(checkout, "c" * 40)
+
+    def test_cli_attestations_are_operator_supplied_and_artifact_cells_emit_digests(self):
+        preflight = notebook_cell_source("clean-runtime-preflight")
+        recorder = notebook_cell_source("0371f3240d314d0e")
+        self.assertIn('globals().get("_QUANTLAB_CLI_TIER")', preflight)
+        self.assertIn('globals().get("_QUANTLAB_CLI_SEPARATION")', preflight)
+        self.assertIn('input(', preflight)
+        self.assertIn('globals().get("_QUANTLAB_CLI_TIER")', recorder)
+        self.assertIn('globals().get("_QUANTLAB_CLI_SHA") is not None', recorder)
+
+        notebook = json.loads(NOTEBOOK.read_text(encoding="utf-8"))
+        cells = ["".join(cell.get("source", [])) for cell in notebook["cells"]]
+        for index in (34, 35, 57, 59):
+            cell = cells[index]
+            with self.subTest(cell=index):
+                compile(cell, f"colab/00_setup.ipynb#cell-{index}", "exec")
+                self.assertIn('globals().get("_QUANTLAB_CLI_SHA")', cell)
+                self.assertIn('QUANTLAB_CLI_ARTIFACT=', cell)
+                self.assertIn("hashlib.sha256(", cell)
+                self.assertIn("files.download", cell)
+
+    def test_synthetic_frozen_holdout_cell_is_pinned_and_archived(self):
+        notebook = json.loads(NOTEBOOK.read_text(encoding="utf-8"))
+        cell = next(
+            cell for cell in notebook["cells"]
+            if cell.get("id") == "synthetic-frozen-holdout"
+        )
+        source = "".join(cell.get("source", []))
+        self.assertEqual(cell["cell_type"], "code")
+        compile(source, "colab/00_setup.ipynb#synthetic-frozen-holdout", "exec")
+        for expected in (
+            '"synthetic-holdout"',
+            'f"quantlab-holdout-{SOURCE_REVISION}-{_VERIFICATION_RUN_ID}"',
+            '"--source-revision", SOURCE_REVISION',
+            '"holdout-report.json"',
+            'report.get("provider") != "synthetic"',
+            'report.get("data_status") != "synthetic_only_not_market_evidence"',
+            'report.get("verification_status") != "unverified"',
+            'report.get("evaluation_status") != "exploratory"',
+            'report.get("signal_rows") != 66',
+            'report.get("one_shot_guarantee") is not False',
+            'QUANTLAB_CLI_ARTIFACT=',
+            'archive.testzip() is not None',
+        ):
+            self.assertIn(expected, source)
+        smoke = notebook_cell_source("ef886762760247e68165a61b9a45327e")
+        self.assertIn('if globals().get("_QUANTLAB_CLI_SHA") is not None:', smoke)
+        self.assertLess(
+            smoke.index('if globals().get("_QUANTLAB_CLI_SHA") is not None:'),
+            smoke.index("t049_model_upload = files.upload()"),
+        )
+        backtest = notebook_cell_source("e470daee1bce42d6a936b3bb4c7d94fe")
+        compile(backtest, "colab/00_setup.ipynb#synthetic-backtest", "exec")
+        self.assertIn('f"quantlab-backtest-{SOURCE_REVISION}-{_VERIFICATION_RUN_ID}.zip"', backtest)
+        self.assertIn("archive.write(report_path, report_path.name)", backtest)
+        self.assertIn("QUANTLAB_CLI_ARTIFACT=", backtest)
+
+    def test_cli_frozen_holdout_archives_exact_files_without_browser_download(self):
+        source = notebook_cell_source("synthetic-frozen-holdout")
+        source_sha = "a" * 40
+        run_id = "20261226T190000Z-12345678"
+        expected_files = {
+            "training/model.qmodel", "training/training-job.json",
+            "training/training-result.json", "training/model-comparison.json",
+            "training/dataset-manifest.json", "training/source-revision.txt",
+            "training/dataset/bars.parquet", "training/dataset/eligibility.parquet",
+            "holdout/bars.parquet", "holdout/eligibility.parquet",
+            "holdout-dataset-manifest.json", "holdout-snapshot.json",
+            "holdout-report.json",
+        }
+        downloads = []
+        messages = []
+        colab = ModuleType("google.colab")
+        colab.files = SimpleNamespace(download=downloads.append)
+
+        def run_check(_name, command, **_kwargs):
+            output = Path(command[command.index("--output-directory") + 1])
+            for name in expected_files:
+                path = output / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                if name == "holdout-report.json":
+                    path.write_text(json.dumps({
+                        "source_revision": source_sha,
+                        "provider": "synthetic",
+                        "data_status": "synthetic_only_not_market_evidence",
+                        "verification_status": "unverified",
+                        "evaluation_status": "exploratory",
+                        "signal_rows": 66,
+                        "one_shot_guarantee": False,
+                    }), encoding="utf-8")
+                else:
+                    path.write_bytes(name.encode())
+
+        with tempfile.TemporaryDirectory() as temporary:
+            source = source.replace('Path("/content")', f"Path({temporary!r})")
+            namespace = {
+                "SOURCE_REVISION": source_sha,
+                "_VERIFICATION_RUN_ID": run_id,
+                "_QUANTLAB_CLI_SHA": source_sha,
+                "Path": Path,
+                "DEST": Path(temporary) / "checkout",
+                "uv": "uv",
+                "run_verification_check": run_check,
+                "print": messages.append,
+            }
+            with patch.dict(sys.modules, {"google.colab": colab}):
+                exec(compile(source, "<CLI frozen holdout cell>", "exec"), namespace)
+
+            archive_path = Path(temporary) / f"quantlab-holdout-{source_sha}-{run_id}.zip"
+            self.assertEqual(downloads, [])
+            self.assertEqual(len(messages), 1)
+            self.assertIn(f"QUANTLAB_CLI_ARTIFACT={archive_path} SHA256=", messages[0])
+            with zipfile.ZipFile(archive_path) as archive:
+                self.assertEqual(set(archive.namelist()), expected_files)
+                self.assertIsNone(archive.testzip())
+
     def test_checkout_advance_requires_one_exact_origin_before_anonymous_fetch(self):
         advance = notebook_cell_source("a1f58cdbff034a5f")
         tree = ast.parse(advance)
@@ -502,7 +649,9 @@ class ColabNotebookSetupTests(unittest.TestCase):
             '!= SOURCE_REVISION + "\\n"',
             't061_job.get("dataset", {}).get("provider") != "synthetic"',
             't061_manifest.get("provider") != "synthetic"',
-            '"quantlab-hyperparameter-search-synthetic-v1"',
+            '"quantlab-hyperparameter-search-synthetic-v2"',
+            '"feature_availability": {',
+            '"eligibility_availability": {',
             '"synthetic_only_not_market_evidence"',
             '"license_review" in t061_search_report',
             '"verification_status": "unverified"',
@@ -853,6 +1002,12 @@ class ColabNotebookSetupTests(unittest.TestCase):
             result = json.dumps({
                 "dataset_manifest_sha256": manifest_hash,
                 "input_files_sha256": input_hashes,
+                "feature_availability": {
+                    "mode": "synthetic", "signal_cutoff_minutes_after_close": 0
+                },
+                "eligibility_availability": {
+                    "mode": "synthetic", "basis": "synthetic_generated_eligibility"
+                },
             }).encode()
             receipt = {
                 "source_sha": source_sha,
@@ -1902,7 +2057,7 @@ class ColabNotebookSetupTests(unittest.TestCase):
         notebook = json.loads(NOTEBOOK.read_text(encoding="utf-8"))
         cells = ["".join(cell.get("source", [])) for cell in notebook["cells"]]
         sync = cells[1]
-        advance = next(cell for cell in cells if "next_sha = input(" in cell)
+        advance = next(cell for cell in cells if "next_sha = validate_ref(" in cell)
         recorder = next(cell for cell in cells if "def record_verification_check" in cell)
         artifact_helper = next(cell for cell in cells if "def persist_artifact(source):" in cell)
         persist_evidence = next(
@@ -4049,7 +4204,13 @@ class ColabNotebookSetupTests(unittest.TestCase):
     def test_t048_backtest_job_lifecycle_gate_is_pinned_and_generated_only(self):
         notebook = json.loads(NOTEBOOK.read_text(encoding="utf-8"))
         cells = notebook["cells"]
-        guidance, check = cells[-2:]
+        guidance = next(
+            cell for cell in cells
+            if cell.get("id") == "t048-backtest-job-lifecycle-guidance"
+        )
+        check = next(
+            cell for cell in cells if cell.get("id") == "t048-backtest-job-lifecycle"
+        )
         instructions_source = "".join(guidance.get("source", []))
         check_source = "".join(check.get("source", []))
 

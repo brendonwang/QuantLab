@@ -4,25 +4,36 @@ import hashlib
 import json
 import tempfile
 import unittest
-from datetime import date
+from dataclasses import asdict, replace
+from datetime import date, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
+import polars as pl
 from quantlab_core import (
     FEATURE_COLUMNS,
+    load_training_job_bundle,
     make_synthetic_training_dataset_manifest,
+    make_training_dataset_manifest,
     make_training_job_bundle,
     run_training_job,
+    synthetic_daily_bars,
+    write_observation_history,
     xnys_sessions,
 )
 from quantlab_core.holdout_evaluation import (
     _assert_provider_match,
     _availability_verification_status,
+    _require_matching_feature_availability,
     _require_training_derived_rights,
+    _validate_artifacts,
     evaluate_frozen_holdout,
     make_holdout_snapshot_manifest,
 )
+from quantlab_core.storage import _bar_content_sha256
+from quantlab_core.training_job import _RETRIEVAL as TIINGO_RETRIEVAL
 from quantlab_core.training_job import SYNTHETIC_RETRIEVAL
+from quantlab_core.training_run import _xnys_close_cutoffs
 
 
 def _job(manifest: bytes, sessions: list[date]) -> bytes:
@@ -74,6 +85,214 @@ def _job(manifest: bytes, sessions: list[date]) -> bytes:
 
 
 class FrozenHoldoutTests(unittest.TestCase):
+    def test_holdout_requires_training_feature_mode_and_cutoff(self):
+        training = {
+            "mode": "observed_receipt",
+            "history_sha256": "a" * 64,
+            "signal_cutoff_minutes_after_close": 0,
+        }
+        with self.assertRaisesRegex(ValueError, "must match training mode"):
+            _require_matching_feature_availability(
+                training,
+                {"mode": "reconstructed_snapshot", "signal_cutoff_minutes_after_close": 0},
+            )
+        with self.assertRaisesRegex(ValueError, "must match training mode"):
+            _require_matching_feature_availability(
+                training,
+                {
+                    "mode": "observed_receipt",
+                    "history_sha256": "b" * 64,
+                    "signal_cutoff_minutes_after_close": 1,
+                },
+            )
+
+    def test_observed_holdout_uses_manifest_bound_receipts_and_cutoff(self):
+        sessions = xnys_sessions(date(2022, 1, 3), date(2025, 12, 31))[:400]
+
+        def write_fixture(
+            root: Path,
+            fixture_sessions: list[date],
+            *,
+            history: bool,
+            correction_delta: timedelta | None = None,
+        ) -> bytes:
+            root.mkdir(parents=True, exist_ok=True)
+            receipt_cutoffs = _xnys_close_cutoffs(set(fixture_sessions), minutes_after_close=60)
+            bars = tuple(
+                replace(
+                    bar,
+                    provider="Tiingo",
+                    license="licensed test fixture",
+                    data_origin="provider_api",
+                    corporate_actions_status="verified",
+                    retrieved_at=receipt_cutoffs[bar.session] - timedelta(minutes=30),
+                )
+                for bar in synthetic_daily_bars(("AAA", "SPY"), fixture_sessions, seed=912)
+            )
+            observations = list(bars)
+            if correction_delta is not None:
+                corrected_session = sessions[370]
+                corrected = next(
+                    bar for bar in bars if bar.symbol == "AAA" and bar.session == corrected_session
+                )
+                corrected_close = corrected.close * 4
+                corrected = replace(
+                    corrected,
+                    high=corrected_close,
+                    close=corrected_close,
+                    adjusted_high=corrected_close,
+                    adjusted_close=corrected_close,
+                    retrieved_at=receipt_cutoffs[corrected_session] + correction_delta,
+                )
+                bars = tuple(
+                    corrected if bar.symbol == "AAA" and bar.session == corrected_session else bar
+                    for bar in bars
+                )
+                observations.append(corrected)
+            pl.DataFrame(
+                [
+                    {
+                        name: value
+                        for name, value in asdict(bar).items()
+                        if name
+                        not in {
+                            "corporate_action_events",
+                            "synthetic_provenance_json",
+                            "retrieved_at",
+                        }
+                    }
+                    for bar in bars
+                ]
+            ).write_parquet(root / "bars.parquet")
+            pl.DataFrame(
+                {"session": fixture_sessions, "symbols": [["AAA"] for _ in fixture_sessions]},
+                schema={"session": pl.Date, "symbols": pl.List(pl.String)},
+            ).write_parquet(root / "eligibility.parquet")
+            if history:
+                write_observation_history(
+                    root,
+                    [
+                        {
+                            "symbol": bar.symbol,
+                            "session": bar.session,
+                            "received_at": bar.retrieved_at,
+                            "content_sha256": _bar_content_sha256(bar),
+                            "bar": bar,
+                        }
+                        for bar in observations
+                    ],
+                )
+            return make_training_dataset_manifest(
+                root,
+                provider="Tiingo",
+                provider_plan="eligible test plan",
+                eligibility_source="point-in-time fixture membership",
+                terms_url="https://app.tiingo.com/tos/",
+                reviewed_on=date.today(),
+                source_retention_allowed=True,
+                derived_artifacts_allowed=True,
+                cloud_processing_allowed=True,
+                personal_research_allowed=True,
+                local_visualization_allowed=True,
+                redistribution_allowed=True,
+            )
+
+        with (
+            tempfile.TemporaryDirectory() as training_dir,
+            tempfile.TemporaryDirectory() as holdout_dir,
+            tempfile.TemporaryDirectory() as historyless_holdout_dir,
+            tempfile.TemporaryDirectory() as late_revision_dir,
+            tempfile.TemporaryDirectory() as early_revision_dir,
+        ):
+            training_root = Path(training_dir)
+            training_manifest = write_fixture(training_root, sessions[:337], history=True)
+            job_object = json.loads(_job(training_manifest, sessions))
+            job_object["dataset"].update(
+                {
+                    "provider": "tiingo",
+                    "retrieval": TIINGO_RETRIEVAL,
+                    "signal_cutoff_minutes_after_close": 60,
+                }
+            )
+            job_object["dataset"]["manifest_sha256"] = hashlib.sha256(training_manifest).hexdigest()
+            job = make_training_job_bundle(job_object)
+            bundle, result = run_training_job(
+                job, training_manifest, training_root, source_revision="d" * 40
+            )
+
+            holdout_root = Path(holdout_dir)
+            holdout_manifest = write_fixture(holdout_root, sessions[120:377], history=True)
+            snapshot = make_holdout_snapshot_manifest(
+                job, training_manifest, result, bundle, holdout_manifest
+            )
+            report = json.loads(
+                evaluate_frozen_holdout(
+                    snapshot,
+                    job,
+                    training_manifest,
+                    result,
+                    bundle,
+                    holdout_manifest,
+                    holdout_root,
+                )
+            )
+            expected_availability = {
+                "mode": "observed_receipt",
+                "history_sha256": json.loads(holdout_manifest)["files"][
+                    "observation_history.parquet"
+                ],
+                "signal_cutoff_minutes_after_close": 60,
+            }
+            self.assertEqual(report["feature_availability"], expected_availability)
+            self.assertEqual(report["signal_rows"], 33)
+            snapshot_payload = json.loads(snapshot)
+            self.assertEqual(snapshot_payload["feature_availability"], expected_availability)
+
+            # A late close correction must be invisible to the as-of feature view;
+            # moving the same unchanged-open correction before cutoff is the control.
+            corrected_reports = []
+            for correction_root, correction_delta in (
+                (late_revision_dir, timedelta(minutes=1)),
+                (early_revision_dir, -timedelta(minutes=1)),
+            ):
+                corrected_root = Path(correction_root)
+                corrected_manifest = write_fixture(
+                    corrected_root,
+                    sessions[120:377],
+                    history=True,
+                    correction_delta=correction_delta,
+                )
+                corrected_snapshot = make_holdout_snapshot_manifest(
+                    job, training_manifest, result, bundle, corrected_manifest
+                )
+                corrected_reports.append(
+                    json.loads(
+                        evaluate_frozen_holdout(
+                            corrected_snapshot,
+                            job,
+                            training_manifest,
+                            result,
+                            bundle,
+                            corrected_manifest,
+                            corrected_root,
+                        )
+                    )
+                )
+            self.assertEqual(
+                corrected_reports[0]["forecast_metrics"], report["forecast_metrics"]
+            )
+            self.assertNotEqual(
+                corrected_reports[1]["forecast_metrics"], report["forecast_metrics"]
+            )
+
+            historyless_manifest = write_fixture(
+                Path(historyless_holdout_dir), sessions[120:377], history=False
+            )
+            with self.assertRaisesRegex(ValueError, "must match training mode"):
+                make_holdout_snapshot_manifest(
+                    job, training_manifest, result, bundle, historyless_manifest
+                )
+
     def test_scores_saved_bundle_on_aligned_holdout_rows_and_binds_provenance(self):
         sessions = xnys_sessions(date(2022, 1, 3), date(2025, 12, 31))[:400]
         with (
@@ -108,7 +327,23 @@ class FrozenHoldoutTests(unittest.TestCase):
                 holdout_root,
             )
             payload = json.loads(report)
-            self.assertEqual(payload["format"], "quantlab-frozen-holdout-report-v1")
+            self.assertEqual(payload["format"], "quantlab-frozen-holdout-report-v2")
+            self.assertEqual(
+                payload["feature_availability"],
+                {"mode": "synthetic", "signal_cutoff_minutes_after_close": 0},
+            )
+            self.assertEqual(
+                payload["eligibility_availability"],
+                {"mode": "synthetic", "basis": "synthetic_generated_eligibility"},
+            )
+            snapshot_payload = json.loads(snapshot)
+            self.assertEqual(snapshot_payload["format"], "quantlab-frozen-holdout-snapshot-v2")
+            self.assertEqual(
+                snapshot_payload["feature_availability"], payload["feature_availability"]
+            )
+            self.assertEqual(
+                snapshot_payload["eligibility_availability"], payload["eligibility_availability"]
+            )
             self.assertEqual(payload["signal_rows"], 33)
             self.assertEqual(payload["training_job_sha256"], hashlib.sha256(job).hexdigest())
             self.assertEqual(payload["model_bundle_sha256"], hashlib.sha256(bundle).hexdigest())
@@ -124,6 +359,104 @@ class FrozenHoldoutTests(unittest.TestCase):
             self.assertEqual(payload["evaluation_status"], "exploratory")
             self.assertEqual(payload["data_status"], "synthetic_only_not_market_evidence")
             self.assertFalse(payload["one_shot_guarantee"])
+
+            for field, forged in (
+                (
+                    "feature_availability",
+                    {"mode": "reconstructed_snapshot", "signal_cutoff_minutes_after_close": 0},
+                ),
+                (
+                    "feature_availability",
+                    {"mode": "synthetic", "signal_cutoff_minutes_after_close": False},
+                ),
+                (
+                    "eligibility_availability",
+                    {"mode": "reconstructed_snapshot", "basis": "forged"},
+                ),
+            ):
+                tampered_result = json.loads(result)
+                tampered_result[field] = forged
+                tampered_bytes = (
+                    json.dumps(tampered_result, sort_keys=True, separators=(",", ":")) + "\n"
+                ).encode()
+                with (
+                    self.subTest(field=field),
+                    self.assertRaisesRegex(ValueError, "training result does not bind"),
+                ):
+                    make_holdout_snapshot_manifest(
+                        job, training_manifest, tampered_bytes, bundle, holdout_manifest
+                    )
+
+            # A pre-provenance v1 result remains readable only with its v1 job
+            # declaration; current v3 declarations require both provenance objects.
+            legacy_job = json.loads(job)
+            legacy_job["dataset"].pop("signal_cutoff_minutes_after_close", None)
+            legacy_job["output_schema"] = {
+                "format": "quantlab-training-result-v1",
+                "required": [
+                    "job_id",
+                    "model_type",
+                    "settings",
+                    "train_rows",
+                    "validation_rows",
+                    "validation_mse",
+                    "model_bundle_sha256",
+                    "dataset_manifest_sha256",
+                    "input_files_sha256",
+                ],
+            }
+            legacy_job_bytes = (
+                json.dumps(legacy_job, sort_keys=True, separators=(",", ":")) + "\n"
+            ).encode()
+            legacy_job_normalized = load_training_job_bundle(legacy_job_bytes)
+            legacy_result = json.loads(result)
+            legacy_result.pop("feature_availability")
+            legacy_result.pop("eligibility_availability")
+            legacy_result_bytes = (
+                json.dumps(legacy_result, sort_keys=True, separators=(",", ":")) + "\n"
+            ).encode()
+            legacy_metadata = {
+                "training_job": legacy_job_normalized,
+                "training_job_sha256": hashlib.sha256(legacy_job_bytes).hexdigest(),
+                "model_type": legacy_result["model_type"],
+                "validation_mse": legacy_result["validation_mse"],
+                "source_revision": "c" * 40,
+            }
+            with patch(
+                "quantlab_core.holdout_evaluation.load_model_bundle",
+                return_value=(None, legacy_metadata),
+            ):
+                validated = _validate_artifacts(
+                    legacy_job_bytes,
+                    training_manifest,
+                    legacy_result_bytes,
+                    bundle,
+                    holdout_manifest,
+                )
+                normalized_result_validated = _validate_artifacts(
+                    legacy_job_bytes,
+                    training_manifest,
+                    result,
+                    bundle,
+                    holdout_manifest,
+                )
+                forged_normalized_result = json.loads(result)
+                forged_normalized_result["feature_availability"]["mode"] = "reconstructed_snapshot"
+                forged_normalized_result_bytes = (
+                    json.dumps(forged_normalized_result, sort_keys=True, separators=(",", ":"))
+                    + "\n"
+                ).encode()
+                with self.assertRaisesRegex(ValueError, "training result does not bind"):
+                    _validate_artifacts(
+                        legacy_job_bytes,
+                        training_manifest,
+                        forged_normalized_result_bytes,
+                        bundle,
+                        holdout_manifest,
+                    )
+            self.assertEqual(validated[0], legacy_job_normalized)
+            self.assertEqual(normalized_result_validated[0], legacy_job_normalized)
+
             self.assertEqual(
                 report,
                 evaluate_frozen_holdout(
@@ -269,7 +602,28 @@ class FrozenHoldoutTests(unittest.TestCase):
             )
 
     def test_public_snapshot_api_rejects_denied_holdout_rights(self):
-        job_bytes = b"training-job"
+        job_bytes = (
+            json.dumps(
+                {
+                    "output_schema": {
+                        "required": [
+                            "job_id",
+                            "model_type",
+                            "settings",
+                            "train_rows",
+                            "validation_rows",
+                            "validation_mse",
+                            "model_bundle_sha256",
+                            "dataset_manifest_sha256",
+                            "input_files_sha256",
+                        ]
+                    }
+                },
+                sort_keys=True,
+                separators=(",", ":"),
+            )
+            + "\n"
+        ).encode()
         training_manifest_bytes = b"training-manifest"
         model_bundle = b"saved-model"
         file_hashes = {"bars.parquet": "a" * 64, "eligibility.parquet": "b" * 64}

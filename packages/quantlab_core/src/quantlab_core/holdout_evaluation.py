@@ -25,13 +25,18 @@ from .strategies import momentum_baseline_predictions
 from .training_job import load_training_job_bundle, make_training_job_bundle
 from .training_run import (
     _canonical_json,
+    _data_directory,
+    _eligibility_availability,
+    _feature_availability,
     _load_dataset_manifest,
+    _load_observation_history,
     _load_training_inputs,
     _manifest_availability,
+    _xnys_close_cutoffs,
 )
 
-_FORMAT = "quantlab-frozen-holdout-snapshot-v1"
-_REPORT_FORMAT = "quantlab-frozen-holdout-report-v1"
+_FORMAT = "quantlab-frozen-holdout-snapshot-v2"
+_REPORT_FORMAT = "quantlab-frozen-holdout-report-v2"
 _SHA256_LEN = 64
 
 
@@ -55,6 +60,11 @@ def make_holdout_snapshot_manifest(
         model_bundle,
         holdout_dataset_manifest,
     )
+    training_feature_availability = _feature_availability(training_manifest, job["dataset"])
+    holdout_feature_availability = _feature_availability(holdout_manifest, job["dataset"])
+    _require_matching_feature_availability(
+        training_feature_availability, holdout_feature_availability
+    )
     return _canonical_json(
         {
             "format": _FORMAT,
@@ -67,6 +77,8 @@ def make_holdout_snapshot_manifest(
             "holdout_dataset_manifest_sha256": _sha256(holdout_dataset_manifest),
             "holdout_input_files_sha256": holdout_manifest["files"],
             "training_input_files_sha256": training_manifest["files"],
+            "feature_availability": holdout_feature_availability,
+            "eligibility_availability": _eligibility_availability(job["dataset"]),
             "holdout_start": job["dataset"]["holdout_start"],
             "holdout_end": job["dataset"]["holdout_end"],
             "availability": _manifest_availability(holdout_manifest),
@@ -113,7 +125,7 @@ def evaluate_frozen_holdout(
     )
     if snapshot_manifest != expected_snapshot:
         raise ValueError("holdout snapshot manifest does not match supplied artifact hashes")
-    job, result, metadata, _, holdout_manifest = _validate_artifacts(
+    job, result, metadata, training_manifest, holdout_manifest = _validate_artifacts(
         training_job_bundle,
         training_dataset_manifest,
         training_result,
@@ -128,6 +140,14 @@ def evaluate_frozen_holdout(
         holdout_job_bytes, holdout_dataset_manifest, holdout_dataset_directory
     )
     _assert_provider_match(job, loaded_job, loaded_manifest)
+    training_feature_availability = _feature_availability(training_manifest, job["dataset"])
+    holdout_feature_availability = _feature_availability(holdout_manifest, job["dataset"])
+    _require_matching_feature_availability(
+        training_feature_availability, holdout_feature_availability
+    )
+    observation_history = _load_observation_history(
+        _data_directory(holdout_dataset_directory), holdout_manifest
+    )
 
     holdout_start = date.fromisoformat(job["dataset"]["holdout_start"])
     holdout_end = date.fromisoformat(job["dataset"]["holdout_end"])
@@ -140,8 +160,20 @@ def evaluate_frozen_holdout(
     if any(session not in available_sessions for session in required_tail):
         raise ValueError("holdout dataset is missing the six-session label tail")
 
+    feature_options: dict[str, Any] = {}
+    if observation_history is not None:
+        feature_options = {
+            "observation_history": observation_history,
+            "signal_cutoffs": _xnys_close_cutoffs(
+                {bar.session for bar in bars},
+                minutes_after_close=job["dataset"].get("signal_cutoff_minutes_after_close", 0),
+            ),
+        }
     features = build_point_in_time_features(
-        bars, eligibility, market_symbol=job["strategy"]["market_symbol"]
+        bars,
+        eligibility,
+        market_symbol=job["strategy"]["market_symbol"],
+        **feature_options,
     )
     signal_features = features.filter(pl.col("session").is_between(holdout_start, holdout_end))
     if signal_features.is_empty():
@@ -178,6 +210,8 @@ def evaluate_frozen_holdout(
         "holdout_snapshot_sha256": _sha256(snapshot_manifest),
         "holdout_input_files_sha256": holdout_manifest["files"],
         "training_input_files_sha256": json.loads(snapshot_manifest)["training_input_files_sha256"],
+        "feature_availability": holdout_feature_availability,
+        "eligibility_availability": _eligibility_availability(job["dataset"]),
         "holdout_start": holdout_start.isoformat(),
         "holdout_end": holdout_end.isoformat(),
         "label_tail_sessions": LABEL_END_OFFSET_SESSIONS,
@@ -225,6 +259,13 @@ def _validate_artifacts(
     )
     _require_training_derived_rights(training_manifest, job["dataset"]["provider"])
     result = _decode_canonical_json(result_bytes, "training result")
+    # `load_training_job_bundle` normalizes older schemas in-memory. Inspect the
+    # already-validated source declaration to preserve its exact compatibility
+    # contract while choosing which provenance fields the result must carry.
+    source_job = json.loads(job_bytes)
+    declared_result_fields = set(source_job["output_schema"]["required"])
+    require_feature_availability = "feature_availability" in declared_result_fields
+    require_eligibility_availability = "eligibility_availability" in declared_result_fields
     required_result = {
         "job_id",
         "model_type",
@@ -237,8 +278,17 @@ def _validate_artifacts(
         "input_files_sha256",
         "availability",
     }
+    declared_shape = set(required_result)
+    if require_feature_availability:
+        declared_shape.add("feature_availability")
+    if require_eligibility_availability:
+        declared_shape.add("eligibility_availability")
+    normalized_shape = set(required_result) | {
+        "feature_availability",
+        "eligibility_availability",
+    }
     if (
-        set(result) != required_result
+        frozenset(result) not in {frozenset(declared_shape), frozenset(normalized_shape)}
         or result["job_id"] != job["job_id"]
         or result["model_type"] != job["model"]["type"]
         or result["settings"] != job["model"]
@@ -246,6 +296,16 @@ def _validate_artifacts(
         or result["dataset_manifest_sha256"] != _sha256(training_manifest_bytes)
         or result["input_files_sha256"] != training_manifest["files"]
         or result["availability"] != _manifest_availability(training_manifest)
+        or (
+            "feature_availability" in result
+            and _canonical_json(result["feature_availability"])
+            != _canonical_json(_feature_availability(training_manifest, job["dataset"]))
+        )
+        or (
+            "eligibility_availability" in result
+            and _canonical_json(result["eligibility_availability"])
+            != _canonical_json(_eligibility_availability(job["dataset"]))
+        )
         or type(result["train_rows"]) is not int
         or result["train_rows"] <= 0
         or type(result["validation_rows"]) is not int
@@ -319,6 +379,16 @@ def _availability_verification_status(manifest: dict[str, Any], provider: str) -
     if availability["status"] == "reconstructed_assumption":
         return "assumed_not_independently_verified"
     return "unknown"
+
+
+def _require_matching_feature_availability(
+    training: dict[str, Any], holdout: dict[str, Any]
+) -> None:
+    """Reject holdout scoring when its feature time basis differs from training."""
+    if training.get("mode") != holdout.get("mode") or training.get(
+        "signal_cutoff_minutes_after_close"
+    ) != holdout.get("signal_cutoff_minutes_after_close"):
+        raise ValueError("holdout feature availability must match training mode and signal cutoff")
 
 
 def _assert_provider_match(

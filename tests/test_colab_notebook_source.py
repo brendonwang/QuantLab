@@ -19,6 +19,13 @@ def load_verifier():
     return module.verify_notebook_source
 
 
+def load_cli_verifier():
+    spec = importlib.util.spec_from_file_location("colab_notebook_source", SCRIPT)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.verify_cli_cell
+
+
 class NotebookSourceVerificationTests(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
@@ -52,6 +59,89 @@ class NotebookSourceVerificationTests(unittest.TestCase):
             capture_output=True,
             text=True,
         ).stdout.strip()
+
+    def _pinned_notebook_bytes(self):
+        return subprocess.check_output(
+            ["git", "show", f"{self.source_sha}:colab/00_setup.ipynb"],
+            cwd=self.checkout,
+        )
+
+    def test_cli_cell_binds_the_pinned_setup_blob_and_executed_cells(self):
+        verify = load_cli_verifier()
+        source = "print('pinned')"
+        pinned = self._pinned_notebook_bytes()
+        with patch.dict(sys.modules, self._colab_modules({}, source)):
+            identity = verify(
+                self.checkout,
+                self.source_sha,
+                notebook_sha256=hashlib.sha256(pinned).hexdigest(),
+                also_executed=(source,),
+            )
+
+        self.assertEqual(
+            identity,
+            {
+                "path": "colab/00_setup.ipynb",
+                "source_sha": self.source_sha,
+                "notebook_name_source": "cli_pinned_cells",
+                "git_file_sha256": hashlib.sha256(pinned).hexdigest(),
+                "code_cells_sha256": hashlib.sha256(
+                    json.dumps([source], separators=(",", ":")).encode("utf-8")
+                ).hexdigest(),
+            },
+        )
+
+    def test_cli_cell_rejects_invalid_sha_digest_and_execution_mismatches(self):
+        verify = load_cli_verifier()
+        pinned_sha256 = hashlib.sha256(self._pinned_notebook_bytes()).hexdigest()
+        invalid_arguments = (
+            ("main", pinned_sha256, "full lowercase"),
+            (self.source_sha, "A" * 64, "full lowercase"),
+            (self.source_sha, "0" * 64, "does not match"),
+        )
+        for source_sha, notebook_sha256, error in invalid_arguments:
+            with self.subTest(source_sha=source_sha, notebook_sha256=notebook_sha256):
+                with patch.dict(sys.modules, self._colab_modules({}, "print('pinned')")):
+                    with self.assertRaisesRegex((ValueError, RuntimeError), error):
+                        verify(
+                            self.checkout,
+                            source_sha,
+                            notebook_sha256=notebook_sha256,
+                        )
+
+        cases = (("stale", ()), ("print('pinned')", ("stale",)))
+        for executing, also_executed in cases:
+            with self.subTest(executing=executing, also_executed=also_executed):
+                with (
+                    patch.dict(sys.modules, self._colab_modules({}, executing)),
+                    self.assertRaisesRegex(RuntimeError, "differs from the pinned workflow"),
+                ):
+                    verify(
+                        self.checkout,
+                        self.source_sha,
+                        notebook_sha256=pinned_sha256,
+                        also_executed=also_executed,
+                    )
+
+    def test_cli_cell_does_not_consult_colab_active_notebook(self):
+        verify = load_cli_verifier()
+        source = "print('pinned')"
+        pinned = self._pinned_notebook_bytes()
+        colab = ModuleType("google.colab")
+        colab._message = SimpleNamespace(blocking_request=Mock(side_effect=AssertionError))
+        with (
+            patch.dict(
+                sys.modules,
+                {**self._colab_modules({}, source), "google.colab": colab},
+            ),
+        ):
+            identity = verify(
+                self.checkout,
+                self.source_sha,
+                notebook_sha256=hashlib.sha256(pinned).hexdigest(),
+            )
+        colab._message.blocking_request.assert_not_called()
+        self.assertEqual(identity["notebook_name_source"], "cli_pinned_cells")
 
     def _colab_modules(self, active, executing):
         google = ModuleType("google")

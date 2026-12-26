@@ -4,6 +4,15 @@ This tracker preserves the original 92 task IDs and requirements. Check a task o
 
 **Execution allocation (D-001):** Write and manage code and Git on the Mac. Use free Colab for substantial compute, Linux integration/browser checks, and compatible production builds. The production application runs fully locally on the Mac; macOS ARM64 CI and targeted Mac acceptance verify compatibility. Do not use paid infrastructure. This supersedes only the brief's earlier Colab-only development allocation; the 92 task requirements remain in force.
 
+## Current milestone — frozen Ridge benchmark and CLI acceptance
+
+Follow [D-085](DECISIONS.md#d-085--command-line-colab-verification-and-frozen-synthetic-benchmark) and the [CLI runbook](colab/README.md#run-from-the-command-line). Keep all task IDs and release gates. Use the free Standard CPU runtime, pin the full Git SHA, and keep coding independently of any running check. A second run on another SHA gets its own evidence.
+
+- T010 requires a separate clean setup with locked dependencies, Chromium, matching source digests and verified downloaded evidence.
+- T029, T057 and T058 require a frozen generated Ridge bundle, hash-bound job and manifests, matching development history and 66 paired holdout forecasts against momentum. Report MSE and MAE as exploratory synthetic diagnostics only.
+- T060 and T090 require the matching static export, complete synthetic ZIP import, explicit activation, persisted inference and registered-model backtest. Complete packaged Mac acceptance together with the release checks. CI and Colab results stay separate.
+- Recovery uses the CLI evidence export after the original command ends. Failed, skipped, interrupted and unverified checks remain identified separately. No additional token is required for public source sync.
+
 ## Verification checkpoint — 2026-12-02 synthetic Ridge portability
 
 - **Exact source SHA `654a8462f84082cc335caaf98cacc8ff3a9c77d3`, Colab run `20261202T230731Z-b3fffe90`:** generated-only Ridge training/export and the Research / Models browser import, activation, inference, reload, and restart checks passed. The [model archive](artifacts/colab/models/654a8462f84082cc335caaf98cacc8ff3a9c77d3-20261202T230731Z-b3fffe90-2c3499a1ebae/quantlab-ridge-smoke-654a8462f84082cc335caaf98cacc8ff3a9c77d3-2c3499a1ebae.zip) has SHA-256 `fd06c8be8ca592a2130e763d5e2c1a021ad8319be0f63aea34350319173303ed`. The [verification evidence](artifacts/colab/verification/654a8462f84082cc335caaf98cacc8ff3a9c77d3-20261202T230731Z-b3fffe90/quantlab-verification-evidence-20261202T234917Z-da42534d.zip) has SHA-256 `1fcabd1ada61697c70bb31f77e3f1a586b32405788c8f6f8a06e1f81e5095027`; ZIP integrity, 21 indexed payload hashes, credential-pattern scanning, and 13 manifest-to-log checks passed. The same archive records the failed T068 browser check below.

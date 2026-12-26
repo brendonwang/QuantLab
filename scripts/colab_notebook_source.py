@@ -160,3 +160,47 @@ def verify_notebook_source(checkout, source_sha, *, also_executed=()):
             json.dumps(actual, separators=(",", ":")).encode("utf-8")
         ).hexdigest(),
     }
+
+
+def verify_cli_cell(checkout, source_sha, *, notebook_sha256, also_executed=()):
+    if not isinstance(source_sha, str) or not re.fullmatch(
+        r"[0-9a-f]{40}|[0-9a-f]{64}", source_sha
+    ):
+        raise ValueError("Notebook verification requires a full lowercase Git SHA.")
+    if not isinstance(notebook_sha256, str) or not re.fullmatch(
+        r"[0-9a-f]{64}", notebook_sha256
+    ):
+        raise ValueError("Notebook verification requires a full lowercase notebook SHA-256.")
+    try:
+        pinned = subprocess.check_output(
+            ["git", "show", f"{source_sha}:colab/00_setup.ipynb"], cwd=checkout
+        )
+    except subprocess.CalledProcessError:
+        raise ValueError("Pinned setup notebook is unavailable at the requested Git SHA.") from None
+    file_sha256 = hashlib.sha256(pinned).hexdigest()
+    if file_sha256 != notebook_sha256:
+        raise ValueError("Pinned setup notebook SHA-256 does not match the supplied digest.")
+    try:
+        expected = _code_cells(json.loads(pinned))
+        from IPython import get_ipython
+
+        executing = get_ipython().kernel.get_parent()["content"]["code"]
+        executed_sources = (executing, *also_executed)
+    except Exception:
+        raise RuntimeError(
+            "Pinned notebook code or the current CLI cell is unavailable."
+        ) from None
+    if any(
+        not isinstance(source, str) or source.rstrip("\n") not in expected
+        for source in executed_sources
+    ):
+        raise RuntimeError("Current CLI cell differs from the pinned workflow.")
+    return {
+        "path": "colab/00_setup.ipynb",
+        "source_sha": source_sha,
+        "notebook_name_source": "cli_pinned_cells",
+        "git_file_sha256": file_sha256,
+        "code_cells_sha256": hashlib.sha256(
+            json.dumps(expected, separators=(",", ":")).encode("utf-8")
+        ).hexdigest(),
+    }

@@ -460,7 +460,7 @@ class ColabWorkflowValidationTests(unittest.TestCase):
                 WORKFLOWS.argparse.Namespace(output_directory=output, source_revision=revision)
             )
             self.assertEqual(
-                result["comparison"]["format"], "quantlab-model-comparison-synthetic-v1"
+                result["comparison"]["format"], "quantlab-model-comparison-synthetic-v2"
             )
             self.assertEqual((output / "source-revision.txt").read_text(), revision + "\n")
             model_bytes = (output / "model.qmodel").read_bytes()
