@@ -4381,13 +4381,19 @@ def main() -> None:
 
                         page.get_by_role("link", name="Research / Models").click()
                         wait_for_main_heading(page, "Research / Models")
+                        page.get_by_text("Train with the Colab CLI", exact=True).click()
+                        page.get_by_text("--training-inputs /path/to/job train").wait_for()
                         colab_link = page.get_by_role(
-                            "link", name="Open the QuantLab notebook in Colab"
+                            "link", name="Colab CLI setup and verification"
                         )
                         colab_link.wait_for(state="visible")
                         if (
                             colab_link.get_attribute("href")
-                            != "https://colab.research.google.com/drive/1uuvooi6l0jEm1BcWuCzEKaiFlkFiM6-c"
+                            != (
+                                "https://github.com/brendonwang/QuantLab/blob/codex/"
+                                "quantlab-corrected-allocation/colab/README.md"
+                                "#run-from-the-command-line"
+                            )
                             or colab_link.get_attribute("target") != "_blank"
                             or colab_link.get_attribute("rel") != "noopener noreferrer"
                         ):

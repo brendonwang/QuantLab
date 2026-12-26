@@ -22,13 +22,11 @@ _ALLOWED_NAMES = (
     re.compile(rf"quantlab-t061-lightgbm-hpo-{_SHA}\.zip\Z"),
     re.compile(rf"quantlab-holdout-{_SHA}-{_RUN}\.zip\Z"),
     re.compile(rf"quantlab-backtest-{_SHA}-{_RUN}\.zip\Z"),
+    re.compile(rf"quantlab-training-output-{_SHA}-[A-Za-z0-9][A-Za-z0-9._-]{{0,127}}\.zip\Z"),
+    re.compile(rf"quantlab-training-search-{_SHA}-{_RUN}\.zip\Z"),
 )
-_PINNED_NAMES = (
-    re.compile(rf"quantlab-t061-({_SHA})\.zip\Z"),
-    re.compile(rf"quantlab-ridge-smoke-({_SHA})-[0-9a-f]{{12}}\.zip\Z"),
-    re.compile(rf"quantlab-t061-lightgbm-hpo-({_SHA})\.zip\Z"),
-    re.compile(rf"quantlab-holdout-({_SHA})-{_RUN}\.zip\Z"),
-    re.compile(rf"quantlab-backtest-({_SHA})-{_RUN}\.zip\Z"),
+_PINNED_SHA = re.compile(
+    rf"quantlab-(?:t061-lightgbm-hpo|t061|ridge-smoke|holdout|backtest|training-output|training-search)-({_SHA})(?:-|\.zip)"
 )
 _MARKER = re.compile(
     r"(COLAB_EVIDENCE_ARCHIVE|QUANTLAB_CLI_ARTIFACT)=([^\s]+) SHA256=([0-9a-f]{64})\Z"
@@ -58,9 +56,14 @@ def _markers(notebook: dict) -> list[tuple[str, str, str]]:
                     pattern.fullmatch(name) for pattern in _ALLOWED_NAMES
                 ):
                     raise ValueError(f"Unapproved Colab artifact path: {remote}")
-                if marker == "COLAB_EVIDENCE_ARCHIVE" and not _EVIDENCE_NAME.fullmatch(name):
+                is_evidence = _EVIDENCE_NAME.fullmatch(name) is not None
+                if marker == "COLAB_EVIDENCE_ARCHIVE" and not is_evidence:
                     raise ValueError(
                         "COLAB_EVIDENCE_ARCHIVE must name a verification evidence ZIP."
+                    )
+                if is_evidence and marker != "COLAB_EVIDENCE_ARCHIVE":
+                    raise ValueError(
+                        "Verification evidence ZIP requires COLAB_EVIDENCE_ARCHIVE marker."
                     )
                 found.append((marker, remote, digest))
     if len({remote for _, remote, _ in found}) != len(found):
@@ -129,10 +132,7 @@ def collect_artifacts(
     targets = []
     for marker, remote, expected_hash in markers:
         name = remote.removeprefix("/content/")
-        pinned = next(
-            (pattern.fullmatch(name) for pattern in _PINNED_NAMES if pattern.fullmatch(name)),
-            None,
-        )
+        pinned = _PINNED_SHA.match(name)
         if pinned and pinned.group(1) != sha:
             raise ValueError(
                 f"Colab artifact filename is pinned to a different source SHA: {remote}"
@@ -151,7 +151,9 @@ def collect_artifacts(
                 or hashlib.sha256(local.read_bytes()).hexdigest() != expected_hash
             ):
                 raise ValueError(f"Colab artifact SHA-256 mismatch: {remote}")
-            _validate_zip(local, evidence=marker == "COLAB_EVIDENCE_ARCHIVE", sha=sha)
+            _validate_zip(
+                local, evidence=_EVIDENCE_NAME.fullmatch(target.name) is not None, sha=sha
+            )
         try:
             for target in targets:
                 local = Path(temporary) / target.name

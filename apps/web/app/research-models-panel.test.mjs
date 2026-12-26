@@ -42,6 +42,13 @@ function createPanelRenderer(api) {
 }
 const settlePanel = () => new Promise(resolve => setImmediate(resolve));
 
+test("training instructions use the pinned Colab CLI workflow", () => {
+  const html = renderToStaticMarkup(createPanelRenderer({})());
+  assert.match(html, /Train with the Colab CLI/);
+  assert.match(html, /--training-inputs \/path\/to\/job train/);
+  assert.doesNotMatch(html, /colab\.research\.google\.com\/drive\//);
+});
+
 test("dataset manifest files must contain a UTF-8 JSON object", () => {
   const encode = value => new TextEncoder().encode(value).buffer;
 

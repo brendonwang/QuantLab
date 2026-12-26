@@ -140,8 +140,6 @@ class FrozenHoldoutTests(unittest.TestCase):
                     corrected,
                     high=corrected_close,
                     close=corrected_close,
-                    adjusted_high=corrected_close,
-                    adjusted_close=corrected_close,
                     retrieved_at=receipt_cutoffs[corrected_session] + correction_delta,
                 )
                 bars = tuple(

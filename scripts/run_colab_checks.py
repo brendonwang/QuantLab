@@ -56,6 +56,11 @@ STAGES = {
     "registered": ("t090-registered-model-backtest-code",),
     "handoff": ("frontend-export-handoff",),
     "benchmark": ("synthetic-frozen-holdout",),
+    "train": (
+        "f39e763a4b9142039e3a5a04f0cf7101",
+        "5e5fa166801a41c9963e1bf004a2aa18",
+    ),
+    "search": ("cc934f0d8a044bf8bb019580b4e3a2ba",),
 }
 ENV_ALLOWLIST = (
     "QUANTLAB_BASE_SHA",
@@ -71,6 +76,20 @@ ARTIFACT_PREFIXES = {
     "backtest": "quantlab-backtest-{sha}-",
     "benchmark": "quantlab-holdout-",
     "handoff": "quantlab-static-export-",
+    "train": "quantlab-training-output-{sha}-",
+    "search": "quantlab-training-search-{sha}-",
+}
+TRAINING_CHECKS = {
+    "train": {
+        "f39e763a4b9142039e3a5a04f0cf7101": ("t058-validate-training",),
+        "5e5fa166801a41c9963e1bf004a2aa18": (
+            "t058-training-export",
+            "t058-training-output-archive",
+        ),
+    },
+    "search": {
+        "cc934f0d8a044bf8bb019580b4e3a2ba": ("t058-bounded-search",),
+    },
 }
 
 
@@ -92,6 +111,12 @@ def _canonical_notebook(sha: str) -> tuple[dict, str]:
     if not isinstance(notebook.get("cells"), list):
         raise ValueError("Canonical notebook has no cell list.")
     return notebook, hashlib.sha256(result.stdout).hexdigest()
+
+
+def _verify_local_head(sha: str) -> None:
+    result = _run(["git", "rev-parse", "HEAD"])
+    if result.returncode or result.stdout.strip() != sha:
+        raise ValueError("Training input staging requires local HEAD to match --sha.")
 
 
 def _free_session(session: str) -> None:
@@ -118,6 +143,7 @@ def _prelude(
     notebook_sha256: str,
     active: bool,
     comparison: bool,
+    training_dir: str | None,
 ) -> str:
     assignments = "\n".join(f"os.environ[{name!r}] = {value!r}" for name, value in env.items())
     active_check = (
@@ -134,11 +160,13 @@ if _cli_head.returncode or _cli_head.stdout.strip() != {sha!r}:
     raise RuntimeError('Active checkout SHA does not match the requested SHA.')
 DEST = _cli_checkout
 SOURCE_REVISION = {sha!r}
+os.environ['QUANTLAB_SOURCE_REVISION'] = _QUANTLAB_CLI_SHA
 os.chdir(_cli_checkout)
 """
     )
     if active and comparison:
         active_check += "node = Path('/content/nodeenv/bin/node')\n"
+    training_assignment = f"_QUANTLAB_CLI_TRAINING_DIR = {training_dir!r}\n" if training_dir else ""
     return f"""import os, subprocess
 _QUANTLAB_CLI_SHA = {sha!r}
 _QUANTLAB_CLI_NOTEBOOK_SHA256 = {notebook_sha256!r}
@@ -147,6 +175,7 @@ _QUANTLAB_CLI_SEPARATION = {"SEPARATE" if separate else ""!r}
 os.environ['QUANTLAB_REF'] = _QUANTLAB_CLI_SHA
 {assignments}
 {active_check}
+{training_assignment}
 """
 
 
@@ -213,6 +242,22 @@ def _cell_stdout(cell: dict) -> str:
     return "\n".join(parts)
 
 
+def _has_successful_check(cell: dict, sha: str, check: str) -> bool:
+    marker = f"COLAB_CHECK_SOURCE_SHA={sha} CHECK={check} STATUS=PASSED EXIT_CODE=0"
+    return marker in _cell_stdout(cell)
+
+
+def _all_checks_passed(cell: dict, sha: str) -> bool:
+    result_markers = re.findall(
+        rf"(?m)^COLAB_CHECK_SOURCE_SHA={re.escape(sha)} CHECK=[^\s]+ "
+        r"STATUS=([A-Z]+) EXIT_CODE=(-?\d+)(?:\s|$)",
+        _cell_stdout(cell),
+    )
+    return bool(result_markers) and all(
+        status == "PASSED" and exit_code == "0" for status, exit_code in result_markers
+    )
+
+
 def _run_directory(sha: str) -> Path:
     parent = ROOT / ".quantlab-tools" / "colab" / sha
     parent.mkdir(parents=True, exist_ok=True)
@@ -237,6 +282,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--separate", action="store_true", help="Attest clean-setup uses a separate new runtime."
     )
+    parser.add_argument("--training-inputs", type=Path)
     parser.add_argument("stages", nargs="+", choices=(*STAGES, "advance", "evidence"))
     args = parser.parse_args(argv)
     sha = args.sha
@@ -246,6 +292,13 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--free is required as the operator's explicit tier attestation")
     if len(set(args.stages)) != len(args.stages):
         parser.error("stage names must not repeat")
+    training_run = "train" in args.stages or "search" in args.stages
+    if training_run and args.stages not in (["train"], ["train", "search"]):
+        parser.error("training accepts only `train` or `train search`, in that order")
+    if training_run and args.training_inputs is None:
+        parser.error("train requires --training-inputs PATH")
+    if not training_run and args.training_inputs is not None:
+        parser.error("--training-inputs is only valid with `train [search]`")
     if "clean-setup" in args.stages and (args.stages != ["clean-setup"] or not args.separate):
         parser.error("clean-setup must run alone and requires --separate")
     if args.separate and "clean-setup" not in args.stages:
@@ -257,9 +310,7 @@ def main(argv: list[str] | None = None) -> int:
     if "setup" in args.stages and "advance" in args.stages:
         parser.error("setup and advance cannot share one invocation")
     recorded_stages = set(STAGES) - {"clean-setup", "setup", "handoff"}
-    if "advance" in args.stages and not any(
-        stage in recorded_stages for stage in args.stages[1:]
-    ):
+    if "advance" in args.stages and not any(stage in recorded_stages for stage in args.stages[1:]):
         parser.error("advance requires a following recorded check at the requested SHA")
     if "plan" in args.stages and not os.environ.get("QUANTLAB_BASE_SHA", "").strip():
         parser.error("plan requires QUANTLAB_BASE_SHA to avoid an interactive prompt")
@@ -274,12 +325,38 @@ def main(argv: list[str] | None = None) -> int:
         if stage in args.stages and not os.environ.get(name, "").strip():
             parser.error(f"{stage} requires {name} to avoid an empty or stale check")
     for dependent in ("hpo", "lightgbm"):
-        if dependent in args.stages and "comparison" not in args.stages[: args.stages.index(dependent)]:
+        if (
+            dependent in args.stages
+            and "comparison" not in args.stages[: args.stages.index(dependent)]
+        ):
             parser.error(f"{dependent} requires comparison earlier in the same invocation")
 
     try:
         _free_session(args.session)
         source, notebook_sha256 = _canonical_notebook(sha)
+        training_dir = None
+        if training_run:
+            _verify_local_head(sha)
+            if Path(sys.executable).resolve() != (ROOT / ".venv" / "bin" / "python").resolve():
+                raise ValueError("Training input staging requires .venv/bin/python.")
+            sys.path[:0] = [str(ROOT), str(ROOT / "scripts")]
+            from colab_training_inputs import stage_training_inputs
+
+            try:
+                training_dir = stage_training_inputs(
+                    root=args.training_inputs,
+                    sha=sha,
+                    search="search" in args.stages,
+                    session=args.session,
+                    cli=["colab", "--auth", "adc"],
+                )
+            except Exception as error:
+                raise RuntimeError(
+                    "Training input staging failed; the Colab session may contain "
+                    "a partial input directory."
+                ) from error
+            if not isinstance(training_dir, str) or not training_dir.startswith("/content/"):
+                raise RuntimeError("Input staging did not return an anchored Colab path.")
         cells, _ = _selected_cells(source, args.stages)
         active = not args.separate and "setup" not in args.stages and "advance" not in args.stages
         env = {name: os.environ[name] for name in ENV_ALLOWLIST if name in os.environ}
@@ -303,6 +380,7 @@ def main(argv: list[str] | None = None) -> int:
                 notebook_sha256=notebook_sha256,
                 active=active,
                 comparison="comparison" in args.stages,
+                training_dir=training_dir,
             )
         output_notebook = {
             "cells": cells,
@@ -385,12 +463,15 @@ def main(argv: list[str] | None = None) -> int:
                         and path.name.endswith("-handoff.zip")
                         for path in artifacts
                     )
+                elif stage in TRAINING_CHECKS:
+                    success = all(
+                        _has_successful_check(cells_by_id.get(stable_id, {}), sha, check)
+                        for stable_id, checks in TRAINING_CHECKS[stage].items()
+                        for check in checks
+                    )
                 else:
-                    success = any(
-                        f"COLAB_CHECK_SOURCE_SHA={sha} CHECK="
-                        in _cell_stdout(cells_by_id.get(stable_id, {}))
-                        and "STATUS=PASSED EXIT_CODE=0"
-                        in _cell_stdout(cells_by_id.get(stable_id, {}))
+                    success = all(
+                        _all_checks_passed(cells_by_id.get(stable_id, {}), sha)
                         for stable_id in STAGES[stage]
                     )
                 if not success:
@@ -436,7 +517,14 @@ def main(argv: list[str] | None = None) -> int:
         else:
             print(f"validated evidence artifacts: {len(artifacts)} in {run_dir}")
         return 0
-    except (OSError, ValueError, RuntimeError, json.JSONDecodeError) as error:
+    except (
+        OSError,
+        ValueError,
+        RuntimeError,
+        ImportError,
+        subprocess.SubprocessError,
+        json.JSONDecodeError,
+    ) as error:
         print(f"Colab run not started: {error}", file=sys.stderr)
         return 1
 

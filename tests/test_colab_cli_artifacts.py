@@ -48,7 +48,15 @@ def _archive_bytes(*, corrupt_index=False):
         return path.read_bytes()
 
 
-def _notebook(remote, digest):
+def _plain_zip_bytes():
+    with tempfile.TemporaryDirectory() as temp:
+        path = Path(temp) / "fixture.zip"
+        with zipfile.ZipFile(path, "w") as archive:
+            archive.writestr("payload.txt", b"fixture")
+        return path.read_bytes()
+
+
+def _notebook(remote, digest, marker="COLAB_EVIDENCE_ARCHIVE"):
     return {
         "cells": [
             {
@@ -59,7 +67,7 @@ def _notebook(remote, digest):
                         "output_type": "stream",
                         "name": "stdout",
                         "text": [
-                            f"noise\nCOLAB_EVIDENCE_ARCHIVE={remote} SHA256={digest}\n"
+                            f"noise\n{marker}={remote} SHA256={digest}\n"
                         ],
                     }
                 ],
@@ -92,6 +100,76 @@ class ColabCliArtifactTests(unittest.TestCase):
             self.assertEqual(paths[0].read_bytes(), payload)
             self.assertEqual(run.call_count, 1)
             self.assertEqual(list(Path(temp).iterdir()), paths)
+
+    def test_downloads_training_output_and_search_archives_pinned_to_requested_sha(self):
+        payload = _plain_zip_bytes()
+        names = [
+            f"quantlab-training-output-{SHA}-job_1.part-abc.zip",
+            f"quantlab-training-search-{SHA}-20261226T120000Z-1234abcd.zip",
+        ]
+        notebook = {
+            "cells": [
+                {
+                    "cell_type": "code",
+                    "outputs": [
+                        {
+                            "output_type": "stream",
+                            "name": "stdout",
+                            "text": [
+                                f"QUANTLAB_CLI_ARTIFACT=/content/{name} "
+                                f"SHA256={hashlib.sha256(payload).hexdigest()}\n"
+                            ],
+                        }
+                        for name in names
+                    ],
+                }
+            ]
+        }
+
+        def download(args, **kwargs):
+            Path(args[-1]).write_bytes(payload)
+
+        with tempfile.TemporaryDirectory() as temp, patch.object(
+            ARTIFACTS.subprocess, "run", side_effect=download
+        ):
+            paths = ARTIFACTS.collect_artifacts(
+                notebook, sha=SHA, directory=Path(temp), cli=["colab"], session="session-1"
+            )
+            self.assertEqual([path.name for path in paths], names)
+            self.assertTrue(all(path.read_bytes() == payload for path in paths))
+
+    def test_training_output_job_id_boundaries_and_malformed_names(self):
+        digest = "0" * 64
+        for job_id in ("a", "A_9.-", "a" * 128):
+            with self.subTest(job_id=job_id):
+                self.assertEqual(
+                    len(
+                        ARTIFACTS._markers(
+                            _notebook(
+                                f"/content/quantlab-training-output-{SHA}-{job_id}.zip",
+                                digest,
+                                marker="QUANTLAB_CLI_ARTIFACT",
+                            )
+                        )
+                    ),
+                    1,
+                )
+        for job_id in ("_bad", "-bad", "a" * 129, "bad/path", ""):
+            with self.subTest(job_id=job_id), self.assertRaises(ValueError):
+                ARTIFACTS._markers(
+                    _notebook(
+                        f"/content/quantlab-training-output-{SHA}-{job_id}.zip",
+                        digest,
+                        marker="QUANTLAB_CLI_ARTIFACT",
+                    )
+                )
+
+    def test_evidence_zip_requires_evidence_marker(self):
+        remote = "/content/quantlab-verification-evidence-20261226T120000Z-1234abcd.zip"
+        with self.assertRaisesRegex(ValueError, "marker"):
+            ARTIFACTS._markers(
+                _notebook(remote, "0" * 64, marker="QUANTLAB_CLI_ARTIFACT")
+            )
 
     def test_rejects_download_hash_mismatch_and_cleans_temporary_file(self):
         payload = _archive_bytes()

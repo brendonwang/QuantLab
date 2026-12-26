@@ -3580,6 +3580,230 @@ class ColabNotebookSetupTests(unittest.TestCase):
         self.assertIn('"SHA256SUMS.json"', workflow_source)
         self.assertIn("provider input data is not included", workflow_source)
 
+    def test_cli_training_cells_use_staged_inputs_and_skip_ui(self):
+        notebook = json.loads(NOTEBOOK.read_text(encoding="utf-8"))
+        cells = {cell.get("id"): "".join(cell.get("source", [])) for cell in notebook["cells"]}
+        setup = cells["f39e763a4b9142039e3a5a04f0cf7101"]
+        training = cells["5e5fa166801a41c9963e1bf004a2aa18"]
+        search = cells["cc934f0d8a044bf8bb019580b4e3a2ba"]
+
+        for source in (setup, training, search):
+            compile(source, "colab/00_setup.ipynb#CLI-training", "exec")
+            self.assertIn('globals().get("_QUANTLAB_CLI_SHA")', source)
+        self.assertIn('globals().get("_QUANTLAB_CLI_TRAINING_DIR")', setup)
+        self.assertIn('globals().get("_QUANTLAB_CLI_TRAINING_DIR")', search)
+        self.assertIn(r"/content/quantlab-inputs-[0-9a-f]{32}", setup)
+        self.assertIn('"training-job.json"', setup)
+        self.assertIn('"dataset-manifest.json"', setup)
+        self.assertIn('"bars.parquet"', setup)
+        self.assertIn('"eligibility.parquet"', setup)
+        self.assertLess(
+            setup.index("if cli_training_mode:"),
+            setup.index("files.upload()"),
+        )
+        self.assertIn('QUANTLAB_CLI_ARTIFACT=', training)
+        self.assertIn('files.download(str(archive_path))', training)
+        self.assertIn('QUANTLAB_CLI_ARTIFACT=', search)
+        self.assertIn('files.upload()', search)
+
+    def test_cli_training_setup_reads_only_staged_regular_inputs(self):
+        source = notebook_cell_source("f39e763a4b9142039e3a5a04f0cf7101")
+        source_sha = "d" * 40
+        cli_directory = "/content/quantlab-inputs-1234567890abcdef1234567890abcdef"
+        upload_calls = []
+        check_calls = []
+        colab = ModuleType("google.colab")
+        colab.files = SimpleNamespace(upload=lambda: upload_calls.append(True))
+
+        with tempfile.TemporaryDirectory() as temporary:
+            staged = Path(temporary) / "staged-inputs"
+            staged.mkdir()
+            input_bytes = {
+                "training-job.json": b'{"job_id":"fixture","model":{"type":"ridge"}}',
+                "dataset-manifest.json": b'{"provider":"synthetic"}',
+                "bars.parquet": b"bars fixture",
+                "eligibility.parquet": b"eligibility fixture",
+            }
+            for name, content in input_bytes.items():
+                (staged / name).write_bytes(content)
+
+            def mapped_path(value):
+                return staged if str(value) == cli_directory else Path(value)
+
+            def run_check(name, command, *, cwd, capture_stdout):
+                check_calls.append((name, command, cwd, capture_stdout))
+                job_path = Path(command[command.index("--job-bundle") + 1])
+                manifest_path = Path(command[command.index("--dataset-manifest") + 1])
+                self.assertEqual(job_path.read_bytes(), input_bytes["training-job.json"])
+                self.assertEqual(manifest_path.read_bytes(), input_bytes["dataset-manifest.json"])
+                return SimpleNamespace(
+                    stdout=json.dumps({"job_id": "fixture", "model": {"type": "ridge"}})
+                )
+
+            namespace = {
+                "SOURCE_REVISION": source_sha,
+                "_QUANTLAB_CLI_SHA": source_sha,
+                "_QUANTLAB_CLI_TRAINING_DIR": cli_directory,
+                "uv": "uv",
+                "DEST": Path(temporary) / "checkout",
+                "run_verification_check": run_check,
+                "json": json,
+            }
+            with patch("pathlib.Path", mapped_path), patch.dict(
+                sys.modules, {"google.colab": colab}
+            ):
+                exec(compile(source, "<CLI training setup cell>", "exec"), namespace)
+
+            self.assertEqual(upload_calls, [])
+            self.assertEqual(namespace["training_data_directory"], staged)
+            self.assertEqual(check_calls[0][0], "t058-validate-training")
+            self.assertEqual(check_calls[0][3], True)
+
+            namespace["_QUANTLAB_CLI_SHA"] = "e" * 40
+            with patch("pathlib.Path", mapped_path), patch.dict(
+                sys.modules, {"google.colab": colab}
+            ):
+                with self.assertRaisesRegex(ValueError, "does not match"):
+                    exec(compile(source, "<CLI training setup mismatch>", "exec"), namespace)
+            self.assertEqual(upload_calls, [])
+
+    def test_cli_training_output_uses_validated_zip_without_download(self):
+        source_sha = "a" * 40
+        messages = []
+        downloads = []
+        colab = ModuleType("google.colab")
+        colab.files = SimpleNamespace(download=downloads.append)
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            original = notebook_cell_source("5e5fa166801a41c9963e1bf004a2aa18")
+            source = original.replace(
+                'Path("/content/QuantLab-training-output")',
+                f"Path({str(root / 'QuantLab-training-output')!r})",
+            ).replace('Path("/content")', f"Path({str(root)!r})")
+            job = {"job_id": "ridge-fixture", "dataset": {"provider": "synthetic"}}
+
+            def run_training(command, *args, **_kwargs):
+                self.assertEqual(command, "train")
+                output_root = Path(args[args.index("--output-root") + 1])
+                (output_root / job["job_id"]).mkdir(parents=True)
+                return json.dumps({"result": {}, "comparison": {}})
+
+            def run_check(_name, command, **_kwargs):
+                archive_path = Path(command[command.index("--archive-path") + 1])
+                archive_path.write_bytes(b"validated training bundle")
+                receipt = {
+                    "archive_path": str(archive_path),
+                    "archive_sha256": hashlib.sha256(archive_path.read_bytes()).hexdigest(),
+                    "receipt": {
+                        "source_sha": source_sha,
+                        "job_id": job["job_id"],
+                        "data_included": False,
+                    },
+                }
+                return SimpleNamespace(stdout=json.dumps(receipt))
+
+            namespace = {
+                "SOURCE_REVISION": source_sha,
+                "_QUANTLAB_CLI_SHA": source_sha,
+                "_QUANTLAB_CLI_TRAINING_DIR": str(root / "inputs"),
+                "training_job": job,
+                "training_data_directory": root / "inputs",
+                "DEST": root / "checkout",
+                "uv": "uv",
+                "run_quantlab_with_training_inputs": run_training,
+                "run_verification_check": run_check,
+                "print": messages.append,
+            }
+            with patch.dict(sys.modules, {"google.colab": colab}):
+                exec(compile(source, "<CLI training output cell>", "exec"), namespace)
+
+            expected = root / f"quantlab-training-output-{source_sha}-{job['job_id']}.zip"
+            self.assertEqual(downloads, [])
+            self.assertTrue(
+                any(
+                    line.startswith(f"QUANTLAB_CLI_ARTIFACT={expected} SHA256=")
+                    for line in messages
+                )
+            )
+
+    def test_cli_training_search_archives_report_and_candidates_with_provenance(self):
+        source_sha = "b" * 40
+        run_id = "20261226T200000Z-a1b2c3d4"
+        candidates_bytes = b'[{"alpha":1.0}]\n'
+        downloads = []
+        messages = []
+        colab = ModuleType("google.colab")
+        colab.files = SimpleNamespace(download=downloads.append)
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            input_directory = root / "quantlab-inputs-1234567890abcdef1234567890abcdef"
+            input_directory.mkdir()
+            (input_directory / "hyperparameter-candidates.json").write_bytes(candidates_bytes)
+            run_directory = root / "QuantLab-training-output" / "ridge-fixture"
+            run_directory.mkdir(parents=True)
+            for name in (
+                "model.qmodel", "training-result.json", "model-comparison.json",
+                "dataset-manifest.json", "source-revision.txt",
+            ):
+                (run_directory / name).write_text("fixture\n", encoding="utf-8")
+            (run_directory / "source-revision.txt").write_text(source_sha + "\n", encoding="ascii")
+            source = notebook_cell_source("cc934f0d8a044bf8bb019580b4e3a2ba").replace(
+                'Path("/content/QuantLab-training-output")',
+                f"Path({str(root / 'QuantLab-training-output')!r})",
+            ).replace('Path("/content")', f"Path({str(root)!r})")
+
+            def run_search(command, *args, attachments=(), **_kwargs):
+                self.assertEqual(command, "search")
+                self.assertEqual(attachments[0][2], candidates_bytes)
+                candidate_hash = hashlib.sha256(candidates_bytes).hexdigest()
+                report = {
+                    "source_revision": source_sha,
+                    "training_job_sha256": "c" * 64,
+                    "best_validation_mse": 0.1,
+                    "trials": [{"settings": {"alpha": 1.0}}],
+                    "best_settings": {"alpha": 1.0},
+                    "candidate_settings_sha256": candidate_hash,
+                }
+                (run_directory / "hyperparameter-search.json").write_text(
+                    json.dumps(report), encoding="utf-8"
+                )
+                return json.dumps(report)
+
+            namespace = {
+                "SOURCE_REVISION": source_sha,
+                "_QUANTLAB_CLI_SHA": source_sha,
+                "_QUANTLAB_CLI_TRAINING_DIR": str(input_directory),
+                "_VERIFICATION_RUN_ID": run_id,
+                "training_job": {"job_id": "ridge-fixture", "dataset": {"provider": "synthetic"}},
+                "training_data_directory": input_directory,
+                "run_quantlab_with_training_inputs": run_search,
+                "print": messages.append,
+            }
+            with patch.dict(sys.modules, {"google.colab": colab}):
+                exec(compile(source, "<CLI training search cell>", "exec"), namespace)
+
+            archive_path = root / f"quantlab-training-search-{source_sha}-{run_id}.zip"
+            self.assertEqual(downloads, [])
+            self.assertTrue(
+                any(
+                    line.startswith(f"QUANTLAB_CLI_ARTIFACT={archive_path} SHA256=")
+                    for line in messages
+                )
+            )
+            with zipfile.ZipFile(archive_path) as archive:
+                self.assertEqual(set(archive.namelist()), {
+                    "hyperparameter-search.json", "hyperparameter-candidates.json"
+                })
+                self.assertIsNone(archive.testzip())
+                report = json.loads(archive.read("hyperparameter-search.json"))
+                self.assertEqual(report["source_revision"], source_sha)
+                self.assertEqual(
+                    report["candidate_settings_sha256"],
+                    hashlib.sha256(candidates_bytes).hexdigest(),
+                )
+
     def test_t061_lightgbm_rejects_stale_inputs_before_creating_output_root(self):
         notebook = json.loads(NOTEBOOK.read_text(encoding="utf-8"))
         workflow = next(

@@ -529,7 +529,7 @@ export default function ResearchModelsPanel() {
       }) : researchDataEmptyState(hasLoadedData, loadError, "No imported comparison reports.")}
     </section>
     <section className="bt-results bt-form" aria-label="Export Colab training job"><h3>Prepare Colab training job</h3>
-      <p className="market-help">This downloads a canonical job configuration only. Place the matching immutable <code>bars.parquet</code> and <code>eligibility.parquet</code> snapshots in the Colab dataset directory separately. No remote job starts automatically. The manifest and file digests must match those snapshots.</p>
+      <p className="market-help">Save <code>training-job.json</code>, <code>dataset-manifest.json</code>, <code>bars.parquet</code> and <code>eligibility.parquet</code> together. Include <code>observation_history.parquet</code> only if the manifest lists it. Downloads stay local until you run the command below.</p>
       <p className="market-help">Date entry checks chronological weekday dates; the shared core applies authoritative XNYS holiday and purge-gap validation when Colab runs the job.</p>
       <label htmlFor="training-dataset-manifest">DATASET MANIFEST (.json)</label><input id="training-dataset-manifest" type="file" accept=".json,application/json" onChange={event => setDatasetManifest(event.target.files?.[0] ?? null)} />
       {datasetManifest && <button type="button" className="market-button" onClick={async () => {
@@ -546,7 +546,12 @@ export default function ResearchModelsPanel() {
       <label>Model<select value={jobFields.model} onChange={event => setJobFields(current => ({ ...current, model: event.target.value }))}><option value="ridge">Ridge regression</option><option value="lightgbm">LightGBM</option></select></label>
       {jobFields.model === "ridge" ? field("Ridge alpha", "alpha", "number") : <>{field("Learning rate", "learningRate", "number")}{field("Number of leaves", "numLeaves", "number")}{field("Boosting rounds", "rounds", "number")}</>}
       <button type="button" className="market-button" disabled={busy || !datasetManifest} onClick={() => void exportTrainingJob()}>Download training job JSON</button>
-      <p className="market-help"><a href="https://colab.research.google.com/drive/1uuvooi6l0jEm1BcWuCzEKaiFlkFiM6-c" target="_blank" rel="noopener noreferrer">Open the QuantLab notebook in Colab</a></p>
+      <details>
+        <summary>Train with the Colab CLI</summary>
+        <p>Confirm that your data rights allow cloud processing and that the free session is ready. From the matching QuantLab source checkout, replace the example folder with your job folder.</p>
+        <pre><code>{'.venv/bin/python scripts/run_colab_checks.py --session quantlab-verify --sha "$(git rev-parse HEAD)" --free --training-inputs /path/to/job train'}</code></pre>
+        <a href="https://github.com/brendonwang/QuantLab/blob/codex/quantlab-corrected-allocation/colab/README.md#run-from-the-command-line" target="_blank" rel="noopener noreferrer">Colab CLI setup and verification</a>
+      </details>
     </section>
     <section className="bt-results" aria-label="Registered models"><h3>Registry</h3>{loading ? <p className="state">Loading models…</p> : models.length ? models.map(model => {
       const modelUseAllowed = localModelUseAllowed(model.rights_status);
