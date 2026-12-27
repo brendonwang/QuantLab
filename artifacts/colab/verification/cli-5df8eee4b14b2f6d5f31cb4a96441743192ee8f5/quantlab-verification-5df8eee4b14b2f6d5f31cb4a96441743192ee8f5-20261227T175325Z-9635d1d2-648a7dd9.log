@@ -1,0 +1,37 @@
+
+=== frontend-static-build SOURCE_SHA=5df8eee4b14b2f6d5f31cb4a96441743192ee8f5 COMMAND=['pnpm', 'web:build'] ===
+$ pnpm --filter @quantlab/web build
+$ next build
+⚠ No build cache found. Please configure build caching for faster rebuilds. Read more: https://nextjs.org/docs/messages/no-cache
+Attention: Next.js now collects completely anonymous telemetry regarding usage.
+This information is used to shape Next.js' roadmap and prioritize features.
+You can learn more, including how to opt-out if you'd not like to participate in this anonymous program, by visiting the following URL:
+https://nextjs.org/telemetry
+
+   ▲ Next.js 15.5.27
+
+   Creating an optimized production build ...
+ ✓ Compiled successfully in 19.4s
+   Linting and checking validity of types ...
+   Collecting page data ...
+   Generating static pages (0/4) ...
+   Generating static pages (1/4) 
+   Generating static pages (2/4) 
+   Generating static pages (3/4) 
+ ✓ Generating static pages (4/4)
+   Finalizing page optimization ...
+   Collecting build traces ...
+   Exporting (0/2) ...
+ ✓ Exporting (2/2)
+
+Route (app)                                 Size  First Load JS
+┌ ○ /                                    55.1 kB         157 kB
+└ ○ /_not-found                            996 B         103 kB
++ First Load JS shared by all             102 kB
+  ├ chunks/181ffb36-32633609c302cfe6.js  54.2 kB
+  ├ chunks/468-08cb758b079f6488.js       45.9 kB
+  └ other shared chunks (total)          1.94 kB
+
+
+○  (Static)  prerendered as static content
+

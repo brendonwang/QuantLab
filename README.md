@@ -97,6 +97,14 @@ QUANTLAB_REQUIRE_STATIC_EXPORT=1 \
 
 Receipt import checks the archive filename and SHA-256, the source revision marker, extracted file count, and the deterministic content digest before staging. Those values establish file consistency; they do not independently attest that Colab performed the build. The package step still requires the export revision to match the current committed source. The staged startup, static-serving, and persistence checks do not replace the separate full browser walkthrough.
 
+### Try the portable synthetic Ridge demo
+
+Install and start the macOS ARM64 package built from [source SHA `5df8eee4b14b2f6d5f31cb4a96441743192ee8f5`](https://github.com/brendonwang/QuantLab/commit/5df8eee4b14b2f6d5f31cb4a96441743192ee8f5) using the workflow above. In **Market Data**, use symbol `QLSMOKE` and dates `2019-10-01` through `2024-03-08`, then click **Create synthetic demo**. This creates generated bars for an offline demonstration.
+
+In **Research / Models**, choose the tracked [Ridge smoke ZIP](artifacts/colab/verification/cli-5df8eee4b14b2f6d5f31cb4a96441743192ee8f5/quantlab-ridge-smoke-5df8eee4b14b2f6d5f31cb4a96441743192ee8f5-eb5f0478c2b5.zip) under **SYNTHETIC COLAB MODEL SMOKE ZIP**. After its integrity and source checks pass, click **Register this artifact**, then **Activate explicitly**. Under **Forecast with a registered model**, select the registered Ridge model, use signal date `2024-01-05`, symbol `QLSMOKE` and eligibility source `synthetic browser smoke`, and click **Run local forecast**. This runs inference locally without placing orders.
+
+The matching [packaged Mac browser record](artifacts/macos/verification/cli-5df8eee4b14b2f6d5f31cb4a96441743192ee8f5/packaged-browser.json) records synthetic-only model registration and restart persistence for this source SHA. The demo tests portability and does not measure market performance.
+
 ### Manual production acceptance walkthrough
 
 Run this only after installing a package built from the current commit with its matching Colab export. The walkthrough is local and uses synthetic bars; it does not establish market performance or verify a licensed data source.

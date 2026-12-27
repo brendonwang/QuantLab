@@ -1,0 +1,102 @@
+{
+  "files": [
+    {
+      "file": "quantlab-verification-5df8eee4b14b2f6d5f31cb4a96441743192ee8f5-20261227T175325Z-9635d1d2.json",
+      "sha256": "f9ad711417dea4e732dbbe3f850959b1c6a7a0da82b84cb1881e5e69779ef126",
+      "size_bytes": 9399
+    },
+    {
+      "file": "quantlab-verification-5df8eee4b14b2f6d5f31cb4a96441743192ee8f5-20261227T175325Z-9635d1d2-0bf5d7e9.log",
+      "sha256": "33ba6c872f9b03de8e46c2c3d5026f8956d9c0f9eea6ff879c7abab75271050f",
+      "size_bytes": 617
+    },
+    {
+      "file": "quantlab-verification-5df8eee4b14b2f6d5f31cb4a96441743192ee8f5-20261227T175325Z-9635d1d2-59612dc2.log",
+      "sha256": "84568f37c2e8ea7e6a7647c398671e901fe4c369dec7b0270f27ca079a8fd9a1",
+      "size_bytes": 336
+    },
+    {
+      "file": "quantlab-verification-5df8eee4b14b2f6d5f31cb4a96441743192ee8f5-20261227T175325Z-9635d1d2-648a7dd9.log",
+      "sha256": "50adc3e6bb6d933a87549ee5fd71d23e47ff5e4fd110d25f57be7fc27c5f7bd7",
+      "size_bytes": 1534
+    },
+    {
+      "file": "quantlab-verification-5df8eee4b14b2f6d5f31cb4a96441743192ee8f5-20261227T175325Z-9635d1d2-7433149c.log",
+      "sha256": "2bd2b4d219958abca85b17c6632ef78b3d24a3ec068dbe109d91d18f7f95ac3a",
+      "size_bytes": 1296
+    },
+    {
+      "file": "quantlab-verification-5df8eee4b14b2f6d5f31cb4a96441743192ee8f5-20261227T175325Z-9635d1d2-aa03034c.log",
+      "sha256": "2fc92bcdc21576dcdeebd0307af3ac85e169a939d6f81e93f1c320b99006d87a",
+      "size_bytes": 169
+    },
+    {
+      "file": "quantlab-verification-5df8eee4b14b2f6d5f31cb4a96441743192ee8f5-20261227T175325Z-9635d1d2-cde092b9.log",
+      "sha256": "a8af62c4ab4dfb27a34242485a98ace6aa2bfd91019c98b6ebf137fcdfec5c42",
+      "size_bytes": 723
+    },
+    {
+      "file": "quantlab-ridge-smoke-5df8eee4b14b2f6d5f31cb4a96441743192ee8f5-eb5f0478c2b5.zip",
+      "sha256": "c7f88f78058822943e54778a566fb63b3244179ccb1ddc0e89af302cd430b270",
+      "size_bytes": 8647
+    }
+  ],
+  "format": "quantlab-colab-run-evidence-index-v1",
+  "original_evidence_zip": {
+    "relative_path": ".quantlab-tools/colab/5df8eee4b14b2f6d5f31cb4a96441743192ee8f5/run-20261227T175320Z-e757606e/quantlab-verification-evidence-20261227T175756Z-9f863f89.zip",
+    "sha256": "9ba220851d178620c58fbeb4892085f1be97cf80867a5a490ec9e188fd71689e",
+    "size_bytes": 15786
+  },
+  "results": [
+    {
+      "check": "frontend-typecheck",
+      "elapsed_seconds": 14.52,
+      "exit_code": 0,
+      "status": "passed"
+    },
+    {
+      "check": "frontend-static-build",
+      "elapsed_seconds": 60.14,
+      "exit_code": 0,
+      "status": "passed"
+    },
+    {
+      "check": "frontend-static-export-validation",
+      "elapsed_seconds": 0.1,
+      "exit_code": 0,
+      "status": "passed"
+    },
+    {
+      "check": "focused-ridge-model-export",
+      "elapsed_seconds": 6.13,
+      "exit_code": 0,
+      "status": "passed"
+    },
+    {
+      "check": "t057-ridge-model-smoke-browser",
+      "elapsed_seconds": 83.41,
+      "exit_code": 0,
+      "status": "passed"
+    },
+    {
+      "check": "t090-registered-model-backtest",
+      "elapsed_seconds": 102.88,
+      "exit_code": 0,
+      "status": "passed"
+    }
+  ],
+  "ridge_smoke_bundle": {
+    "members": [
+      "dataset-manifest.json",
+      "model.qmodel",
+      "smoke-result.json",
+      "training-result.json"
+    ],
+    "performance_claim": false,
+    "sha256": "c7f88f78058822943e54778a566fb63b3244179ccb1ddc0e89af302cd430b270",
+    "source_sha": "5df8eee4b14b2f6d5f31cb4a96441743192ee8f5",
+    "synthetic_only": true
+  },
+  "run_id": "20261227T175325Z-9635d1d2",
+  "source_sha": "5df8eee4b14b2f6d5f31cb4a96441743192ee8f5"
+}

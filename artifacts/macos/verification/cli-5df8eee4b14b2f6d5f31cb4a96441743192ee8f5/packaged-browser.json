@@ -1,0 +1,16 @@
+{
+  "backtest_job_id": 1,
+  "bundle_sha256": "e1f0c4fa9dbe7acb92ba922bee8abfffd8bc84ce6ec6ac7b1eeb5bbb67d4967e",
+  "bundle_source_sha": "5df8eee4b14b2f6d5f31cb4a96441743192ee8f5",
+  "dataset_manifest_sha256": "85c933448e7a84cbd41db18ac62b10964783e1df85899ca15916654936189a45",
+  "input_bars_sha256": "46701774ab759fb3f15625cb5e462bcd2bba6a7d7578bdfa8d4eb05472eab2bc",
+  "package_sha256": "19ea87a2c5096a83a0db85efb887a873b2001e333c4008ecfa1aa22afc424eac",
+  "packaged_portfolio_restart": "passed",
+  "performance_claim": false,
+  "registered_model_restart": "passed",
+  "run_id": "cbae3cfab8b3bda01d3a38731364a3b5097a14823a8b4eb58b3d7c6b7e2753e2",
+  "source_sha": "5df8eee4b14b2f6d5f31cb4a96441743192ee8f5",
+  "synthetic_holdout_end": "2023-06-26",
+  "synthetic_holdout_start": "2023-05-09",
+  "synthetic_only": true
+}

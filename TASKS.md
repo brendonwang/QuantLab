@@ -13,6 +13,11 @@ Follow [D-085](DECISIONS.md#d-085--command-line-colab-verification-and-frozen-sy
 - T060 and T090 require the matching static export, complete synthetic ZIP import, explicit activation, persisted inference and registered-model backtest. Complete packaged Mac acceptance together with the release checks. CI and Colab results stay separate.
 - Recovery uses the CLI evidence export after the original command ends. Failed, skipped, interrupted and unverified checks remain identified separately. No additional token is required for public source sync.
 
+## Verification checkpoint — 2026-12-27 packaged Ridge and full browser walkthrough
+
+- At `5df8eee4b14b2f6d5f31cb4a96441743192ee8f5`, [Colab](artifacts/colab/verification/cli-5df8eee4b14b2f6d5f31cb4a96441743192ee8f5/) and the [installed Mac application](artifacts/macos/verification/cli-5df8eee4b14b2f6d5f31cb4a96441743192ee8f5/packaged-browser.json) passed the registered Ridge post-holdout backtest with generated data. The packaged browser also verified portfolio and registered backtest state after restart. The generated fixture establishes portability only.
+- At `db39acf2aa408761397ce0f7a87586d9d41cbaa9`, the [full Colab browser walkthrough](artifacts/colab/verification/cli-db39acf2aa408761397ce0f7a87586d9d41cbaa9/) passed in 151.49 seconds. The [hosted ARM64 run](https://github.com/brendonwang/QuantLab/actions/runs/52148884547) ended before any steps ran because GitHub could not allocate a runner. Hosted acceptance remains pending. The next dispatch uses the standard M1 `macos-26` image.
+
 ## Verification checkpoint — 2026-12-27 trained model and portfolio
 
 - At `fe7da58002b170485415686afe9c7670f0b436b8`, [Colab training and two-candidate search](artifacts/colab/verification/cli-fe7da58002b170485415686afe9c7670f0b436b8/) produced a Ridge bundle from 132 training rows and 98 validation rows. [Packaged ARM64 acceptance](artifacts/macos/verification/cli-fe7da58002b170485415686afe9c7670f0b436b8/) imported the training result, registered and activated the model, matched the reference forecast exactly, and preserved the result across restart with zero orders. The isolated portfolio browser check also passed. Hosted ARM64 [CI](https://github.com/brendonwang/QuantLab/actions/runs/52007895976) was cancelled waiting for a runner. No CI steps ran.

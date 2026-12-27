@@ -1,0 +1,4 @@
+
+=== frontend-typecheck SOURCE_SHA=5df8eee4b14b2f6d5f31cb4a96441743192ee8f5 COMMAND=['pnpm', 'web:typecheck'] ===
+$ pnpm --filter @quantlab/web typecheck
+$ tsc --noEmit

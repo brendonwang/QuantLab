@@ -24,6 +24,7 @@ from zoneinfo import ZoneInfo
 
 import numpy as np
 import polars as pl
+from alembic.script import ScriptDirectory
 from app.alpaca import AlpacaError
 from app.broker import (
     AccountSnapshot,
@@ -4060,7 +4061,8 @@ class ApiTest(unittest.TestCase):
             revision = connection.execute(
                 text("SELECT version_num FROM alembic_version")
             ).scalar_one()
-        self.assertEqual(revision, "0018_supervised_target_optimizer_details")
+        migrations = ScriptDirectory(str(Path(__file__).resolve().parents[1] / "migrations"))
+        self.assertEqual(revision, migrations.get_current_head())
         archived = self.client.post(f"/api/strategies/{strategy['id']}/archive")
         self.assertTrue(archived.json()["archived"])
         self.assertEqual(self.client.post("/api/strategies/999/archive").status_code, 404)
