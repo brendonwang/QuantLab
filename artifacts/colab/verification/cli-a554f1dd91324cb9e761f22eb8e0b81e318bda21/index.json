@@ -1,0 +1,12 @@
+{
+  "artifacts": [],
+  "check": "t090-registered-model-backtest",
+  "cli_run_id": "20261226T211929Z-20bb2ada",
+  "elapsed_seconds": 55.77,
+  "failure": "Backtest export contained no fills, so registered-model acceptance failed.",
+  "format": "quantlab-colab-evidence-index-v1",
+  "required_action": "Investigate the synthetic strategy and forecast fixtures, then rerun this gate on a new recorded SHA.",
+  "run_id": "20261226T211935Z-6d66e48e",
+  "source_sha": "a554f1dd91324cb9e761f22eb8e0b81e318bda21",
+  "status": "failed"
+}

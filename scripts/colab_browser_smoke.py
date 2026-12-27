@@ -165,6 +165,14 @@ def wait_for_main_heading(page, expected: str) -> None:
     )
 
 
+def _model_backtest_config(strategy: dict) -> dict:
+    # Browser JSON drops integral decimals. The backtest hashes normalized floats.
+    config = dict(strategy["config"])
+    for key in ("threshold", "risk_aversion", "turnover_penalty"):
+        config[key] = float(config[key])
+    return config
+
+
 def exercise_strategy_ui_lifecycle(page, strategy: dict) -> dict:
     strategy_id = strategy["id"]
     strategy_name = strategy["name"]
@@ -1342,10 +1350,7 @@ def run_registered_ridge_backtest(
         raise RuntimeError("Persisted model strategy differs from the submitted configuration.")
     strategy = exercise_strategy_ui_lifecycle(page, strategy)
     # Backtesting uses the edited duplicate, including its changed eligibility source.
-    saved_config = dict(strategy["config"])
-    # Browser JSON drops integral decimals. The backtest hashes normalized floats.
-    for key in ("threshold", "risk_aversion", "turnover_penalty"):
-        saved_config[key] = float(saved_config[key])
+    saved_config = _model_backtest_config(strategy)
     strategy_config_sha256 = hashlib.sha256(
         json.dumps(
             saved_config, sort_keys=True, separators=(",", ":"), allow_nan=False
@@ -5052,6 +5057,8 @@ def main() -> None:
                             strategy_config = dict(demo_strategy["config"])
                             strategy_config.update(
                                 {
+                                    "availability_policy": "reconstructed_assumption",
+                                    "signal_cutoff_time": "19:00",
                                     "threshold": -1.0,
                                     "allocation_method": "mean_variance",
                                     "max_weight": 0.20,
@@ -5122,6 +5129,7 @@ def main() -> None:
                                     "Persisted model strategy lost its submitted threshold or "
                                     "max weight."
                                 )
+                            saved_config = _model_backtest_config(strategy)
                             page.get_by_role("link", name="Backtesting").click()
                             wait_for_main_heading(page, "Backtesting")
                             page.locator("#backtesting").get_by_role(

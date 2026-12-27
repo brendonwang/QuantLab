@@ -1,0 +1,50 @@
+{
+  "files": [
+    {
+      "file": "macos-trained-import.log",
+      "sha256": "fc322f4411b63a763d1b62ec5976c4232d6c7502821d91b6f558f6535cb6c929",
+      "size_bytes": 592
+    },
+    {
+      "file": "macos-packaged-smoke.json",
+      "sha256": "0cd7195f281b7ec7ae3c63d07cf92cd69a79119aa74d12c0791b971033365fe1",
+      "size_bytes": 1162
+    },
+    {
+      "file": "portfolio-browser.log",
+      "sha256": "57df61675adc8a3107d6bd173ee89a7a1a8869710547b22f441cf18d2c7026ad",
+      "size_bytes": 150
+    }
+  ],
+  "format": "quantlab-macos-evidence-index-v1",
+  "package_sha256": "5d0feafa7709ac1a3cc58c9049d26149554eb43f26607518d6ea934628c656bc",
+  "package_smoke": {
+    "dependency_check": "passed",
+    "model_sha256": "63b5e826b1f790e1be715777dc5dae23ec28ba459103c4833da37867af27e430",
+    "offline": true,
+    "package_source_sha": "fe7da58002b170485415686afe9c7670f0b436b8",
+    "static_assets_served": true,
+    "status": "passed"
+  },
+  "pending_checks": [
+    "macOS full UI browser acceptance",
+    "macOS ARM64 hosted CI",
+    "registered-model backtest in Colab"
+  ],
+  "portfolio_browser": {
+    "service_stopped": true,
+    "source_sha": "fe7da58002b170485415686afe9c7670f0b436b8",
+    "status": "passed"
+  },
+  "source_sha": "fe7da58002b170485415686afe9c7670f0b436b8",
+  "trained_model_import": {
+    "method": "packaged isolated local acceptance",
+    "model_forecast": 0.001497647887,
+    "model_sha256": "8e6dfdc2984d33f854b5f74c7f9e8787025f0c0025b0077750fcd322d05a61cb",
+    "orders_created": 0,
+    "provider_calls": false,
+    "reference_parity_error": 0.0,
+    "status": "passed",
+    "training_result_persisted_after_restart": true
+  }
+}

@@ -2455,9 +2455,9 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         self.assertIn('"signal_cutoff_time": "19:00"', focused_flow)
         self.assertLess(
             focused_flow.index("strategy = exercise_strategy_ui_lifecycle(page, strategy)"),
-            focused_flow.index('saved_config = dict(strategy["config"])'),
+            focused_flow.index("saved_config = _model_backtest_config(strategy)"),
         )
-        self.assertIn("saved_config[key] = float(saved_config[key])", focused_flow)
+        self.assertIn("registered_end = date(2024, 3, 8)", focused_flow)
         self.assertIn(
             "inference.locator(\"#inference-date\").fill(first_rebalance_session.isoformat())",
             focused_flow,
@@ -4223,6 +4223,18 @@ class ColabBrowserSmokeTests(unittest.TestCase):
         ):
             with self.subTest(required=required):
                 self.assertIn(required, mobile_check)
+
+    def test_model_strategy_preserves_edited_source_and_hashes_normalized_numbers(self):
+        raw = {
+            "eligibility_source": "edited copy",
+            "threshold": -1, "risk_aversion": 1, "turnover_penalty": 0,
+        }
+        expected = {**raw, "threshold": -1.0, "risk_aversion": 1.0, "turnover_penalty": 0.0}
+        normalized = SMOKE._model_backtest_config({"config": raw})
+        self.assertEqual(
+            json.dumps(normalized, sort_keys=True), json.dumps(expected, sort_keys=True)
+        )
+        self.assertIs(type(raw["threshold"]), int)
 
     def test_strategy_browser_smoke_covers_positive_ui_lifecycle(self):
         source = SCRIPT.read_text(encoding="utf-8")

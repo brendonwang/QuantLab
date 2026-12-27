@@ -15,6 +15,8 @@ Momentum had lower errors on this fixture. This exploratory check demonstrates r
 
 [Read the scorecard](artifacts/colab/verification/frozen-ridge-3b8fe5ad45bec8d4c79a9891d9dda51975a4405b/holdout-report.json) · [Download the model and reproducible inputs](artifacts/colab/verification/frozen-ridge-3b8fe5ad45bec8d4c79a9891d9dda51975a4405b/quantlab-holdout-3b8fe5ad45bec8d4c79a9891d9dda51975a4405b-20261226T203341Z-cd3bfdf9.zip) · [Inspect the tested source](https://github.com/brendonwang/QuantLab/commit/3b8fe5ad45bec8d4c79a9891d9dda51975a4405b) · [Run the benchmark](colab/README.md#run-from-the-command-line)
 
+The [Colab training run](artifacts/colab/verification/cli-fe7da58002b170485415686afe9c7670f0b436b8/) used the same generated inputs. The [Mac package](artifacts/macos/verification/cli-fe7da58002b170485415686afe9c7670f0b436b8/) loaded the exported model and reproduced its reference forecast exactly after restart. A separate [14-year synthetic backtest](artifacts/colab/verification/cli-b6da96053c5f0267b2eb02df9ae4d2a1e5b99c51/) processed 144,402 daily bars across 41 symbols and checked 469 portfolio optimizations.
+
 ## Current development entrypoints
 
 - Python workspace and lint configuration: `pyproject.toml` (`uv`)

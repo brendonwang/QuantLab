@@ -1,0 +1,25 @@
+{
+  "format": "quantlab-packaged-model-smoke-receipt-v1",
+  "installed_dependency_check": "passed",
+  "model_forecast": 0.0014357298607704976,
+  "model_sha256": "63b5e826b1f790e1be715777dc5dae23ec28ba459103c4833da37867af27e430",
+  "orders_created": 0,
+  "package_install_smoke_status": "passed",
+  "package_source_sha": "fe7da58002b170485415686afe9c7670f0b436b8",
+  "provider_calls": false,
+  "source_sha": "fe7da58002b170485415686afe9c7670f0b436b8",
+  "static_asset_http_check": "passed",
+  "synthetic_only_not_market_evidence": true,
+  "training_result": {
+    "artifact_id": "63b5e826b1f790e1be715777dc5dae23ec28ba459103c4833da37867af27e430",
+    "data_provider": "synthetic",
+    "dataset_manifest_sha256": "85c933448e7a84cbd41db18ac62b10964783e1df85899ca15916654936189a45",
+    "model_type": "ridge",
+    "result_sha256": "c14c2f71d3c2543c98175621f274ce6c201dd93a707b46d721ba09e4d69458d9",
+    "rights_status": "synthetic_only_not_market_evidence",
+    "source_revision": "fe7da58002b170485415686afe9c7670f0b436b8",
+    "verification_status": "unverified"
+  },
+  "training_result_persisted_after_restart": true,
+  "validation_mse": 2.7577881108590617e-05
+}

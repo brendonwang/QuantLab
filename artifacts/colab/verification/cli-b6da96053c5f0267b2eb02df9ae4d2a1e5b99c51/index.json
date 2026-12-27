@@ -1,0 +1,25 @@
+{
+  "check": "release-synthetic-historical-backtest",
+  "cli_run_id": "20261226T205644Z-90d5d9e1",
+  "data_status": "synthetic_only_not_market_evidence",
+  "elapsed_seconds": 840.43,
+  "event_count": 689,
+  "files": [
+    {
+      "file": "quantlab-backtest-b6da96053c5f0267b2eb02df9ae4d2a1e5b99c51-20261226T205646Z-21069238.zip",
+      "sha256": "ddfaf87d034cf45699015d77c0440e82edb3f27334efdb0eadb7a4f68928d307",
+      "size_bytes": 1702
+    }
+  ],
+  "format": "quantlab-colab-evidence-index-v1",
+  "optimizer_scenario": {
+    "covariance_observations": 252,
+    "optimized_event_count": 469,
+    "optimizer_invocations": 469,
+    "simulated_fill_count": 14820,
+    "validated_invariant_count": 469
+  },
+  "run_id": "20261226T205646Z-21069238",
+  "source_sha": "b6da96053c5f0267b2eb02df9ae4d2a1e5b99c51",
+  "status": "passed"
+}
