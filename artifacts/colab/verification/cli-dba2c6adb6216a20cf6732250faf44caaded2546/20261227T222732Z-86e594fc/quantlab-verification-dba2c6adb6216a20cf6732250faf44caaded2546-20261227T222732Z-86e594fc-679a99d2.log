@@ -1,0 +1,3 @@
+
+=== focused-ridge-model-export SOURCE_SHA=dba2c6adb6216a20cf6732250faf44caaded2546 COMMAND=['/content/quantlab-tools/uv-0.11.14/local/bin/uv', 'run', '--project', '/content/QuantLab', '--python', '3.12.10', 'python', 'scripts/export_synthetic_model_smoke.py', '--source-revision', 'dba2c6adb6216a20cf6732250faf44caaded2546', '--output-directory', '/content/quantlab-ridge-smoke-dba2c6adb6216a20cf6732250faf44caaded2546-2dfd525db1a6'] ===
+COLAB_MODEL_SMOKE SOURCE_SHA=dba2c6adb6216a20cf6732250faf44caaded2546 MODEL_SHA256=60c3a2e6808ed65c170919397aa13ae9cbb0dec563cc6382c6e4abbc51fd1086 FIXTURE_SHA256=85c933448e7a84cbd41db18ac62b10964783e1df85899ca15916654936189a45 MODEL=ridge SYNTHETIC_ONLY=true PERFORMANCE_CLAIM=false

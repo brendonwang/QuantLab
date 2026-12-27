@@ -1,2 +1,2 @@
 # Colab receipts hash the original log bytes, including terminal carriage returns.
-artifacts/colab/verification/cli-*/*.log -text -whitespace
+artifacts/colab/verification/cli-*/**/*.log -text -whitespace

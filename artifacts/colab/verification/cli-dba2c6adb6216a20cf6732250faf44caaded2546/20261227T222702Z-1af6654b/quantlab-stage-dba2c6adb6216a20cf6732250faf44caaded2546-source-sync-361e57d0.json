@@ -1,0 +1,21 @@
+{
+  "completed_at_utc": "2026-12-27T22:25:32.096467+00:00",
+  "evidence": {
+    "notebook_source": {
+      "code_cells_sha256": "b3a0f3c70a9be9e089cb6382ec12d3a09e697c64690b67be4678d61c31541de2",
+      "git_file_sha256": "65eb83c6fee5fb1c8ce5004b52ddebf2439a2a42390a4cfecef6b42f88745ac7",
+      "notebook_name_source": "cli_pinned_cells",
+      "path": "colab/00_setup.ipynb",
+      "source_sha": "dba2c6adb6216a20cf6732250faf44caaded2546"
+    },
+    "requested_source_sha": "dba2c6adb6216a20cf6732250faf44caaded2546",
+    "resolved_source_sha": "dba2c6adb6216a20cf6732250faf44caaded2546",
+    "runtime_session_id": "4f3a426e591e4c1e89e8d030a14f6f53",
+    "runtime_session_id_source": "notebook-generated; not a Colab runtime ID"
+  },
+  "schema_version": 1,
+  "source_sha": "dba2c6adb6216a20cf6732250faf44caaded2546",
+  "stage": "source-sync",
+  "started_at_utc": "2026-12-27T22:25:22.508235+00:00",
+  "status": "passed"
+}

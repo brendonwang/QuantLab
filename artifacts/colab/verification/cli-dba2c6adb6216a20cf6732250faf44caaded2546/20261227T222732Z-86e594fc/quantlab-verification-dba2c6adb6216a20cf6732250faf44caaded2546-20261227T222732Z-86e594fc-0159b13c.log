@@ -1,0 +1,4 @@
+
+=== t057-ridge-model-smoke-browser SOURCE_SHA=dba2c6adb6216a20cf6732250faf44caaded2546 COMMAND=['/content/quantlab-tools/uv-0.11.14/local/bin/uv', 'run', '--project', '/content/QuantLab', '--python', '3.12.10', '--with', 'playwright==1.63.0', 'python', 'scripts/colab_browser_targeted.py', '--section', 'research-models', '--synthetic-model-smoke-archive', '/content/quantlab-ridge-smoke-dba2c6adb6216a20cf6732250faf44caaded2546-2dfd525db1a6.zip'] ===
+Static source revision: dba2c6adb6216a20cf6732250faf44caaded2546
+Targeted browser check passed: #research-models heading and desktop/mobile navigation are correct.

@@ -1,0 +1,95 @@
+{
+  "files": [
+    {
+      "byte_identical": true,
+      "file": "quantlab-stage-dba2c6adb6216a20cf6732250faf44caaded2546-chromium-install-84cf707b.json",
+      "sha256": "cb6f3e7ac0353e0b0d5cafb9fdd95292c4328894f580d9197764de7363a31978",
+      "size_bytes": 852,
+      "source_sha256": "cb6f3e7ac0353e0b0d5cafb9fdd95292c4328894f580d9197764de7363a31978"
+    },
+    {
+      "byte_identical": true,
+      "file": "quantlab-stage-dba2c6adb6216a20cf6732250faf44caaded2546-clean-runtime-preflight-854b7320.json",
+      "sha256": "a16198532896e8394a9d525a8c9123c0a2ad27e5113326c8ec56f4f098e01fd4",
+      "size_bytes": 1209,
+      "source_sha256": "a16198532896e8394a9d525a8c9123c0a2ad27e5113326c8ec56f4f098e01fd4"
+    },
+    {
+      "byte_identical": true,
+      "file": "quantlab-stage-dba2c6adb6216a20cf6732250faf44caaded2546-clean-runtime-release-setup-d2b1de8a.json",
+      "sha256": "791e5d6f910a57218748c0b77ab6b4d82a34d829c003b06bea82b6531ea4f257",
+      "size_bytes": 2162,
+      "source_sha256": "791e5d6f910a57218748c0b77ab6b4d82a34d829c003b06bea82b6531ea4f257"
+    },
+    {
+      "byte_identical": true,
+      "file": "quantlab-stage-dba2c6adb6216a20cf6732250faf44caaded2546-locked-environment-8aba3cb4.json",
+      "sha256": "592008ed48cfafb5fdbdf54fb1e68b9e4ec5e63f46200c97a6911d011639f3d9",
+      "size_bytes": 967,
+      "source_sha256": "592008ed48cfafb5fdbdf54fb1e68b9e4ec5e63f46200c97a6911d011639f3d9"
+    },
+    {
+      "byte_identical": true,
+      "file": "quantlab-stage-dba2c6adb6216a20cf6732250faf44caaded2546-source-sync-361e57d0.json",
+      "sha256": "9ee8d76ac729af1a470f855c15b589931df1e0dabd2c30d12fe8a497f2d89cda",
+      "size_bytes": 923,
+      "source_sha256": "9ee8d76ac729af1a470f855c15b589931df1e0dabd2c30d12fe8a497f2d89cda"
+    },
+    {
+      "byte_identical": true,
+      "file": "quantlab-verification-dba2c6adb6216a20cf6732250faf44caaded2546-20261227T222702Z-1af6654b-53cb17c8.log",
+      "sha256": "4389704a3b711c68e2b74ebc26b55f7c219f244b31dfce0d65e11788a8cbe8a2",
+      "size_bytes": 1385,
+      "source_sha256": "4389704a3b711c68e2b74ebc26b55f7c219f244b31dfce0d65e11788a8cbe8a2"
+    },
+    {
+      "byte_identical": true,
+      "file": "quantlab-verification-dba2c6adb6216a20cf6732250faf44caaded2546-20261227T222702Z-1af6654b.json",
+      "sha256": "104bf58c81d2ef16f4932738cf3a63c3d2659436192dce5752dd6749e45174ee",
+      "size_bytes": 5193,
+      "source_sha256": "104bf58c81d2ef16f4932738cf3a63c3d2659436192dce5752dd6749e45174ee"
+    }
+  ],
+  "format": "quantlab-colab-run-evidence-index-v1",
+  "omitted": [],
+  "original_evidence_zip": {
+    "file": "quantlab-verification-evidence-20261227T222719Z-6bcd9388.zip",
+    "sha256": "9805d19bd402e3393301f627ebebe284013afcd606396d05cf0f643b8fe9e156",
+    "size_bytes": 7893
+  },
+  "results": [
+    {
+      "check": "release-clean-runtime-setup",
+      "command": [
+        "/content/quantlab-tools/uv-0.11.14/local/bin/uv",
+        "run",
+        "--locked",
+        "--project",
+        "/content/QuantLab",
+        "--python",
+        "3.12.10",
+        "--with",
+        "playwright==1.63.0",
+        "python",
+        "-c",
+        "import json, subprocess, sys\nfrom pathlib import Path\nassert sys.version_info[:3] == (3, 12, 10), sys.version\nimport quantlab_core, fastapi, duckdb, cvxpy, lightgbm, pytest\nassert subprocess.check_output(['/content/quantlab-tools/uv-0.11.14/local/bin/uv', '--version'], text=True).strip().split()[:2] == ['uv', '0.11.14']\nassert subprocess.check_output(['node', '--version'], text=True).strip() == 'v22.14.0'\nassert subprocess.check_output(['pnpm', '--version'], text=True).strip() == '11.1.2'\nassert Path('node_modules').is_dir(), 'frozen frontend dependencies are missing'\nfrom playwright.sync_api import sync_playwright\nwith sync_playwright() as playwright:\n    chromium = Path(playwright.chromium.executable_path)\n    assert chromium.is_file(), f'Chromium is missing: {chromium}'\nprint(json.dumps({'python': sys.version.split()[0], 'source_sha': 'dba2c6adb6216a20cf6732250faf44caaded2546', 'chromium': str(chromium)}, sort_keys=True))"
+      ],
+      "completed_at_utc": "2026-12-27T22:27:19.013568+00:00",
+      "elapsed_seconds": 15.16,
+      "exit_code": 0,
+      "log_path": "/content/quantlab-verification-dba2c6adb6216a20cf6732250faf44caaded2546-20261227T222702Z-1af6654b-53cb17c8.log",
+      "notebook_source": {
+        "code_cells_sha256": "b3a0f3c70a9be9e089cb6382ec12d3a09e697c64690b67be4678d61c31541de2",
+        "git_file_sha256": "65eb83c6fee5fb1c8ce5004b52ddebf2439a2a42390a4cfecef6b42f88745ac7",
+        "notebook_name_source": "cli_pinned_cells",
+        "path": "colab/00_setup.ipynb",
+        "source_sha": "dba2c6adb6216a20cf6732250faf44caaded2546"
+      },
+      "source_sha": "dba2c6adb6216a20cf6732250faf44caaded2546",
+      "started_at_utc": "2026-12-27T22:27:03.805524+00:00",
+      "status": "passed"
+    }
+  ],
+  "run_id": "20261227T222702Z-1af6654b",
+  "source_sha": "dba2c6adb6216a20cf6732250faf44caaded2546"
+}

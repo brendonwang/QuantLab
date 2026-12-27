@@ -1,0 +1,140 @@
+{
+  "browser_phases": [
+    {
+      "log": "browser-t068-portfolio-resume-3/browser.log",
+      "log_sha256": "c3b9f95f85c6d635c8ee2190fbe094e13512b018b186340dfc88cb69120ff0a3",
+      "phase": "T068 packaged portfolio",
+      "result": "pass",
+      "summary": "account, supervised target, portfolio values, and interrupted session persisted across installed-service restart"
+    },
+    {
+      "log": "browser-registered-ridge/browser.log",
+      "log_sha256": "5123a685f6398313b32ca4310e942242a949d78fa178002d6b2643295ee4891a",
+      "model_sha256": "60c3a2e6808ed65c170919397aa13ae9cbb0dec563cc6382c6e4abbc51fd1086",
+      "performance_claim": false,
+      "phase": "registered Ridge",
+      "result": "pass",
+      "synthetic_only": true
+    },
+    {
+      "error": "mobile keyboard navigation wait_for_function timed out after 10000ms",
+      "log": "browser-t042-dashboard/browser.log",
+      "log_sha256": "5270026f86e767781bb64be1d7c196fd77642901ff6a0baf512d00c57fa6352a",
+      "phase": "T042 dashboard/mobile keyboard",
+      "result": "fail"
+    },
+    {
+      "completed_sessions": 1207,
+      "log": "browser-t048-lifecycle/browser.log",
+      "log_sha256": "893e6a75d4ca4e4a086fc966d59edaf826665b724fbc06f7289716e3c5b9eab9",
+      "phase": "T048 backtest lifecycle only",
+      "restart_persistence": true,
+      "result": "pass",
+      "synthetic_only": true
+    },
+    {
+      "log": "browser-full-browser/browser.log",
+      "log_sha256": "76f8bdb22e6a4f269e3822de1aafaa4a09737f054c9641ff4e5b94cd1c8fa9c3",
+      "phase": "full browser smoke",
+      "result": "pass",
+      "summary": "model import/activation/inference, backtest/export, paper fill/history, settings isolation, backup/restore/reset commands, and mobile navigation",
+      "synthetic_only": true
+    }
+  ],
+  "environment": {
+    "chromium_headless_shell_revision": 1243,
+    "platform": "macOS ARM64",
+    "playwright": "1.63.0",
+    "python": "3.12.10",
+    "uv": "0.11.14"
+  },
+  "limitations": [
+    "Synthetic fixtures only; no market-performance claim.",
+    "T042 remains failed at its mobile keyboard wait; no source change or retry is included."
+  ],
+  "local_runtime": {
+    "backup_restore": "pass",
+    "backup_sha256": "056f60d997d9e2cd99f6a79ed981944a937a148226e8eee72d8bc0c4848d2b21",
+    "boot_and_static_smoke": "pass",
+    "restart_model_load_inference": "pass",
+    "restored_snapshot_matches": true,
+    "restored_strategy_snapshot_sha256": "5862e172cf30597b986031102c463c3570f57549be0bab065a9400b98a3d0adb",
+    "strategy_snapshot_sha256": "5862e172cf30597b986031102c463c3570f57549be0bab065a9400b98a3d0adb"
+  },
+  "model_portability": {
+    "bundle_sha256": "60c3a2e6808ed65c170919397aa13ae9cbb0dec563cc6382c6e4abbc51fd1086",
+    "forecast_after_restart": 0.001435729861,
+    "forecast_import": 0.001435729861,
+    "import_restart_hash_parity": true,
+    "imported_model_sha256": "60c3a2e6808ed65c170919397aa13ae9cbb0dec563cc6382c6e4abbc51fd1086",
+    "performance_claim": false,
+    "restarted_model_sha256": "60c3a2e6808ed65c170919397aa13ae9cbb0dec563cc6382c6e4abbc51fd1086",
+    "result": "pass",
+    "source_sha": "dba2c6adb6216a20cf6732250faf44caaded2546",
+    "synthetic_only": true,
+    "training_result_persisted_after_restart": true
+  },
+  "package": {
+    "filename": "QuantLab-macos-arm64-dba2c6adb621.tar.gz",
+    "postconditions_passed": true,
+    "release_exit_code": 0,
+    "result": "pass",
+    "sha256": "5d97b0ada59ae813550f3c47d8eef12bb914429e26cbf02324cebb927f1e7168",
+    "static_assets_served": 9
+  },
+  "pre_retry_launch_failures": [
+    {
+      "attempt": 1,
+      "cleanup_log_sha256": "47dd9d807be9a87a8350e8f108971c8abc0e3277c2b37822d88bab79eb80c37b",
+      "log": "browser-t068-portfolio/browser.log",
+      "log_sha256": "2f75df922dd5ff126d9d05dbf3027f0b1624d2ed26ea45f83475db6a5d5ece46",
+      "phase": "T068",
+      "result": "preflight_failure",
+      "sanitized_error": "--data-dir must be a child of the OS temporary directory"
+    },
+    {
+      "attempt": 2,
+      "cleanup_log_sha256": "47dd9d807be9a87a8350e8f108971c8abc0e3277c2b37822d88bab79eb80c37b",
+      "log": "browser-t068-portfolio-resume-2/browser.log",
+      "log_sha256": "72665d34d74ad24bf8d14464325444ebcc3fddc4e3eff5ac2807912cdc345cc6",
+      "phase": "T068",
+      "result": "preflight_failure",
+      "sanitized_error": "data directory must be new or empty"
+    }
+  ],
+  "schema_version": 1,
+  "shutdown": {
+    "T042": {
+      "cleanup_stop_log_sha256": "f247a76b2893208aae7751dbf51f4c495efacfb6d9e743802870300f31ac45c8",
+      "result": "pass"
+    },
+    "T048": {
+      "result": "pass",
+      "stop_log_sha256": "f247a76b2893208aae7751dbf51f4c495efacfb6d9e743802870300f31ac45c8"
+    },
+    "T068": {
+      "port_8765_listeners": 0,
+      "result": "pass",
+      "status": "stopped"
+    },
+    "final_port_8765_listeners": 0,
+    "full_browser": {
+      "result": "pass",
+      "stop_log_sha256": "f247a76b2893208aae7751dbf51f4c495efacfb6d9e743802870300f31ac45c8"
+    },
+    "registered_ridge": {
+      "result": "pass",
+      "stop_log_sha256": "f247a76b2893208aae7751dbf51f4c495efacfb6d9e743802870300f31ac45c8"
+    }
+  },
+  "source_sha": "dba2c6adb6216a20cf6732250faf44caaded2546",
+  "supporting_evidence": {
+    "QuantLab-backup.zip": "056f60d997d9e2cd99f6a79ed981944a937a148226e8eee72d8bc0c4848d2b21",
+    "created.json": "edb241949d6e1c4ba3125304d6a719457f505ee5bff41c42590902d0715cae75",
+    "model-acceptance.json": "9e861423623b2ad25fa1dba750005d6d664760b3ad8eb218bffaadcdfac0aa40",
+    "release.log": "fec56593fab25496371b77a204e4b73ec854702f41753ebef406c89fe37b037b",
+    "restored-strategies.json": "5862e172cf30597b986031102c463c3570f57549be0bab065a9400b98a3d0adb",
+    "strategies.json": "5862e172cf30597b986031102c463c3570f57549be0bab065a9400b98a3d0adb",
+    "summary.json": "b6b27c6e703c45732993b06d792994cd2df2f215f036ffa7936ea616127396e8"
+  }
+}

@@ -263,6 +263,31 @@ def _synthetic_ridge_job_bundle():
 
 
 class ColabBrowserSmokeTests(unittest.TestCase):
+    def test_browser_port_preflight_refuses_an_active_listener(self):
+        with socket.socket() as listener:
+            listener.bind((SMOKE.HOST, 0))
+            listener.listen()
+            with self.assertRaisesRegex(SystemExit, "already in use"):
+                SMOKE.assert_browser_port_available(SMOKE.HOST, listener.getsockname()[1])
+
+    def test_browser_port_preflight_allows_rebind_after_connection_close(self):
+        with socket.socket() as listener:
+            listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            listener.bind((SMOKE.HOST, 0))
+            listener.listen()
+            port = listener.getsockname()[1]
+            with socket.socket() as client:
+                client.settimeout(1)
+                client.connect((SMOKE.HOST, port))
+                accepted, _ = listener.accept()
+                with accepted:
+                    accepted.shutdown(socket.SHUT_WR)
+                    self.assertEqual(client.recv(1), b"")
+                    client.shutdown(socket.SHUT_WR)
+                    self.assertEqual(accepted.recv(1), b"")
+            listener.close()
+            SMOKE.assert_browser_port_available(SMOKE.HOST, port)
+
     def _t042_lifecycle_paths(self, root: Path):
         run_directory = root / "t042-run"
         run_directory.mkdir()

@@ -1,0 +1,4 @@
+
+=== focused-python-tests SOURCE_SHA=dba2c6adb6216a20cf6732250faf44caaded2546 COMMAND=['/content/quantlab-tools/uv-0.11.14/local/bin/uv', 'run', '--python', '3.12.10', 'pytest', '-q', 'apps/api/tests/test_api.py::ApiTest::test_strategy_lifecycle_and_initial_version', 'tests/test_quantlab_core_training_run.py::TrainingRunTests::test_colab_hyperparameter_cell_saves_validated_search_report', 'tests/test_quantlab_core_training_run.py::TrainingRunTests::test_colab_training_cell_validates_and_publishes_complete_output'] ===
+...                                                                      [100%]
+3 passed in 22.82s

@@ -4149,6 +4149,17 @@ def run_t068_packaged_portfolio(
                 raise RuntimeError("Packaged QuantLab service did not stop cleanly after T068.")
 
 
+def assert_browser_port_available(host: str, port: int) -> None:
+    with socket.socket() as check:
+        check.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            check.bind((host, port))
+        except OSError as error:
+            raise SystemExit(
+                f"{host}:{port} is already in use; refusing to start another service."
+            ) from error
+
+
 def main() -> None:
     source_revision = checked_out_source_revision()
     args = parse_args(source_revision=source_revision)
@@ -4213,13 +4224,7 @@ def main() -> None:
         raise SystemExit("Build the static frontend first; apps/web/out/index.html is missing.")
 
     if not external:
-        with socket.socket() as check:
-            try:
-                check.bind((HOST, PORT))
-            except OSError as error:
-                raise SystemExit(
-                    f"{HOST}:{PORT} is already in use; refusing to start another service."
-                ) from error
+        assert_browser_port_available(HOST, PORT)
 
     with tempfile.TemporaryDirectory(prefix="quantlab-browser-smoke-") as temporary:
         data_dir = Path(args.data_dir) if external else Path(temporary) / "data"

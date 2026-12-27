@@ -1,6 +1,12 @@
 # QuantLab implementation handoff
 
-## Current allocation and status — 2026-10-31
+## Release candidate — 2026-12-27
+
+The packaged source is `dba2c6adb6216a20cf6732250faf44caaded2546` on the public branch `codex/quantlab-corrected-allocation`. Use [the release tracker](TASKS.md#release-candidate--2026-12-27) for outcomes and [the CLI runbook](colab/README.md#run-from-the-command-line) for reproduction. All earlier checkpoints below are historical. No GitHub token is needed for public source sync.
+
+The [synthetic Ridge archive](artifacts/colab/verification/cli-dba2c6adb6216a20cf6732250faf44caaded2546/20261227T222732Z-86e594fc/quantlab-ridge-smoke-dba2c6adb6216a20cf6732250faf44caaded2546-2dfd525db1a6.zip) belongs with the matching Mac build. It exercises the local model lifecycle. D-074 still requires a separately reviewed immutable provider snapshot before provider-backed training acceptance. The demonstration does not establish commercial rights, historical market performance or broker connectivity.
+
+## Historical allocation and status — 2026-10-31
 
 - Latest serial full-suite source SHA: `249f3c555e3620a3abcd25b7a036c6a0f9338a09` (Linux managed-data mount fix plus Ruff cleanup). Latest packaged Mac/model workflow SHA: `7ba471c37d2d191ddd0db98e38c02acdb8c1d7df`. Branch HEAD before this evidence update: `855dce02e9e8ab6f01a153ab99b4243de7345f36`. The existing 92-task backlog remains intact in `TASKS.md`; D-043 in `DECISIONS.md` records local coding, free Colab compute, ARM64 compatibility checks, and Mac production.
 - Free Colab CPU run `20261031T083931Z-ddd157c0` is pinned to exact SHA `249f3c555e3620a3abcd25b7a036c6a0f9338a09`. The change-based plan, 31 focused backup/reset tests (0.81s), changed-file Ruff (0.04s), and serial full Python suite/profile passed. `pytest --durations=20` reported 812 passed in 430.97s; manifest elapsed time was 433.18s. The slowest test was 33.06s (`test_experiment_validation_rejects_leakage_and_unapproved_fields`); tests remain serial because isolation has not been verified. [Full-suite archive](artifacts/colab/verification/t090-full-suite-249f3c555e3620a3abcd25b7a036c6a0f9338a09-20261031T083931Z-ddd157c0/quantlab-verification-evidence-20261031T083931Z-ddd157c0-c7e04512.zip), SHA-256 `55846f996e26d9e7f4a9521a7f29688b8423d1ba15ec79ace9a68a3e736e07fa`; archive index hashes and exact-SHA manifest were verified locally. [Focused archive](artifacts/colab/verification/t090-backup-reset-249f3c555e3620a3abcd25b7a036c6a0f9338a09-20261031T083931Z-ddd157c0/quantlab-verification-evidence-20261031T083931Z-ddd157c0-afde77e3.zip), SHA-256 `4beb47ed0c03e1c3c65d8797d49de2c9145102277dba8958a432a40c2f15855f`. Full Ruff, full browser smoke, synthetic historical backtest, separate clean-runtime setup, packaged Mac/model/browser acceptance, and current-SHA macOS ARM64 CI remain pending.
@@ -16,7 +22,7 @@
 ---
 
 
-## Current state
+## Historical state
 
 - Current-source macOS ARM64 verification at `29151aba6d2081c0d16902832db150c9ca43a32a`: `.venv/bin/python scripts/verify_macos_arm64.py` passed optimizer, model load/inference, shared-core imports, SQLite integrity, DuckDB/Parquet, stored-market search, API health/static serving, persistence, and shutdown using temporary synthetic data. The focused T080 smoke-script suite passed 15 tests and frontend typecheck passed. This is not Colab/Linux, production-export, or full browser acceptance.
 - Latest Chrome retry: the extension inventory listed Chrome as `type=extension` (ID `1`), but session naming, tab listing, direct binding to the open Colab URL, and opening a tab stopped responding. No notebook cells ran and the Colab Secret was not accessed.

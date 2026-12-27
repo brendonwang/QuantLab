@@ -37,6 +37,14 @@ test("mobile navigation keeps the active tab visible when the viewport becomes n
   assert.match(page, /window\.removeEventListener\("resize", syncMobileNavigation\)/);
 });
 
+test("tabbing reveals a partially clipped link before it is activated", () => {
+  const page = readFileSync(new URL("./page.tsx", import.meta.url), "utf8");
+  const nav = page.match(/<nav className="mobile-nav"([\s\S]*?)<a /)?.[1];
+  assert.ok(nav);
+  assert.match(nav, /onFocus=.*target\.matches\("a:focus-visible"\)/s);
+  assert.match(nav, /target\.scrollIntoView\(\{ behavior: "instant", block: "nearest", inline: "center" \}\)/);
+});
+
 test("mobile navigation keeps keyboard focus outlines inside its clipped scroll area", () => {
   const css = readFileSync(new URL("./globals.css", import.meta.url), "utf8");
   const focusRule = css.match(/\.mobile-nav a:focus-visible\s*\{([^}]*)\}/)?.[1];

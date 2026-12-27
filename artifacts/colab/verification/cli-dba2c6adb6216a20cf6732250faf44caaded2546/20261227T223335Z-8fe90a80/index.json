@@ -1,0 +1,93 @@
+{
+  "files": [
+    {
+      "byte_identical": true,
+      "file": "quantlab-stage-dba2c6adb6216a20cf6732250faf44caaded2546-chromium-install-84cf707b.json",
+      "sha256": "cb6f3e7ac0353e0b0d5cafb9fdd95292c4328894f580d9197764de7363a31978",
+      "size_bytes": 852,
+      "source_sha256": "cb6f3e7ac0353e0b0d5cafb9fdd95292c4328894f580d9197764de7363a31978"
+    },
+    {
+      "byte_identical": true,
+      "file": "quantlab-stage-dba2c6adb6216a20cf6732250faf44caaded2546-clean-runtime-preflight-854b7320.json",
+      "sha256": "a16198532896e8394a9d525a8c9123c0a2ad27e5113326c8ec56f4f098e01fd4",
+      "size_bytes": 1209,
+      "source_sha256": "a16198532896e8394a9d525a8c9123c0a2ad27e5113326c8ec56f4f098e01fd4"
+    },
+    {
+      "byte_identical": true,
+      "file": "quantlab-stage-dba2c6adb6216a20cf6732250faf44caaded2546-clean-runtime-release-setup-d2b1de8a.json",
+      "sha256": "791e5d6f910a57218748c0b77ab6b4d82a34d829c003b06bea82b6531ea4f257",
+      "size_bytes": 2162,
+      "source_sha256": "791e5d6f910a57218748c0b77ab6b4d82a34d829c003b06bea82b6531ea4f257"
+    },
+    {
+      "byte_identical": true,
+      "file": "quantlab-stage-dba2c6adb6216a20cf6732250faf44caaded2546-locked-environment-8aba3cb4.json",
+      "sha256": "592008ed48cfafb5fdbdf54fb1e68b9e4ec5e63f46200c97a6911d011639f3d9",
+      "size_bytes": 967,
+      "source_sha256": "592008ed48cfafb5fdbdf54fb1e68b9e4ec5e63f46200c97a6911d011639f3d9"
+    },
+    {
+      "byte_identical": true,
+      "file": "quantlab-stage-dba2c6adb6216a20cf6732250faf44caaded2546-source-sync-361e57d0.json",
+      "sha256": "9ee8d76ac729af1a470f855c15b589931df1e0dabd2c30d12fe8a497f2d89cda",
+      "size_bytes": 923,
+      "source_sha256": "9ee8d76ac729af1a470f855c15b589931df1e0dabd2c30d12fe8a497f2d89cda"
+    },
+    {
+      "byte_identical": true,
+      "file": "quantlab-verification-dba2c6adb6216a20cf6732250faf44caaded2546-20261227T223335Z-8fe90a80-5d046c5b.log",
+      "sha256": "e4ae4724cd27791ca3a94b2e3797ed30b9e8ea065828054a028c99ce528abdd1",
+      "size_bytes": 3596,
+      "source_sha256": "e4ae4724cd27791ca3a94b2e3797ed30b9e8ea065828054a028c99ce528abdd1"
+    },
+    {
+      "byte_identical": true,
+      "file": "quantlab-verification-dba2c6adb6216a20cf6732250faf44caaded2546-20261227T223335Z-8fe90a80.json",
+      "sha256": "d37359d3783ca47597952e2c510fc983a4d537e98a5be1bb171d331c9b5b1fcb",
+      "size_bytes": 3565,
+      "source_sha256": "d37359d3783ca47597952e2c510fc983a4d537e98a5be1bb171d331c9b5b1fcb"
+    }
+  ],
+  "format": "quantlab-colab-run-evidence-index-v1",
+  "omitted": [],
+  "original_evidence_zip": {
+    "file": "quantlab-verification-evidence-20261227T223602Z-2329aa58.zip",
+    "sha256": "a18140fae8869420116c3899a65b91176b6e4bc56f67e399e0f0950cffe667e6",
+    "size_bytes": 22049
+  },
+  "results": [
+    {
+      "check": "release-full-browser-smoke",
+      "command": [
+        "/content/quantlab-tools/uv-0.11.14/local/bin/uv",
+        "run",
+        "--python",
+        "3.12.10",
+        "--with",
+        "playwright==1.63.0",
+        "python",
+        "scripts/colab_browser_smoke.py",
+        "--model-backtest-bundle-archive",
+        "/content/quantlab-t061-1e355441ee2f9c2c32a79dcd1dc3709234bcccbf.zip"
+      ],
+      "completed_at_utc": "2026-12-27T22:36:02.158447+00:00",
+      "elapsed_seconds": 146.72,
+      "exit_code": 0,
+      "log_path": "/content/quantlab-verification-dba2c6adb6216a20cf6732250faf44caaded2546-20261227T223335Z-8fe90a80-5d046c5b.log",
+      "notebook_source": {
+        "code_cells_sha256": "b3a0f3c70a9be9e089cb6382ec12d3a09e697c64690b67be4678d61c31541de2",
+        "git_file_sha256": "65eb83c6fee5fb1c8ce5004b52ddebf2439a2a42390a4cfecef6b42f88745ac7",
+        "notebook_name_source": "cli_pinned_cells",
+        "path": "colab/00_setup.ipynb",
+        "source_sha": "dba2c6adb6216a20cf6732250faf44caaded2546"
+      },
+      "source_sha": "dba2c6adb6216a20cf6732250faf44caaded2546",
+      "started_at_utc": "2026-12-27T22:33:35.412925+00:00",
+      "status": "passed"
+    }
+  ],
+  "run_id": "20261227T223335Z-8fe90a80",
+  "source_sha": "dba2c6adb6216a20cf6732250faf44caaded2546"
+}

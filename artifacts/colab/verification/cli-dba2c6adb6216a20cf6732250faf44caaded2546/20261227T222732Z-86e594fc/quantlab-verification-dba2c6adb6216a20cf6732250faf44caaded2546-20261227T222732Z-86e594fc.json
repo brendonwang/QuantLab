@@ -1,0 +1,294 @@
+{
+  "run_id": "20261227T222732Z-86e594fc",
+  "source_sha": "dba2c6adb6216a20cf6732250faf44caaded2546",
+  "notebook_source": {
+    "path": "colab/00_setup.ipynb",
+    "source_sha": "dba2c6adb6216a20cf6732250faf44caaded2546",
+    "notebook_name_source": "cli_pinned_cells",
+    "git_file_sha256": "65eb83c6fee5fb1c8ce5004b52ddebf2439a2a42390a4cfecef6b42f88745ac7",
+    "code_cells_sha256": "b3a0f3c70a9be9e089cb6382ec12d3a09e697c64690b67be4678d61c31541de2"
+  },
+  "runtime_policy": {
+    "requested_tier": "free",
+    "tier_status": "operator_attested",
+    "status": "operator_attested"
+  },
+  "runtime_evidence": {
+    "runtime_session_id": "4f3a426e591e4c1e89e8d030a14f6f53",
+    "runtime_session_id_source": "notebook-generated; not a Colab runtime ID",
+    "runtime_kind": "separate-clean-runtime",
+    "runtime_kind_evidence": "operator_attestation",
+    "runtime_tier": {
+      "value": "free",
+      "status": "operator_attested",
+      "evidence": "operator_attestation"
+    },
+    "separate_runtime": {
+      "status": "operator_attested",
+      "evidence": "operator_attestation"
+    },
+    "setup_state_classification": {
+      "classification": "setup-state-clean",
+      "other_checkouts": [],
+      "existing_setup": []
+    }
+  },
+  "results": [
+    {
+      "check": "focused-python-tests",
+      "source_sha": "dba2c6adb6216a20cf6732250faf44caaded2546",
+      "command": [
+        "/content/quantlab-tools/uv-0.11.14/local/bin/uv",
+        "run",
+        "--python",
+        "3.12.10",
+        "pytest",
+        "-q",
+        "apps/api/tests/test_api.py::ApiTest::test_strategy_lifecycle_and_initial_version",
+        "tests/test_quantlab_core_training_run.py::TrainingRunTests::test_colab_hyperparameter_cell_saves_validated_search_report",
+        "tests/test_quantlab_core_training_run.py::TrainingRunTests::test_colab_training_cell_validates_and_publishes_complete_output"
+      ],
+      "notebook_source": {
+        "path": "colab/00_setup.ipynb",
+        "source_sha": "dba2c6adb6216a20cf6732250faf44caaded2546",
+        "notebook_name_source": "cli_pinned_cells",
+        "git_file_sha256": "65eb83c6fee5fb1c8ce5004b52ddebf2439a2a42390a4cfecef6b42f88745ac7",
+        "code_cells_sha256": "b3a0f3c70a9be9e089cb6382ec12d3a09e697c64690b67be4678d61c31541de2"
+      },
+      "status": "passed",
+      "started_at_utc": "2026-12-27T22:27:32.214877+00:00",
+      "exit_code": 0,
+      "elapsed_seconds": 25.06,
+      "log_path": "/content/quantlab-verification-dba2c6adb6216a20cf6732250faf44caaded2546-20261227T222732Z-86e594fc-15cb4fae.log",
+      "completed_at_utc": "2026-12-27T22:27:57.301228+00:00"
+    },
+    {
+      "check": "release-ruff",
+      "source_sha": "dba2c6adb6216a20cf6732250faf44caaded2546",
+      "command": [
+        "/content/quantlab-tools/uv-0.11.14/local/bin/uv",
+        "run",
+        "--python",
+        "3.12.10",
+        "ruff",
+        "check",
+        "."
+      ],
+      "notebook_source": {
+        "path": "colab/00_setup.ipynb",
+        "source_sha": "dba2c6adb6216a20cf6732250faf44caaded2546",
+        "notebook_name_source": "cli_pinned_cells",
+        "git_file_sha256": "65eb83c6fee5fb1c8ce5004b52ddebf2439a2a42390a4cfecef6b42f88745ac7",
+        "code_cells_sha256": "b3a0f3c70a9be9e089cb6382ec12d3a09e697c64690b67be4678d61c31541de2"
+      },
+      "status": "passed",
+      "started_at_utc": "2026-12-27T22:27:57.479914+00:00",
+      "exit_code": 0,
+      "elapsed_seconds": 0.61,
+      "log_path": "/content/quantlab-verification-dba2c6adb6216a20cf6732250faf44caaded2546-20261227T222732Z-86e594fc-3f6b0afa.log",
+      "completed_at_utc": "2026-12-27T22:27:58.129206+00:00"
+    },
+    {
+      "check": "frontend-typecheck",
+      "source_sha": "dba2c6adb6216a20cf6732250faf44caaded2546",
+      "command": [
+        "pnpm",
+        "web:typecheck"
+      ],
+      "notebook_source": {
+        "path": "colab/00_setup.ipynb",
+        "source_sha": "dba2c6adb6216a20cf6732250faf44caaded2546",
+        "notebook_name_source": "cli_pinned_cells",
+        "git_file_sha256": "65eb83c6fee5fb1c8ce5004b52ddebf2439a2a42390a4cfecef6b42f88745ac7",
+        "code_cells_sha256": "b3a0f3c70a9be9e089cb6382ec12d3a09e697c64690b67be4678d61c31541de2"
+      },
+      "status": "passed",
+      "started_at_utc": "2026-12-27T22:27:58.466091+00:00",
+      "exit_code": 0,
+      "elapsed_seconds": 15.95,
+      "log_path": "/content/quantlab-verification-dba2c6adb6216a20cf6732250faf44caaded2546-20261227T222732Z-86e594fc-0dd16221.log",
+      "completed_at_utc": "2026-12-27T22:28:14.449828+00:00"
+    },
+    {
+      "check": "frontend-static-build",
+      "source_sha": "dba2c6adb6216a20cf6732250faf44caaded2546",
+      "command": [
+        "pnpm",
+        "web:build"
+      ],
+      "notebook_source": {
+        "path": "colab/00_setup.ipynb",
+        "source_sha": "dba2c6adb6216a20cf6732250faf44caaded2546",
+        "notebook_name_source": "cli_pinned_cells",
+        "git_file_sha256": "65eb83c6fee5fb1c8ce5004b52ddebf2439a2a42390a4cfecef6b42f88745ac7",
+        "code_cells_sha256": "b3a0f3c70a9be9e089cb6382ec12d3a09e697c64690b67be4678d61c31541de2"
+      },
+      "status": "passed",
+      "started_at_utc": "2026-12-27T22:28:14.728905+00:00",
+      "exit_code": 0,
+      "elapsed_seconds": 59.01,
+      "log_path": "/content/quantlab-verification-dba2c6adb6216a20cf6732250faf44caaded2546-20261227T222732Z-86e594fc-a1246ea7.log",
+      "completed_at_utc": "2026-12-27T22:29:13.774701+00:00"
+    },
+    {
+      "check": "frontend-static-export-validation",
+      "source_sha": "dba2c6adb6216a20cf6732250faf44caaded2546",
+      "command": [
+        "/content/quantlab-tools/uv-0.11.14/local/bin/uv",
+        "run",
+        "--python",
+        "3.12.10",
+        "python",
+        "/content/QuantLab/scripts/validate_static_export.py",
+        "/content/QuantLab/apps/web/out"
+      ],
+      "notebook_source": {
+        "path": "colab/00_setup.ipynb",
+        "source_sha": "dba2c6adb6216a20cf6732250faf44caaded2546",
+        "notebook_name_source": "cli_pinned_cells",
+        "git_file_sha256": "65eb83c6fee5fb1c8ce5004b52ddebf2439a2a42390a4cfecef6b42f88745ac7",
+        "code_cells_sha256": "b3a0f3c70a9be9e089cb6382ec12d3a09e697c64690b67be4678d61c31541de2"
+      },
+      "status": "passed",
+      "started_at_utc": "2026-12-27T22:29:13.780564+00:00",
+      "exit_code": 0,
+      "elapsed_seconds": 0.16,
+      "log_path": "/content/quantlab-verification-dba2c6adb6216a20cf6732250faf44caaded2546-20261227T222732Z-86e594fc-9600e5e1.log",
+      "completed_at_utc": "2026-12-27T22:29:13.980222+00:00"
+    },
+    {
+      "check": "focused-ridge-model-export",
+      "source_sha": "dba2c6adb6216a20cf6732250faf44caaded2546",
+      "command": [
+        "/content/quantlab-tools/uv-0.11.14/local/bin/uv",
+        "run",
+        "--project",
+        "/content/QuantLab",
+        "--python",
+        "3.12.10",
+        "python",
+        "scripts/export_synthetic_model_smoke.py",
+        "--source-revision",
+        "dba2c6adb6216a20cf6732250faf44caaded2546",
+        "--output-directory",
+        "/content/quantlab-ridge-smoke-dba2c6adb6216a20cf6732250faf44caaded2546-2dfd525db1a6"
+      ],
+      "notebook_source": {
+        "path": "colab/00_setup.ipynb",
+        "source_sha": "dba2c6adb6216a20cf6732250faf44caaded2546",
+        "notebook_name_source": "cli_pinned_cells",
+        "git_file_sha256": "65eb83c6fee5fb1c8ce5004b52ddebf2439a2a42390a4cfecef6b42f88745ac7",
+        "code_cells_sha256": "b3a0f3c70a9be9e089cb6382ec12d3a09e697c64690b67be4678d61c31541de2"
+      },
+      "status": "passed",
+      "started_at_utc": "2026-12-27T22:29:15.251871+00:00",
+      "exit_code": 0,
+      "elapsed_seconds": 6.16,
+      "log_path": "/content/quantlab-verification-dba2c6adb6216a20cf6732250faf44caaded2546-20261227T222732Z-86e594fc-679a99d2.log",
+      "completed_at_utc": "2026-12-27T22:29:21.441210+00:00"
+    },
+    {
+      "check": "t057-ridge-model-smoke-browser",
+      "source_sha": "dba2c6adb6216a20cf6732250faf44caaded2546",
+      "command": [
+        "/content/quantlab-tools/uv-0.11.14/local/bin/uv",
+        "run",
+        "--project",
+        "/content/QuantLab",
+        "--python",
+        "3.12.10",
+        "--with",
+        "playwright==1.63.0",
+        "python",
+        "scripts/colab_browser_targeted.py",
+        "--section",
+        "research-models",
+        "--synthetic-model-smoke-archive",
+        "/content/quantlab-ridge-smoke-dba2c6adb6216a20cf6732250faf44caaded2546-2dfd525db1a6.zip"
+      ],
+      "notebook_source": {
+        "path": "colab/00_setup.ipynb",
+        "source_sha": "dba2c6adb6216a20cf6732250faf44caaded2546",
+        "notebook_name_source": "cli_pinned_cells",
+        "git_file_sha256": "65eb83c6fee5fb1c8ce5004b52ddebf2439a2a42390a4cfecef6b42f88745ac7",
+        "code_cells_sha256": "b3a0f3c70a9be9e089cb6382ec12d3a09e697c64690b67be4678d61c31541de2"
+      },
+      "status": "passed",
+      "started_at_utc": "2026-12-27T22:29:21.487455+00:00",
+      "exit_code": 0,
+      "elapsed_seconds": 81.31,
+      "log_path": "/content/quantlab-verification-dba2c6adb6216a20cf6732250faf44caaded2546-20261227T222732Z-86e594fc-0159b13c.log",
+      "completed_at_utc": "2026-12-27T22:30:42.829559+00:00"
+    },
+    {
+      "check": "t090-registered-model-backtest",
+      "source_sha": "dba2c6adb6216a20cf6732250faf44caaded2546",
+      "command": [
+        "/content/quantlab-tools/uv-0.11.14/local/bin/uv",
+        "run",
+        "--project",
+        "/content/QuantLab",
+        "--python",
+        "3.12.10",
+        "--with",
+        "playwright==1.63.0",
+        "python",
+        "scripts/colab_browser_smoke.py",
+        "--registered-ridge-backtest-only",
+        "--model-backtest-bundle-archive",
+        "/content/quantlab-ridge-smoke-dba2c6adb6216a20cf6732250faf44caaded2546-2dfd525db1a6.zip",
+        "--model-source-sha",
+        "dba2c6adb6216a20cf6732250faf44caaded2546",
+        "--model-bundle-sha256",
+        "60c3a2e6808ed65c170919397aa13ae9cbb0dec563cc6382c6e4abbc51fd1086"
+      ],
+      "notebook_source": {
+        "path": "colab/00_setup.ipynb",
+        "source_sha": "dba2c6adb6216a20cf6732250faf44caaded2546",
+        "notebook_name_source": "cli_pinned_cells",
+        "git_file_sha256": "65eb83c6fee5fb1c8ce5004b52ddebf2439a2a42390a4cfecef6b42f88745ac7",
+        "code_cells_sha256": "b3a0f3c70a9be9e089cb6382ec12d3a09e697c64690b67be4678d61c31541de2"
+      },
+      "status": "passed",
+      "started_at_utc": "2026-12-27T22:30:43.114762+00:00",
+      "exit_code": 0,
+      "elapsed_seconds": 101.02,
+      "log_path": "/content/quantlab-verification-dba2c6adb6216a20cf6732250faf44caaded2546-20261227T222732Z-86e594fc-d2cdc32d.log",
+      "completed_at_utc": "2026-12-27T22:32:24.176257+00:00"
+    }
+  ],
+  "release_gates": [
+    {
+      "gate": "serial full Python suite with pytest --durations=20",
+      "status": "pending",
+      "source_sha": "dba2c6adb6216a20cf6732250faf44caaded2546"
+    },
+    {
+      "gate": "Ruff",
+      "status": "passed",
+      "source_sha": "dba2c6adb6216a20cf6732250faf44caaded2546"
+    },
+    {
+      "gate": "full browser smoke",
+      "status": "pending",
+      "source_sha": "dba2c6adb6216a20cf6732250faf44caaded2546"
+    },
+    {
+      "gate": "deterministic synthetic historical backtest",
+      "status": "pending",
+      "source_sha": "dba2c6adb6216a20cf6732250faf44caaded2546"
+    },
+    {
+      "gate": "setup in a separate clean Colab runtime",
+      "status": "pending",
+      "source_sha": "dba2c6adb6216a20cf6732250faf44caaded2546"
+    },
+    {
+      "gate": "macOS ARM64 acceptance",
+      "status": "pending",
+      "source_sha": "dba2c6adb6216a20cf6732250faf44caaded2546"
+    }
+  ],
+  "skipped_checks_status": "pending",
+  "manifest_path": "/content/quantlab-verification-dba2c6adb6216a20cf6732250faf44caaded2546-20261227T222732Z-86e594fc.json"
+}
