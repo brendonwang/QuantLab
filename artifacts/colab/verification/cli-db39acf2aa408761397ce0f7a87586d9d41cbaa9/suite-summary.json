@@ -1,0 +1,52 @@
+{
+  "source_sha": "db39acf2aa408761397ce0f7a87586d9d41cbaa9",
+  "colab_run": "20261227T180307Z-60702b1f",
+  "check": "release-full-python-suite",
+  "command": "pytest --durations=20",
+  "status": "failed",
+  "exit_code": 1,
+  "elapsed_seconds": 1461.95,
+  "tests": {
+    "passed": 1269,
+    "failed": 3,
+    "duration_seconds": 1458.89
+  },
+  "failures": [
+    {
+      "test": "apps/api/tests/test_api.py::ApiTest::test_strategy_lifecycle_and_initial_version",
+      "cause": "asserts migration revision 0018 while source migration head is 0019"
+    },
+    {
+      "test": "tests/test_quantlab_core_training_run.py::TrainingRunTests::test_colab_hyperparameter_cell_saves_validated_search_report",
+      "cause": "NameError: training_data_directory is not defined in notebook hpo cell 54"
+    },
+    {
+      "test": "tests/test_quantlab_core_training_run.py::TrainingRunTests::test_colab_training_cell_validates_and_publishes_complete_output",
+      "cause": "NameError: training_data_directory is not defined in notebook training cell 25"
+    }
+  ],
+  "slowest_20_seconds": [
+    [245.86, "tests/test_quantlab_core_holdout_evaluation.py::FrozenHoldoutTests::test_observed_holdout_uses_manifest_bound_receipts_and_cutoff"],
+    [98.17, "tests/test_colab_browser_smoke.py::ColabBrowserSmokeTests::test_registered_model_backtest_acceptance_reconciles_provenance_ledger_and_costs"],
+    [46.31, "apps/api/tests/test_api.py::ApiTest::test_experiment_validation_rejects_leakage_and_unapproved_fields"],
+    [41.74, "apps/api/tests/test_api.py::ApiTest::test_registered_model_backtest_is_exact_and_out_of_sample"],
+    [36.61, "apps/api/tests/test_api.py::ApiTest::test_model_registry_actions_reject_metadata_that_differs_from_bundle"],
+    [28.16, "tests/test_quantlab_core_holdout_evaluation.py::FrozenHoldoutTests::test_scores_saved_bundle_on_aligned_holdout_rows_and_binds_provenance"],
+    [22.51, "apps/api/tests/test_api.py::ApiTest::test_hyperparameter_search_import_checks_provenance_and_only_links_matching_model"],
+    [21.47, "apps/api/tests/test_api.py::ApiTest::test_provider_model_import_requires_matching_rights_manifest_before_persistence"],
+    [21.2, "apps/api/tests/test_api.py::ApiTest::test_provider_training_result_import_rejects_incomplete_rights_without_experiment"],
+    [18.0, "apps/api/tests/test_api.py::ApiTest::test_model_registry_versions_are_immutable_and_activation_is_audited"],
+    [17.42, "apps/api/tests/test_api.py::ApiTest::test_provider_training_registration_requires_all_four_v2_scopes_without_creating_job"],
+    [16.43, "apps/api/tests/test_api.py::ApiTest::test_hyperparameter_search_import_rejects_local_visualization_denial_without_write"],
+    [15.63, "apps/api/tests/test_api.py::ApiTest::test_stored_legacy_provider_model_cannot_be_activated_or_predicted"],
+    [15.22, "apps/api/tests/test_api.py::ApiTest::test_generated_alpaca_fixture_trains_registers_and_imports_unverified"],
+    [14.34, "apps/api/tests/test_api.py::ApiTest::test_synthetic_training_result_preserves_history_for_its_bundle_revision"],
+    [13.33, "apps/api/tests/test_api.py::ApiTest::test_synthetic_hyperparameter_search_import_is_rights_free_and_manifest_bound"],
+    [12.99, "tests/test_quantlab_core_training_run.py::TrainingRunTests::test_synthetic_fixture_runs_shared_ridge_training_and_hashes_outputs"],
+    [12.71, "apps/api/tests/test_api.py::ApiTest::test_local_inference_uses_exact_signal_bars_and_returns_forecasts_only"],
+    [12.53, "apps/api/tests/test_api.py::ApiTest::test_synthetic_model_smoke_archive_import_is_complete_and_retryable"],
+    [12.27, "tests/test_synthetic_holdout_benchmark.py::SyntheticHoldoutBenchmarkTests::test_cli_publishes_sha_bound_holdout_and_preserves_training_prefix"]
+  ],
+  "source_evidence": "Colab run_output.ipynb cell 8ddddd25ce6b4ec9a3bb55c26ee643a1",
+  "archive_status": "No separate Colab suite evidence archive was present in the local run directory; summary extracted from downloaded notebook output."
+}
