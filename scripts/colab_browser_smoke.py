@@ -1166,10 +1166,12 @@ def run_registered_ridge_backtest(
         expected_dataset_manifest,
         expected_dataset_manifest_sha256,
     ) = model_evidence
-    if not holdout_end < SMOKE_BACKTEST_START <= SMOKE_BACKTEST_END <= SMOKE_HOLDOUT_END:
+    # Keep the initial all-cash weeks and include the March buy and sell signals.
+    registered_end = date(2024, 3, 8)
+    if not holdout_end < SMOKE_BACKTEST_START <= registered_end <= SMOKE_HOLDOUT_END:
         raise ValueError("registered Ridge smoke dates must run after the model holdout")
     first_rebalance_session = weekly_rebalance_sessions(
-        SMOKE_BACKTEST_START, SMOKE_BACKTEST_END
+        SMOKE_BACKTEST_START, registered_end
     )[0]
     page.goto(BASE_URL, wait_until="domcontentloaded", timeout=30000)
     page.get_by_text("Connected", exact=True).wait_for(timeout=30000)
@@ -1194,7 +1196,7 @@ def run_registered_ridge_backtest(
         params={
             "symbol": "QLSMOKE",
             "start": "2019-10-01",
-            "end": SMOKE_BACKTEST_END.isoformat(),
+            "end": registered_end.isoformat(),
         },
         timeout=30000,
     )
@@ -1355,7 +1357,7 @@ def run_registered_ridge_backtest(
     page.locator("#bt-strategy").select_option(str(strategy["id"]))
     date_inputs = page.locator('.bt-fields input[type="date"]')
     date_inputs.nth(0).fill(SMOKE_BACKTEST_START.isoformat())
-    date_inputs.nth(1).fill(SMOKE_BACKTEST_END.isoformat())
+    date_inputs.nth(1).fill(registered_end.isoformat())
     result_reads = {"count": 0}
     result_route = "**/api/backtests/*/result"
 
@@ -1387,7 +1389,7 @@ def run_registered_ridge_backtest(
         not isinstance(payload, dict)
         or payload.get("strategy_id") != strategy["id"]
         or payload.get("start") != SMOKE_BACKTEST_START.isoformat()
-        or payload.get("end") != SMOKE_BACKTEST_END.isoformat()
+        or payload.get("end") != registered_end.isoformat()
         or date.fromisoformat(payload["start"]) <= holdout_end
     ):
         raise RuntimeError("Model-backed backtest did not start after its synthetic holdout.")
@@ -1411,7 +1413,7 @@ def run_registered_ridge_backtest(
     artifact = export.json()
     manifest = artifact.get("manifest", {})
     source_symbols, history_start, data_end = _backtest_source_history_request(
-        SMOKE_BACKTEST_START, SMOKE_BACKTEST_END, saved_config
+        SMOKE_BACKTEST_START, registered_end, saved_config
     )
     bars = []
     for symbol in source_symbols:
@@ -4427,9 +4429,13 @@ def main() -> None:
                             "eligibility_source": "synthetic browser smoke fixture",
                             "files": {"bars.parquet": "a" * 64, "eligibility.parquet": "b" * 64},
                             "license_review": {
+                                "rights_review_version": 2,
                                 "provider_plan": "smoke fixture",
                                 "terms_url": "https://example.com/terms",
                                 "reviewed_on": "2024-01-02",
+                                "personal_research_allowed": True,
+                                "local_visualization_allowed": True,
+                                "redistribution_allowed": False,
                                 "source_retention_allowed": True,
                                 "derived_artifacts_allowed": True,
                                 "cloud_processing_allowed": True,
